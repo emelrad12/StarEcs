@@ -1,0 +1,3 @@
+[submodule "Scheduler"]
+	path = Scheduler
+	url = https://github.com/emelrad12/ZeroAllocJobScheduler.git
