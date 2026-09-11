@@ -7,4 +7,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Scheduler is a nested repository and is not part of the empty ECS project. -->
+    <Compile Remove="Scheduler\**" />
+    <EmbeddedResource Remove="Scheduler\**" />
+    <None Remove="Scheduler\**" />
+  </ItemGroup>
 </Project>
