@@ -103,23 +103,36 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
             ThrowDisposed();
         }
 
-        while (true)
+        var completionBatcher = new CompletionBatcher();
+
+        try
         {
-            var remaining = Volatile.Read(ref *remainingJobs);
-            if (remaining == 0)
+            while (true)
             {
-                break;
-            }
+                var remaining = Volatile.Read(ref *remainingJobs);
+                if (remaining == 0)
+                {
+                    break;
+                }
 
-            if (remaining < 0)
-            {
-                ThrowNegativeCompletionCount(remaining);
-            }
+                if (remaining < 0)
+                {
+                    ThrowNegativeCompletionCount(remaining);
+                }
 
-            if (!TryExecuteJob())
-            {
+                if (_jobs.TryDequeue(out var job))
+                {
+                    Execute(job, ref completionBatcher);
+                    continue;
+                }
+
+                completionBatcher.Flush();
                 Thread.Yield();
             }
+        }
+        finally
+        {
+            completionBatcher.Flush();
         }
 
         _exceptions.ThrowIfAny((nint)remainingJobs);
@@ -139,9 +152,13 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
 
         _workAvailable.Set();
 
-        while (TryExecuteJob())
+        var completionBatcher = new CompletionBatcher();
+        while (_jobs.TryDequeue(out var job))
         {
+            Execute(job, ref completionBatcher);
         }
+
+        completionBatcher.Flush();
 
         foreach (var worker in _workers)
         {
@@ -152,20 +169,10 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryExecuteJob()
+    private void Execute(QueuedJob job, ref CompletionBatcher completionBatcher)
     {
-        if (!_jobs.TryDequeue(out var job))
-        {
-            return false;
-        }
+        completionBatcher.Prepare(job.RemainingJobs);
 
-        Execute(job);
-        return true;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void Execute(QueuedJob job)
-    {
         try
         {
             job.Execute();
@@ -176,7 +183,7 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
         }
         finally
         {
-            Interlocked.Decrement(ref *job.RemainingJobs);
+            completionBatcher.RecordCompletion();
         }
     }
 
@@ -244,32 +251,45 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private void Run()
         {
-            while (true)
+            var completionBatcher = new CompletionBatcher();
+
+            try
             {
-                if (_scheduler.TryExecuteJob())
+                while (true)
                 {
-                    continue;
+                    if (_scheduler._jobs.TryDequeue(out var job))
+                    {
+                        _scheduler.Execute(job, ref completionBatcher);
+                        continue;
+                    }
+
+                    completionBatcher.Flush();
+
+                    if (Volatile.Read(ref _stopRequested) != 0)
+                    {
+                        return;
+                    }
+
+                    _scheduler._workAvailable.Reset();
+
+                    if (_scheduler._jobs.TryDequeue(out job))
+                    {
+                        _scheduler._workAvailable.Set();
+                        _scheduler.Execute(job, ref completionBatcher);
+                        continue;
+                    }
+
+                    if (Volatile.Read(ref _stopRequested) != 0)
+                    {
+                        return;
+                    }
+
+                    _scheduler._workAvailable.Wait(WorkerWaitMilliseconds);
                 }
-
-                if (Volatile.Read(ref _stopRequested) != 0)
-                {
-                    return;
-                }
-
-                _scheduler._workAvailable.Reset();
-
-                if (_scheduler.TryExecuteJob())
-                {
-                    _scheduler._workAvailable.Set();
-                    continue;
-                }
-
-                if (Volatile.Read(ref _stopRequested) != 0)
-                {
-                    return;
-                }
-
-                _scheduler._workAvailable.Wait(WorkerWaitMilliseconds);
+            }
+            finally
+            {
+                completionBatcher.Flush();
             }
         }
     }
