@@ -60,6 +60,11 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
                 queue?.Dispose();
             }
 
+            foreach (var worker in _workers)
+            {
+                worker?.Dispose();
+            }
+
             throw;
         }
     }
@@ -82,7 +87,13 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             ThrowDisposed();
         }
 
-        return _dispatcher.TryEnqueue(new(callback, state));
+        if (!_dispatcher.TryEnqueue(new(callback, state), out var workerIndex))
+        {
+            return false;
+        }
+
+        _workers[workerIndex].SignalIfWaiting();
+        return true;
     }
 
     internal void CompleteAllScheduled()
@@ -129,10 +140,25 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             worker.Join();
         }
 
+        foreach (var worker in _workers)
+        {
+            worker.Dispose();
+        }
+
         foreach (var queue in _queues)
         {
             queue.Dispose();
         }
+    }
+
+    internal bool IsWorkerWaiting(int workerIndex)
+    {
+        return _workers[workerIndex].IsWaiting;
+    }
+
+    internal long GetWorkerWakeSignalCount(int workerIndex)
+    {
+        return _workers[workerIndex].WakeSignalCount;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

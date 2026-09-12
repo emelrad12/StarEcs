@@ -13,7 +13,7 @@ internal sealed class DirectRoundRobinDispatcher
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TryEnqueue(DirectWorkItem item)
+    internal bool TryEnqueue(DirectWorkItem item, out int acceptedQueueIndex)
     {
         var queues = _queues;
         var queueCount = queues.Length;
@@ -32,11 +32,13 @@ internal sealed class DirectRoundRobinDispatcher
                 continue;
             }
 
+            acceptedQueueIndex = queueIndex;
             queueIndex++;
             _nextQueueIndex = queueIndex == queueCount ? 0 : queueIndex;
             return true;
         }
 
+        acceptedQueueIndex = -1;
         return false;
     }
 }

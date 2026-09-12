@@ -47,7 +47,7 @@ The caller must initialize the counter accurately. Scheduling fewer jobs than th
 
 ## Reference comparison
 
-The benchmark adapters are intentionally isolated under `StarEcs.Benchmarks/Implementations`. The comparison includes the reference scheduler, the replacement scheduler, an experimental `ConcurrentQueue`-only scheduler with no local queues or stealing, and the historical direct-thread scheduler with one eight-slot SPSC ring per worker. Run it in Release mode:
+The benchmark adapters are intentionally isolated under `StarEcs.Benchmarks/Implementations`. The comparison includes the reference scheduler, the replacement scheduler, an experimental `ConcurrentQueue`-only scheduler with no local queues or stealing, and the direct-thread scheduler with one eight-slot SPSC ring and a targeted `ManualResetEventSlim` wake signal per worker. Run it in Release mode:
 
 ```powershell
 dotnet run --project StarEcs/StarEcs.Benchmarks/StarEcs.Benchmarks.csproj -c Release

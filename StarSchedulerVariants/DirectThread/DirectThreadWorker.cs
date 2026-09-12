@@ -7,8 +7,11 @@ internal sealed class DirectThreadWorker
 {
     private readonly DirectSpscJobQueue _queue;
     private readonly Thread _thread;
+    private readonly ManualResetEventSlim _workAvailable = new(false, spinCount: 0);
+    private int _isWaiting;
     private Exception? _unhandledException;
     private int _stopRequested;
+    private long _wakeSignalCount;
 
     internal DirectThreadWorker(int workerIndex, DirectSpscJobQueue queue)
     {
@@ -22,6 +25,10 @@ internal sealed class DirectThreadWorker
 
     internal Exception? UnhandledException => Volatile.Read(ref _unhandledException);
 
+    internal bool IsWaiting => Volatile.Read(ref _isWaiting) != 0;
+
+    internal long WakeSignalCount => Volatile.Read(ref _wakeSignalCount);
+
     internal void Start()
     {
         _thread.Start();
@@ -30,11 +37,28 @@ internal sealed class DirectThreadWorker
     internal void RequestStop()
     {
         Volatile.Write(ref _stopRequested, 1);
+        _workAvailable.Set();
     }
 
     internal void Join()
     {
         _thread.Join();
+    }
+
+    internal void SignalIfWaiting()
+    {
+        if (Volatile.Read(ref _isWaiting) == 0)
+        {
+            return;
+        }
+
+        Interlocked.Increment(ref _wakeSignalCount);
+        _workAvailable.Set();
+    }
+
+    internal void Dispose()
+    {
+        _workAvailable.Dispose();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -51,16 +75,7 @@ internal sealed class DirectThreadWorker
         {
             if (_queue.TryDequeue(out var item))
             {
-                try
-                {
-                    item.Execute();
-                }
-                catch (Exception exception)
-                {
-                    Interlocked.CompareExchange(ref _unhandledException, exception, null);
-                }
-
-                _queue.MarkCompleted();
+                Execute(item);
                 executedWork = true;
                 continue;
             }
@@ -80,7 +95,27 @@ internal sealed class DirectThreadWorker
 
             if (sleeping)
             {
-                Thread.Sleep(DirectWorkerIdleBackoff.SleepMilliseconds);
+                Volatile.Write(ref _isWaiting, 1);
+                _workAvailable.Reset();
+
+                // A producer may have published before observing _isWaiting or may
+                // race with Reset. Rechecking after Reset prevents a lost wake-up.
+                if (_queue.TryDequeue(out item))
+                {
+                    Volatile.Write(ref _isWaiting, 0);
+                    Execute(item);
+                    executedWork = true;
+                    continue;
+                }
+
+                if (Volatile.Read(ref _stopRequested) != 0)
+                {
+                    Volatile.Write(ref _isWaiting, 0);
+                    return;
+                }
+
+                _workAvailable.Wait(DirectWorkerIdleBackoff.SleepMilliseconds);
+                Volatile.Write(ref _isWaiting, 0);
                 continue;
             }
 
@@ -95,5 +130,20 @@ internal sealed class DirectThreadWorker
             timestampChecksRemaining = DirectWorkerIdleBackoff.TimestampCheckInterval;
             sleeping = idleBackoff.ShouldSleep(Stopwatch.GetTimestamp());
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Execute(DirectWorkItem item)
+    {
+        try
+        {
+            item.Execute();
+        }
+        catch (Exception exception)
+        {
+            Interlocked.CompareExchange(ref _unhandledException, exception, null);
+        }
+
+        _queue.MarkCompleted();
     }
 }

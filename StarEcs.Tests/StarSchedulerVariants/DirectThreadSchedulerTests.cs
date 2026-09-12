@@ -67,4 +67,19 @@ public sealed unsafe class DirectThreadSchedulerTests
 
         Assert.IsInstanceOfType<InvalidOperationException>(caught);
     }
+
+    [TestMethod]
+    public void PublishingToAWaitingWorkerSignalsThatWorker()
+    {
+        using var scheduler = new DirectThreadScheduler(workerCount: 1);
+        Assert.IsTrue(SpinWait.SpinUntil(() => scheduler.IsWorkerWaiting(0), TimeSpan.FromSeconds(2)));
+        var wakeSignalsBefore = scheduler.GetWorkerWakeSignalCount(0);
+        var executed = 0;
+
+        Assert.IsTrue(scheduler.TrySchedule(&Count, (nint)(&executed)));
+        scheduler.CompleteAllScheduled();
+
+        Assert.AreEqual(wakeSignalsBefore + 1, scheduler.GetWorkerWakeSignalCount(0));
+        Assert.AreEqual(1, executed);
+    }
 }
