@@ -21,7 +21,8 @@ internal readonly record struct ThreadAffinityTarget(ushort Group, nuint Process
 internal readonly record struct DirectThreadAffinityPlan(
     L3CacheTarget Cache,
     ThreadAffinityTarget MainThreadTarget,
-    ThreadAffinityTarget WorkerTarget);
+    ThreadAffinityTarget WorkerTarget,
+    ThreadAffinityTarget? OverflowWorkerTarget = null);
 
 internal static unsafe class DirectThreadAffinityDetector
 {
@@ -48,14 +49,22 @@ internal static unsafe class DirectThreadAffinityDetector
 
     internal static DirectThreadAffinityPlan? DetectPlan()
     {
-        var preferredCache = DetectPreferred();
+        if (!OperatingSystem.IsWindows() || !IsAmdProcessor())
+        {
+            return null;
+        }
+
+        var caches = ReadL3Caches();
+        var preferredCache = SelectPreferred(caches, isAmdProcessor: true);
         if (!preferredCache.HasValue)
         {
             return null;
         }
 
-        return CreatePlan(preferredCache.Value, ReadProcessorCores())
+        var plan = CreatePlan(preferredCache.Value, ReadProcessorCores())
             ?? throw new InvalidOperationException("A 3D cache CCD was detected, but Windows did not provide a physical-core mask that can be reserved for the main thread.");
+
+        return plan with { OverflowWorkerTarget = SelectOverflowTarget(caches, preferredCache.Value) };
     }
 
     internal static DirectThreadAffinityPlan? CreatePlan(L3CacheTarget cache, ReadOnlySpan<ProcessorCoreTarget> cores)
@@ -120,6 +129,28 @@ internal static unsafe class DirectThreadAffinityDetector
         }
 
         return largestCache;
+    }
+
+    internal static ThreadAffinityTarget? SelectOverflowTarget(
+        ReadOnlySpan<L3CacheTarget> caches,
+        L3CacheTarget preferredCache)
+    {
+        nuint overflowMask = 0;
+
+        // ponytail: One processor group covers the current host. Use one overflow
+        // pool per group if this scheduler is later used on a multi-group machine.
+        foreach (var cache in caches)
+        {
+            if (cache.Group == preferredCache.Group &&
+                (cache.ProcessorMask & preferredCache.ProcessorMask) == 0)
+            {
+                overflowMask |= cache.ProcessorMask;
+            }
+        }
+
+        return overflowMask == 0
+            ? null
+            : new ThreadAffinityTarget(preferredCache.Group, overflowMask);
     }
 
     private static L3CacheTarget[] ReadL3Caches()
@@ -313,7 +344,7 @@ internal static class DirectThreadAffinity
         var requestedAffinity = new WindowsGroupAffinity(target.ProcessorMask, target.Group);
         if (!NativeMethods.SetThreadGroupAffinity(NativeMethods.GetCurrentThread(), in requestedAffinity, out var previousAffinity))
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not restrict a scheduler thread to the detected 3D cache CCD.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not apply the requested scheduler thread affinity.");
         }
 
         return previousAffinity;

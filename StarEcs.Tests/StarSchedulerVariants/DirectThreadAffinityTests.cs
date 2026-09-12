@@ -74,6 +74,23 @@ public sealed class DirectThreadAffinityTests
     }
 
     [TestMethod]
+    public void Non3dCacheDomainBecomesTheOverflowWorkerTarget()
+    {
+        L3CacheTarget[] caches =
+        [
+            new(CacheSizeInBytes: 32 * Megabyte, Group: 0, ProcessorMask: 0x0000FFFF),
+            new(CacheSizeInBytes: 96 * Megabyte, Group: 0, ProcessorMask: 0xFFFF0000),
+        ];
+
+        var overflowTarget = DirectThreadAffinityDetector.SelectOverflowTarget(caches, caches[1]);
+
+        Assert.IsTrue(overflowTarget.HasValue);
+        Assert.AreEqual((ushort)0, overflowTarget.Value.Group);
+        Assert.AreEqual((nuint)0x0000FFFF, overflowTarget.Value.ProcessorMask);
+        Assert.AreEqual(16, overflowTarget.Value.LogicalProcessorCount);
+    }
+
+    [TestMethod]
     public void DirectSchedulerCapsWorkersOnlyWhenA3dCacheDomainIsDetected()
     {
         var requestedWorkerCount = Environment.ProcessorCount;

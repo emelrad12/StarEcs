@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
+using StarEcs.StarSchedulerVariants.DirectThread;
 
 namespace StarEcs.StarSchedulerVariants.ConcurrentQueue;
 
@@ -18,7 +19,7 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
     private readonly Worker[] _workers;
     private int _disposeState;
 
-    internal ConcurrentQueueScheduler(int workerCount = 0)
+    internal ConcurrentQueueScheduler(int workerCount = 0, ThreadAffinityTarget? affinityTarget = null)
     {
         if (workerCount == 0)
         {
@@ -29,6 +30,11 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
             workerCount = 0;
         }
 
+        if (affinityTarget is { } target)
+        {
+            workerCount = Math.Min(workerCount, target.LogicalProcessorCount);
+        }
+
         _workers = new Worker[workerCount];
         var startedWorkerCount = 0;
 
@@ -36,13 +42,18 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
         {
             for (var workerIndex = 0; workerIndex < workerCount; workerIndex++)
             {
-                _workers[workerIndex] = new(this, workerIndex);
+                _workers[workerIndex] = new(this, workerIndex, affinityTarget);
             }
 
             foreach (var worker in _workers)
             {
                 worker.Start();
                 startedWorkerCount++;
+            }
+
+            foreach (var worker in _workers)
+            {
+                worker.WaitForStartup();
             }
         }
         catch
@@ -59,9 +70,31 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
                 _workers[workerIndex].Join();
             }
 
+            foreach (var worker in _workers)
+            {
+                worker?.Dispose();
+            }
+
             _workAvailable.Dispose();
             throw;
         }
+    }
+
+    internal int WorkerCount => _workers.Length;
+
+    internal int PendingJobCount => _jobs.Count;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryExecuteOne(ref CompletionBatcher completionBatcher)
+    {
+        if (!_jobs.TryDequeue(out var job))
+        {
+            completionBatcher.Flush();
+            return false;
+        }
+
+        Execute(job, ref completionBatcher);
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -120,13 +153,11 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
                     ThrowNegativeCompletionCount(remaining);
                 }
 
-                if (_jobs.TryDequeue(out var job))
+                if (TryExecuteOne(ref completionBatcher))
                 {
-                    Execute(job, ref completionBatcher);
                     continue;
                 }
 
-                completionBatcher.Flush();
                 Thread.Yield();
             }
         }
@@ -153,16 +184,18 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
         _workAvailable.Set();
 
         var completionBatcher = new CompletionBatcher();
-        while (_jobs.TryDequeue(out var job))
+        while (TryExecuteOne(ref completionBatcher))
         {
-            Execute(job, ref completionBatcher);
         }
-
-        completionBatcher.Flush();
 
         foreach (var worker in _workers)
         {
             worker.Join();
+        }
+
+        foreach (var worker in _workers)
+        {
+            worker.Dispose();
         }
 
         _workAvailable.Dispose();
@@ -220,12 +253,19 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
     private sealed class Worker
     {
         private readonly ConcurrentQueueScheduler _scheduler;
+        private readonly ThreadAffinityTarget? _affinityTarget;
+        private readonly ManualResetEventSlim _startupComplete = new(false, spinCount: 0);
         private readonly Thread _thread;
+        private Exception? _startupException;
         private int _stopRequested;
 
-        internal Worker(ConcurrentQueueScheduler scheduler, int workerIndex)
+        internal Worker(
+            ConcurrentQueueScheduler scheduler,
+            int workerIndex,
+            ThreadAffinityTarget? affinityTarget)
         {
             _scheduler = scheduler;
+            _affinityTarget = affinityTarget;
             _thread = new Thread(Run)
             {
                 IsBackground = true,
@@ -243,27 +283,53 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
             Volatile.Write(ref _stopRequested, 1);
         }
 
+        internal void WaitForStartup()
+        {
+            _startupComplete.Wait();
+            if (Volatile.Read(ref _startupException) is { } exception)
+            {
+                throw new InvalidOperationException($"{_thread.Name} could not apply its processor affinity.", exception);
+            }
+        }
+
         internal void Join()
         {
             _thread.Join();
         }
 
+        internal void Dispose()
+        {
+            _startupComplete.Dispose();
+        }
+
         [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         private void Run()
         {
+            try
+            {
+                if (_affinityTarget is { } affinityTarget)
+                {
+                    DirectThreadAffinity.ApplyToCurrentThread(affinityTarget);
+                }
+            }
+            catch (Exception exception)
+            {
+                Volatile.Write(ref _startupException, exception);
+                _startupComplete.Set();
+                return;
+            }
+
+            _startupComplete.Set();
             var completionBatcher = new CompletionBatcher();
 
             try
             {
                 while (true)
                 {
-                    if (_scheduler._jobs.TryDequeue(out var job))
+                    if (_scheduler.TryExecuteOne(ref completionBatcher))
                     {
-                        _scheduler.Execute(job, ref completionBatcher);
                         continue;
                     }
-
-                    completionBatcher.Flush();
 
                     if (Volatile.Read(ref _stopRequested) != 0)
                     {
@@ -272,10 +338,9 @@ internal sealed unsafe class ConcurrentQueueScheduler : IDisposable
 
                     _scheduler._workAvailable.Reset();
 
-                    if (_scheduler._jobs.TryDequeue(out job))
+                    if (_scheduler.TryExecuteOne(ref completionBatcher))
                     {
                         _scheduler._workAvailable.Set();
-                        _scheduler.Execute(job, ref completionBatcher);
                         continue;
                     }
 

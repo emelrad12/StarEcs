@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using StarEcs.StarSchedulerVariants.ConcurrentQueue;
 
 namespace StarEcs.StarSchedulerVariants.DirectThread;
 
@@ -10,6 +11,7 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
 {
     private readonly DirectThreadAffinityPlan? _affinityPlan;
     private readonly DirectRoundRobinDispatcher _dispatcher;
+    private readonly DirectExceptionRegistry _exceptions = new();
     private readonly int _producerThreadId;
     private readonly DirectSpscJobQueue[] _queues;
     private readonly DirectThreadWorker[] _workers;
@@ -17,7 +19,9 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
     private bool _mainAffinityApplied;
     private DirectThreadAffinity.WindowsGroupAffinity _previousMainAffinity;
 
-    internal DirectThreadScheduler(int workerCount = 0)
+    internal DirectThreadScheduler(
+        int workerCount = 0,
+        int queueCapacity = DirectSpscJobQueue.DefaultCapacity)
     {
         if (workerCount < 1)
         {
@@ -39,9 +43,9 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
         {
             for (var workerIndex = 0; workerIndex < workerCount; workerIndex++)
             {
-                var queue = new DirectSpscJobQueue();
+                var queue = new DirectSpscJobQueue(queueCapacity);
                 _queues[workerIndex] = queue;
-                _workers[workerIndex] = new(workerIndex, queue, _affinityPlan?.WorkerTarget);
+                _workers[workerIndex] = new(workerIndex, queue, _exceptions, _affinityPlan?.WorkerTarget);
             }
 
             _dispatcher = new(_queues);
@@ -93,9 +97,13 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
 
     internal int WorkerCount => _workers.Length;
 
+    internal int QueueCapacity => _queues[0].Capacity;
+
     internal bool Is3dCacheRestricted => _affinityPlan.HasValue;
 
     internal int WorkerAffinityLogicalProcessorCount => _affinityPlan?.WorkerTarget.LogicalProcessorCount ?? Environment.ProcessorCount;
+
+    internal ThreadAffinityTarget? OverflowAffinityTarget => _affinityPlan?.OverflowWorkerTarget;
 
     internal nuint MainAffinityProcessorMask => _affinityPlan?.MainThreadTarget.ProcessorMask ?? 0;
 
@@ -107,12 +115,37 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
         ? $"3D cache CCD: L3 {plan.Cache.CacheSizeInBytes / (1_024 * 1_024)} MiB, group {plan.Cache.Group}, main mask 0x{plan.MainThreadTarget.ProcessorMask:X}, worker mask 0x{plan.WorkerTarget.ProcessorMask:X}"
         : "Unrestricted: no asymmetric AMD 3D cache CCD detected";
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TrySchedule(delegate* managed<nint, void> callback, nint state = default)
+    internal void AttachOverflow(ConcurrentQueueScheduler overflow)
     {
-        if (callback == null)
+        ArgumentNullException.ThrowIfNull(overflow);
+
+        foreach (var worker in _workers)
         {
-            throw new ArgumentNullException(nameof(callback));
+            worker.AttachOverflow(overflow);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TrySchedule(
+        int start,
+        int end,
+        delegate* managed<int, int, nint, void> execute,
+        nint context,
+        int* remainingJobs)
+    {
+        if (execute == null)
+        {
+            ThrowNullCallback();
+        }
+
+        if (remainingJobs == null)
+        {
+            ThrowNullCompletionPointer();
+        }
+
+        if (end <= start)
+        {
+            ThrowInvalidRange(start, end);
         }
 
         if (Environment.CurrentManagedThreadId != _producerThreadId)
@@ -125,7 +158,7 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             ThrowDisposed();
         }
 
-        if (!_dispatcher.TryEnqueue(new(callback, state), out var workerIndex))
+        if (!_dispatcher.TryEnqueue(new(start, end, execute, context, remainingJobs), out var workerIndex))
         {
             return false;
         }
@@ -134,8 +167,13 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
         return true;
     }
 
-    internal void CompleteAllScheduled()
+    internal void Complete(int* remainingJobs)
     {
+        if (remainingJobs == null)
+        {
+            ThrowNullCompletionPointer();
+        }
+
         if (Environment.CurrentManagedThreadId != _producerThreadId)
         {
             ThrowWrongProducerThread();
@@ -146,14 +184,23 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             ThrowDisposed();
         }
 
-        foreach (var queue in _queues)
+        while (true)
         {
-            var targetSequence = queue.PublishedSequence;
-            while (queue.CompletedSequence < targetSequence)
+            var remaining = Volatile.Read(ref *remainingJobs);
+            if (remaining == 0)
             {
-                DirectWorkerIdleBackoff.LowPowerPause();
+                break;
             }
+
+            if (remaining < 0)
+            {
+                ThrowNegativeCompletionCount(remaining);
+            }
+
+            DirectWorkerIdleBackoff.LowPowerPause();
         }
+
+        _exceptions.ThrowIfAny((nint)remainingJobs);
     }
 
     public void Dispose()
@@ -221,6 +268,30 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
     private static void ThrowWrongProducerThread()
     {
         throw new InvalidOperationException("DirectThreadScheduler is single-producer; use only its creating thread.");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNullCallback()
+    {
+        throw new ArgumentNullException("execute");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNullCompletionPointer()
+    {
+        throw new ArgumentNullException("remainingJobs");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowInvalidRange(int start, int end)
+    {
+        throw new ArgumentOutOfRangeException(nameof(end), end, $"End must be greater than start ({start}).");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNegativeCompletionCount(int remaining)
+    {
+        throw new InvalidOperationException($"The completion counter became negative ({remaining}). It must equal the exact number of scheduled jobs.");
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -3,22 +3,36 @@ using System.Runtime.InteropServices;
 
 namespace StarEcs.StarSchedulerVariants.DirectThread;
 
-[StructLayout(LayoutKind.Sequential)]
+[StructLayout(LayoutKind.Sequential, Pack = 8)]
 internal readonly unsafe struct DirectWorkItem
 {
-    private readonly delegate* managed<nint, void> _callback;
+    private readonly delegate* managed<int, int, nint, void> _execute;
 
-    internal DirectWorkItem(delegate* managed<nint, void> callback, nint state = default)
+    internal DirectWorkItem(
+        int start,
+        int end,
+        delegate* managed<int, int, nint, void> execute,
+        nint context,
+        int* remainingJobs)
     {
-        _callback = callback;
-        State = state;
+        Start = start;
+        End = end;
+        _execute = execute;
+        Context = context;
+        RemainingJobs = remainingJobs;
     }
 
-    internal nint State { get; }
+    internal int Start { get; }
+
+    internal int End { get; }
+
+    internal nint Context { get; }
+
+    internal int* RemainingJobs { get; }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute()
     {
-        _callback(State);
+        _execute(Start, End, Context);
     }
 }

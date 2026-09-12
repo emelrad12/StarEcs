@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -5,37 +6,37 @@ namespace StarEcs.StarSchedulerVariants.DirectThread;
 
 internal sealed unsafe class DirectSpscJobQueue : IDisposable
 {
-    internal const int Capacity = 8;
+    internal const int DefaultCapacity = 8;
     internal const int CacheLineSizeInBytes = 64;
-    internal const int StorageSizeInBytes = CacheLineSizeInBytes * 4;
 
-    private const int IndexMask = Capacity - 1;
     private const int ItemsOffsetInBytes = CacheLineSizeInBytes * 2;
 
+    private readonly int _indexMask;
+    private readonly nuint _storageSizeInBytes;
     private QueueStorage* _storage;
 
-    internal DirectSpscJobQueue()
+    internal DirectSpscJobQueue(int capacity = DefaultCapacity)
     {
-        _storage = (QueueStorage*)NativeMemory.AlignedAlloc(StorageSizeInBytes, CacheLineSizeInBytes);
-        if (_storage == null)
+        if (capacity <= 0 || !BitOperations.IsPow2((uint)capacity))
         {
-            throw new OutOfMemoryException($"Could not allocate {StorageSizeInBytes} bytes for a direct worker queue.");
+            throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "Queue capacity must be a positive power of two.");
         }
 
-        NativeMemory.Clear(_storage, StorageSizeInBytes);
+        Capacity = capacity;
+        _indexMask = capacity - 1;
+
+        var requiredBytes = checked((nuint)ItemsOffsetInBytes + ((nuint)capacity * (nuint)sizeof(DirectWorkItem)));
+        _storageSizeInBytes = AlignUpToCacheLine(requiredBytes);
+        _storage = (QueueStorage*)NativeMemory.AlignedAlloc(_storageSizeInBytes, CacheLineSizeInBytes);
+        if (_storage == null)
+        {
+            throw new OutOfMemoryException($"Could not allocate {_storageSizeInBytes} bytes for a direct worker queue.");
+        }
+
+        NativeMemory.Clear(_storage, _storageSizeInBytes);
     }
 
-    internal long PublishedSequence
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => _storage->ProducerTail;
-    }
-
-    internal long CompletedSequence
-    {
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => Volatile.Read(ref _storage->CompletedHead);
-    }
+    internal int Capacity { get; }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryEnqueue(DirectWorkItem item)
@@ -55,7 +56,7 @@ internal sealed unsafe class DirectSpscJobQueue : IDisposable
             }
         }
 
-        GetItems(storage)[producerTail & IndexMask] = item;
+        GetItems(storage)[producerTail & _indexMask] = item;
         Volatile.Write(ref storage->ProducerTail, producerTail + 1);
         return true;
     }
@@ -79,16 +80,9 @@ internal sealed unsafe class DirectSpscJobQueue : IDisposable
             }
         }
 
-        item = GetItems(storage)[consumerHead & IndexMask];
+        item = GetItems(storage)[consumerHead & _indexMask];
         Volatile.Write(ref storage->ConsumerHead, consumerHead + 1);
         return true;
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void MarkCompleted()
-    {
-        var storage = _storage;
-        Volatile.Write(ref storage->CompletedHead, storage->CompletedHead + 1);
     }
 
     public void Dispose()
@@ -108,6 +102,12 @@ internal sealed unsafe class DirectSpscJobQueue : IDisposable
         return (DirectWorkItem*)((byte*)storage + ItemsOffsetInBytes);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static nuint AlignUpToCacheLine(nuint byteCount)
+    {
+        return checked((byteCount + CacheLineSizeInBytes - 1) & ~(nuint)(CacheLineSizeInBytes - 1));
+    }
+
     private void ReleaseStorage()
     {
         var storage = _storage;
@@ -119,7 +119,7 @@ internal sealed unsafe class DirectSpscJobQueue : IDisposable
         }
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = StorageSizeInBytes)]
+    [StructLayout(LayoutKind.Explicit, Size = ItemsOffsetInBytes)]
     private struct QueueStorage
     {
         [FieldOffset(0)]
@@ -134,7 +134,5 @@ internal sealed unsafe class DirectSpscJobQueue : IDisposable
         [FieldOffset(CacheLineSizeInBytes + sizeof(long))]
         public long CachedProducerTail;
 
-        [FieldOffset(CacheLineSizeInBytes + (2 * sizeof(long)))]
-        public long CompletedHead;
     }
 }
