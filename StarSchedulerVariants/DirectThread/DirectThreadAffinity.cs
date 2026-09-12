@@ -1,0 +1,248 @@
+using System.ComponentModel;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics.X86;
+
+namespace StarEcs.StarSchedulerVariants.DirectThread;
+
+internal readonly record struct L3CacheTarget(uint CacheSizeInBytes, ushort Group, nuint ProcessorMask)
+{
+    internal int LogicalProcessorCount => BitOperations.PopCount((ulong)ProcessorMask);
+}
+
+internal static unsafe class DirectThreadAffinityDetector
+{
+    private const int RelationCache = 2;
+    private const int CacheRelationshipOffset = 8;
+    private const int CacheRelationshipMinimumSize = 48;
+    private const int GroupAffinitySize = 16;
+    private const int ErrorInsufficientBuffer = 122;
+    private const uint Minimum3dVCacheSizeInBytes = 64U * 1_024 * 1_024;
+
+    internal static L3CacheTarget? DetectPreferred()
+    {
+        if (!OperatingSystem.IsWindows() || !IsAmdProcessor())
+        {
+            return null;
+        }
+
+        var caches = ReadL3Caches();
+        return SelectPreferred(caches, isAmdProcessor: true);
+    }
+
+    internal static L3CacheTarget? SelectPreferred(ReadOnlySpan<L3CacheTarget> caches, bool isAmdProcessor)
+    {
+        if (!isAmdProcessor || caches.Length < 2)
+        {
+            return null;
+        }
+
+        var smallestCacheSize = uint.MaxValue;
+        var largestCache = default(L3CacheTarget);
+
+        foreach (var cache in caches)
+        {
+            if (cache.ProcessorMask == 0)
+            {
+                continue;
+            }
+
+            smallestCacheSize = Math.Min(smallestCacheSize, cache.CacheSizeInBytes);
+            if (cache.CacheSizeInBytes > largestCache.CacheSizeInBytes)
+            {
+                largestCache = cache;
+            }
+        }
+
+        if (smallestCacheSize == uint.MaxValue ||
+            largestCache.CacheSizeInBytes < Minimum3dVCacheSizeInBytes ||
+            largestCache.CacheSizeInBytes < (ulong)smallestCacheSize * 2)
+        {
+            return null;
+        }
+
+        return largestCache;
+    }
+
+    private static L3CacheTarget[] ReadL3Caches()
+    {
+        uint bufferLength = 0;
+        if (NativeMethods.GetLogicalProcessorInformationEx(RelationCache, null, ref bufferLength) ||
+            Marshal.GetLastWin32Error() != ErrorInsufficientBuffer ||
+            bufferLength == 0)
+        {
+            return [];
+        }
+
+        var buffer = (byte*)NativeMemory.Alloc(bufferLength);
+        if (buffer == null)
+        {
+            throw new OutOfMemoryException("Could not allocate the processor-topology buffer.");
+        }
+
+        try
+        {
+            if (!NativeMethods.GetLogicalProcessorInformationEx(RelationCache, buffer, ref bufferLength))
+            {
+                return [];
+            }
+
+            var caches = new List<L3CacheTarget>();
+            nuint offset = 0;
+
+            while (offset + CacheRelationshipOffset + CacheRelationshipMinimumSize <= bufferLength)
+            {
+                var entry = buffer + offset;
+                var relationship = Unsafe.ReadUnaligned<int>(entry);
+                var entrySize = Unsafe.ReadUnaligned<uint>(entry + sizeof(int));
+
+                if (entrySize < CacheRelationshipOffset + CacheRelationshipMinimumSize || offset + entrySize > bufferLength)
+                {
+                    return [];
+                }
+
+                if (relationship == RelationCache)
+                {
+                    ReadCacheRelationship(entry + CacheRelationshipOffset, caches);
+                }
+
+                offset += entrySize;
+            }
+
+            return caches.ToArray();
+        }
+        finally
+        {
+            NativeMemory.Free(buffer);
+        }
+    }
+
+    private static void ReadCacheRelationship(byte* cache, List<L3CacheTarget> caches)
+    {
+        const byte l3CacheLevel = 3;
+        const int unifiedCacheType = 0;
+
+        var level = cache[0];
+        var cacheSize = Unsafe.ReadUnaligned<uint>(cache + 4);
+        var cacheType = Unsafe.ReadUnaligned<int>(cache + 8);
+
+        if (level != l3CacheLevel || cacheType != unifiedCacheType)
+        {
+            return;
+        }
+
+        var groupCount = Unsafe.ReadUnaligned<ushort>(cache + 30);
+        if (groupCount == 0)
+        {
+            groupCount = 1;
+        }
+
+        for (var groupIndex = 0; groupIndex < groupCount; groupIndex++)
+        {
+            var groupAffinity = cache + 32 + (groupIndex * GroupAffinitySize);
+            var processorMask = Unsafe.ReadUnaligned<nuint>(groupAffinity);
+            var group = Unsafe.ReadUnaligned<ushort>(groupAffinity + sizeof(nuint));
+
+            if (processorMask != 0)
+            {
+                caches.Add(new(cacheSize, group, processorMask));
+            }
+        }
+    }
+
+    private static bool IsAmdProcessor()
+    {
+        if (!X86Base.IsSupported)
+        {
+            return false;
+        }
+
+        var (_, ebx, ecx, edx) = X86Base.CpuId(0, 0);
+        return ebx == 0x68747541 && edx == 0x69746E65 && ecx == 0x444D4163;
+    }
+
+    private static class NativeMethods
+    {
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool GetLogicalProcessorInformationEx(int relationshipType, void* buffer, ref uint returnedLength);
+    }
+}
+
+internal static class DirectThreadAffinity
+{
+    internal static WindowsGroupAffinity GetCurrentThreadAffinity()
+    {
+        if (!NativeMethods.GetThreadGroupAffinity(NativeMethods.GetCurrentThread(), out var affinity))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not read the current thread's processor affinity.");
+        }
+
+        return affinity;
+    }
+
+    internal static WindowsGroupAffinity ApplyToCurrentThread(L3CacheTarget target)
+    {
+        var requestedAffinity = new WindowsGroupAffinity(target.ProcessorMask, target.Group);
+        if (!NativeMethods.SetThreadGroupAffinity(NativeMethods.GetCurrentThread(), in requestedAffinity, out var previousAffinity))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not restrict a scheduler thread to the detected 3D cache CCD.");
+        }
+
+        return previousAffinity;
+    }
+
+    internal static void RestoreCurrentThread(WindowsGroupAffinity affinity)
+    {
+        if (!NativeMethods.SetThreadGroupAffinity(NativeMethods.GetCurrentThread(), in affinity, out _))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not restore the scheduler-creating thread's original affinity.");
+        }
+    }
+
+    [StructLayout(LayoutKind.Explicit, Size = 16)]
+    internal readonly struct WindowsGroupAffinity
+    {
+        internal WindowsGroupAffinity(nuint mask, ushort group)
+        {
+            Mask = mask;
+            Group = group;
+            _reserved0 = 0;
+            _reserved1 = 0;
+            _reserved2 = 0;
+        }
+
+        [FieldOffset(0)]
+        internal readonly nuint Mask;
+
+        [FieldOffset(8)]
+        internal readonly ushort Group;
+
+        [FieldOffset(10)]
+        private readonly ushort _reserved0;
+
+        [FieldOffset(12)]
+        private readonly ushort _reserved1;
+
+        [FieldOffset(14)]
+        private readonly ushort _reserved2;
+    }
+
+    private static class NativeMethods
+    {
+        [DllImport("kernel32.dll")]
+        internal static extern nint GetCurrentThread();
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool GetThreadGroupAffinity(nint thread, out WindowsGroupAffinity groupAffinity);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool SetThreadGroupAffinity(
+            nint thread,
+            in WindowsGroupAffinity groupAffinity,
+            out WindowsGroupAffinity previousGroupAffinity);
+    }
+}

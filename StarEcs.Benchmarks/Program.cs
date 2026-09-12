@@ -31,11 +31,12 @@ internal static class Program
 
     private static void RunBenchmarks(int workerCount)
     {
-        Console.WriteLine($"Workers: {workerCount} (all logical processors)");
+        Console.WriteLine($"Requested workers: {workerCount} (all logical processors)");
 
         BenchmarkMeasurement[,,] concurrentQueueResults;
         using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
         {
+            Console.WriteLine($"ConcurrentQueue: {concurrentQueue.WorkerCount} workers; affinity {concurrentQueue.AffinityDescription}");
             concurrentQueueResults = RunAll(concurrentQueue);
         }
 
@@ -44,6 +45,7 @@ internal static class Program
         BenchmarkMeasurement[,,] directThreadResults;
         using (var directThread = new DirectThreadSchedulerBenchmark(workerCount))
         {
+            Console.WriteLine($"DirectThread: {directThread.WorkerCount} workers; affinity {directThread.AffinityDescription}");
             directThreadResults = RunAll(directThread);
         }
 

@@ -8,17 +8,26 @@ namespace StarEcs.StarSchedulerVariants.DirectThread;
 /// </summary>
 internal sealed unsafe class DirectThreadScheduler : IDisposable
 {
+    private readonly L3CacheTarget? _affinityTarget;
     private readonly DirectRoundRobinDispatcher _dispatcher;
     private readonly int _producerThreadId;
     private readonly DirectSpscJobQueue[] _queues;
     private readonly DirectThreadWorker[] _workers;
     private int _disposeState;
+    private bool _mainAffinityApplied;
+    private DirectThreadAffinity.WindowsGroupAffinity _previousMainAffinity;
 
     internal DirectThreadScheduler(int workerCount = 0)
     {
         if (workerCount < 1)
         {
             throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Worker count must be positive.");
+        }
+
+        _affinityTarget = DirectThreadAffinityDetector.DetectPreferred();
+        if (_affinityTarget is { } affinityTarget)
+        {
+            workerCount = Math.Min(workerCount, affinityTarget.LogicalProcessorCount);
         }
 
         _producerThreadId = Environment.CurrentManagedThreadId;
@@ -32,15 +41,26 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             {
                 var queue = new DirectSpscJobQueue();
                 _queues[workerIndex] = queue;
-                _workers[workerIndex] = new(workerIndex, queue);
+                _workers[workerIndex] = new(workerIndex, queue, _affinityTarget);
             }
 
             _dispatcher = new(_queues);
+
+            if (_affinityTarget is { } mainAffinityTarget)
+            {
+                _previousMainAffinity = DirectThreadAffinity.ApplyToCurrentThread(mainAffinityTarget);
+                _mainAffinityApplied = true;
+            }
 
             foreach (var worker in _workers)
             {
                 worker.Start();
                 startedWorkerCount++;
+            }
+
+            foreach (var worker in _workers)
+            {
+                worker.WaitForStartup();
             }
         }
         catch
@@ -65,9 +85,25 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
                 worker?.Dispose();
             }
 
+            RestoreMainThreadAffinity();
+
             throw;
         }
     }
+
+    internal int WorkerCount => _workers.Length;
+
+    internal bool Is3dCacheRestricted => _affinityTarget.HasValue;
+
+    internal int AffinityLogicalProcessorCount => _affinityTarget?.LogicalProcessorCount ?? Environment.ProcessorCount;
+
+    internal nuint AffinityProcessorMask => _affinityTarget?.ProcessorMask ?? 0;
+
+    internal ushort AffinityProcessorGroup => _affinityTarget?.Group ?? 0;
+
+    internal string AffinityDescription => _affinityTarget is { } target
+        ? $"3D cache CCD: L3 {target.CacheSizeInBytes / (1_024 * 1_024)} MiB, group {target.Group}, mask 0x{target.ProcessorMask:X}"
+        : "Unrestricted: no asymmetric AMD 3D cache CCD detected";
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TrySchedule(delegate* managed<nint, void> callback, nint state = default)
@@ -130,24 +166,31 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             return;
         }
 
-        foreach (var worker in _workers)
+        try
         {
-            worker.RequestStop();
-        }
+            foreach (var worker in _workers)
+            {
+                worker.RequestStop();
+            }
 
-        foreach (var worker in _workers)
-        {
-            worker.Join();
-        }
+            foreach (var worker in _workers)
+            {
+                worker.Join();
+            }
 
-        foreach (var worker in _workers)
-        {
-            worker.Dispose();
-        }
+            foreach (var worker in _workers)
+            {
+                worker.Dispose();
+            }
 
-        foreach (var queue in _queues)
+            foreach (var queue in _queues)
+            {
+                queue.Dispose();
+            }
+        }
+        finally
         {
-            queue.Dispose();
+            RestoreMainThreadAffinity();
         }
     }
 
@@ -159,6 +202,17 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
     internal long GetWorkerWakeSignalCount(int workerIndex)
     {
         return _workers[workerIndex].WakeSignalCount;
+    }
+
+    private void RestoreMainThreadAffinity()
+    {
+        if (!_mainAffinityApplied)
+        {
+            return;
+        }
+
+        DirectThreadAffinity.RestoreCurrentThread(_previousMainAffinity);
+        _mainAffinityApplied = false;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -11,8 +11,12 @@ internal sealed unsafe class DirectThreadSchedulerBenchmark : ISchedulerBenchmar
     internal DirectThreadSchedulerBenchmark(int workerCount)
     {
         _scheduler = new(workerCount);
-        WorkerThreadPriority.SetHighest(_scheduler, workerCount);
+        WorkerThreadPriority.SetHighest(_scheduler, _scheduler.WorkerCount);
     }
+
+    public int WorkerCount => _scheduler.WorkerCount;
+
+    public string AffinityDescription => _scheduler.AffinityDescription;
 
     public BenchmarkMeasurement RunAndWait(int jobCount, BenchmarkWorkload workload)
     {

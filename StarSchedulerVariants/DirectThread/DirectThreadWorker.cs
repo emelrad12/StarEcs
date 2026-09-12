@@ -5,16 +5,20 @@ namespace StarEcs.StarSchedulerVariants.DirectThread;
 
 internal sealed class DirectThreadWorker
 {
+    private readonly L3CacheTarget? _affinityTarget;
     private readonly DirectSpscJobQueue _queue;
+    private readonly ManualResetEventSlim _startupComplete = new(false, spinCount: 0);
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _workAvailable = new(false, spinCount: 0);
     private int _isWaiting;
+    private Exception? _startupException;
     private Exception? _unhandledException;
     private int _stopRequested;
     private long _wakeSignalCount;
 
-    internal DirectThreadWorker(int workerIndex, DirectSpscJobQueue queue)
+    internal DirectThreadWorker(int workerIndex, DirectSpscJobQueue queue, L3CacheTarget? affinityTarget)
     {
+        _affinityTarget = affinityTarget;
         _queue = queue;
         _thread = new Thread(Run)
         {
@@ -45,6 +49,15 @@ internal sealed class DirectThreadWorker
         _thread.Join();
     }
 
+    internal void WaitForStartup()
+    {
+        _startupComplete.Wait();
+        if (Volatile.Read(ref _startupException) is { } exception)
+        {
+            throw new InvalidOperationException($"{_thread.Name} could not apply its processor affinity.", exception);
+        }
+    }
+
     internal void SignalIfWaiting()
     {
         if (Volatile.Read(ref _isWaiting) == 0)
@@ -58,11 +71,33 @@ internal sealed class DirectThreadWorker
 
     internal void Dispose()
     {
+        _startupComplete.Dispose();
         _workAvailable.Dispose();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Run()
+    {
+        try
+        {
+            if (_affinityTarget is { } affinityTarget)
+            {
+                DirectThreadAffinity.ApplyToCurrentThread(affinityTarget);
+            }
+        }
+        catch (Exception exception)
+        {
+            Volatile.Write(ref _startupException, exception);
+            _startupComplete.Set();
+            return;
+        }
+
+        _startupComplete.Set();
+        RunScheduler();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void RunScheduler()
     {
         var idleBackoff = DirectWorkerIdleBackoff.CreateForCurrentPlatform();
         idleBackoff.Begin(Stopwatch.GetTimestamp());
