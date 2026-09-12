@@ -1,5 +1,6 @@
 using StarEcs.Benchmarks.Implementations.ConcurrentQueueScheduler;
 using StarEcs.Benchmarks.Implementations.DirectThreadScheduler;
+using StarEcs.Benchmarks.Implementations.HybridScheduler;
 
 namespace StarEcs.Benchmarks;
 
@@ -7,6 +8,7 @@ internal static class Program
 {
     private const int TrialCount = 100;
     private const int WorkerShutdownMilliseconds = 250;
+    private const int DirectQueueCapacity = 8;
     private static readonly int[] JobCounts = [10, 50, 1_000, 30_000];
 
     private static void Main()
@@ -14,14 +16,9 @@ internal static class Program
         Thread.CurrentThread.Priority = ThreadPriority.Highest;
 
         var logicalProcessorCount = Environment.ProcessorCount;
-        if (TrialCount < BenchmarkPlan.InFlightTrialCount || TrialCount % BenchmarkPlan.InFlightTrialCount != 0)
-        {
-            throw new InvalidOperationException($"TrialCount must be a positive multiple of {BenchmarkPlan.InFlightTrialCount}.");
-        }
-
         Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors: {logicalProcessorCount}");
         Console.WriteLine($"Benchmark and worker thread priority: {ThreadPriority.Highest}");
-        Console.WriteLine($"Each implementation runs in isolation. Serial results select from {TrialCount} runs; fire results select from {TrialCount / BenchmarkPlan.InFlightTrialCount} windows of {BenchmarkPlan.InFlightTrialCount} in-flight runs.");
+        Console.WriteLine($"Each implementation runs in isolation and reports the fastest of {TrialCount} runs.");
         Console.WriteLine();
 
         RunBenchmarks(logicalProcessorCount);
@@ -33,7 +30,7 @@ internal static class Program
     {
         Console.WriteLine($"Requested workers: {workerCount} (all logical processors)");
 
-        BenchmarkMeasurement[,,] concurrentQueueResults;
+        BenchmarkMeasurement[,] concurrentQueueResults;
         using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
         {
             Console.WriteLine($"ConcurrentQueue: {concurrentQueue.WorkerCount} workers; affinity {concurrentQueue.AffinityDescription}");
@@ -42,58 +39,47 @@ internal static class Program
 
         Thread.Sleep(WorkerShutdownMilliseconds);
 
-        BenchmarkMeasurement[,,] directThreadResults;
-        using (var directThread = new DirectThreadSchedulerBenchmark(workerCount))
+        BenchmarkMeasurement[,] directThreadResults;
+        using (var directThread = new DirectThreadSchedulerBenchmark(workerCount, DirectQueueCapacity))
         {
-            Console.WriteLine($"DirectThread: {directThread.WorkerCount} workers; affinity {directThread.AffinityDescription}");
+            Console.WriteLine($"DirectThread: {directThread.WorkerCount} workers; {directThread.QueueCapacity} queue slots/worker; affinity {directThread.AffinityDescription}");
             directThreadResults = RunAll(directThread);
         }
 
-        PrintAll(concurrentQueueResults, directThreadResults);
+        Thread.Sleep(WorkerShutdownMilliseconds);
+
+        BenchmarkMeasurement[,] hybridResults;
+        using (var hybrid = new HybridSchedulerBenchmark(workerCount, DirectQueueCapacity))
+        {
+            Console.WriteLine($"Hybrid: {hybrid.WorkerCount} workers; {hybrid.DirectQueueCapacity} direct queue slots/worker; affinity {hybrid.AffinityDescription}");
+            hybridResults = RunAll(hybrid);
+        }
+
+        PrintAll(concurrentQueueResults, directThreadResults, hybridResults);
         Thread.Sleep(WorkerShutdownMilliseconds);
     }
 
-    private static BenchmarkMeasurement[,,] RunAll(ISchedulerBenchmark benchmark)
+    private static BenchmarkMeasurement[,] RunAll(ISchedulerBenchmark benchmark)
     {
         benchmark.RunAndWait(1_000, BenchmarkWorkload.Empty);
-        benchmark.RunInFlightWindow(100, BenchmarkWorkload.Uneven, BenchmarkPlan.InFlightTrialCount);
+        benchmark.RunAndWait(100, BenchmarkWorkload.Uneven);
 
-        var completionModes = Enum.GetValues<BenchmarkCompletionMode>();
         var workloads = Enum.GetValues<BenchmarkWorkload>();
-        var results = new BenchmarkMeasurement[completionModes.Length, workloads.Length, JobCounts.Length];
+        var results = new BenchmarkMeasurement[workloads.Length, JobCounts.Length];
 
-        for (var completionModeIndex = 0; completionModeIndex < completionModes.Length; completionModeIndex++)
+        for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
         {
-            var completionMode = completionModes[completionModeIndex];
+            var workload = workloads[workloadIndex];
 
-            for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
+            for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
             {
-                var workload = workloads[workloadIndex];
-
-                for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
+                var trials = new BenchmarkMeasurement[TrialCount];
+                for (var trial = 0; trial < TrialCount; trial++)
                 {
-                    BenchmarkMeasurement[] trials;
-
-                    if (completionMode == BenchmarkCompletionMode.WaitEveryTrial)
-                    {
-                        trials = new BenchmarkMeasurement[TrialCount];
-                        for (var trial = 0; trial < TrialCount; trial++)
-                        {
-                            trials[trial] = benchmark.RunAndWait(JobCounts[jobCountIndex], workload);
-                        }
-                    }
-                    else
-                    {
-                        var windowCount = TrialCount / BenchmarkPlan.InFlightTrialCount;
-                        trials = new BenchmarkMeasurement[windowCount];
-                        for (var window = 0; window < windowCount; window++)
-                        {
-                            trials[window] = benchmark.RunInFlightWindow(JobCounts[jobCountIndex], workload, BenchmarkPlan.InFlightTrialCount);
-                        }
-                    }
-
-                    results[completionModeIndex, workloadIndex, jobCountIndex] = Fastest(trials);
+                    trials[trial] = benchmark.RunAndWait(JobCounts[jobCountIndex], workload);
                 }
+
+                results[workloadIndex, jobCountIndex] = Fastest(trials);
             }
         }
 
@@ -101,29 +87,30 @@ internal static class Program
     }
 
     private static void PrintAll(
-        BenchmarkMeasurement[,,] concurrentQueue,
-        BenchmarkMeasurement[,,] directThread)
+        BenchmarkMeasurement[,] concurrentQueue,
+        BenchmarkMeasurement[,] directThread,
+        BenchmarkMeasurement[,] hybrid)
     {
-        var completionModes = Enum.GetValues<BenchmarkCompletionMode>();
-        var workloads = Enum.GetValues<BenchmarkWorkload>();
+        const int columnWidth = 20;
+        var empty = (int)BenchmarkWorkload.Empty;
+        var uneven = (int)BenchmarkWorkload.Uneven;
 
-        for (var completionModeIndex = 0; completionModeIndex < completionModes.Length; completionModeIndex++)
+        Console.WriteLine(
+            $"{"jobs",8} | " +
+            $"{"concurrent empty",columnWidth} | {"concurrent uneven",columnWidth} | " +
+            $"{"direct empty",columnWidth} | {"direct uneven",columnWidth} | " +
+            $"{"hybrid empty",columnWidth} | {"hybrid uneven",columnWidth}");
+
+        for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
         {
-            Console.WriteLine($"Completion axis: {completionModes[completionModeIndex]}");
-
-            for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
-            {
-                Console.WriteLine($"{workloads[workloadIndex]} jobs");
-
-                for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
-                {
-                    var jobCount = JobCounts[jobCountIndex];
-                    Print(jobCount, "concurrent", concurrentQueue[completionModeIndex, workloadIndex, jobCountIndex]);
-                    Print(jobCount, "direct", directThread[completionModeIndex, workloadIndex, jobCountIndex]);
-                }
-
-                Console.WriteLine();
-            }
+            Console.WriteLine(
+                $"{JobCounts[jobCountIndex],8:N0} | " +
+                $"{concurrentQueue[empty, jobCountIndex].JobsPerSecond,columnWidth:N0} | " +
+                $"{concurrentQueue[uneven, jobCountIndex].JobsPerSecond,columnWidth:N0} | " +
+                $"{directThread[empty, jobCountIndex].JobsPerSecond,columnWidth:N0} | " +
+                $"{directThread[uneven, jobCountIndex].JobsPerSecond,columnWidth:N0} | " +
+                $"{hybrid[empty, jobCountIndex].JobsPerSecond,columnWidth:N0} | " +
+                $"{hybrid[uneven, jobCountIndex].JobsPerSecond,columnWidth:N0}");
         }
     }
 
@@ -141,8 +128,4 @@ internal static class Program
         return fastest;
     }
 
-    private static void Print(int jobCount, string implementation, BenchmarkMeasurement result)
-    {
-        Console.WriteLine($"  {jobCount,6:N0} {implementation,-11}: {result.JobsPerSecond,14:N0} jobs/s; {result.NanosecondsPerJob,10:N2} ns/job");
-    }
 }

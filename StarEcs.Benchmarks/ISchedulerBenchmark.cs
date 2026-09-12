@@ -7,6 +7,4 @@ internal interface ISchedulerBenchmark : IDisposable
     string AffinityDescription { get; }
 
     BenchmarkMeasurement RunAndWait(int jobCount, BenchmarkWorkload workload);
-
-    BenchmarkMeasurement RunInFlightWindow(int jobCount, BenchmarkWorkload workload, int trialCount);
 }

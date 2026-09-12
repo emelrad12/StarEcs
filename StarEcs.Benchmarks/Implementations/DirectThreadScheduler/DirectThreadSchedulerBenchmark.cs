@@ -8,40 +8,28 @@ internal sealed unsafe class DirectThreadSchedulerBenchmark : ISchedulerBenchmar
 {
     private readonly HistoricalScheduler _scheduler;
 
-    internal DirectThreadSchedulerBenchmark(int workerCount)
+    internal DirectThreadSchedulerBenchmark(int workerCount, int queueCapacity)
     {
-        _scheduler = new(workerCount);
+        _scheduler = new(workerCount, queueCapacity);
         WorkerThreadPriority.SetHighest(_scheduler, _scheduler.WorkerCount);
     }
 
     public int WorkerCount => _scheduler.WorkerCount;
 
+    internal int QueueCapacity => _scheduler.QueueCapacity;
+
     public string AffinityDescription => _scheduler.AffinityDescription;
 
     public BenchmarkMeasurement RunAndWait(int jobCount, BenchmarkWorkload workload)
     {
+        var remainingJobs = jobCount;
         var startedAt = Stopwatch.GetTimestamp();
 
-        ScheduleIteration(jobCount, workload);
-        _scheduler.CompleteAllScheduled();
+        ScheduleIteration(jobCount, workload, &remainingJobs);
+        _scheduler.Complete(&remainingJobs);
 
         var elapsed = Stopwatch.GetElapsedTime(startedAt);
         return new(elapsed, jobCount);
-    }
-
-    public BenchmarkMeasurement RunInFlightWindow(int jobCount, BenchmarkWorkload workload, int trialCount)
-    {
-        var startedAt = Stopwatch.GetTimestamp();
-
-        for (var trial = 0; trial < trialCount; trial++)
-        {
-            ScheduleIteration(jobCount, workload);
-        }
-
-        _scheduler.CompleteAllScheduled();
-
-        var elapsed = Stopwatch.GetElapsedTime(startedAt);
-        return new(elapsed, checked(jobCount * trialCount));
     }
 
     public void Dispose()
@@ -49,11 +37,13 @@ internal sealed unsafe class DirectThreadSchedulerBenchmark : ISchedulerBenchmar
         _scheduler.Dispose();
     }
 
-    private static void Execute(nint state)
+    private static void Execute(int start, int end, nint context)
     {
-        var index = (int)(state >> 1);
-        var workload = (BenchmarkWorkload)(state & 1);
-        BenchmarkWork.Execute(index, workload);
+        var workload = (BenchmarkWorkload)context;
+        for (var index = start; index < end; index++)
+        {
+            BenchmarkWork.Execute(index, workload);
+        }
     }
 
     private static void LowPowerPause()
@@ -67,12 +57,11 @@ internal sealed unsafe class DirectThreadSchedulerBenchmark : ISchedulerBenchmar
         Thread.SpinWait(1);
     }
 
-    private void ScheduleIteration(int jobCount, BenchmarkWorkload workload)
+    private void ScheduleIteration(int jobCount, BenchmarkWorkload workload, int* remainingJobs)
     {
         for (var index = 0; index < jobCount; index++)
         {
-            var state = ((nint)index << 1) | (nint)workload;
-            while (!_scheduler.TrySchedule(&Execute, state))
+            while (!_scheduler.TrySchedule(index, index + 1, &Execute, (nint)workload, remainingJobs))
             {
                 LowPowerPause();
             }

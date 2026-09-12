@@ -10,8 +10,8 @@ internal sealed unsafe class ConcurrentQueueSchedulerBenchmark : ISchedulerBench
     internal ConcurrentQueueSchedulerBenchmark(int workerCount)
     {
         _scheduler = new(workerCount);
-        WorkerThreadPriority.SetHighest(_scheduler, workerCount);
-        WorkerCount = workerCount;
+        WorkerThreadPriority.SetHighest(_scheduler, _scheduler.WorkerCount);
+        WorkerCount = _scheduler.WorkerCount;
     }
 
     public int WorkerCount { get; }
@@ -28,26 +28,6 @@ internal sealed unsafe class ConcurrentQueueSchedulerBenchmark : ISchedulerBench
 
         var elapsed = Stopwatch.GetElapsedTime(startedAt);
         return new(elapsed, jobCount);
-    }
-
-    public BenchmarkMeasurement RunInFlightWindow(int jobCount, BenchmarkWorkload workload, int trialCount)
-    {
-        var remainingJobs = stackalloc int[trialCount];
-        var startedAt = Stopwatch.GetTimestamp();
-
-        for (var trial = 0; trial < trialCount; trial++)
-        {
-            remainingJobs[trial] = jobCount;
-            ScheduleIteration(jobCount, workload, &remainingJobs[trial]);
-        }
-
-        for (var trial = 0; trial < trialCount; trial++)
-        {
-            _scheduler.Complete(&remainingJobs[trial]);
-        }
-
-        var elapsed = Stopwatch.GetElapsedTime(startedAt);
-        return new(elapsed, checked(jobCount * trialCount));
     }
 
     public void Dispose()
