@@ -16,9 +16,14 @@ internal static class Program
         Thread.CurrentThread.Priority = ThreadPriority.Highest;
 
         var logicalProcessorCount = Environment.ProcessorCount;
+        if (TrialCount < BenchmarkPlan.InFlightTrialCount || TrialCount % BenchmarkPlan.InFlightTrialCount != 0)
+        {
+            throw new InvalidOperationException($"TrialCount must be a positive multiple of {BenchmarkPlan.InFlightTrialCount}.");
+        }
+
         Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors: {logicalProcessorCount}");
         Console.WriteLine($"Benchmark and worker thread priority: {ThreadPriority.Highest}");
-        Console.WriteLine($"Each implementation runs in isolation. Results are the fastest of {TrialCount} Release trials; startup is outside measurement.");
+        Console.WriteLine($"Each implementation runs in isolation. Serial results select from {TrialCount} runs; fire results select from {TrialCount / BenchmarkPlan.InFlightTrialCount} windows of {BenchmarkPlan.InFlightTrialCount} in-flight runs.");
         Console.WriteLine();
 
         RunWorkerAxis("Half", Math.Max(1, logicalProcessorCount / 2));
@@ -32,7 +37,7 @@ internal static class Program
         var maximumJobCount = JobCounts[^1];
         Console.WriteLine($"Worker axis: {axisName} ({workerCount} workers)");
 
-        BenchmarkMeasurement[,] referenceResults;
+        BenchmarkMeasurement[,,] referenceResults;
         using (var reference = new ReferenceSchedulerBenchmark(workerCount, maximumJobCount))
         {
             referenceResults = RunAll(reference);
@@ -40,7 +45,7 @@ internal static class Program
 
         Thread.Sleep(WorkerShutdownMilliseconds);
 
-        BenchmarkMeasurement[,] replacementResults;
+        BenchmarkMeasurement[,,] replacementResults;
         using (var replacement = new StarSchedulerBenchmark(workerCount))
         {
             replacementResults = RunAll(replacement);
@@ -48,7 +53,7 @@ internal static class Program
 
         Thread.Sleep(WorkerShutdownMilliseconds);
 
-        BenchmarkMeasurement[,] concurrentQueueResults;
+        BenchmarkMeasurement[,,] concurrentQueueResults;
         using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
         {
             concurrentQueueResults = RunAll(concurrentQueue);
@@ -56,7 +61,7 @@ internal static class Program
 
         Thread.Sleep(WorkerShutdownMilliseconds);
 
-        BenchmarkMeasurement[,] directThreadResults;
+        BenchmarkMeasurement[,,] directThreadResults;
         using (var directThread = new DirectThreadSchedulerBenchmark(workerCount))
         {
             directThreadResults = RunAll(directThread);
@@ -66,27 +71,47 @@ internal static class Program
         Thread.Sleep(WorkerShutdownMilliseconds);
     }
 
-    private static BenchmarkMeasurement[,] RunAll(ISchedulerBenchmark benchmark)
+    private static BenchmarkMeasurement[,,] RunAll(ISchedulerBenchmark benchmark)
     {
-        benchmark.Run(1_000, BenchmarkWorkload.Empty);
-        benchmark.Run(1_000, BenchmarkWorkload.Uneven);
+        benchmark.RunAndWait(1_000, BenchmarkWorkload.Empty);
+        benchmark.RunInFlightWindow(100, BenchmarkWorkload.Uneven, BenchmarkPlan.InFlightTrialCount);
 
+        var completionModes = Enum.GetValues<BenchmarkCompletionMode>();
         var workloads = Enum.GetValues<BenchmarkWorkload>();
-        var results = new BenchmarkMeasurement[workloads.Length, JobCounts.Length];
+        var results = new BenchmarkMeasurement[completionModes.Length, workloads.Length, JobCounts.Length];
 
-        for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
+        for (var completionModeIndex = 0; completionModeIndex < completionModes.Length; completionModeIndex++)
         {
-            var workload = workloads[workloadIndex];
+            var completionMode = completionModes[completionModeIndex];
 
-            for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
+            for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
             {
-                var trials = new BenchmarkMeasurement[TrialCount];
-                for (var trial = 0; trial < TrialCount; trial++)
-                {
-                    trials[trial] = benchmark.Run(JobCounts[jobCountIndex], workload);
-                }
+                var workload = workloads[workloadIndex];
 
-                results[workloadIndex, jobCountIndex] = Fastest(trials);
+                for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
+                {
+                    BenchmarkMeasurement[] trials;
+
+                    if (completionMode == BenchmarkCompletionMode.WaitEveryTrial)
+                    {
+                        trials = new BenchmarkMeasurement[TrialCount];
+                        for (var trial = 0; trial < TrialCount; trial++)
+                        {
+                            trials[trial] = benchmark.RunAndWait(JobCounts[jobCountIndex], workload);
+                        }
+                    }
+                    else
+                    {
+                        var windowCount = TrialCount / BenchmarkPlan.InFlightTrialCount;
+                        trials = new BenchmarkMeasurement[windowCount];
+                        for (var window = 0; window < windowCount; window++)
+                        {
+                            trials[window] = benchmark.RunInFlightWindow(JobCounts[jobCountIndex], workload, BenchmarkPlan.InFlightTrialCount);
+                        }
+                    }
+
+                    results[completionModeIndex, workloadIndex, jobCountIndex] = Fastest(trials);
+                }
             }
         }
 
@@ -94,27 +119,33 @@ internal static class Program
     }
 
     private static void PrintAll(
-        BenchmarkMeasurement[,] reference,
-        BenchmarkMeasurement[,] replacement,
-        BenchmarkMeasurement[,] concurrentQueue,
-        BenchmarkMeasurement[,] directThread)
+        BenchmarkMeasurement[,,] reference,
+        BenchmarkMeasurement[,,] replacement,
+        BenchmarkMeasurement[,,] concurrentQueue,
+        BenchmarkMeasurement[,,] directThread)
     {
+        var completionModes = Enum.GetValues<BenchmarkCompletionMode>();
         var workloads = Enum.GetValues<BenchmarkWorkload>();
 
-        for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
+        for (var completionModeIndex = 0; completionModeIndex < completionModes.Length; completionModeIndex++)
         {
-            Console.WriteLine($"{workloads[workloadIndex]} jobs");
+            Console.WriteLine($"Completion axis: {completionModes[completionModeIndex]}");
 
-            for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
+            for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
             {
-                var jobCount = JobCounts[jobCountIndex];
-                Print(jobCount, "reference", reference[workloadIndex, jobCountIndex]);
-                Print(jobCount, "replacement", replacement[workloadIndex, jobCountIndex]);
-                Print(jobCount, "concurrent", concurrentQueue[workloadIndex, jobCountIndex]);
-                Print(jobCount, "direct", directThread[workloadIndex, jobCountIndex]);
-            }
+                Console.WriteLine($"{workloads[workloadIndex]} jobs");
 
-            Console.WriteLine();
+                for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
+                {
+                    var jobCount = JobCounts[jobCountIndex];
+                    Print(jobCount, "reference", reference[completionModeIndex, workloadIndex, jobCountIndex]);
+                    Print(jobCount, "replacement", replacement[completionModeIndex, workloadIndex, jobCountIndex]);
+                    Print(jobCount, "concurrent", concurrentQueue[completionModeIndex, workloadIndex, jobCountIndex]);
+                    Print(jobCount, "direct", directThread[completionModeIndex, workloadIndex, jobCountIndex]);
+                }
+
+                Console.WriteLine();
+            }
         }
     }
 

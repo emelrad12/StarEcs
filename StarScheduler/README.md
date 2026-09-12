@@ -55,3 +55,4 @@ dotnet run --project StarEcs/StarEcs.Benchmarks/StarEcs.Benchmarks.csproj -c Rel
 
 Each reported result is the fastest elapsed time from the trial count configured in `Program.cs`, for that implementation, workload, job count, and worker-count axis. Allocation sampling is deliberately excluded from the timed path.
 The benchmark separately measures half and all available logical processors as workers, and temporarily sets its coordinator and every scheduler worker to `ThreadPriority.Highest`.
+It also compares two completion modes without changing total work. Serial mode waits after each benchmark run. Fire mode groups the configured trials into windows of 10 runs, produces 10 independent batches without waiting between them, then waits for all 10 completion tokens. Both modes execute exactly `TrialCount * JobCount` jobs overall; fire-window results are normalized across the jobs in each 10-run window.

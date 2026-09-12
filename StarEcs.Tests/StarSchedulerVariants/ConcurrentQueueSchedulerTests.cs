@@ -101,4 +101,31 @@ public sealed unsafe class ConcurrentQueueSchedulerTests
         Assert.AreEqual(1, successfulJobs);
         Assert.HasCount(2, exception.InnerExceptions);
     }
+
+    [TestMethod]
+    public void TenIndependentBatchesCanBeProducedBeforeCompletion()
+    {
+        const int iterationCount = 10;
+        const int jobsPerIteration = 1_000;
+        using var scheduler = new ConcurrentQueueScheduler(workerCount: 4);
+        var remainingJobs = stackalloc int[iterationCount];
+        var executed = 0;
+
+        for (var iteration = 0; iteration < iterationCount; iteration++)
+        {
+            remainingJobs[iteration] = jobsPerIteration;
+            for (var job = 0; job < jobsPerIteration; job++)
+            {
+                scheduler.Schedule(job, job + 1, &CountRange, (nint)(&executed), &remainingJobs[iteration]);
+            }
+        }
+
+        for (var iteration = 0; iteration < iterationCount; iteration++)
+        {
+            scheduler.Complete(&remainingJobs[iteration]);
+            Assert.AreEqual(0, remainingJobs[iteration]);
+        }
+
+        Assert.AreEqual(iterationCount * jobsPerIteration, executed);
+    }
 }

@@ -15,27 +15,42 @@ internal sealed class ReferenceSchedulerBenchmark : ISchedulerBenchmark
     {
         _scheduler = new(workerCount);
         WorkerThreadPriority.SetHighest(_scheduler, workerCount);
-        _handles = new JobHandle[maximumJobCount];
+        _handles = new JobHandle[checked(maximumJobCount * BenchmarkPlan.InFlightTrialCount)];
         _emptyJobs = CreateJobs(maximumJobCount, BenchmarkWorkload.Empty);
         _unevenJobs = CreateJobs(maximumJobCount, BenchmarkWorkload.Uneven);
     }
 
-    public BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)
+    public BenchmarkMeasurement RunAndWait(int jobCount, BenchmarkWorkload workload)
     {
         var jobs = workload == BenchmarkWorkload.Empty ? _emptyJobs : _unevenJobs;
         var handles = _handles.AsSpan(0, jobCount);
         var startedAt = Stopwatch.GetTimestamp();
 
-        for (var index = 0; index < jobCount; index++)
-        {
-            handles[index] = _scheduler.Schedule(jobs[index]);
-        }
-
-        _scheduler.Flush(handles);
+        ScheduleAndFlush(jobs, handles);
         _scheduler.Wait(handles);
 
         var elapsed = Stopwatch.GetElapsedTime(startedAt);
         return new(elapsed, jobCount);
+    }
+
+    public BenchmarkMeasurement RunInFlightWindow(int jobCount, BenchmarkWorkload workload, int trialCount)
+    {
+        var jobs = workload == BenchmarkWorkload.Empty ? _emptyJobs : _unevenJobs;
+        var startedAt = Stopwatch.GetTimestamp();
+
+        for (var trial = 0; trial < trialCount; trial++)
+        {
+            var handles = _handles.AsSpan(trial * jobCount, jobCount);
+            ScheduleAndFlush(jobs, handles);
+        }
+
+        for (var trial = 0; trial < trialCount; trial++)
+        {
+            _scheduler.Wait(_handles.AsSpan(trial * jobCount, jobCount));
+        }
+
+        var elapsed = Stopwatch.GetElapsedTime(startedAt);
+        return new(elapsed, checked(jobCount * trialCount));
     }
 
     public void Dispose()
@@ -52,6 +67,16 @@ internal sealed class ReferenceSchedulerBenchmark : ISchedulerBenchmark
         }
 
         return jobs;
+    }
+
+    private void ScheduleAndFlush(ReusableJob[] jobs, Span<JobHandle> handles)
+    {
+        for (var index = 0; index < handles.Length; index++)
+        {
+            handles[index] = _scheduler.Schedule(jobs[index]);
+        }
+
+        _scheduler.Flush(handles);
     }
 
     private sealed class ReusableJob(int index, BenchmarkWorkload workload) : IJob

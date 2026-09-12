@@ -14,23 +14,30 @@ internal sealed unsafe class DirectThreadSchedulerBenchmark : ISchedulerBenchmar
         WorkerThreadPriority.SetHighest(_scheduler, workerCount);
     }
 
-    public BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)
+    public BenchmarkMeasurement RunAndWait(int jobCount, BenchmarkWorkload workload)
     {
         var startedAt = Stopwatch.GetTimestamp();
 
-        for (var index = 0; index < jobCount; index++)
+        ScheduleIteration(jobCount, workload);
+        _scheduler.CompleteAllScheduled();
+
+        var elapsed = Stopwatch.GetElapsedTime(startedAt);
+        return new(elapsed, jobCount);
+    }
+
+    public BenchmarkMeasurement RunInFlightWindow(int jobCount, BenchmarkWorkload workload, int trialCount)
+    {
+        var startedAt = Stopwatch.GetTimestamp();
+
+        for (var trial = 0; trial < trialCount; trial++)
         {
-            var state = ((nint)index << 1) | (nint)workload;
-            while (!_scheduler.TrySchedule(&Execute, state))
-            {
-                LowPowerPause();
-            }
+            ScheduleIteration(jobCount, workload);
         }
 
         _scheduler.CompleteAllScheduled();
 
         var elapsed = Stopwatch.GetElapsedTime(startedAt);
-        return new(elapsed, jobCount);
+        return new(elapsed, checked(jobCount * trialCount));
     }
 
     public void Dispose()
@@ -54,5 +61,17 @@ internal sealed unsafe class DirectThreadSchedulerBenchmark : ISchedulerBenchmar
         }
 
         Thread.SpinWait(1);
+    }
+
+    private void ScheduleIteration(int jobCount, BenchmarkWorkload workload)
+    {
+        for (var index = 0; index < jobCount; index++)
+        {
+            var state = ((nint)index << 1) | (nint)workload;
+            while (!_scheduler.TrySchedule(&Execute, state))
+            {
+                LowPowerPause();
+            }
+        }
     }
 }

@@ -82,4 +82,28 @@ public sealed unsafe class DirectThreadSchedulerTests
         Assert.AreEqual(wakeSignalsBefore + 1, scheduler.GetWorkerWakeSignalCount(0));
         Assert.AreEqual(1, executed);
     }
+
+    [TestMethod]
+    public void TenBenchmarkRunsCanBePublishedBeforeOneCompletionWait()
+    {
+        const int iterationCount = 10;
+        const int jobsPerIteration = 1_000;
+        using var scheduler = new DirectThreadScheduler(workerCount: 4);
+        var executed = 0;
+
+        for (var iteration = 0; iteration < iterationCount; iteration++)
+        {
+            for (var job = 0; job < jobsPerIteration; job++)
+            {
+                while (!scheduler.TrySchedule(&Count, (nint)(&executed)))
+                {
+                    Thread.SpinWait(1);
+                }
+            }
+        }
+
+        scheduler.CompleteAllScheduled();
+
+        Assert.AreEqual(iterationCount * jobsPerIteration, executed);
+    }
 }
