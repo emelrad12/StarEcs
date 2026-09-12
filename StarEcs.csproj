@@ -4,13 +4,27 @@
     <AssemblyName>StarEcs</AssemblyName>
     <RootNamespace>StarEcs</RootNamespace>
     <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
     <!-- Scheduler is a nested repository and is not part of the empty ECS project. -->
     <Compile Remove="Scheduler\**" />
+    <Compile Remove="StarEcs.Benchmarks\**" />
+    <Compile Remove="StarEcs.Tests\**" />
     <EmbeddedResource Remove="Scheduler\**" />
+    <EmbeddedResource Remove="StarEcs.Benchmarks\**" />
+    <EmbeddedResource Remove="StarEcs.Tests\**" />
     <None Remove="Scheduler\**" />
+    <None Remove="StarEcs.Benchmarks\**" />
+    <None Remove="StarEcs.Tests\**" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="StarEcs.Tests" />
+    <InternalsVisibleTo Include="StarEcs.Benchmarks" />
+  </ItemGroup>
+  <ItemGroup>
+    <Folder Include="StarScheduler\" />
   </ItemGroup>
 </Project>
