@@ -10,6 +10,7 @@ internal sealed unsafe class ConcurrentQueueSchedulerBenchmark : ISchedulerBench
     internal ConcurrentQueueSchedulerBenchmark(int workerCount)
     {
         _scheduler = new(workerCount);
+        WorkerThreadPriority.SetHighest(_scheduler, workerCount);
     }
 
     public BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)

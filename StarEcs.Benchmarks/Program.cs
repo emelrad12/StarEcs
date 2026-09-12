@@ -12,10 +12,14 @@ internal static class Program
 
     private static void Main()
     {
-        var workerCount = Environment.ProcessorCount;
+        Thread.CurrentThread.Priority = ThreadPriority.Highest;
+
+        var logicalProcessorCount = Environment.ProcessorCount;
+        var workerCount = Math.Max(1, logicalProcessorCount / 2);
         var maximumJobCount = JobCounts[^1];
 
-        Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors/workers: {workerCount}");
+        Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors: {logicalProcessorCount}; workers: {workerCount}");
+        Console.WriteLine($"Benchmark and worker thread priority: {ThreadPriority.Highest}");
         Console.WriteLine("Each implementation runs in isolation. Results are the fastest of 10 Release trials; startup is outside measurement.");
         Console.WriteLine();
 

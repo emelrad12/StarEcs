@@ -14,6 +14,7 @@ internal sealed class ReferenceSchedulerBenchmark : ISchedulerBenchmark
     internal ReferenceSchedulerBenchmark(int workerCount, int maximumJobCount)
     {
         _scheduler = new(workerCount);
+        WorkerThreadPriority.SetHighest(_scheduler, workerCount);
         _handles = new JobHandle[maximumJobCount];
         _emptyJobs = CreateJobs(maximumJobCount, BenchmarkWorkload.Empty);
         _unevenJobs = CreateJobs(maximumJobCount, BenchmarkWorkload.Uneven);

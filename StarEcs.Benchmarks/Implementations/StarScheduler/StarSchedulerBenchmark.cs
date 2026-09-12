@@ -9,6 +9,7 @@ internal sealed unsafe class StarSchedulerBenchmark : ISchedulerBenchmark
     internal StarSchedulerBenchmark(int workerCount)
     {
         _scheduler = new(workerCount);
+        WorkerThreadPriority.SetHighest(_scheduler, workerCount);
     }
 
     public BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)

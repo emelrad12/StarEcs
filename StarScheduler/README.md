@@ -54,3 +54,4 @@ dotnet run --project StarEcs/StarEcs.Benchmarks/StarEcs.Benchmarks.csproj -c Rel
 ```
 
 Each reported result is the fastest elapsed time from 10 trials with that implementation, workload, and job count.
+The benchmark uses half of the available logical processors as workers and temporarily sets its coordinator and every scheduler worker to `ThreadPriority.Highest`.
