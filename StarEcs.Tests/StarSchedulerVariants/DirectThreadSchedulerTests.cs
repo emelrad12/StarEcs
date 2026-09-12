@@ -22,18 +22,19 @@ public sealed unsafe class DirectThreadSchedulerTests
     }
 
     [TestMethod]
-    public void WorkItemIs32BytesAndQueueHasEightSlots()
+    public void WorkItemAndSlotAre32BytesAndWorkerSlicesAreCacheLineAligned()
     {
-        var remainingJobs = 8;
         Assert.AreEqual(32, sizeof(DirectWorkItem));
-        using var queue = new DirectSpscJobQueue();
+        Assert.AreEqual(32, sizeof(DirectJobSlot));
+        using var storage = new DirectMailboxStorage(workerCount: 3, queueCapacity: 8);
 
-        for (var index = 0; index < 8; index++)
+        var firstWorkerAddress = storage.GetWorkerSlice(0).StartAddress;
+        for (var workerIndex = 0; workerIndex < storage.WorkerCount; workerIndex++)
         {
-            Assert.IsTrue(queue.TryEnqueue(new(index, index + 1, &CountRange, 0, &remainingJobs)));
+            var workerAddress = storage.GetWorkerSlice(workerIndex).StartAddress;
+            Assert.AreEqual((nuint)0, workerAddress % DirectMailboxStorage.CacheLineSizeInBytes);
+            Assert.AreEqual(firstWorkerAddress + ((nuint)workerIndex * storage.WorkerStrideInBytes), workerAddress);
         }
-
-        Assert.IsFalse(queue.TryEnqueue(new(8, 9, &CountRange, 0, &remainingJobs)));
     }
 
     [TestMethod]
@@ -42,21 +43,52 @@ public sealed unsafe class DirectThreadSchedulerTests
     public void QueueCapacityControlsAllocatedJobSlots(int capacity)
     {
         var remainingJobs = capacity;
-        using var queue = new DirectSpscJobQueue(capacity);
+        using var storage = new DirectMailboxStorage(workerCount: 1, queueCapacity: capacity);
+        var dispatcher = new DirectRoundRobinDispatcher(storage);
 
-        Assert.AreEqual(capacity, queue.Capacity);
+        Assert.AreEqual(capacity, storage.QueueCapacity);
         for (var index = 0; index < capacity; index++)
         {
-            Assert.IsTrue(queue.TryEnqueue(new(index, index + 1, &CountRange, 0, &remainingJobs)));
+            Assert.IsTrue(dispatcher.TryEnqueue(new(index, index + 1, &CountRange, 0, &remainingJobs), out _));
         }
 
-        Assert.IsFalse(queue.TryEnqueue(new(capacity, capacity + 1, &CountRange, 0, &remainingJobs)));
+        Assert.IsFalse(dispatcher.TryEnqueue(new(capacity, capacity + 1, &CountRange, 0, &remainingJobs), out _));
     }
 
     [TestMethod]
     public void QueueCapacityMustBeAPowerOfTwo()
     {
-        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new DirectSpscJobQueue(12));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new DirectMailboxStorage(workerCount: 1, queueCapacity: 12));
+    }
+
+    [TestMethod]
+    public void ConsumerScansPastAnEmptySlotForAJobPublishedAfterCollision()
+    {
+        using var storage = new DirectMailboxStorage(workerCount: 1, queueCapacity: 4);
+        var dispatcher = new DirectRoundRobinDispatcher(storage);
+        var consumer = storage.GetWorkerSlice(0);
+        var remainingJobs = 5;
+
+        for (var index = 0; index < 4; index++)
+        {
+            Assert.IsTrue(dispatcher.TryEnqueue(new(index, index + 1, &CountRange, 0, &remainingJobs), out _));
+        }
+
+        Assert.IsFalse(dispatcher.TryEnqueue(new(4, 5, &CountRange, 0, &remainingJobs), out _));
+        Assert.IsTrue(consumer.TryDequeue(out var first));
+        Assert.IsTrue(consumer.TryDequeue(out var second));
+        Assert.AreEqual(0, first.Start);
+        Assert.AreEqual(1, second.Start);
+
+        Assert.IsTrue(dispatcher.TryEnqueue(new(99, 100, &CountRange, 0, &remainingJobs), out _));
+
+        Assert.IsTrue(consumer.TryDequeue(out var third));
+        Assert.IsTrue(consumer.TryDequeue(out var fourth));
+        Assert.IsTrue(consumer.TryDequeue(out var wrapped));
+        Assert.AreEqual(2, third.Start);
+        Assert.AreEqual(3, fourth.Start);
+        Assert.AreEqual(99, wrapped.Start);
+        Assert.IsFalse(consumer.TryDequeue(out _));
     }
 
     [TestMethod]

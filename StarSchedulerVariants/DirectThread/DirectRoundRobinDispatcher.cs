@@ -2,43 +2,55 @@ using System.Runtime.CompilerServices;
 
 namespace StarEcs.StarSchedulerVariants.DirectThread;
 
-internal sealed class DirectRoundRobinDispatcher
+internal sealed unsafe class DirectRoundRobinDispatcher
 {
-    private readonly DirectSpscJobQueue[] _queues;
-    private int _nextQueueIndex;
+    private readonly DirectJobSlot* _firstSlot;
+    private readonly int _queueCapacityMask;
+    private readonly int _workerCount;
+    private readonly nuint _workerStrideInBytes;
+    private DirectJobSlot* _nextSlot;
+    private int _nextSlotOffset;
+    private int _nextWorkerIndex;
 
-    internal DirectRoundRobinDispatcher(DirectSpscJobQueue[] queues)
+    internal DirectRoundRobinDispatcher(DirectMailboxStorage storage)
     {
-        _queues = queues;
+        _firstSlot = storage.FirstSlot;
+        _nextSlot = _firstSlot;
+        _queueCapacityMask = storage.QueueCapacity - 1;
+        _workerCount = storage.WorkerCount;
+        _workerStrideInBytes = storage.WorkerStrideInBytes;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TryEnqueue(DirectWorkItem item, out int acceptedQueueIndex)
+    internal bool TryEnqueue(DirectWorkItem item, out int acceptedWorkerIndex)
     {
-        var queues = _queues;
-        var queueCount = queues.Length;
-        var startIndex = _nextQueueIndex;
+        var slot = _nextSlot;
+        var workerIndex = _nextWorkerIndex;
+        Advance(slot, workerIndex);
 
-        for (var offset = 0; offset < queueCount; offset++)
+        if (!slot->TryPublish(item))
         {
-            var queueIndex = startIndex + offset;
-            if (queueIndex >= queueCount)
-            {
-                queueIndex -= queueCount;
-            }
-
-            if (!queues[queueIndex].TryEnqueue(item))
-            {
-                continue;
-            }
-
-            acceptedQueueIndex = queueIndex;
-            queueIndex++;
-            _nextQueueIndex = queueIndex == queueCount ? 0 : queueIndex;
-            return true;
+            acceptedWorkerIndex = -1;
+            return false;
         }
 
-        acceptedQueueIndex = -1;
-        return false;
+        acceptedWorkerIndex = workerIndex;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Advance(DirectJobSlot* currentSlot, int currentWorkerIndex)
+    {
+        var nextWorkerIndex = currentWorkerIndex + 1;
+        if (nextWorkerIndex != _workerCount)
+        {
+            _nextWorkerIndex = nextWorkerIndex;
+            _nextSlot = (DirectJobSlot*)((byte*)currentSlot + _workerStrideInBytes);
+            return;
+        }
+
+        _nextWorkerIndex = 0;
+        _nextSlotOffset = (_nextSlotOffset + 1) & _queueCapacityMask;
+        _nextSlot = _firstSlot + _nextSlotOffset;
     }
 }

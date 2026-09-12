@@ -30,6 +30,8 @@ internal readonly unsafe struct DirectWorkItem
 
     internal int* RemainingJobs { get; }
 
+    internal delegate* managed<int, int, nint, void> ExecutePointer => _execute;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute()
     {

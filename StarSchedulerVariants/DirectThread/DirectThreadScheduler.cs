@@ -4,8 +4,8 @@ using StarEcs.StarSchedulerVariants.ConcurrentQueue;
 namespace StarEcs.StarSchedulerVariants.DirectThread;
 
 /// <summary>
-/// Historical direct-dispatch scheduler: the creating thread publishes round-robin
-/// into one fixed eight-item SPSC ring per worker.
+/// Direct-dispatch scheduler: the creating thread probes one round-robin mailbox
+/// slot per job and each worker scans its private contiguous slice.
 /// </summary>
 internal sealed unsafe class DirectThreadScheduler : IDisposable
 {
@@ -13,7 +13,7 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
     private readonly DirectRoundRobinDispatcher _dispatcher;
     private readonly DirectExceptionRegistry _exceptions = new();
     private readonly int _producerThreadId;
-    private readonly DirectSpscJobQueue[] _queues;
+    private readonly DirectMailboxStorage _storage;
     private readonly DirectThreadWorker[] _workers;
     private int _disposeState;
     private bool _mainAffinityApplied;
@@ -21,7 +21,7 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
 
     internal DirectThreadScheduler(
         int workerCount = 0,
-        int queueCapacity = DirectSpscJobQueue.DefaultCapacity)
+        int queueCapacity = DirectMailboxStorage.DefaultCapacity)
     {
         if (workerCount < 1)
         {
@@ -35,7 +35,7 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
         }
 
         _producerThreadId = Environment.CurrentManagedThreadId;
-        _queues = new DirectSpscJobQueue[workerCount];
+        _storage = new(workerCount, queueCapacity);
         _workers = new DirectThreadWorker[workerCount];
         var startedWorkerCount = 0;
 
@@ -43,12 +43,14 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
         {
             for (var workerIndex = 0; workerIndex < workerCount; workerIndex++)
             {
-                var queue = new DirectSpscJobQueue(queueCapacity);
-                _queues[workerIndex] = queue;
-                _workers[workerIndex] = new(workerIndex, queue, _exceptions, _affinityPlan?.WorkerTarget);
+                _workers[workerIndex] = new(
+                    workerIndex,
+                    _storage.GetWorkerSlice(workerIndex),
+                    _exceptions,
+                    _affinityPlan?.WorkerTarget);
             }
 
-            _dispatcher = new(_queues);
+            _dispatcher = new(_storage);
 
             if (_affinityPlan is { } mainAffinityPlan)
             {
@@ -79,16 +81,12 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
                 _workers[workerIndex].Join();
             }
 
-            foreach (var queue in _queues)
-            {
-                queue?.Dispose();
-            }
-
             foreach (var worker in _workers)
             {
                 worker?.Dispose();
             }
 
+            _storage.Dispose();
             RestoreMainThreadAffinity();
 
             throw;
@@ -97,7 +95,7 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
 
     internal int WorkerCount => _workers.Length;
 
-    internal int QueueCapacity => _queues[0].Capacity;
+    internal int QueueCapacity => _storage.QueueCapacity;
 
     internal bool Is3dCacheRestricted => _affinityPlan.HasValue;
 
@@ -232,10 +230,7 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
                 worker.Dispose();
             }
 
-            foreach (var queue in _queues)
-            {
-                queue.Dispose();
-            }
+            _storage.Dispose();
         }
         finally
         {

@@ -8,7 +8,7 @@ internal sealed unsafe class DirectThreadWorker
 {
     private readonly ThreadAffinityTarget? _affinityTarget;
     private readonly DirectExceptionRegistry _exceptions;
-    private readonly DirectSpscJobQueue _queue;
+    private DirectMailboxSlice _queue;
     private readonly ManualResetEventSlim _startupComplete = new(false, spinCount: 0);
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _workAvailable = new(false, spinCount: 0);
@@ -20,7 +20,7 @@ internal sealed unsafe class DirectThreadWorker
 
     internal DirectThreadWorker(
         int workerIndex,
-        DirectSpscJobQueue queue,
+        DirectMailboxSlice queue,
         DirectExceptionRegistry exceptions,
         ThreadAffinityTarget? affinityTarget)
     {

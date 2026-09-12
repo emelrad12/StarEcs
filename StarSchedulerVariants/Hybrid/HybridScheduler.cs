@@ -13,7 +13,7 @@ internal sealed unsafe class HybridScheduler : IDisposable
 
     internal HybridScheduler(
         int workerCount,
-        int directQueueCapacity = DirectSpscJobQueue.DefaultCapacity)
+        int directQueueCapacity = DirectMailboxStorage.DefaultCapacity)
         : this(workerCount, directQueueCapacity, overflowWorkerCountOverride: null)
     {
     }
