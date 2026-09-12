@@ -1,4 +1,5 @@
 using StarEcs.Benchmarks.Implementations.ConcurrentQueueScheduler;
+using StarEcs.Benchmarks.Implementations.DirectThreadScheduler;
 using StarEcs.Benchmarks.Implementations.ReferenceScheduler;
 using StarEcs.Benchmarks.Implementations.StarScheduler;
 
@@ -6,9 +7,9 @@ namespace StarEcs.Benchmarks;
 
 internal static class Program
 {
-    private const int TrialCount = 200;
+    private const int TrialCount = 100;
     private const int WorkerShutdownMilliseconds = 250;
-    private static readonly int[] JobCounts = [10, 50, 1_000, 20_000];
+    private static readonly int[] JobCounts = [10, 50, 1_000, 30_000];
 
     private static void Main()
     {
@@ -53,7 +54,15 @@ internal static class Program
             concurrentQueueResults = RunAll(concurrentQueue);
         }
 
-        PrintAll(referenceResults, replacementResults, concurrentQueueResults);
+        Thread.Sleep(WorkerShutdownMilliseconds);
+
+        BenchmarkMeasurement[,] directThreadResults;
+        using (var directThread = new DirectThreadSchedulerBenchmark(workerCount))
+        {
+            directThreadResults = RunAll(directThread);
+        }
+
+        PrintAll(referenceResults, replacementResults, concurrentQueueResults, directThreadResults);
         Thread.Sleep(WorkerShutdownMilliseconds);
     }
 
@@ -84,7 +93,11 @@ internal static class Program
         return results;
     }
 
-    private static void PrintAll(BenchmarkMeasurement[,] reference, BenchmarkMeasurement[,] replacement, BenchmarkMeasurement[,] concurrentQueue)
+    private static void PrintAll(
+        BenchmarkMeasurement[,] reference,
+        BenchmarkMeasurement[,] replacement,
+        BenchmarkMeasurement[,] concurrentQueue,
+        BenchmarkMeasurement[,] directThread)
     {
         var workloads = Enum.GetValues<BenchmarkWorkload>();
 
@@ -98,6 +111,7 @@ internal static class Program
                 Print(jobCount, "reference", reference[workloadIndex, jobCountIndex]);
                 Print(jobCount, "replacement", replacement[workloadIndex, jobCountIndex]);
                 Print(jobCount, "concurrent", concurrentQueue[workloadIndex, jobCountIndex]);
+                Print(jobCount, "direct", directThread[workloadIndex, jobCountIndex]);
             }
 
             Console.WriteLine();
