@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using StarEcs.StarSchedulerInternals;
 
 namespace StarEcs.StarSchedulerVariants.ConcurrentQueue;
 

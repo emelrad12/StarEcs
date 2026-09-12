@@ -1,11 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-namespace StarEcs.StarSchedulerInternals;
+namespace StarEcs.StarSchedulerVariants.ConcurrentQueue;
 
-/// <summary>
-/// The complete unmanaged value transferred through the scheduler queues.
-/// </summary>
 [StructLayout(LayoutKind.Sequential, Pack = 8)]
 internal readonly unsafe struct QueuedJob
 {

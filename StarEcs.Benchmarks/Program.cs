@@ -1,7 +1,5 @@
 using StarEcs.Benchmarks.Implementations.ConcurrentQueueScheduler;
 using StarEcs.Benchmarks.Implementations.DirectThreadScheduler;
-using StarEcs.Benchmarks.Implementations.ReferenceScheduler;
-using StarEcs.Benchmarks.Implementations.StarScheduler;
 
 namespace StarEcs.Benchmarks;
 
@@ -34,24 +32,7 @@ internal static class Program
 
     private static void RunWorkerAxis(string axisName, int workerCount)
     {
-        var maximumJobCount = JobCounts[^1];
         Console.WriteLine($"Worker axis: {axisName} ({workerCount} workers)");
-
-        BenchmarkMeasurement[,,] referenceResults;
-        using (var reference = new ReferenceSchedulerBenchmark(workerCount, maximumJobCount))
-        {
-            referenceResults = RunAll(reference);
-        }
-
-        Thread.Sleep(WorkerShutdownMilliseconds);
-
-        BenchmarkMeasurement[,,] replacementResults;
-        using (var replacement = new StarSchedulerBenchmark(workerCount))
-        {
-            replacementResults = RunAll(replacement);
-        }
-
-        Thread.Sleep(WorkerShutdownMilliseconds);
 
         BenchmarkMeasurement[,,] concurrentQueueResults;
         using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
@@ -67,7 +48,7 @@ internal static class Program
             directThreadResults = RunAll(directThread);
         }
 
-        PrintAll(referenceResults, replacementResults, concurrentQueueResults, directThreadResults);
+        PrintAll(concurrentQueueResults, directThreadResults);
         Thread.Sleep(WorkerShutdownMilliseconds);
     }
 
@@ -119,8 +100,6 @@ internal static class Program
     }
 
     private static void PrintAll(
-        BenchmarkMeasurement[,,] reference,
-        BenchmarkMeasurement[,,] replacement,
         BenchmarkMeasurement[,,] concurrentQueue,
         BenchmarkMeasurement[,,] directThread)
     {
@@ -138,8 +117,6 @@ internal static class Program
                 for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
                 {
                     var jobCount = JobCounts[jobCountIndex];
-                    Print(jobCount, "reference", reference[completionModeIndex, workloadIndex, jobCountIndex]);
-                    Print(jobCount, "replacement", replacement[completionModeIndex, workloadIndex, jobCountIndex]);
                     Print(jobCount, "concurrent", concurrentQueue[completionModeIndex, workloadIndex, jobCountIndex]);
                     Print(jobCount, "direct", directThread[completionModeIndex, workloadIndex, jobCountIndex]);
                 }

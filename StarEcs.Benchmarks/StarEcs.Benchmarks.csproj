@@ -9,6 +9,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\StarEcs.csproj" />
-    <ProjectReference Include="..\Scheduler\JobScheduler\Schedulers.csproj" />
   </ItemGroup>
 </Project>

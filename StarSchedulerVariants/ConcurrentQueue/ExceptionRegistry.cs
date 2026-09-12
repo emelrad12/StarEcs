@@ -1,11 +1,7 @@
 using System.Collections.Concurrent;
 
-namespace StarEcs.StarSchedulerInternals;
+namespace StarEcs.StarSchedulerVariants.ConcurrentQueue;
 
-/// <summary>
-/// Allocates only after a callback has already thrown. The normal scheduling and
-/// completion paths never add an entry.
-/// </summary>
 internal sealed class ExceptionRegistry
 {
     private readonly ConcurrentDictionary<nint, ExceptionBucket> _exceptions = new();
