@@ -24,8 +24,6 @@ internal sealed class ReferenceSchedulerBenchmark : ISchedulerBenchmark
     {
         var jobs = workload == BenchmarkWorkload.Empty ? _emptyJobs : _unevenJobs;
         var handles = _handles.AsSpan(0, jobCount);
-        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        var processAllocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
         var startedAt = Stopwatch.GetTimestamp();
 
         for (var index = 0; index < jobCount; index++)
@@ -37,9 +35,7 @@ internal sealed class ReferenceSchedulerBenchmark : ISchedulerBenchmark
         _scheduler.Wait(handles);
 
         var elapsed = Stopwatch.GetElapsedTime(startedAt);
-        var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        var processAllocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - processAllocatedBefore;
-        return new(elapsed, allocatedBytes, processAllocatedBytes, jobCount);
+        return new(elapsed, jobCount);
     }
 
     public void Dispose()

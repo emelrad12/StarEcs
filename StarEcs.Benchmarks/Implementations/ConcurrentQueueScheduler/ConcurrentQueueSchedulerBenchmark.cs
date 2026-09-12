@@ -16,8 +16,6 @@ internal sealed unsafe class ConcurrentQueueSchedulerBenchmark : ISchedulerBench
     public BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)
     {
         var remainingJobs = jobCount;
-        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        var processAllocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
         var startedAt = Stopwatch.GetTimestamp();
 
         for (var index = 0; index < jobCount; index++)
@@ -28,9 +26,7 @@ internal sealed unsafe class ConcurrentQueueSchedulerBenchmark : ISchedulerBench
         _scheduler.Complete(&remainingJobs);
 
         var elapsed = Stopwatch.GetElapsedTime(startedAt);
-        var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        var processAllocatedBytes = GC.GetTotalAllocatedBytes(precise: true) - processAllocatedBefore;
-        return new(elapsed, allocatedBytes, processAllocatedBytes, jobCount);
+        return new(elapsed, jobCount);
     }
 
     public void Dispose()

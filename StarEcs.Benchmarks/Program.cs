@@ -6,7 +6,7 @@ namespace StarEcs.Benchmarks;
 
 internal static class Program
 {
-    private const int TrialCount = 10;
+    private const int TrialCount = 200;
     private const int WorkerShutdownMilliseconds = 250;
     private static readonly int[] JobCounts = [10, 50, 1_000, 20_000];
 
@@ -15,13 +15,21 @@ internal static class Program
         Thread.CurrentThread.Priority = ThreadPriority.Highest;
 
         var logicalProcessorCount = Environment.ProcessorCount;
-        var workerCount = Math.Max(1, logicalProcessorCount / 2);
-        var maximumJobCount = JobCounts[^1];
-
-        Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors: {logicalProcessorCount}; workers: {workerCount}");
+        Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors: {logicalProcessorCount}");
         Console.WriteLine($"Benchmark and worker thread priority: {ThreadPriority.Highest}");
-        Console.WriteLine("Each implementation runs in isolation. Results are the fastest of 10 Release trials; startup is outside measurement.");
+        Console.WriteLine($"Each implementation runs in isolation. Results are the fastest of {TrialCount} Release trials; startup is outside measurement.");
         Console.WriteLine();
+
+        RunWorkerAxis("Half", Math.Max(1, logicalProcessorCount / 2));
+        RunWorkerAxis("Max", logicalProcessorCount);
+
+        Console.WriteLine("Results are topology- and load-dependent; rerun on the target hardware in an otherwise idle process.");
+    }
+
+    private static void RunWorkerAxis(string axisName, int workerCount)
+    {
+        var maximumJobCount = JobCounts[^1];
+        Console.WriteLine($"Worker axis: {axisName} ({workerCount} workers)");
 
         BenchmarkMeasurement[,] referenceResults;
         using (var reference = new ReferenceSchedulerBenchmark(workerCount, maximumJobCount))
@@ -46,7 +54,7 @@ internal static class Program
         }
 
         PrintAll(referenceResults, replacementResults, concurrentQueueResults);
-        Console.WriteLine("Results are topology- and load-dependent; rerun on the target hardware in an otherwise idle process.");
+        Thread.Sleep(WorkerShutdownMilliseconds);
     }
 
     private static BenchmarkMeasurement[,] RunAll(ISchedulerBenchmark benchmark)
@@ -112,6 +120,6 @@ internal static class Program
 
     private static void Print(int jobCount, string implementation, BenchmarkMeasurement result)
     {
-        Console.WriteLine($"  {jobCount,6:N0} {implementation,-11}: {result.JobsPerSecond,14:N0} jobs/s; {result.NanosecondsPerJob,10:N2} ns/job; allocation producer/process {result.ProducerAllocatedBytes:N0}/{result.ProcessAllocatedBytes:N0} B");
+        Console.WriteLine($"  {jobCount,6:N0} {implementation,-11}: {result.JobsPerSecond,14:N0} jobs/s; {result.NanosecondsPerJob,10:N2} ns/job");
     }
 }

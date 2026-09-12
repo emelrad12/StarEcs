@@ -1,6 +1,6 @@
 namespace StarEcs.Benchmarks;
 
-internal readonly record struct BenchmarkMeasurement(TimeSpan Elapsed, long ProducerAllocatedBytes, long ProcessAllocatedBytes, int JobCount)
+internal readonly record struct BenchmarkMeasurement(TimeSpan Elapsed, int JobCount)
 {
     internal double JobsPerSecond => JobCount / Elapsed.TotalSeconds;
 
