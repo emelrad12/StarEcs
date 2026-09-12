@@ -11,11 +11,26 @@ internal readonly record struct L3CacheTarget(uint CacheSizeInBytes, ushort Grou
     internal int LogicalProcessorCount => BitOperations.PopCount((ulong)ProcessorMask);
 }
 
+internal readonly record struct ProcessorCoreTarget(ushort Group, nuint ProcessorMask);
+
+internal readonly record struct ThreadAffinityTarget(ushort Group, nuint ProcessorMask)
+{
+    internal int LogicalProcessorCount => BitOperations.PopCount((ulong)ProcessorMask);
+}
+
+internal readonly record struct DirectThreadAffinityPlan(
+    L3CacheTarget Cache,
+    ThreadAffinityTarget MainThreadTarget,
+    ThreadAffinityTarget WorkerTarget);
+
 internal static unsafe class DirectThreadAffinityDetector
 {
     private const int RelationCache = 2;
+    private const int RelationProcessorCore = 0;
     private const int CacheRelationshipOffset = 8;
     private const int CacheRelationshipMinimumSize = 48;
+    private const int ProcessorRelationshipOffset = 8;
+    private const int ProcessorRelationshipMinimumSize = 40;
     private const int GroupAffinitySize = 16;
     private const int ErrorInsufficientBuffer = 122;
     private const uint Minimum3dVCacheSizeInBytes = 64U * 1_024 * 1_024;
@@ -29,6 +44,48 @@ internal static unsafe class DirectThreadAffinityDetector
 
         var caches = ReadL3Caches();
         return SelectPreferred(caches, isAmdProcessor: true);
+    }
+
+    internal static DirectThreadAffinityPlan? DetectPlan()
+    {
+        var preferredCache = DetectPreferred();
+        if (!preferredCache.HasValue)
+        {
+            return null;
+        }
+
+        return CreatePlan(preferredCache.Value, ReadProcessorCores())
+            ?? throw new InvalidOperationException("A 3D cache CCD was detected, but Windows did not provide a physical-core mask that can be reserved for the main thread.");
+    }
+
+    internal static DirectThreadAffinityPlan? CreatePlan(L3CacheTarget cache, ReadOnlySpan<ProcessorCoreTarget> cores)
+    {
+        foreach (var core in cores)
+        {
+            if (core.Group != cache.Group)
+            {
+                continue;
+            }
+
+            var mainThreadMask = core.ProcessorMask & cache.ProcessorMask;
+            if (mainThreadMask == 0)
+            {
+                continue;
+            }
+
+            var workerMask = cache.ProcessorMask & ~mainThreadMask;
+            if (workerMask == 0)
+            {
+                return null;
+            }
+
+            return new(
+                cache,
+                new ThreadAffinityTarget(cache.Group, mainThreadMask),
+                new ThreadAffinityTarget(cache.Group, workerMask));
+        }
+
+        return null;
     }
 
     internal static L3CacheTarget? SelectPreferred(ReadOnlySpan<L3CacheTarget> caches, bool isAmdProcessor)
@@ -118,6 +175,59 @@ internal static unsafe class DirectThreadAffinityDetector
         }
     }
 
+    private static ProcessorCoreTarget[] ReadProcessorCores()
+    {
+        uint bufferLength = 0;
+        if (NativeMethods.GetLogicalProcessorInformationEx(RelationProcessorCore, null, ref bufferLength) ||
+            Marshal.GetLastWin32Error() != ErrorInsufficientBuffer ||
+            bufferLength == 0)
+        {
+            return [];
+        }
+
+        var buffer = (byte*)NativeMemory.Alloc(bufferLength);
+        if (buffer == null)
+        {
+            throw new OutOfMemoryException("Could not allocate the processor-core topology buffer.");
+        }
+
+        try
+        {
+            if (!NativeMethods.GetLogicalProcessorInformationEx(RelationProcessorCore, buffer, ref bufferLength))
+            {
+                return [];
+            }
+
+            var cores = new List<ProcessorCoreTarget>();
+            nuint offset = 0;
+
+            while (offset + ProcessorRelationshipOffset + ProcessorRelationshipMinimumSize <= bufferLength)
+            {
+                var entry = buffer + offset;
+                var relationship = Unsafe.ReadUnaligned<int>(entry);
+                var entrySize = Unsafe.ReadUnaligned<uint>(entry + sizeof(int));
+
+                if (entrySize < ProcessorRelationshipOffset + ProcessorRelationshipMinimumSize || offset + entrySize > bufferLength)
+                {
+                    return [];
+                }
+
+                if (relationship == RelationProcessorCore)
+                {
+                    ReadProcessorRelationship(entry + ProcessorRelationshipOffset, cores);
+                }
+
+                offset += entrySize;
+            }
+
+            return cores.ToArray();
+        }
+        finally
+        {
+            NativeMemory.Free(buffer);
+        }
+    }
+
     private static void ReadCacheRelationship(byte* cache, List<L3CacheTarget> caches)
     {
         const byte l3CacheLevel = 3;
@@ -147,6 +257,22 @@ internal static unsafe class DirectThreadAffinityDetector
             if (processorMask != 0)
             {
                 caches.Add(new(cacheSize, group, processorMask));
+            }
+        }
+    }
+
+    private static void ReadProcessorRelationship(byte* processor, List<ProcessorCoreTarget> cores)
+    {
+        var groupCount = Unsafe.ReadUnaligned<ushort>(processor + 22);
+        for (var groupIndex = 0; groupIndex < groupCount; groupIndex++)
+        {
+            var groupAffinity = processor + 24 + (groupIndex * GroupAffinitySize);
+            var processorMask = Unsafe.ReadUnaligned<nuint>(groupAffinity);
+            var group = Unsafe.ReadUnaligned<ushort>(groupAffinity + sizeof(nuint));
+
+            if (processorMask != 0)
+            {
+                cores.Add(new(group, processorMask));
             }
         }
     }
@@ -182,7 +308,7 @@ internal static class DirectThreadAffinity
         return affinity;
     }
 
-    internal static WindowsGroupAffinity ApplyToCurrentThread(L3CacheTarget target)
+    internal static WindowsGroupAffinity ApplyToCurrentThread(ThreadAffinityTarget target)
     {
         var requestedAffinity = new WindowsGroupAffinity(target.ProcessorMask, target.Group);
         if (!NativeMethods.SetThreadGroupAffinity(NativeMethods.GetCurrentThread(), in requestedAffinity, out var previousAffinity))

@@ -5,7 +5,7 @@ namespace StarEcs.StarSchedulerVariants.DirectThread;
 
 internal sealed class DirectThreadWorker
 {
-    private readonly L3CacheTarget? _affinityTarget;
+    private readonly ThreadAffinityTarget? _affinityTarget;
     private readonly DirectSpscJobQueue _queue;
     private readonly ManualResetEventSlim _startupComplete = new(false, spinCount: 0);
     private readonly Thread _thread;
@@ -16,7 +16,7 @@ internal sealed class DirectThreadWorker
     private int _stopRequested;
     private long _wakeSignalCount;
 
-    internal DirectThreadWorker(int workerIndex, DirectSpscJobQueue queue, L3CacheTarget? affinityTarget)
+    internal DirectThreadWorker(int workerIndex, DirectSpscJobQueue queue, ThreadAffinityTarget? affinityTarget)
     {
         _affinityTarget = affinityTarget;
         _queue = queue;

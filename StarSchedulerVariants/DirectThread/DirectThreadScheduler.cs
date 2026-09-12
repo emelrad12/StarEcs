@@ -8,7 +8,7 @@ namespace StarEcs.StarSchedulerVariants.DirectThread;
 /// </summary>
 internal sealed unsafe class DirectThreadScheduler : IDisposable
 {
-    private readonly L3CacheTarget? _affinityTarget;
+    private readonly DirectThreadAffinityPlan? _affinityPlan;
     private readonly DirectRoundRobinDispatcher _dispatcher;
     private readonly int _producerThreadId;
     private readonly DirectSpscJobQueue[] _queues;
@@ -24,10 +24,10 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Worker count must be positive.");
         }
 
-        _affinityTarget = DirectThreadAffinityDetector.DetectPreferred();
-        if (_affinityTarget is { } affinityTarget)
+        _affinityPlan = DirectThreadAffinityDetector.DetectPlan();
+        if (_affinityPlan is { } affinityPlan)
         {
-            workerCount = Math.Min(workerCount, affinityTarget.LogicalProcessorCount);
+            workerCount = Math.Min(workerCount, affinityPlan.WorkerTarget.LogicalProcessorCount);
         }
 
         _producerThreadId = Environment.CurrentManagedThreadId;
@@ -41,14 +41,14 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
             {
                 var queue = new DirectSpscJobQueue();
                 _queues[workerIndex] = queue;
-                _workers[workerIndex] = new(workerIndex, queue, _affinityTarget);
+                _workers[workerIndex] = new(workerIndex, queue, _affinityPlan?.WorkerTarget);
             }
 
             _dispatcher = new(_queues);
 
-            if (_affinityTarget is { } mainAffinityTarget)
+            if (_affinityPlan is { } mainAffinityPlan)
             {
-                _previousMainAffinity = DirectThreadAffinity.ApplyToCurrentThread(mainAffinityTarget);
+                _previousMainAffinity = DirectThreadAffinity.ApplyToCurrentThread(mainAffinityPlan.MainThreadTarget);
                 _mainAffinityApplied = true;
             }
 
@@ -93,16 +93,18 @@ internal sealed unsafe class DirectThreadScheduler : IDisposable
 
     internal int WorkerCount => _workers.Length;
 
-    internal bool Is3dCacheRestricted => _affinityTarget.HasValue;
+    internal bool Is3dCacheRestricted => _affinityPlan.HasValue;
 
-    internal int AffinityLogicalProcessorCount => _affinityTarget?.LogicalProcessorCount ?? Environment.ProcessorCount;
+    internal int WorkerAffinityLogicalProcessorCount => _affinityPlan?.WorkerTarget.LogicalProcessorCount ?? Environment.ProcessorCount;
 
-    internal nuint AffinityProcessorMask => _affinityTarget?.ProcessorMask ?? 0;
+    internal nuint MainAffinityProcessorMask => _affinityPlan?.MainThreadTarget.ProcessorMask ?? 0;
 
-    internal ushort AffinityProcessorGroup => _affinityTarget?.Group ?? 0;
+    internal ushort MainAffinityProcessorGroup => _affinityPlan?.MainThreadTarget.Group ?? 0;
 
-    internal string AffinityDescription => _affinityTarget is { } target
-        ? $"3D cache CCD: L3 {target.CacheSizeInBytes / (1_024 * 1_024)} MiB, group {target.Group}, mask 0x{target.ProcessorMask:X}"
+    internal nuint WorkerAffinityProcessorMask => _affinityPlan?.WorkerTarget.ProcessorMask ?? 0;
+
+    internal string AffinityDescription => _affinityPlan is { } plan
+        ? $"3D cache CCD: L3 {plan.Cache.CacheSizeInBytes / (1_024 * 1_024)} MiB, group {plan.Cache.Group}, main mask 0x{plan.MainThreadTarget.ProcessorMask:X}, worker mask 0x{plan.WorkerTarget.ProcessorMask:X}"
         : "Unrestricted: no asymmetric AMD 3D cache CCD detected";
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

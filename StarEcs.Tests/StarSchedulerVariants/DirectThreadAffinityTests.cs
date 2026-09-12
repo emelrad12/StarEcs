@@ -53,6 +53,27 @@ public sealed class DirectThreadAffinityTests
     }
 
     [TestMethod]
+    public void OnePhysicalCoreIsReservedForTheMainThread()
+    {
+        var cache = new L3CacheTarget(CacheSizeInBytes: 96 * Megabyte, Group: 0, ProcessorMask: 0xFF);
+        ProcessorCoreTarget[] cores =
+        [
+            new(Group: 0, ProcessorMask: 0x03),
+            new(Group: 0, ProcessorMask: 0x0C),
+            new(Group: 0, ProcessorMask: 0x30),
+            new(Group: 0, ProcessorMask: 0xC0),
+        ];
+
+        var plan = DirectThreadAffinityDetector.CreatePlan(cache, cores);
+
+        Assert.IsTrue(plan.HasValue);
+        Assert.AreEqual((nuint)0x03, plan.Value.MainThreadTarget.ProcessorMask);
+        Assert.AreEqual((nuint)0xFC, plan.Value.WorkerTarget.ProcessorMask);
+        Assert.AreEqual(2, plan.Value.MainThreadTarget.LogicalProcessorCount);
+        Assert.AreEqual(6, plan.Value.WorkerTarget.LogicalProcessorCount);
+    }
+
+    [TestMethod]
     public void DirectSchedulerCapsWorkersOnlyWhenA3dCacheDomainIsDetected()
     {
         var requestedWorkerCount = Environment.ProcessorCount;
@@ -60,8 +81,9 @@ public sealed class DirectThreadAffinityTests
 
         if (scheduler.Is3dCacheRestricted)
         {
-            Assert.AreEqual(scheduler.AffinityLogicalProcessorCount, scheduler.WorkerCount);
+            Assert.AreEqual(scheduler.WorkerAffinityLogicalProcessorCount, scheduler.WorkerCount);
             Assert.IsLessThanOrEqualTo(requestedWorkerCount, scheduler.WorkerCount);
+            Assert.AreEqual((nuint)0, scheduler.MainAffinityProcessorMask & scheduler.WorkerAffinityProcessorMask);
         }
         else
         {
@@ -85,8 +107,8 @@ public sealed class DirectThreadAffinityTests
             if (scheduler.Is3dCacheRestricted)
             {
                 var affinityDuring = DirectThreadAffinity.GetCurrentThreadAffinity();
-                Assert.AreEqual(scheduler.AffinityProcessorMask, affinityDuring.Mask);
-                Assert.AreEqual(scheduler.AffinityProcessorGroup, affinityDuring.Group);
+                Assert.AreEqual(scheduler.MainAffinityProcessorMask, affinityDuring.Mask);
+                Assert.AreEqual(scheduler.MainAffinityProcessorGroup, affinityDuring.Group);
             }
         }
         finally
