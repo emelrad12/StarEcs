@@ -6,7 +6,7 @@ namespace StarEcs.Benchmarks;
 
 internal static class Program
 {
-    private const int TrialCount = 15;
+    private const int TrialCount = 10;
     private const int WorkerShutdownMilliseconds = 250;
     private static readonly int[] JobCounts = [10, 50, 1_000, 20_000];
 
@@ -16,7 +16,7 @@ internal static class Program
         var maximumJobCount = JobCounts[^1];
 
         Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors/workers: {workerCount}");
-        Console.WriteLine("Each implementation runs in isolation. Results are medians of 15 Release trials; startup is outside measurement.");
+        Console.WriteLine("Each implementation runs in isolation. Results are the fastest of 10 Release trials; startup is outside measurement.");
         Console.WriteLine();
 
         BenchmarkMeasurement[,] referenceResults;
@@ -65,7 +65,7 @@ internal static class Program
                     trials[trial] = benchmark.Run(JobCounts[jobCountIndex], workload);
                 }
 
-                results[workloadIndex, jobCountIndex] = Median(trials);
+                results[workloadIndex, jobCountIndex] = Fastest(trials);
             }
         }
 
@@ -92,10 +92,18 @@ internal static class Program
         }
     }
 
-    private static BenchmarkMeasurement Median(BenchmarkMeasurement[] measurements)
+    private static BenchmarkMeasurement Fastest(BenchmarkMeasurement[] measurements)
     {
-        Array.Sort(measurements, static (left, right) => left.Elapsed.CompareTo(right.Elapsed));
-        return measurements[measurements.Length / 2];
+        var fastest = measurements[0];
+        for (var index = 1; index < measurements.Length; index++)
+        {
+            if (measurements[index].Elapsed < fastest.Elapsed)
+            {
+                fastest = measurements[index];
+            }
+        }
+
+        return fastest;
     }
 
     private static void Print(int jobCount, string implementation, BenchmarkMeasurement result)

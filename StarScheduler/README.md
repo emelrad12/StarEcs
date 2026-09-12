@@ -52,3 +52,5 @@ The benchmark adapters are intentionally isolated under `StarEcs.Benchmarks/Impl
 ```powershell
 dotnet run --project StarEcs/StarEcs.Benchmarks/StarEcs.Benchmarks.csproj -c Release
 ```
+
+Each reported result is the fastest elapsed time from 10 trials with that implementation, workload, and job count.
