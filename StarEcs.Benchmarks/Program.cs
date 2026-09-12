@@ -10,13 +10,6 @@ internal static unsafe class Program
     private const int MeasuredItemCount = 5_000_000;
     private const int TrialCount = 5;
 
-    private static long _completedSequence;
-
-    private static void Complete(nint sequence)
-    {
-        Volatile.Write(ref _completedSequence, sequence);
-    }
-
     private static void NoOp(nint state)
     {
     }
@@ -68,6 +61,7 @@ internal static unsafe class Program
                 }
 
                 sequenceWasValid &= item.State == expectedSequence;
+                queue.MarkCompleted();
             }
 
             Volatile.Write(ref consumerFinished, 1);
@@ -110,22 +104,18 @@ internal static unsafe class Program
 
     private static Measurement MeasureScheduler(global::StarEcs.StarScheduler scheduler, int itemCount)
     {
-        Volatile.Write(ref _completedSequence, 0);
         var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
         var startedAt = Stopwatch.GetTimestamp();
 
         for (var sequence = 1; sequence <= itemCount; sequence++)
         {
-            while (!scheduler.TrySchedule(&Complete, sequence))
+            while (!scheduler.TrySchedule(&NoOp, sequence))
             {
                 WorkerIdleBackoff.LowPowerPause();
             }
         }
 
-        while (Volatile.Read(ref _completedSequence) != itemCount)
-        {
-            WorkerIdleBackoff.LowPowerPause();
-        }
+        scheduler.CompleteAllScheduled();
 
         var elapsed = Stopwatch.GetElapsedTime(startedAt);
         var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;

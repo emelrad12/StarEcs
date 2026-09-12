@@ -27,10 +27,12 @@ unsafe
     {
         // All per-worker rings are currently full. Retry or apply backpressure.
     }
+
+    scheduler.CompleteAllScheduled();
 }
 ```
 
-The callback and anything referenced by `state` must remain valid until execution completes. `Dispose` must be called by the creating thread; it stops publication, drains queued jobs, and joins the workers.
+The callback and anything referenced by `state` must remain valid until execution completes. `CompleteAllScheduled` waits for every callback published before the call by comparing each worker's published and completed sequences. `Dispose` must be called by the creating thread; it stops publication, drains queued jobs, and joins the workers.
 
 ## Hardware boundary
 

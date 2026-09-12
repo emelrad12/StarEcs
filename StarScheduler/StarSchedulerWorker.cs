@@ -60,6 +60,7 @@ internal sealed class StarSchedulerWorker
                     Interlocked.CompareExchange(ref _unhandledException, exception, null);
                 }
 
+                _queue.MarkCompleted();
                 executedWork = true;
                 continue;
             }

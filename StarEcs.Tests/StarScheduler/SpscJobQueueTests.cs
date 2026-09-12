@@ -62,6 +62,22 @@ public sealed unsafe class SpscJobQueueTests
     }
 
     [TestMethod]
+    public void DequeueDoesNotReportAJobAsCompleted()
+    {
+        using var queue = new SpscJobQueue();
+
+        Assert.IsTrue(queue.TryEnqueue(new(&NoOp, 1)));
+        Assert.IsTrue(queue.TryDequeue(out _));
+
+        Assert.AreEqual(1L, queue.PublishedSequence);
+        Assert.AreEqual(0L, queue.CompletedSequence);
+
+        queue.MarkCompleted();
+
+        Assert.AreEqual(1L, queue.CompletedSequence);
+    }
+
+    [TestMethod]
     public void EnqueueAndDequeueDoNotAllocateAfterWarmup()
     {
         using var queue = new SpscJobQueue();
@@ -106,6 +122,8 @@ public sealed unsafe class SpscJobQueueTests
                     consumerFailure = new InvalidOperationException($"Expected state {expectedState}, received {item.State}.");
                     return;
                 }
+
+                queue.MarkCompleted();
             }
         });
 
@@ -121,5 +139,6 @@ public sealed unsafe class SpscJobQueueTests
 
         Assert.IsTrue(consumer.Join(TimeSpan.FromSeconds(10)), "The consumer did not finish in time.");
         Assert.IsNull(consumerFailure);
+        Assert.AreEqual(itemCount, queue.CompletedSequence);
     }
 }

@@ -31,6 +31,20 @@ internal sealed unsafe class SpscJobQueue : IDisposable
 
     internal ulong StorageAddress => (ulong)_storage;
 
+    /// <summary>The number of items published by the producer.</summary>
+    internal long PublishedSequence
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _storage->ProducerTail;
+    }
+
+    /// <summary>The number of items whose callbacks have returned.</summary>
+    internal long CompletedSequence
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _storage->CompletedHead);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryEnqueue(StarWorkItem item)
     {
@@ -76,6 +90,17 @@ internal sealed unsafe class SpscJobQueue : IDisposable
         item = GetItems(storage)[consumerHead & IndexMask];
         Volatile.Write(ref storage->ConsumerHead, consumerHead + 1);
         return true;
+    }
+
+    /// <summary>
+    /// Publishes completion after the consumer has finished executing its current item.
+    /// Only the queue's single consumer may call this method.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void MarkCompleted()
+    {
+        var storage = _storage;
+        Volatile.Write(ref storage->CompletedHead, storage->CompletedHead + 1);
     }
 
     public void Dispose()
@@ -124,6 +149,10 @@ internal sealed unsafe class SpscJobQueue : IDisposable
         // Accessed only by the consumer.
         [FieldOffset(CacheLineSizeInBytes + sizeof(long))]
         public long CachedProducerTail;
+
+        // Written by the consumer after execution, read by the producer when waiting.
+        [FieldOffset(CacheLineSizeInBytes + (2 * sizeof(long)))]
+        public long CompletedHead;
 
         // Two cache lines beginning at offset 128 contain eight 16-byte items.
     }

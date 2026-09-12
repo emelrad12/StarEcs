@@ -130,6 +130,36 @@ public sealed unsafe class StarScheduler : IDisposable
     }
 
     /// <summary>
+    /// Waits until every work item published before this call has finished executing.
+    /// </summary>
+    /// <remarks>
+    /// Only the creating thread may call this method. Because that thread is the sole
+    /// producer and is blocked here, each queue's published sequence remains stable
+    /// while it is being awaited; no per-call snapshot allocation is required.
+    /// </remarks>
+    public void CompleteAllScheduled()
+    {
+        if (Environment.CurrentManagedThreadId != _producerThreadId)
+        {
+            ThrowWrongProducerThread();
+        }
+
+        if (Volatile.Read(ref _disposeState) != 0)
+        {
+            ThrowDisposed();
+        }
+
+        foreach (var queue in _queues)
+        {
+            var targetSequence = queue.PublishedSequence;
+            while (queue.CompletedSequence < targetSequence)
+            {
+                WorkerIdleBackoff.LowPowerPause();
+            }
+        }
+    }
+
+    /// <summary>
     /// Stops accepting work, drains every per-worker queue, and joins all workers.
     /// A currently executing callback must return before this method can complete.
     /// </summary>
