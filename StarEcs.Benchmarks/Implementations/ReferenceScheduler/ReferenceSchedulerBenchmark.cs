@@ -4,7 +4,7 @@ using Schedulers.Utils;
 
 namespace StarEcs.Benchmarks.Implementations.ReferenceScheduler;
 
-internal sealed class ReferenceSchedulerBenchmark : IDisposable
+internal sealed class ReferenceSchedulerBenchmark : ISchedulerBenchmark
 {
     private readonly JobHandle[] _handles;
     private readonly ReusableJob[] _emptyJobs;
@@ -19,7 +19,7 @@ internal sealed class ReferenceSchedulerBenchmark : IDisposable
         _unevenJobs = CreateJobs(maximumJobCount, BenchmarkWorkload.Uneven);
     }
 
-    internal BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)
+    public BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)
     {
         var jobs = workload == BenchmarkWorkload.Empty ? _emptyJobs : _unevenJobs;
         var handles = _handles.AsSpan(0, jobCount);

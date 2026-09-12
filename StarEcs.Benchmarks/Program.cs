@@ -1,3 +1,4 @@
+using StarEcs.Benchmarks.Implementations.ConcurrentQueueScheduler;
 using StarEcs.Benchmarks.Implementations.ReferenceScheduler;
 using StarEcs.Benchmarks.Implementations.StarScheduler;
 
@@ -5,7 +6,8 @@ namespace StarEcs.Benchmarks;
 
 internal static class Program
 {
-    private const int TrialCount = 5;
+    private const int TrialCount = 15;
+    private const int WorkerShutdownMilliseconds = 250;
     private static readonly int[] JobCounts = [10, 50, 1_000, 20_000];
 
     private static void Main()
@@ -14,50 +16,80 @@ internal static class Program
         var maximumJobCount = JobCounts[^1];
 
         Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors/workers: {workerCount}");
-        Console.WriteLine("Each result is the median of five Release trials; job objects and scheduler startup are outside measurement.");
+        Console.WriteLine("Each implementation runs in isolation. Results are medians of 15 Release trials; startup is outside measurement.");
         Console.WriteLine();
 
-        using var reference = new ReferenceSchedulerBenchmark(workerCount, maximumJobCount);
-        using var replacement = new StarSchedulerBenchmark(workerCount);
-
-        reference.Run(1_000, BenchmarkWorkload.Empty);
-        replacement.Run(1_000, BenchmarkWorkload.Empty);
-        reference.Run(1_000, BenchmarkWorkload.Uneven);
-        replacement.Run(1_000, BenchmarkWorkload.Uneven);
-
-        foreach (var workload in Enum.GetValues<BenchmarkWorkload>())
+        BenchmarkMeasurement[,] referenceResults;
+        using (var reference = new ReferenceSchedulerBenchmark(workerCount, maximumJobCount))
         {
-            Console.WriteLine($"{workload} jobs");
+            referenceResults = RunAll(reference);
+        }
 
-            foreach (var jobCount in JobCounts)
+        Thread.Sleep(WorkerShutdownMilliseconds);
+
+        BenchmarkMeasurement[,] replacementResults;
+        using (var replacement = new StarSchedulerBenchmark(workerCount))
+        {
+            replacementResults = RunAll(replacement);
+        }
+
+        Thread.Sleep(WorkerShutdownMilliseconds);
+
+        BenchmarkMeasurement[,] concurrentQueueResults;
+        using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
+        {
+            concurrentQueueResults = RunAll(concurrentQueue);
+        }
+
+        PrintAll(referenceResults, replacementResults, concurrentQueueResults);
+        Console.WriteLine("Results are topology- and load-dependent; rerun on the target hardware in an otherwise idle process.");
+    }
+
+    private static BenchmarkMeasurement[,] RunAll(ISchedulerBenchmark benchmark)
+    {
+        benchmark.Run(1_000, BenchmarkWorkload.Empty);
+        benchmark.Run(1_000, BenchmarkWorkload.Uneven);
+
+        var workloads = Enum.GetValues<BenchmarkWorkload>();
+        var results = new BenchmarkMeasurement[workloads.Length, JobCounts.Length];
+
+        for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
+        {
+            var workload = workloads[workloadIndex];
+
+            for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
             {
-                var referenceResults = new BenchmarkMeasurement[TrialCount];
-                var replacementResults = new BenchmarkMeasurement[TrialCount];
-
+                var trials = new BenchmarkMeasurement[TrialCount];
                 for (var trial = 0; trial < TrialCount; trial++)
                 {
-                    if ((trial & 1) == 0)
-                    {
-                        referenceResults[trial] = reference.Run(jobCount, workload);
-                        replacementResults[trial] = replacement.Run(jobCount, workload);
-                    }
-                    else
-                    {
-                        replacementResults[trial] = replacement.Run(jobCount, workload);
-                        referenceResults[trial] = reference.Run(jobCount, workload);
-                    }
+                    trials[trial] = benchmark.Run(JobCounts[jobCountIndex], workload);
                 }
 
-                var referenceMedian = Median(referenceResults);
-                var replacementMedian = Median(replacementResults);
-                Print(jobCount, "reference", referenceMedian);
-                Print(jobCount, "replacement", replacementMedian);
+                results[workloadIndex, jobCountIndex] = Median(trials);
+            }
+        }
+
+        return results;
+    }
+
+    private static void PrintAll(BenchmarkMeasurement[,] reference, BenchmarkMeasurement[,] replacement, BenchmarkMeasurement[,] concurrentQueue)
+    {
+        var workloads = Enum.GetValues<BenchmarkWorkload>();
+
+        for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
+        {
+            Console.WriteLine($"{workloads[workloadIndex]} jobs");
+
+            for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
+            {
+                var jobCount = JobCounts[jobCountIndex];
+                Print(jobCount, "reference", reference[workloadIndex, jobCountIndex]);
+                Print(jobCount, "replacement", replacement[workloadIndex, jobCountIndex]);
+                Print(jobCount, "concurrent", concurrentQueue[workloadIndex, jobCountIndex]);
             }
 
             Console.WriteLine();
         }
-
-        Console.WriteLine("Results are topology- and load-dependent; rerun on the target hardware in an otherwise idle process.");
     }
 
     private static BenchmarkMeasurement Median(BenchmarkMeasurement[] measurements)

@@ -47,7 +47,7 @@ The caller must initialize the counter accurately. Scheduling fewer jobs than th
 
 ## Reference comparison
 
-The two benchmark adapters are intentionally isolated under `StarEcs.Benchmarks/Implementations/ReferenceScheduler` and `StarEcs.Benchmarks/Implementations/StarScheduler`. Run the comparison in Release mode:
+The benchmark adapters are intentionally isolated under `StarEcs.Benchmarks/Implementations`. The comparison includes the reference scheduler, the replacement scheduler, and an experimental `ConcurrentQueue`-only scheduler with no local queues or stealing. Run it in Release mode:
 
 ```powershell
 dotnet run --project StarEcs/StarEcs.Benchmarks/StarEcs.Benchmarks.csproj -c Release

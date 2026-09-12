@@ -2,7 +2,7 @@ using System.Diagnostics;
 
 namespace StarEcs.Benchmarks.Implementations.StarScheduler;
 
-internal sealed unsafe class StarSchedulerBenchmark : IDisposable
+internal sealed unsafe class StarSchedulerBenchmark : ISchedulerBenchmark
 {
     private readonly global::StarEcs.StarScheduler _scheduler;
 
@@ -11,7 +11,7 @@ internal sealed unsafe class StarSchedulerBenchmark : IDisposable
         _scheduler = new(workerCount);
     }
 
-    internal BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)
+    public BenchmarkMeasurement Run(int jobCount, BenchmarkWorkload workload)
     {
         var remainingJobs = jobCount;
         var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
