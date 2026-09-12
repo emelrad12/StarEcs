@@ -7,6 +7,7 @@ namespace StarEcs.Benchmarks;
 internal static class Program
 {
     private const int TrialCount = 100;
+    private const int TrialsPerBatch = 5;
     private const int WorkerShutdownMilliseconds = 250;
     private const int DirectQueueCapacity = 8;
     private static readonly int[] JobCounts = [10, 50, 1_000, 30_000];
@@ -16,9 +17,14 @@ internal static class Program
         Thread.CurrentThread.Priority = ThreadPriority.Highest;
 
         var logicalProcessorCount = Environment.ProcessorCount;
+        if (TrialCount % TrialsPerBatch != 0)
+        {
+            throw new InvalidOperationException($"TrialCount must be a multiple of {TrialsPerBatch}.");
+        }
+
         Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors: {logicalProcessorCount}");
         Console.WriteLine($"Benchmark and worker thread priority: {ThreadPriority.Highest}");
-        Console.WriteLine($"Each implementation runs in isolation and reports the fastest of {TrialCount} runs.");
+        Console.WriteLine($"Implementations run in isolated warmed batches of {TrialsPerBatch} trials and report the fastest of {TrialCount} runs.");
         Console.WriteLine();
 
         RunBenchmarks(logicalProcessorCount);
@@ -30,60 +36,80 @@ internal static class Program
     {
         Console.WriteLine($"Requested workers: {workerCount} (all logical processors)");
 
-        BenchmarkMeasurement[,] concurrentQueueResults;
-        using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
+        var workloads = Enum.GetValues<BenchmarkWorkload>();
+        var concurrentQueueTrials = new BenchmarkMeasurement[workloads.Length, JobCounts.Length, TrialCount];
+        var directThreadTrials = new BenchmarkMeasurement[workloads.Length, JobCounts.Length, TrialCount];
+        var hybridTrials = new BenchmarkMeasurement[workloads.Length, JobCounts.Length, TrialCount];
+
+        for (var batchStart = 0; batchStart < TrialCount; batchStart += TrialsPerBatch)
         {
-            Console.WriteLine($"ConcurrentQueue: {concurrentQueue.WorkerCount} workers; affinity {concurrentQueue.AffinityDescription}");
-            concurrentQueueResults = RunAll(concurrentQueue);
+            using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
+            {
+                if (batchStart == 0)
+                {
+                    Console.WriteLine($"ConcurrentQueue: {concurrentQueue.WorkerCount} workers; affinity {concurrentQueue.AffinityDescription}");
+                }
+
+                WarmUp(concurrentQueue);
+                RunBatch(concurrentQueue, concurrentQueueTrials, workloads, batchStart);
+            }
+
+            Thread.Sleep(WorkerShutdownMilliseconds);
+
+            using (var directThread = new DirectThreadSchedulerBenchmark(workerCount, DirectQueueCapacity))
+            {
+                if (batchStart == 0)
+                {
+                    Console.WriteLine($"DirectThread: {directThread.WorkerCount} workers; {directThread.QueueCapacity} queue slots/worker; affinity {directThread.AffinityDescription}");
+                }
+
+                WarmUp(directThread);
+                RunBatch(directThread, directThreadTrials, workloads, batchStart);
+            }
+
+            Thread.Sleep(WorkerShutdownMilliseconds);
+
+            using (var hybrid = new HybridSchedulerBenchmark(workerCount, DirectQueueCapacity))
+            {
+                if (batchStart == 0)
+                {
+                    Console.WriteLine($"Hybrid: {hybrid.WorkerCount} workers; {hybrid.DirectQueueCapacity} direct queue slots/worker; affinity {hybrid.AffinityDescription}");
+                }
+
+                WarmUp(hybrid);
+                RunBatch(hybrid, hybridTrials, workloads, batchStart);
+            }
+
+            Thread.Sleep(WorkerShutdownMilliseconds);
         }
 
-        Thread.Sleep(WorkerShutdownMilliseconds);
-
-        BenchmarkMeasurement[,] directThreadResults;
-        using (var directThread = new DirectThreadSchedulerBenchmark(workerCount, DirectQueueCapacity))
-        {
-            Console.WriteLine($"DirectThread: {directThread.WorkerCount} workers; {directThread.QueueCapacity} queue slots/worker; affinity {directThread.AffinityDescription}");
-            directThreadResults = RunAll(directThread);
-        }
-
-        Thread.Sleep(WorkerShutdownMilliseconds);
-
-        BenchmarkMeasurement[,] hybridResults;
-        using (var hybrid = new HybridSchedulerBenchmark(workerCount, DirectQueueCapacity))
-        {
-            Console.WriteLine($"Hybrid: {hybrid.WorkerCount} workers; {hybrid.DirectQueueCapacity} direct queue slots/worker; affinity {hybrid.AffinityDescription}");
-            hybridResults = RunAll(hybrid);
-        }
-
-        PrintAll(concurrentQueueResults, directThreadResults, hybridResults);
-        Thread.Sleep(WorkerShutdownMilliseconds);
+        PrintAll(Fastest(concurrentQueueTrials), Fastest(directThreadTrials), Fastest(hybridTrials));
     }
 
-    private static BenchmarkMeasurement[,] RunAll(ISchedulerBenchmark benchmark)
+    private static void WarmUp(ISchedulerBenchmark benchmark)
     {
         benchmark.RunAndWait(1_000, BenchmarkWorkload.Empty);
         benchmark.RunAndWait(100, BenchmarkWorkload.Uneven);
+    }
 
-        var workloads = Enum.GetValues<BenchmarkWorkload>();
-        var results = new BenchmarkMeasurement[workloads.Length, JobCounts.Length];
-
+    private static void RunBatch(
+        ISchedulerBenchmark benchmark,
+        BenchmarkMeasurement[,,] measurements,
+        BenchmarkWorkload[] workloads,
+        int batchStart)
+    {
         for (var workloadIndex = 0; workloadIndex < workloads.Length; workloadIndex++)
         {
-            var workload = workloads[workloadIndex];
-
             for (var jobCountIndex = 0; jobCountIndex < JobCounts.Length; jobCountIndex++)
             {
-                var trials = new BenchmarkMeasurement[TrialCount];
-                for (var trial = 0; trial < TrialCount; trial++)
+                for (var trial = batchStart; trial < batchStart + TrialsPerBatch; trial++)
                 {
-                    trials[trial] = benchmark.RunAndWait(JobCounts[jobCountIndex], workload);
+                    measurements[workloadIndex, jobCountIndex, trial] = benchmark.RunAndWait(
+                        JobCounts[jobCountIndex],
+                        workloads[workloadIndex]);
                 }
-
-                results[workloadIndex, jobCountIndex] = Fastest(trials);
             }
         }
-
-        return results;
     }
 
     private static void PrintAll(
@@ -114,18 +140,30 @@ internal static class Program
         }
     }
 
-    private static BenchmarkMeasurement Fastest(BenchmarkMeasurement[] measurements)
+    private static BenchmarkMeasurement[,] Fastest(BenchmarkMeasurement[,,] measurements)
     {
-        var fastest = measurements[0];
-        for (var index = 1; index < measurements.Length; index++)
+        var workloads = measurements.GetLength(0);
+        var jobCounts = measurements.GetLength(1);
+        var results = new BenchmarkMeasurement[workloads, jobCounts];
+
+        for (var workload = 0; workload < workloads; workload++)
         {
-            if (measurements[index].Elapsed < fastest.Elapsed)
+            for (var jobCount = 0; jobCount < jobCounts; jobCount++)
             {
-                fastest = measurements[index];
+                var fastest = measurements[workload, jobCount, 0];
+                for (var trial = 1; trial < TrialCount; trial++)
+                {
+                    if (measurements[workload, jobCount, trial].Elapsed < fastest.Elapsed)
+                    {
+                        fastest = measurements[workload, jobCount, trial];
+                    }
+                }
+
+                results[workload, jobCount] = fastest;
             }
         }
 
-        return fastest;
+        return results;
     }
 
 }
