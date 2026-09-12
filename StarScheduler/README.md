@@ -1,44 +1,53 @@
-# StarScheduler proof of concept
+# StarScheduler simple-batch scheduler
 
-`StarScheduler` is a deliberately narrow experiment for main-thread-to-worker job dispatch:
+This implementation is intentionally separate from the reference scheduler in `StarEcs/Scheduler`. It retains the reference scheduler's shared incoming queue, worker-local Chase-Lev queues, work stealing, waiter participation, and `ManualResetEventSlim` worker wake-up pattern, but removes job handles and arbitrary execution graphs.
 
-- one producer (the thread that constructs the scheduler);
-- one fixed SPSC ring per worker;
-- exactly eight work items per ring;
-- round-robin dispatch, skipping full workers;
-- no allocations, locks, CAS operations, or kernel calls on the steady-state scheduling path;
-- one millisecond of polling with the x86 `PAUSE` instruction, followed by repeated 10 ms sleeps while idle.
+## Job and completion model
 
-Each work item is a managed function pointer plus an opaque native-sized state value (16 bytes on x64). A worker queue uses one cache line for producer-owned sequencing, one for consumer-owned sequencing, and two for its eight work items. The 256-byte block is allocated once with 64-byte alignment.
+Every queued job is a fixed 32-byte unmanaged value:
+
+- `int Start`;
+- `int End`;
+- managed function pointer;
+- opaque eight-byte context;
+- pointer to the caller-owned completion counter.
+
+The producer initializes the counter to the exact number of jobs. Every worker, producer fallback, or waiting thread decrements it exactly once after executing a job. The counter must be stack-allocated, unmanaged, or pinned, and must remain valid until `Complete` returns.
 
 ```csharp
 using StarEcs;
 
-static void Run(nint state)
+static unsafe void ExecuteRange(int start, int end, nint context)
 {
-    // Interpret state and execute the job.
+    var values = (int*)context;
+    for (var index = start; index < end; index++)
+    {
+        values[index]++;
+    }
 }
 
 unsafe
 {
     using var scheduler = new StarScheduler();
+    var values = stackalloc int[500];
+    var remainingJobs = 500;
 
-    if (!scheduler.TrySchedule(&Run, state: 42))
+    for (var index = 0; index < 500; index++)
     {
-        // All per-worker rings are currently full. Retry or apply backpressure.
+        scheduler.Schedule(index, index + 1, &ExecuteRange, (nint)values, &remainingJobs);
     }
 
-    scheduler.CompleteAllScheduled();
+    scheduler.Complete(&remainingJobs);
 }
 ```
 
-The callback and anything referenced by `state` must remain valid until execution completes. `CompleteAllScheduled` waits for every callback published before the call by comparing each worker's published and completed sequences. `Dispose` must be called by the creating thread; it stops publication, drains queued jobs, and joins the workers.
+`Schedule` first tries the fixed incoming queue. If it is saturated, the producer executes the job synchronously, so queue capacity never limits the number of jobs in a batch. `Complete` executes incoming and stolen jobs while waiting. Callback exceptions are collected on the exceptional path; after all jobs finish, `Complete` throws a single `AggregateException`.
 
-## Hardware boundary
+The caller must initialize the counter accurately. Scheduling fewer jobs than the initial value prevents completion; scheduling more can make the counter negative and invalidate the completion lifetime.
 
-The scheduler minimizes and aligns the transfer working set, but software cannot guarantee that job data always remains in L3 or is never written to RAM. Cache residency, cache-to-cache transfers, eviction, NUMA placement, OS scheduling, and sleep duration are controlled by the CPU and operating system. `Thread.Sleep(10)` means a worker is not scheduled for at least the requested interval; the actual wake time can be later. These are performance targets to validate on the deployment hardware, not semantic guarantees.
+## Reference comparison
 
-Run the dependency-free microbenchmark in Release mode:
+The two benchmark adapters are intentionally isolated under `StarEcs.Benchmarks/Implementations/ReferenceScheduler` and `StarEcs.Benchmarks/Implementations/StarScheduler`. Run the comparison in Release mode:
 
 ```powershell
 dotnet run --project StarEcs/StarEcs.Benchmarks/StarEcs.Benchmarks.csproj -c Release

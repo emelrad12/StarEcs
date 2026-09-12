@@ -1,18 +1,19 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace StarEcs.StarSchedulerInternals;
 
-internal sealed class StarSchedulerWorker
+internal sealed class StarSchedulerWorker : IDisposable
 {
-    private readonly SpscJobQueue _queue;
+    private readonly int _workerIndex;
+    private readonly StarScheduler _scheduler;
     private readonly Thread _thread;
-    private Exception? _unhandledException;
     private int _stopRequested;
 
-    internal StarSchedulerWorker(int workerIndex, SpscJobQueue queue)
+    internal StarSchedulerWorker(StarScheduler scheduler, int workerIndex, int queueCapacity)
     {
-        _queue = queue;
+        _scheduler = scheduler;
+        _workerIndex = workerIndex;
+        LocalQueue = new(queueCapacity);
         _thread = new Thread(Run)
         {
             IsBackground = true,
@@ -20,7 +21,7 @@ internal sealed class StarSchedulerWorker
         };
     }
 
-    internal Exception? UnhandledException => Volatile.Read(ref _unhandledException);
+    internal FixedWorkStealingQueue LocalQueue { get; }
 
     internal void Start()
     {
@@ -37,64 +38,64 @@ internal sealed class StarSchedulerWorker
         _thread.Join();
     }
 
+    public void Dispose()
+    {
+        LocalQueue.Dispose();
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Run()
     {
-        var idleBackoff = WorkerIdleBackoff.CreateForCurrentPlatform();
-        idleBackoff.Begin(Stopwatch.GetTimestamp());
-
-        var timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
-        var sleeping = false;
-        var executedWork = false;
-
         while (true)
         {
-            if (_queue.TryDequeue(out var item))
+            if (TryAcquireJob(out var job))
             {
-                try
-                {
-                    item.Execute();
-                }
-                catch (Exception exception)
-                {
-                    Interlocked.CompareExchange(ref _unhandledException, exception, null);
-                }
-
-                _queue.MarkCompleted();
-                executedWork = true;
+                _scheduler.Execute(job);
                 continue;
             }
 
-            // Stop only after the producer has been closed and this queue is drained.
             if (Volatile.Read(ref _stopRequested) != 0)
             {
                 return;
             }
 
-            if (executedWork)
-            {
-                idleBackoff.Begin(Stopwatch.GetTimestamp());
-                timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
-                sleeping = false;
-                executedWork = false;
-            }
+            // Reset before the second check. A producer racing after the check sets
+            // the event; work found by this worker sets it again for other workers.
+            _scheduler.ResetWorkAvailable();
 
-            if (sleeping)
+            if (TryAcquireJob(out job))
             {
-                Thread.Sleep(WorkerIdleBackoff.SleepMilliseconds);
+                _scheduler.SignalWorkAvailable();
+                _scheduler.Execute(job);
                 continue;
             }
 
-            WorkerIdleBackoff.LowPowerPause();
-            timestampChecksRemaining--;
-
-            if (timestampChecksRemaining != 0)
+            if (Volatile.Read(ref _stopRequested) != 0)
             {
-                continue;
+                return;
             }
 
-            timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
-            sleeping = idleBackoff.ShouldSleep(Stopwatch.GetTimestamp());
+            _scheduler.WaitForWork();
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryAcquireJob(out QueuedJob job)
+    {
+        while (LocalQueue.HasCapacity && _scheduler.TryTakeIncoming(out var incomingJob))
+        {
+            if (!LocalQueue.TryPushBottom(incomingJob))
+            {
+                job = incomingJob;
+                return true;
+            }
+        }
+
+        if (LocalQueue.TryPopBottom(out job))
+        {
+            return true;
+        }
+
+        return _scheduler.TrySteal(_workerIndex, out job);
     }
 }

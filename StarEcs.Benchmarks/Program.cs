@@ -1,139 +1,73 @@
-using System.Diagnostics;
-using System.Runtime.Intrinsics.X86;
-using StarEcs.StarSchedulerInternals;
+using StarEcs.Benchmarks.Implementations.ReferenceScheduler;
+using StarEcs.Benchmarks.Implementations.StarScheduler;
 
 namespace StarEcs.Benchmarks;
 
-internal static unsafe class Program
+internal static class Program
 {
-    private const int WarmupItemCount = 250_000;
-    private const int MeasuredItemCount = 5_000_000;
     private const int TrialCount = 5;
-
-    private static void NoOp(nint state)
-    {
-    }
+    private static readonly int[] JobCounts = [10, 50, 1_000, 20_000];
 
     private static void Main()
     {
-        Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors: {Environment.ProcessorCount}");
-        Console.WriteLine($"X86 PAUSE supported: {X86Base.IsSupported}; queue: {SpscJobQueue.Capacity} items / {SpscJobQueue.StorageSizeInBytes} bytes");
+        var workerCount = Environment.ProcessorCount;
+        var maximumJobCount = JobCounts[^1];
+
+        Console.WriteLine($"Runtime: {Environment.Version}; OS: {Environment.OSVersion}; logical processors/workers: {workerCount}");
+        Console.WriteLine("Each result is the median of five Release trials; job objects and scheduler startup are outside measurement.");
         Console.WriteLine();
 
-        MeasureRawQueue(WarmupItemCount);
-        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
-        MeasureScheduler(scheduler, WarmupItemCount);
+        using var reference = new ReferenceSchedulerBenchmark(workerCount, maximumJobCount);
+        using var replacement = new StarSchedulerBenchmark(workerCount);
 
-        var rawResults = new Measurement[TrialCount];
-        var schedulerResults = new Measurement[TrialCount];
+        reference.Run(1_000, BenchmarkWorkload.Empty);
+        replacement.Run(1_000, BenchmarkWorkload.Empty);
+        reference.Run(1_000, BenchmarkWorkload.Uneven);
+        replacement.Run(1_000, BenchmarkWorkload.Uneven);
 
-        for (var trial = 0; trial < TrialCount; trial++)
+        foreach (var workload in Enum.GetValues<BenchmarkWorkload>())
         {
-            rawResults[trial] = MeasureRawQueue(MeasuredItemCount);
-            schedulerResults[trial] = MeasureScheduler(scheduler, MeasuredItemCount);
-        }
+            Console.WriteLine($"{workload} jobs");
 
-        PrintMedian("Raw one-producer/one-consumer queue", rawResults);
-        PrintMedian("StarScheduler, one worker + callback", schedulerResults);
-        Console.WriteLine("Results are topology- and load-dependent; collect them on target hardware in an otherwise idle process.");
-    }
-
-    private static Measurement MeasureRawQueue(int itemCount)
-    {
-        using var queue = new SpscJobQueue();
-        var start = 0;
-        var consumerFinished = 0;
-        var sequenceWasValid = true;
-
-        var consumer = new Thread(() =>
-        {
-            while (Volatile.Read(ref start) == 0)
+            foreach (var jobCount in JobCounts)
             {
-                WorkerIdleBackoff.LowPowerPause();
-            }
+                var referenceResults = new BenchmarkMeasurement[TrialCount];
+                var replacementResults = new BenchmarkMeasurement[TrialCount];
 
-            for (var expectedSequence = 1; expectedSequence <= itemCount; expectedSequence++)
-            {
-                StarWorkItem item;
-                while (!queue.TryDequeue(out item))
+                for (var trial = 0; trial < TrialCount; trial++)
                 {
-                    WorkerIdleBackoff.LowPowerPause();
+                    if ((trial & 1) == 0)
+                    {
+                        referenceResults[trial] = reference.Run(jobCount, workload);
+                        replacementResults[trial] = replacement.Run(jobCount, workload);
+                    }
+                    else
+                    {
+                        replacementResults[trial] = replacement.Run(jobCount, workload);
+                        referenceResults[trial] = reference.Run(jobCount, workload);
+                    }
                 }
 
-                sequenceWasValid &= item.State == expectedSequence;
-                queue.MarkCompleted();
+                var referenceMedian = Median(referenceResults);
+                var replacementMedian = Median(replacementResults);
+                Print(jobCount, "reference", referenceMedian);
+                Print(jobCount, "replacement", replacementMedian);
             }
 
-            Volatile.Write(ref consumerFinished, 1);
-        })
-        {
-            IsBackground = true,
-            Name = "StarScheduler raw queue benchmark consumer",
-        };
-
-        consumer.Start();
-        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        var startedAt = Stopwatch.GetTimestamp();
-        Volatile.Write(ref start, 1);
-
-        for (var sequence = 1; sequence <= itemCount; sequence++)
-        {
-            var item = new StarWorkItem(&NoOp, sequence);
-            while (!queue.TryEnqueue(item))
-            {
-                WorkerIdleBackoff.LowPowerPause();
-            }
+            Console.WriteLine();
         }
 
-        while (Volatile.Read(ref consumerFinished) == 0)
-        {
-            WorkerIdleBackoff.LowPowerPause();
-        }
-
-        var elapsed = Stopwatch.GetElapsedTime(startedAt);
-        var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        consumer.Join();
-
-        if (!sequenceWasValid)
-        {
-            throw new InvalidOperationException("The queue benchmark observed an invalid sequence.");
-        }
-
-        return new(elapsed, allocatedBytes, itemCount);
+        Console.WriteLine("Results are topology- and load-dependent; rerun on the target hardware in an otherwise idle process.");
     }
 
-    private static Measurement MeasureScheduler(global::StarEcs.StarScheduler scheduler, int itemCount)
+    private static BenchmarkMeasurement Median(BenchmarkMeasurement[] measurements)
     {
-        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-        var startedAt = Stopwatch.GetTimestamp();
-
-        for (var sequence = 1; sequence <= itemCount; sequence++)
-        {
-            while (!scheduler.TrySchedule(&NoOp, sequence))
-            {
-                WorkerIdleBackoff.LowPowerPause();
-            }
-        }
-
-        scheduler.CompleteAllScheduled();
-
-        var elapsed = Stopwatch.GetElapsedTime(startedAt);
-        var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - allocatedBefore;
-        return new(elapsed, allocatedBytes, itemCount);
+        Array.Sort(measurements, static (left, right) => left.Elapsed.CompareTo(right.Elapsed));
+        return measurements[measurements.Length / 2];
     }
 
-    private static void PrintMedian(string name, Measurement[] results)
+    private static void Print(int jobCount, string implementation, BenchmarkMeasurement result)
     {
-        Array.Sort(results, static (left, right) => left.Elapsed.CompareTo(right.Elapsed));
-        var result = results[results.Length / 2];
-
-        Console.WriteLine(name);
-        Console.WriteLine($"  {result.ItemsPerSecond:N0} items/s; {result.NanosecondsPerItem:N2} ns/item; producer allocation: {result.AllocatedBytes:N0} B");
-    }
-
-    private readonly record struct Measurement(TimeSpan Elapsed, long AllocatedBytes, int ItemCount)
-    {
-        internal double ItemsPerSecond => ItemCount / Elapsed.TotalSeconds;
-        internal double NanosecondsPerItem => Elapsed.TotalNanoseconds / ItemCount;
+        Console.WriteLine($"  {jobCount,6:N0} {implementation,-11}: {result.JobsPerSecond,14:N0} jobs/s; {result.NanosecondsPerJob,10:N2} ns/job; allocation producer/process {result.ProducerAllocatedBytes:N0}/{result.ProcessAllocatedBytes:N0} B");
     }
 }

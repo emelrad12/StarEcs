@@ -1,252 +1,207 @@
-using System.Runtime.InteropServices;
-
 namespace StarEcs.Tests.StarScheduler;
 
 [TestClass]
 [DoNotParallelize]
 public sealed unsafe class StarSchedulerTests
 {
-    private static void CountDown(nint state)
+    private static void CountRange(int start, int end, nint context)
     {
-        var handle = GCHandle.FromIntPtr(state);
-        ((CountdownEvent)handle.Target!).Signal();
+        Interlocked.Add(ref *(int*)context, end - start);
     }
 
-    private static void NoOp(nint state)
+    private static void NoOp(int start, int end, nint context)
     {
     }
 
-    private static void Throw(nint state)
+    private static void RecordExecutingThread(int start, int end, nint context)
     {
-        throw new InvalidOperationException("Expected test fault.");
+        Volatile.Write(ref *(int*)context, Environment.CurrentManagedThreadId);
     }
 
-    private static void BlockUntilReleased(nint state)
+    private static void ThrowForFirstTwoJobs(int start, int end, nint context)
     {
-        var handle = GCHandle.FromIntPtr(state);
-        var blocker = (CallbackBlocker)handle.Target!;
-        blocker.Started.Set();
-        blocker.Release.Wait();
-        Volatile.Write(ref blocker.Finished, 1);
+        if (start < 2)
+        {
+            throw new InvalidOperationException($"Expected fault {start}.");
+        }
+
+        Interlocked.Increment(ref *(int*)context);
     }
 
     [TestMethod]
-    public void ScheduledCallbacksExecute()
+    public void CompleteWaitsForAllScheduledJobs()
     {
-        using var completed = new CountdownEvent(32);
-        var handle = GCHandle.Alloc(completed);
+        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 2, incomingQueueCapacity: 64, workerQueueCapacity: 8);
+        var remainingJobs = 500;
+        var executed = 0;
 
-        try
+        for (var index = 0; index < 500; index++)
         {
-            using var scheduler = new global::StarEcs.StarScheduler(workerCount: 2);
-            var state = GCHandle.ToIntPtr(handle);
-
-            for (var job = 0; job < 32; job++)
-            {
-                while (!scheduler.TrySchedule(&CountDown, state))
-                {
-                    Thread.Yield();
-                }
-            }
-
-            Assert.IsTrue(completed.Wait(TimeSpan.FromSeconds(2)));
+            scheduler.Schedule(index, index + 1, &CountRange, (nint)(&executed), &remainingJobs);
         }
-        finally
-        {
-            handle.Free();
-        }
+
+        scheduler.Complete(&remainingJobs);
+
+        Assert.AreEqual(0, remainingJobs);
+        Assert.AreEqual(500, executed);
     }
 
     [TestMethod]
-    public void SchedulerOnlyAcceptsWorkFromItsCreatingThread()
+    public void SaturatedQueueExecutesJobOnProducingThread()
     {
-        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
-        Exception? caught = null;
+        using var scheduler = new global::StarEcs.StarScheduler(workerCount: -1, incomingQueueCapacity: 2, workerQueueCapacity: 2);
+        var remainingJobs = 3;
+        var executingThread = 0;
 
-        var otherProducer = new Thread(() =>
+        scheduler.Schedule(0, 1, &NoOp, 0, &remainingJobs);
+        scheduler.Schedule(1, 2, &NoOp, 0, &remainingJobs);
+        scheduler.Schedule(2, 3, &RecordExecutingThread, (nint)(&executingThread), &remainingJobs);
+
+        Assert.AreEqual(Environment.CurrentManagedThreadId, executingThread);
+        Assert.AreEqual(2, remainingJobs);
+
+        scheduler.Complete(&remainingJobs);
+        Assert.AreEqual(0, remainingJobs);
+    }
+
+    [TestMethod]
+    public void CompleteExecutesQueuedJobsWhenThereAreNoWorkers()
+    {
+        using var scheduler = new global::StarEcs.StarScheduler(workerCount: -1, incomingQueueCapacity: 8, workerQueueCapacity: 2);
+        var remainingJobs = 8;
+        var executed = 0;
+
+        for (var index = 0; index < 8; index++)
         {
-            try
+            scheduler.Schedule(index, index + 1, &CountRange, (nint)(&executed), &remainingJobs);
+        }
+
+        scheduler.Complete(&remainingJobs);
+
+        Assert.AreEqual(8, executed);
+        Assert.AreEqual(0, remainingJobs);
+    }
+
+    [TestMethod]
+    public void AnyThreadCanProduceAndCompleteJobs()
+    {
+        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 2, incomingQueueCapacity: 64, workerQueueCapacity: 8);
+        var executed = 0;
+
+        var producer = new Thread(() =>
+        {
+            var remainingJobs = 1_000;
+            var localExecuted = 0;
+
+            for (var index = 0; index < 1_000; index++)
             {
-                scheduler.TrySchedule(&NoOp);
+                scheduler.Schedule(index, index + 1, &CountRange, (nint)(&localExecuted), &remainingJobs);
             }
-            catch (Exception exception)
-            {
-                caught = exception;
-            }
+
+            scheduler.Complete(&remainingJobs);
+            executed = localExecuted;
         });
 
-        otherProducer.Start();
-        otherProducer.Join();
-
-        Assert.IsInstanceOfType<InvalidOperationException>(caught);
+        producer.Start();
+        Assert.IsTrue(producer.Join(TimeSpan.FromSeconds(10)));
+        Assert.AreEqual(1_000, executed);
     }
 
     [TestMethod]
-    public void DisposeDrainsPublishedCallbacks()
+    public void MultipleProducersCanShareOneCompletionCounter()
     {
-        using var completed = new CountdownEvent(8);
-        var handle = GCHandle.Alloc(completed);
+        const int producerCount = 4;
+        const int jobsPerProducer = 5_000;
+        const int totalJobs = producerCount * jobsPerProducer;
 
-        try
+        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 4, incomingQueueCapacity: 256, workerQueueCapacity: 32);
+        var remainingJobs = totalJobs;
+        var executed = 0;
+        var remainingJobsAddress = (nint)(&remainingJobs);
+        var executedAddress = (nint)(&executed);
+        var producers = new Thread[producerCount];
+
+        for (var producerIndex = 0; producerIndex < producerCount; producerIndex++)
         {
-            var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
-            var state = GCHandle.ToIntPtr(handle);
-
-            for (var job = 0; job < 8; job++)
+            var capturedProducer = producerIndex;
+            producers[producerIndex] = new(() =>
             {
-                while (!scheduler.TrySchedule(&CountDown, state))
+                var firstJob = capturedProducer * jobsPerProducer;
+                for (var offset = 0; offset < jobsPerProducer; offset++)
                 {
-                    Thread.Yield();
+                    var jobIndex = firstJob + offset;
+                    scheduler.Schedule(jobIndex, jobIndex + 1, &CountRange, executedAddress, (int*)remainingJobsAddress);
                 }
-            }
-
-            scheduler.Dispose();
-
-            Assert.AreEqual(0, completed.CurrentCount);
-        }
-        finally
-        {
-            handle.Free();
-        }
-    }
-
-    [TestMethod]
-    public void SchedulerOnlyDisposesFromItsCreatingThread()
-    {
-        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
-        Exception? caught = null;
-
-        var otherThread = new Thread(() =>
-        {
-            try
-            {
-                scheduler.Dispose();
-            }
-            catch (Exception exception)
-            {
-                caught = exception;
-            }
-        });
-
-        otherThread.Start();
-        otherThread.Join();
-
-        Assert.IsInstanceOfType<InvalidOperationException>(caught);
-    }
-
-    [TestMethod]
-    public void FaultedCallbackIsCapturedAndDoesNotStopWorker()
-    {
-        using var completed = new CountdownEvent(1);
-        var handle = GCHandle.Alloc(completed);
-
-        try
-        {
-            using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
-            Assert.IsTrue(scheduler.TrySchedule(&Throw));
-            Assert.IsTrue(scheduler.TrySchedule(&CountDown, GCHandle.ToIntPtr(handle)));
-
-            Assert.IsTrue(completed.Wait(TimeSpan.FromSeconds(2)));
-            Assert.IsInstanceOfType<InvalidOperationException>(scheduler.FirstUnhandledWorkItemException);
-        }
-        finally
-        {
-            handle.Free();
-        }
-    }
-
-    [TestMethod]
-    public void CompleteAllScheduledWaitsForADequeuedCallbackToFinish()
-    {
-        using var blocker = new CallbackBlocker();
-        var handle = GCHandle.Alloc(blocker);
-
-        try
-        {
-            using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
-            Assert.IsTrue(scheduler.TrySchedule(&BlockUntilReleased, GCHandle.ToIntPtr(handle)));
-            Assert.IsTrue(blocker.Started.Wait(TimeSpan.FromSeconds(2)));
-
-            var releaser = new Thread(() =>
-            {
-                Thread.Sleep(25);
-                blocker.Release.Set();
             });
-
-            releaser.Start();
-            scheduler.CompleteAllScheduled();
-            releaser.Join();
-
-            Assert.AreEqual(1, Volatile.Read(ref blocker.Finished));
         }
-        finally
+
+        foreach (var producer in producers)
         {
-            handle.Free();
+            producer.Start();
         }
+
+        scheduler.Complete(&remainingJobs);
+
+        foreach (var producer in producers)
+        {
+            Assert.IsTrue(producer.Join(TimeSpan.FromSeconds(10)));
+        }
+
+        Assert.AreEqual(0, remainingJobs);
+        Assert.AreEqual(totalJobs, executed);
     }
 
     [TestMethod]
-    public void CompleteAllScheduledOnlyRunsOnTheCreatingThread()
+    public void CompleteThrowsAggregateAfterEveryJobFinishes()
     {
-        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
-        Exception? caught = null;
+        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 2, incomingQueueCapacity: 8, workerQueueCapacity: 4);
+        var remainingJobs = 3;
+        var successfulJobs = 0;
 
-        var otherThread = new Thread(() =>
+        for (var index = 0; index < 3; index++)
         {
-            try
-            {
-                scheduler.CompleteAllScheduled();
-            }
-            catch (Exception exception)
-            {
-                caught = exception;
-            }
-        });
+            scheduler.Schedule(index, index + 1, &ThrowForFirstTwoJobs, (nint)(&successfulJobs), &remainingJobs);
+        }
 
-        otherThread.Start();
-        otherThread.Join();
+        var remainingJobsAddress = (nint)(&remainingJobs);
+        var exception = Assert.ThrowsExactly<AggregateException>(() => scheduler.Complete((int*)remainingJobsAddress));
 
-        Assert.IsInstanceOfType<InvalidOperationException>(caught);
+        Assert.AreEqual(0, remainingJobs);
+        Assert.AreEqual(1, successfulJobs);
+        Assert.HasCount(2, exception.InnerExceptions);
     }
 
     [TestMethod]
     public void ScheduleAndCompleteDoNotAllocateAfterWarmup()
     {
-        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1);
+        using var scheduler = new global::StarEcs.StarScheduler(workerCount: 1, incomingQueueCapacity: 8, workerQueueCapacity: 2);
+        var remainingJobs = 100;
+
+        for (var iteration = 0; iteration < 100; iteration++)
+        {
+            remainingJobs = 100;
+            for (var job = 0; job < 100; job++)
+            {
+                scheduler.Schedule(job, job + 1, &NoOp, 0, &remainingJobs);
+            }
+
+            scheduler.Complete(&remainingJobs);
+        }
+
+        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
 
         for (var iteration = 0; iteration < 1_000; iteration++)
         {
-            while (!scheduler.TrySchedule(&NoOp))
+            remainingJobs = 100;
+            for (var job = 0; job < 100; job++)
             {
-                Thread.Yield();
+                scheduler.Schedule(job, job + 1, &NoOp, 0, &remainingJobs);
             }
-        }
 
-        scheduler.CompleteAllScheduled();
-        var allSchedulesSucceeded = true;
-        var allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
-
-        for (var iteration = 0; iteration < 10_000; iteration++)
-        {
-            allSchedulesSucceeded &= scheduler.TrySchedule(&NoOp);
-            scheduler.CompleteAllScheduled();
+            scheduler.Complete(&remainingJobs);
         }
 
         var allocatedAfter = GC.GetAllocatedBytesForCurrentThread();
-        Assert.IsTrue(allSchedulesSucceeded);
         Assert.AreEqual(allocatedBefore, allocatedAfter);
-    }
-
-    private sealed class CallbackBlocker : IDisposable
-    {
-        internal int Finished;
-        internal ManualResetEventSlim Release { get; } = new(false);
-        internal ManualResetEventSlim Started { get; } = new(false);
-
-        public void Dispose()
-        {
-            Started.Dispose();
-            Release.Dispose();
-        }
     }
 }

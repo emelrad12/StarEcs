@@ -4,38 +4,41 @@ using StarEcs.StarSchedulerInternals;
 namespace StarEcs;
 
 /// <summary>
-/// A proof-of-concept, allocation-free dispatcher with one fixed SPSC queue per worker.
-/// Scheduling is intentionally restricted to the thread that creates this instance.
+/// A bounded, allocation-free job scheduler for independent range jobs. Producers
+/// own completion counters; there are no job handles or execution graphs.
 /// </summary>
 public sealed unsafe class StarScheduler : IDisposable
 {
-    /// <summary>The exact number of queued work items available to each worker.</summary>
-    public const int QueueCapacityPerWorker = SpscJobQueue.Capacity;
+    private const int DefaultIncomingQueueCapacity = 65_536;
+    private const int DefaultWorkerQueueCapacity = 32;
+    private const int WorkerEventSpinCount = 2_047;
+    private const int WorkerWaitMilliseconds = 100;
 
-    private readonly RoundRobinDispatcher _dispatcher;
-    private readonly int _producerThreadId;
-    private readonly SpscJobQueue[] _queues;
+    private readonly ExceptionRegistry _exceptions = new();
+    private readonly BoundedMpmcQueue _incomingQueue;
+    private readonly ManualResetEventSlim _workAvailable = new(false, WorkerEventSpinCount);
     private readonly StarSchedulerWorker[] _workers;
     private int _disposeState;
 
     /// <summary>
-    /// Creates and starts the workers. Passing zero reserves the creating thread and
-    /// creates one worker per remaining logical processor (or one on a single-core host).
+    /// Creates the scheduler. Zero workers selects one worker per logical processor;
+    /// a negative value creates no workers, which is useful for deterministic testing.
+    /// Queue capacities must be powers of two.
     /// </summary>
-    public StarScheduler(int workerCount = 0)
+    public StarScheduler(int workerCount = 0, int incomingQueueCapacity = DefaultIncomingQueueCapacity, int workerQueueCapacity = DefaultWorkerQueueCapacity)
     {
-        if (workerCount < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Worker count cannot be negative.");
-        }
-
         if (workerCount == 0)
         {
-            workerCount = Math.Max(1, Environment.ProcessorCount - 1);
+            workerCount = Environment.ProcessorCount;
+        }
+        else if (workerCount < 0)
+        {
+            workerCount = 0;
         }
 
-        _producerThreadId = Environment.CurrentManagedThreadId;
-        _queues = new SpscJobQueue[workerCount];
+        ValidateQueueCapacity(workerQueueCapacity, nameof(workerQueueCapacity));
+
+        _incomingQueue = new(incomingQueueCapacity);
         _workers = new StarSchedulerWorker[workerCount];
         var startedWorkerCount = 0;
 
@@ -43,12 +46,8 @@ public sealed unsafe class StarScheduler : IDisposable
         {
             for (var workerIndex = 0; workerIndex < workerCount; workerIndex++)
             {
-                var queue = new SpscJobQueue();
-                _queues[workerIndex] = queue;
-                _workers[workerIndex] = new(workerIndex, queue);
+                _workers[workerIndex] = new(this, workerIndex, workerQueueCapacity);
             }
-
-            _dispatcher = new(_queues);
 
             foreach (var worker in _workers)
             {
@@ -63,16 +62,20 @@ public sealed unsafe class StarScheduler : IDisposable
                 _workers[workerIndex].RequestStop();
             }
 
+            _workAvailable.Set();
+
             for (var workerIndex = 0; workerIndex < startedWorkerCount; workerIndex++)
             {
                 _workers[workerIndex].Join();
             }
 
-            foreach (var queue in _queues)
+            foreach (var worker in _workers)
             {
-                queue?.Dispose();
+                worker?.Dispose();
             }
 
+            _incomingQueue.Dispose();
+            _workAvailable.Dispose();
             throw;
         }
     }
@@ -81,67 +84,53 @@ public sealed unsafe class StarScheduler : IDisposable
     public int WorkerCount => _workers.Length;
 
     /// <summary>
-    /// Returns the first exception thrown by a work item, if any. A fault does not stop
-    /// a worker or prevent later work items from running.
+    /// Schedules one job. If the shared incoming queue is saturated, the calling
+    /// producer executes the job synchronously instead. The completion counter must
+    /// already include this job and remain valid until completion.
     /// </summary>
-    public Exception? FirstUnhandledWorkItemException
-    {
-        get
-        {
-            foreach (var worker in _workers)
-            {
-                if (worker.UnhandledException is { } exception)
-                {
-                    return exception;
-                }
-            }
-
-            return null;
-        }
-    }
-
-    /// <summary>
-    /// Tries to publish a work item to the workers in round-robin order.
-    /// Returns false when all eight slots on every worker are occupied.
-    /// </summary>
-    /// <remarks>
-    /// The callback and state must remain valid until the callback has finished. The
-    /// callback must be a managed static method. Only the creating thread may call this method.
-    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TrySchedule(delegate* managed<nint, void> callback, nint state = default)
+    public void Schedule(int start, int end, delegate* managed<int, int, nint, void> execute, nint context, int* remainingJobs)
     {
-        if (callback == null)
-        {
-            throw new ArgumentNullException(nameof(callback));
-        }
-
-        if (Environment.CurrentManagedThreadId != _producerThreadId)
-        {
-            ThrowWrongProducerThread();
-        }
-
         if (Volatile.Read(ref _disposeState) != 0)
         {
             ThrowDisposed();
         }
 
-        return _dispatcher.TryEnqueue(new(callback, state));
+        if (execute == null)
+        {
+            ThrowNullCallback();
+        }
+
+        if (remainingJobs == null)
+        {
+            ThrowNullCompletionPointer();
+        }
+
+        if (end <= start)
+        {
+            ThrowInvalidRange(start, end);
+        }
+
+        var job = new QueuedJob(start, end, execute, context, remainingJobs);
+        if (_incomingQueue.TryEnqueue(job))
+        {
+            _workAvailable.Set();
+            return;
+        }
+
+        Execute(job);
     }
 
     /// <summary>
-    /// Waits until every work item published before this call has finished executing.
+    /// Waits for the caller-owned counter to reach zero. While waiting, this thread
+    /// executes incoming work and steals from worker-local queues. After all jobs
+    /// finish, any exceptions associated with this counter are thrown together.
     /// </summary>
-    /// <remarks>
-    /// Only the creating thread may call this method. Because that thread is the sole
-    /// producer and is blocked here, each queue's published sequence remains stable
-    /// while it is being awaited; no per-call snapshot allocation is required.
-    /// </remarks>
-    public void CompleteAllScheduled()
+    public void Complete(int* remainingJobs)
     {
-        if (Environment.CurrentManagedThreadId != _producerThreadId)
+        if (remainingJobs == null)
         {
-            ThrowWrongProducerThread();
+            ThrowNullCompletionPointer();
         }
 
         if (Volatile.Read(ref _disposeState) != 0)
@@ -149,27 +138,47 @@ public sealed unsafe class StarScheduler : IDisposable
             ThrowDisposed();
         }
 
-        foreach (var queue in _queues)
+        while (true)
         {
-            var targetSequence = queue.PublishedSequence;
-            while (queue.CompletedSequence < targetSequence)
+            var remaining = Volatile.Read(ref *remainingJobs);
+            if (remaining == 0)
             {
-                WorkerIdleBackoff.LowPowerPause();
+                break;
+            }
+
+            if (remaining < 0)
+            {
+                ThrowNegativeCompletionCount(remaining);
+            }
+
+            if (!TryExecuteJobCore())
+            {
+                Thread.Yield();
             }
         }
+
+        _exceptions.ThrowIfAny((nint)remainingJobs);
     }
 
     /// <summary>
-    /// Stops accepting work, drains every per-worker queue, and joins all workers.
-    /// A currently executing callback must return before this method can complete.
+    /// Executes one incoming or stolen job on the calling thread, if available.
+    /// </summary>
+    public bool TryExecuteJob()
+    {
+        if (Volatile.Read(ref _disposeState) != 0)
+        {
+            ThrowDisposed();
+        }
+
+        return TryExecuteJobCore();
+    }
+
+    /// <summary>
+    /// Stops publication, drains available jobs, joins workers, and releases the
+    /// preallocated queues. Callers must keep completion pointers valid until return.
     /// </summary>
     public void Dispose()
     {
-        if (Environment.CurrentManagedThreadId != _producerThreadId)
-        {
-            ThrowWrongProducerThread();
-        }
-
         if (Interlocked.Exchange(ref _disposeState, 1) != 0)
         {
             return;
@@ -180,26 +189,132 @@ public sealed unsafe class StarScheduler : IDisposable
             worker.RequestStop();
         }
 
+        _workAvailable.Set();
+
+        while (TryExecuteJobCore())
+        {
+        }
+
         foreach (var worker in _workers)
         {
             worker.Join();
         }
 
-        foreach (var queue in _queues)
+        foreach (var worker in _workers)
         {
-            queue.Dispose();
+            worker.Dispose();
+        }
+
+        _workAvailable.Dispose();
+        _incomingQueue.Dispose();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryTakeIncoming(out QueuedJob job)
+    {
+        return _incomingQueue.TryDequeue(out job);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TrySteal(int excludedWorkerIndex, out QueuedJob job)
+    {
+        var workers = _workers;
+        for (var workerIndex = 0; workerIndex < workers.Length; workerIndex++)
+        {
+            if (workerIndex == excludedWorkerIndex)
+            {
+                continue;
+            }
+
+            if (workers[workerIndex].LocalQueue.TrySteal(out job))
+            {
+                return true;
+            }
+        }
+
+        job = default;
+        return false;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Execute(QueuedJob job)
+    {
+        try
+        {
+            job.Execute();
+        }
+        catch (Exception exception)
+        {
+            _exceptions.Record((nint)job.RemainingJobs, exception);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref *job.RemainingJobs);
         }
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowWrongProducerThread()
+    internal void ResetWorkAvailable()
     {
-        throw new InvalidOperationException("StarScheduler has a single producer; schedule work only from the thread that created it.");
+        _workAvailable.Reset();
+    }
+
+    internal void SignalWorkAvailable()
+    {
+        _workAvailable.Set();
+    }
+
+    internal void WaitForWork()
+    {
+        _workAvailable.Wait(WorkerWaitMilliseconds);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryExecuteJobCore()
+    {
+        if (_incomingQueue.TryDequeue(out var job) || TrySteal(-1, out job))
+        {
+            Execute(job);
+            return true;
+        }
+
+        return false;
+    }
+
+    private static void ValidateQueueCapacity(int capacity, string parameterName)
+    {
+        if (capacity < 2 || (capacity & (capacity - 1)) != 0)
+        {
+            throw new ArgumentOutOfRangeException(parameterName, capacity, "Queue capacity must be a power of two greater than or equal to two.");
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowDisposed()
     {
         throw new ObjectDisposedException(nameof(StarScheduler));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNullCallback()
+    {
+        throw new ArgumentNullException("execute");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNullCompletionPointer()
+    {
+        throw new ArgumentNullException("remainingJobs");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowInvalidRange(int start, int end)
+    {
+        throw new ArgumentOutOfRangeException(nameof(end), end, $"End must be greater than start ({start}).");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowNegativeCompletionCount(int remaining)
+    {
+        throw new InvalidOperationException($"The completion counter became negative ({remaining}). It must equal the exact number of scheduled jobs.");
     }
 }
