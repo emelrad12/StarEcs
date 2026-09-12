@@ -24,15 +24,14 @@ internal static class Program
         Console.WriteLine($"Each implementation runs in isolation. Serial results select from {TrialCount} runs; fire results select from {TrialCount / BenchmarkPlan.InFlightTrialCount} windows of {BenchmarkPlan.InFlightTrialCount} in-flight runs.");
         Console.WriteLine();
 
-        RunWorkerAxis("Half", Math.Max(1, logicalProcessorCount / 2));
-        RunWorkerAxis("Max", logicalProcessorCount);
+        RunBenchmarks(logicalProcessorCount);
 
         Console.WriteLine("Results are topology- and load-dependent; rerun on the target hardware in an otherwise idle process.");
     }
 
-    private static void RunWorkerAxis(string axisName, int workerCount)
+    private static void RunBenchmarks(int workerCount)
     {
-        Console.WriteLine($"Worker axis: {axisName} ({workerCount} workers)");
+        Console.WriteLine($"Workers: {workerCount} (all logical processors)");
 
         BenchmarkMeasurement[,,] concurrentQueueResults;
         using (var concurrentQueue = new ConcurrentQueueSchedulerBenchmark(workerCount))
