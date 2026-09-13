@@ -25,13 +25,15 @@ internal readonly unsafe struct SchedulerWorkItem
         int end,
         delegate* managed<int, int, nint, void> execute,
         nint context,
-        int* remainingJobs)
+        int* remainingJobs,
+        int stealPollInterval = 0)
     {
         Start = start;
         End = end;
         _execute = execute;
         Context = context;
         RemainingJobs = remainingJobs;
+        StealPollInterval = stealPollInterval;
     }
 
     internal int Start { get; }
@@ -42,10 +44,19 @@ internal readonly unsafe struct SchedulerWorkItem
 
     internal int* RemainingJobs { get; }
 
+    internal int StealPollInterval { get; }
+
     internal delegate* managed<int, int, nint, void> ExecutePointer => _execute;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute() => _execute(Start, End, Context);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Execute(int start, int end) => _execute(start, end, Context);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal SchedulerWorkItem Slice(int start, int end) =>
+        new(start, end, _execute, Context, RemainingJobs, StealPollInterval);
 }
 
 internal unsafe struct CompletionBatcher

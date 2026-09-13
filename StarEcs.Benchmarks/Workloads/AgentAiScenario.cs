@@ -7,7 +7,6 @@ namespace StarEcs.Benchmarks.Workloads;
 internal sealed unsafe class AgentAiScenario : FrameScenario
 {
     private const int AgentCount = 16_384;
-    private const int ChunkSize = 8;
     private const float DeltaTime = 1f / 60f;
 
     private readonly Context[] _contextStorage = BenchmarkData.Allocate<Context>(1);
@@ -68,14 +67,14 @@ internal sealed unsafe class AgentAiScenario : FrameScenario
         var context = (nint)_context;
         _stages =
         [
-            new("Sense nearby agents", AgentCount, ChunkSize, &SenseNearbyAgents, context),
-            new("Update needs", AgentCount, ChunkSize, &UpdateNeeds, context),
-            new("Score actions", AgentCount, ChunkSize, &ScoreActions, context),
-            new("Select behavior", AgentCount, ChunkSize, &SelectBehavior, context),
-            new("Compute steering", AgentCount, ChunkSize, &ComputeSteering, context),
-            new("Follow navigation paths", AgentCount, ChunkSize, &FollowNavigationPaths, context),
-            new("Integrate agents", AgentCount, ChunkSize, &IntegrateAgents, context),
-            new("Update blackboard memory", AgentCount, ChunkSize, &UpdateBlackboardMemory, context),
+            new("Sense nearby agents", AgentCount, &SenseNearbyAgents, context),
+            new("Update needs", AgentCount, &UpdateNeeds, context),
+            new("Score actions", AgentCount, &ScoreActions, context),
+            new("Select behavior", AgentCount, &SelectBehavior, context),
+            new("Compute steering", AgentCount, &ComputeSteering, context),
+            new("Follow navigation paths", AgentCount, &FollowNavigationPaths, context),
+            new("Integrate agents", AgentCount, &IntegrateAgents, context),
+            new("Update blackboard memory", AgentCount, &UpdateBlackboardMemory, context),
         ];
     }
 

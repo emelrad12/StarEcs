@@ -21,9 +21,9 @@ internal readonly unsafe struct FrameStage
     internal FrameStage(
         string name,
         int itemCount,
-        int chunkSize,
         delegate* managed<int, int, nint, void> execute,
-        nint context)
+        nint context,
+        int stealPollInterval = ProductionScheduler.DefaultStealPollInterval)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         if (itemCount <= 0)
@@ -31,35 +31,34 @@ internal readonly unsafe struct FrameStage
             throw new ArgumentOutOfRangeException(nameof(itemCount));
         }
 
-        if (chunkSize <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(chunkSize));
-        }
-
         if (execute == null)
         {
             throw new ArgumentNullException(nameof(execute));
         }
 
+        if (stealPollInterval <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(stealPollInterval));
+        }
+
         Name = name;
         ItemCount = itemCount;
-        ChunkSize = chunkSize;
         _execute = execute;
         Context = context;
+        StealPollInterval = stealPollInterval;
     }
 
     internal string Name { get; }
 
     internal int ItemCount { get; }
 
-    internal int ChunkSize { get; }
-
-    internal int JobCount => (ItemCount + ChunkSize - 1) / ChunkSize;
-
     internal nint Context { get; }
+
+    internal int StealPollInterval { get; }
 
     internal nint ExecuteAddress => (nint)_execute;
 
+    internal delegate* managed<int, int, nint, void> Execute => _execute;
 }
 
 internal abstract unsafe class FrameScenario
@@ -70,14 +69,14 @@ internal abstract unsafe class FrameScenario
 
     internal abstract int StateSizeInBytes { get; }
 
-    internal int JobsPerFrame
+    internal int ItemsPerFrame
     {
         get
         {
             var total = 0;
             foreach (var stage in Stages)
             {
-                total = checked(total + stage.JobCount);
+                total = checked(total + stage.ItemCount);
             }
 
             return total;
@@ -95,22 +94,12 @@ internal static unsafe class FrameRunner
     {
         foreach (var stage in scenario.Stages)
         {
-            var remainingJobs = stage.JobCount;
-            for (var start = 0; start < stage.ItemCount; start += stage.ChunkSize)
-            {
-                var end = Math.Min(start + stage.ChunkSize, stage.ItemCount);
-                while (!scheduler.TrySchedule(
-                           start,
-                           end,
-                           (delegate* managed<int, int, nint, void>)stage.ExecuteAddress,
-                           stage.Context,
-                           &remainingJobs))
-                {
-                    Thread.SpinWait(1);
-                }
-            }
-
-            scheduler.Complete(&remainingJobs);
+            scheduler.RunRange(
+                0,
+                stage.ItemCount,
+                stage.Execute,
+                stage.Context,
+                stage.StealPollInterval);
         }
 
         return scenario.Sample();

@@ -7,7 +7,6 @@ namespace StarEcs.Benchmarks.Workloads;
 internal sealed unsafe class EconomyScenario : FrameScenario
 {
     private const int SettlementCount = 24_576;
-    private const int ChunkSize = 12;
     private const float DeltaTime = 1f / 60f;
 
     private readonly int[] _buildingLevel = BenchmarkData.Allocate<int>(SettlementCount);
@@ -71,14 +70,14 @@ internal sealed unsafe class EconomyScenario : FrameScenario
         var context = (nint)_context;
         _stages =
         [
-            new("Harvest resources", SettlementCount, ChunkSize, &HarvestResources, context),
-            new("Manufacture goods", SettlementCount, ChunkSize, &ManufactureGoods, context),
-            new("Consume household needs", SettlementCount, ChunkSize, &ConsumeHouseholdNeeds, context),
-            new("Update market prices", SettlementCount, ChunkSize, &UpdateMarketPrices, context),
-            new("Evaluate trade routes", SettlementCount, ChunkSize, &EvaluateTradeRoutes, context),
-            new("Advance construction", SettlementCount, ChunkSize, &AdvanceConstruction, context),
-            new("Update population", SettlementCount, ChunkSize, &UpdatePopulation, context),
-            new("Collect taxes", SettlementCount, ChunkSize, &CollectTaxes, context),
+            new("Harvest resources", SettlementCount, &HarvestResources, context),
+            new("Manufacture goods", SettlementCount, &ManufactureGoods, context),
+            new("Consume household needs", SettlementCount, &ConsumeHouseholdNeeds, context),
+            new("Update market prices", SettlementCount, &UpdateMarketPrices, context),
+            new("Evaluate trade routes", SettlementCount, &EvaluateTradeRoutes, context),
+            new("Advance construction", SettlementCount, &AdvanceConstruction, context),
+            new("Update population", SettlementCount, &UpdatePopulation, context),
+            new("Collect taxes", SettlementCount, &CollectTaxes, context),
         ];
     }
 

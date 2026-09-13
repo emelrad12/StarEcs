@@ -123,7 +123,7 @@ internal unsafe struct DirectMailboxSlice
     }
 }
 
-[StructLayout(LayoutKind.Explicit, Size = 32)]
+[StructLayout(LayoutKind.Explicit, Size = 40)]
 internal unsafe struct DirectJobSlot
 {
     [FieldOffset(0)]
@@ -141,6 +141,9 @@ internal unsafe struct DirectJobSlot
     [FieldOffset(24)]
     private int* _remainingJobs;
 
+    [FieldOffset(32)]
+    private int _stealPollInterval;
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryPublish(SchedulerWorkItem item)
     {
@@ -153,6 +156,7 @@ internal unsafe struct DirectJobSlot
         _end = item.End;
         _context = item.Context;
         _remainingJobs = item.RemainingJobs;
+        _stealPollInterval = item.StealPollInterval;
         Volatile.Write(ref _execute, (nint)item.ExecutePointer);
         return true;
     }
@@ -172,7 +176,8 @@ internal unsafe struct DirectJobSlot
             _end,
             (delegate* managed<int, int, nint, void>)execute,
             _context,
-            _remainingJobs);
+            _remainingJobs,
+            _stealPollInterval);
         Volatile.Write(ref _execute, 0);
         return true;
     }

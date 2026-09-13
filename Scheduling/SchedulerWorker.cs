@@ -125,6 +125,8 @@ internal sealed unsafe class SchedulerWorker
                     return;
                 }
 
+                _scheduler.RequestSteal();
+
                 if (executedWork)
                 {
                     idleBackoff.Begin(Stopwatch.GetTimestamp());

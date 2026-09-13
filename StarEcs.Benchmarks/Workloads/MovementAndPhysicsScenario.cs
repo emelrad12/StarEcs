@@ -7,7 +7,6 @@ namespace StarEcs.Benchmarks.Workloads;
 internal sealed unsafe class MovementAndPhysicsScenario : FrameScenario
 {
     private const int EntityCount = 65_536;
-    private const int ChunkSize = 32;
     private const float DeltaTime = 1f / 60f;
     private const float WorldExtent = 512f;
 
@@ -58,13 +57,13 @@ internal sealed unsafe class MovementAndPhysicsScenario : FrameScenario
         var context = (nint)_context;
         _stages =
         [
-            new("Gather input forces", EntityCount, ChunkSize, &GatherInputForces, context),
-            new("Integrate velocity", EntityCount, ChunkSize, &IntegrateVelocity, context),
-            new("Sample terrain", EntityCount, ChunkSize, &SampleTerrain, context),
-            new("Integrate position", EntityCount, ChunkSize, &IntegratePosition, context),
-            new("Resolve world bounds", EntityCount, ChunkSize, &ResolveWorldBounds, context),
-            new("Update spatial cells", EntityCount, ChunkSize, &UpdateSpatialCells, context),
-            new("Build render transforms", EntityCount, ChunkSize, &BuildRenderTransforms, context),
+            new("Gather input forces", EntityCount, &GatherInputForces, context),
+            new("Integrate velocity", EntityCount, &IntegrateVelocity, context),
+            new("Sample terrain", EntityCount, &SampleTerrain, context),
+            new("Integrate position", EntityCount, &IntegratePosition, context),
+            new("Resolve world bounds", EntityCount, &ResolveWorldBounds, context),
+            new("Update spatial cells", EntityCount, &UpdateSpatialCells, context),
+            new("Build render transforms", EntityCount, &BuildRenderTransforms, context),
         ];
     }
 

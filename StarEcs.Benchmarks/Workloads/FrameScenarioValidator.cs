@@ -6,7 +6,6 @@ namespace StarEcs.Benchmarks.Workloads;
 internal static class FrameScenarioValidator
 {
     private const int MinimumStages = 6;
-    private const int MinimumJobsPerFrame = 4_096;
     private const int MaximumStateSizeInBytes = 8 * 1_024 * 1_024;
     private const int ExpectedSystemCount = 40;
 
@@ -67,7 +66,7 @@ internal static class FrameScenarioValidator
         }
 
         Console.WriteLine(
-            $"{kind}: {reference.Stages.Length} systems, {reference.JobsPerFrame:N0} jobs/frame, " +
+            $"{kind}: {reference.Stages.Length} systems, {reference.ItemsPerFrame:N0} item executions/frame, " +
             $"{reference.StateSizeInBytes / 1_024.0:N1} KiB state, hash 0x{expectedHash:X16}");
         return reference.Stages.Length;
     }
@@ -78,12 +77,6 @@ internal static class FrameScenarioValidator
         {
             throw new InvalidOperationException(
                 $"{scenario.Kind} has {scenario.Stages.Length} systems; expected at least {MinimumStages}.");
-        }
-
-        if (scenario.JobsPerFrame < MinimumJobsPerFrame)
-        {
-            throw new InvalidOperationException(
-                $"{scenario.Kind} has only {scenario.JobsPerFrame} jobs per frame.");
         }
 
         if (scenario.StateSizeInBytes is <= 0 or > MaximumStateSizeInBytes)

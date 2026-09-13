@@ -7,7 +7,6 @@ namespace StarEcs.Benchmarks.Workloads;
 internal sealed unsafe class CrowdedCombatScenario : FrameScenario
 {
     private const int UnitCount = 32_768;
-    private const int ChunkSize = 16;
     private const float DeltaTime = 1f / 60f;
 
     private readonly int[] _alive = BenchmarkData.Allocate<int>(UnitCount);
@@ -74,15 +73,15 @@ internal sealed unsafe class CrowdedCombatScenario : FrameScenario
         var context = (nint)_context;
         _stages =
         [
-            new("Tick weapon cooldowns", UnitCount, ChunkSize, &TickCooldowns, context),
-            new("Acquire nearby targets", UnitCount, ChunkSize, &AcquireTargets, context),
-            new("Update aim vectors", UnitCount, ChunkSize, &UpdateAim, context),
-            new("Evaluate attacks", UnitCount, ChunkSize, &EvaluateAttacks, context),
-            new("Gather incoming damage", UnitCount, ChunkSize, &GatherIncomingDamage, context),
-            new("Resolve armor and damage", UnitCount, ChunkSize, &ResolveDamage, context),
-            new("Update morale", UnitCount, ChunkSize, &UpdateMorale, context),
-            new("Tick status effects", UnitCount, ChunkSize, &TickStatuses, context),
-            new("Update alive state", UnitCount, ChunkSize, &UpdateAliveState, context),
+            new("Tick weapon cooldowns", UnitCount, &TickCooldowns, context),
+            new("Acquire nearby targets", UnitCount, &AcquireTargets, context),
+            new("Update aim vectors", UnitCount, &UpdateAim, context),
+            new("Evaluate attacks", UnitCount, &EvaluateAttacks, context),
+            new("Gather incoming damage", UnitCount, &GatherIncomingDamage, context),
+            new("Resolve armor and damage", UnitCount, &ResolveDamage, context),
+            new("Update morale", UnitCount, &UpdateMorale, context),
+            new("Tick status effects", UnitCount, &TickStatuses, context),
+            new("Update alive state", UnitCount, &UpdateAliveState, context),
         ];
     }
 

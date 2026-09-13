@@ -5,6 +5,7 @@ namespace StarEcs.Scheduling;
 
 internal sealed unsafe class Scheduler : IDisposable
 {
+    internal const int DefaultStealPollInterval = 32;
     private const SchedulerFeatures SupportedFeatures =
         SchedulerFeatures.Direct | SchedulerFeatures.Concurrent | SchedulerFeatures.SingleThreaded;
 
@@ -20,6 +21,8 @@ internal sealed unsafe class Scheduler : IDisposable
     private int _disposeState;
     private bool _mainAffinityApplied;
     private int _nextConcurrentWakeWorker = -1;
+    private int _rangeState;
+    private int _stealRequested;
     private SchedulerAffinity.WindowsGroupAffinity _previousMainAffinity;
 
     internal Scheduler(
@@ -252,6 +255,98 @@ internal sealed unsafe class Scheduler : IDisposable
         return true;
     }
 
+    internal void RunRange(
+        int start,
+        int end,
+        delegate* managed<int, int, nint, void> execute,
+        nint context,
+        int stealPollInterval = DefaultStealPollInterval)
+    {
+        if (execute == null)
+        {
+            ThrowNullCallback();
+        }
+
+        if (end <= start)
+        {
+            ThrowInvalidRange(start, end);
+        }
+
+        if (stealPollInterval <= 0)
+        {
+            ThrowInvalidStealPollInterval(stealPollInterval);
+        }
+
+        EnsureProducerThreadForDirect();
+
+        if (Volatile.Read(ref _disposeState) != 0)
+        {
+            ThrowDisposed();
+        }
+
+        if (_workers.Length == 0)
+        {
+            var remainingJob = 1;
+            TrySchedule(start, end, execute, context, &remainingJob);
+            Complete(&remainingJob);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _rangeState, 1, 0) != 0)
+        {
+            ThrowRangeAlreadyRunning();
+        }
+
+        var rangeLength = (long)end - start;
+        var initialRangeCount = (int)Math.Min(rangeLength, _workers.Length);
+        var remainingJobs = initialRangeCount;
+        var scheduledRangeCount = 0;
+        var effectiveStealPollInterval = _concurrentJobs is null ? 0 : stealPollInterval;
+
+        try
+        {
+            Volatile.Write(ref _stealRequested, 0);
+            var rangeSize = rangeLength / initialRangeCount;
+            var largerRangeCount = rangeLength % initialRangeCount;
+            long nextStart = start;
+
+            for (var rangeIndex = 0; rangeIndex < initialRangeCount; rangeIndex++)
+            {
+                var nextEnd = nextStart + rangeSize + (rangeIndex < largerRangeCount ? 1 : 0);
+                var item = new SchedulerWorkItem(
+                    (int)nextStart,
+                    (int)nextEnd,
+                    execute,
+                    context,
+                    &remainingJobs,
+                    effectiveStealPollInterval);
+                ScheduleInitialRange(item, rangeIndex);
+                scheduledRangeCount++;
+                nextStart = nextEnd;
+            }
+
+            Volatile.Write(ref _rangeState, 2);
+            Complete(&remainingJobs);
+        }
+        catch
+        {
+            var unscheduledRangeCount = initialRangeCount - scheduledRangeCount;
+            if (unscheduledRangeCount != 0)
+            {
+                Interlocked.Add(ref remainingJobs, -unscheduledRangeCount);
+            }
+
+            Volatile.Write(ref _rangeState, 2);
+            Complete(&remainingJobs);
+            throw;
+        }
+        finally
+        {
+            Volatile.Write(ref _rangeState, 0);
+            Volatile.Write(ref _stealRequested, 0);
+        }
+    }
+
     internal void Complete(int* remainingJobs)
     {
         if (remainingJobs == null)
@@ -288,6 +383,7 @@ internal sealed unsafe class Scheduler : IDisposable
                 }
 
                 completionBatcher.Flush();
+                RequestSteal();
                 WorkerIdleBackoff.LowPowerPause();
             }
         }
@@ -350,6 +446,20 @@ internal sealed unsafe class Scheduler : IDisposable
     internal long GetWorkerWakeSignalCount(int workerIndex) => _workers[workerIndex].WakeSignalCount;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void RequestSteal()
+    {
+        if (_concurrentJobs is null || Volatile.Read(ref _rangeState) != 2)
+        {
+            return;
+        }
+
+        if (Volatile.Read(ref _stealRequested) == 0)
+        {
+            Volatile.Write(ref _stealRequested, 1);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryTakeConcurrent(out SchedulerWorkItem item)
     {
         var jobs = _concurrentJobs;
@@ -369,7 +479,14 @@ internal sealed unsafe class Scheduler : IDisposable
 
         try
         {
-            item.Execute();
+            if (item.StealPollInterval == 0)
+            {
+                item.Execute();
+            }
+            else
+            {
+                ExecuteStealable(item);
+            }
         }
         catch (Exception exception)
         {
@@ -379,6 +496,60 @@ internal sealed unsafe class Scheduler : IDisposable
         {
             completionBatcher.RecordCompletion();
         }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    private void ExecuteStealable(SchedulerWorkItem item)
+    {
+        var start = item.Start;
+        var end = item.End;
+        var pollInterval = item.StealPollInterval;
+
+        while (start < end)
+        {
+            var blockEnd = (int)Math.Min((long)start + pollInterval, end);
+            item.Execute(start, blockEnd);
+            start = blockEnd;
+
+            if (start != end && Volatile.Read(ref _stealRequested) != 0)
+            {
+                DonateTail(item, start, ref end);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void DonateTail(SchedulerWorkItem item, int start, ref int end)
+    {
+        var remainingLength = (long)end - start;
+        if (remainingLength < 2)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _stealRequested, 0) == 0)
+        {
+            return;
+        }
+
+        var concurrentJobs = _concurrentJobs!;
+        var previousEnd = end;
+        var split = (int)(start + (remainingLength / 2));
+        end = split;
+        Interlocked.Increment(ref *item.RemainingJobs);
+
+        try
+        {
+            concurrentJobs.Enqueue(item.Slice(split, previousEnd));
+        }
+        catch
+        {
+            end = previousEnd;
+            Interlocked.Decrement(ref *item.RemainingJobs);
+            throw;
+        }
+
+        SignalConcurrentWorker();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -391,6 +562,33 @@ internal sealed unsafe class Scheduler : IDisposable
 
         Execute(item, ref completionBatcher);
         return true;
+    }
+
+    private void ScheduleInitialRange(SchedulerWorkItem item, int rangeIndex)
+    {
+        var directWorkerIndex = -1;
+        if (rangeIndex < DirectWorkerCount &&
+            _directDispatcher is not null &&
+            _directDispatcher.TryEnqueue(item, out directWorkerIndex))
+        {
+            _workers[directWorkerIndex].SignalIfWaiting();
+            return;
+        }
+
+        var concurrentJobs = _concurrentJobs;
+        if (concurrentJobs is not null)
+        {
+            concurrentJobs.Enqueue(item);
+            SignalConcurrentWorker();
+            return;
+        }
+
+        while (!_directDispatcher!.TryEnqueue(item, out directWorkerIndex))
+        {
+            WorkerIdleBackoff.LowPowerPause();
+        }
+
+        _workers[directWorkerIndex].SignalIfWaiting();
     }
 
     private static int GetDirectWorkerCount(
@@ -513,6 +711,15 @@ internal sealed unsafe class Scheduler : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowInvalidStealPollInterval(int stealPollInterval)
+    {
+        throw new ArgumentOutOfRangeException(
+            nameof(stealPollInterval),
+            stealPollInterval,
+            "The steal poll interval must be positive.");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowNegativeCompletionCount(int remaining)
     {
         throw new InvalidOperationException($"The completion counter became negative ({remaining}). It must equal the exact number of scheduled jobs.");
@@ -522,5 +729,11 @@ internal sealed unsafe class Scheduler : IDisposable
     private static void ThrowDisposed()
     {
         throw new ObjectDisposedException(nameof(Scheduler));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowRangeAlreadyRunning()
+    {
+        throw new InvalidOperationException("Only one RunRange operation may execute at a time.");
     }
 }

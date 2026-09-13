@@ -14,6 +14,15 @@ selects its queue behavior:
   overflow in the shared queue. Direct workers also drain that queue when their
   mailbox is empty.
 
+`RunRange` is the synchronous ECS path. It creates at most one initial
+contiguous range per worker instead of one queue entry per chunk. A range
+callback may be invoked repeatedly for smaller contiguous slices and must treat
+each slice independently. Each call supplies its own `stealPollInterval`, which
+defaults to 32 indices. In concurrent or combined mode, an idle thread requests
+work and an executing range donates half of its untouched tail through the
+shared queue. Direct-only mode keeps its original private-mailbox behavior and
+therefore does not donate ranges.
+
 At least one feature is required. On supported asymmetric AMD 3D V-Cache CPUs,
 one physical core in the 3D-cache CCD is reserved for the creating thread. One
 worker is created per remaining logical processor: 3D-cache workers get direct

@@ -7,7 +7,6 @@ namespace StarEcs.Benchmarks.Workloads;
 internal sealed unsafe class RenderPreparationScenario : FrameScenario
 {
     private const int RenderableCount = 65_536;
-    private const int ChunkSize = 32;
     private const float InterpolationAlpha = 0.35f;
 
     private readonly float[] _animationTime = BenchmarkData.Allocate<float>(RenderableCount);
@@ -89,14 +88,14 @@ internal sealed unsafe class RenderPreparationScenario : FrameScenario
         var context = (nint)_context;
         _stages =
         [
-            new("Advance animations", RenderableCount, ChunkSize, &AdvanceAnimations, context),
-            new("Interpolate transforms", RenderableCount, ChunkSize, &InterpolateTransforms, context),
-            new("Apply animated poses", RenderableCount, ChunkSize, &ApplyAnimatedPoses, context),
-            new("Update render bounds", RenderableCount, ChunkSize, &UpdateRenderBounds, context),
-            new("Cull against camera", RenderableCount, ChunkSize, &CullAgainstCamera, context),
-            new("Select levels of detail", RenderableCount, ChunkSize, &SelectLevelsOfDetail, context),
-            new("Build render sort keys", RenderableCount, ChunkSize, &BuildRenderSortKeys, context),
-            new("Pack instance transforms", RenderableCount, ChunkSize, &PackInstanceTransforms, context),
+            new("Advance animations", RenderableCount, &AdvanceAnimations, context),
+            new("Interpolate transforms", RenderableCount, &InterpolateTransforms, context),
+            new("Apply animated poses", RenderableCount, &ApplyAnimatedPoses, context),
+            new("Update render bounds", RenderableCount, &UpdateRenderBounds, context),
+            new("Cull against camera", RenderableCount, &CullAgainstCamera, context),
+            new("Select levels of detail", RenderableCount, &SelectLevelsOfDetail, context),
+            new("Build render sort keys", RenderableCount, &BuildRenderSortKeys, context),
+            new("Pack instance transforms", RenderableCount, &PackInstanceTransforms, context),
         ];
     }
 
