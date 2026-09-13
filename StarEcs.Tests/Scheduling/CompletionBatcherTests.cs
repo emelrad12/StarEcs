@@ -1,9 +1,9 @@
-using StarEcs.StarSchedulerVariants.ConcurrentQueue;
+using StarEcs.Scheduling;
 
-namespace StarEcs.Tests.StarSchedulerVariants;
+namespace StarEcs.Tests.Scheduling;
 
 [TestClass]
-public sealed unsafe class BatchedCompletionTests
+public sealed unsafe class CompletionBatcherTests
 {
     [TestMethod]
     public void ConsecutiveCompletionsUseOneDeferredCounterUpdate()
@@ -37,7 +37,6 @@ public sealed unsafe class BatchedCompletionTests
         batcher.RecordCompletion();
         batcher.Prepare(&firstRemainingJobs);
         batcher.RecordCompletion();
-
         batcher.Prepare(&secondRemainingJobs);
 
         Assert.AreEqual(0, firstRemainingJobs);

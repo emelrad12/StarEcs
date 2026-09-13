@@ -4,7 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics.X86;
 
-namespace StarEcs.StarSchedulerVariants.DirectThread;
+namespace StarEcs.Scheduling;
 
 internal readonly record struct L3CacheTarget(uint CacheSizeInBytes, ushort Group, nuint ProcessorMask)
 {
@@ -18,13 +18,13 @@ internal readonly record struct ThreadAffinityTarget(ushort Group, nuint Process
     internal int LogicalProcessorCount => BitOperations.PopCount((ulong)ProcessorMask);
 }
 
-internal readonly record struct DirectThreadAffinityPlan(
+internal readonly record struct SchedulerAffinityPlan(
     L3CacheTarget Cache,
     ThreadAffinityTarget MainThreadTarget,
-    ThreadAffinityTarget WorkerTarget,
-    ThreadAffinityTarget? OverflowWorkerTarget = null);
+    ThreadAffinityTarget DirectWorkerTarget,
+    ThreadAffinityTarget? ConcurrentWorkerTarget = null);
 
-internal static unsafe class DirectThreadAffinityDetector
+internal static unsafe class SchedulerAffinityDetector
 {
     private const int RelationCache = 2;
     private const int RelationProcessorCore = 0;
@@ -36,18 +36,7 @@ internal static unsafe class DirectThreadAffinityDetector
     private const int ErrorInsufficientBuffer = 122;
     private const uint Minimum3dVCacheSizeInBytes = 64U * 1_024 * 1_024;
 
-    internal static L3CacheTarget? DetectPreferred()
-    {
-        if (!OperatingSystem.IsWindows() || !IsAmdProcessor())
-        {
-            return null;
-        }
-
-        var caches = ReadL3Caches();
-        return SelectPreferred(caches, isAmdProcessor: true);
-    }
-
-    internal static DirectThreadAffinityPlan? DetectPlan()
+    internal static SchedulerAffinityPlan? DetectPlan()
     {
         if (!OperatingSystem.IsWindows() || !IsAmdProcessor())
         {
@@ -64,10 +53,12 @@ internal static unsafe class DirectThreadAffinityDetector
         var plan = CreatePlan(preferredCache.Value, ReadProcessorCores())
             ?? throw new InvalidOperationException("A 3D cache CCD was detected, but Windows did not provide a physical-core mask that can be reserved for the main thread.");
 
-        return plan with { OverflowWorkerTarget = SelectOverflowTarget(caches, preferredCache.Value) };
+        return plan with { ConcurrentWorkerTarget = SelectConcurrentTarget(caches, preferredCache.Value) };
     }
 
-    internal static DirectThreadAffinityPlan? CreatePlan(L3CacheTarget cache, ReadOnlySpan<ProcessorCoreTarget> cores)
+    internal static SchedulerAffinityPlan? CreatePlan(
+        L3CacheTarget cache,
+        ReadOnlySpan<ProcessorCoreTarget> cores)
     {
         foreach (var core in cores)
         {
@@ -97,7 +88,9 @@ internal static unsafe class DirectThreadAffinityDetector
         return null;
     }
 
-    internal static L3CacheTarget? SelectPreferred(ReadOnlySpan<L3CacheTarget> caches, bool isAmdProcessor)
+    internal static L3CacheTarget? SelectPreferred(
+        ReadOnlySpan<L3CacheTarget> caches,
+        bool isAmdProcessor)
     {
         if (!isAmdProcessor || caches.Length < 2)
         {
@@ -131,26 +124,45 @@ internal static unsafe class DirectThreadAffinityDetector
         return largestCache;
     }
 
-    internal static ThreadAffinityTarget? SelectOverflowTarget(
+    internal static ThreadAffinityTarget? SelectConcurrentTarget(
         ReadOnlySpan<L3CacheTarget> caches,
         L3CacheTarget preferredCache)
     {
-        nuint overflowMask = 0;
+        nuint concurrentMask = 0;
 
-        // ponytail: One processor group covers the current host. Use one overflow
-        // pool per group if this scheduler is later used on a multi-group machine.
+        // ponytail: One processor group covers the current host. Use one pool per
+        // group if this scheduler is later used on a multi-group machine.
         foreach (var cache in caches)
         {
             if (cache.Group == preferredCache.Group &&
                 (cache.ProcessorMask & preferredCache.ProcessorMask) == 0)
             {
-                overflowMask |= cache.ProcessorMask;
+                concurrentMask |= cache.ProcessorMask;
             }
         }
 
-        return overflowMask == 0
+        return concurrentMask == 0
             ? null
-            : new ThreadAffinityTarget(preferredCache.Group, overflowMask);
+            : new ThreadAffinityTarget(preferredCache.Group, concurrentMask);
+    }
+
+    internal static ThreadAffinityTarget SelectLogicalProcessor(
+        ThreadAffinityTarget target,
+        int logicalProcessorIndex)
+    {
+        if ((uint)logicalProcessorIndex >= (uint)target.LogicalProcessorCount)
+        {
+            throw new ArgumentOutOfRangeException(nameof(logicalProcessorIndex));
+        }
+
+        var remainingMask = (ulong)target.ProcessorMask;
+        for (var index = 0; index < logicalProcessorIndex; index++)
+        {
+            remainingMask &= remainingMask - 1;
+        }
+
+        var processorMask = remainingMask & (~remainingMask + 1);
+        return new(target.Group, (nuint)processorMask);
     }
 
     private static L3CacheTarget[] ReadL3Caches()
@@ -323,11 +335,14 @@ internal static unsafe class DirectThreadAffinityDetector
     {
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetLogicalProcessorInformationEx(int relationshipType, void* buffer, ref uint returnedLength);
+        internal static extern bool GetLogicalProcessorInformationEx(
+            int relationshipType,
+            void* buffer,
+            ref uint returnedLength);
     }
 }
 
-internal static class DirectThreadAffinity
+internal static class SchedulerAffinity
 {
     internal static WindowsGroupAffinity GetCurrentThreadAffinity()
     {
@@ -393,7 +408,9 @@ internal static class DirectThreadAffinity
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetThreadGroupAffinity(nint thread, out WindowsGroupAffinity groupAffinity);
+        internal static extern bool GetThreadGroupAffinity(
+            nint thread,
+            out WindowsGroupAffinity groupAffinity);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

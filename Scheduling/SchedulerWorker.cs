@@ -1,36 +1,37 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using StarEcs.StarSchedulerVariants.ConcurrentQueue;
 
-namespace StarEcs.StarSchedulerVariants.DirectThread;
+namespace StarEcs.Scheduling;
 
-internal sealed unsafe class DirectThreadWorker
+internal sealed unsafe class SchedulerWorker
 {
     private readonly ThreadAffinityTarget? _affinityTarget;
-    private readonly DirectExceptionRegistry _exceptions;
-    private DirectMailboxSlice _queue;
+    private DirectMailboxSlice _directQueue;
+    private readonly bool _hasDirectQueue;
+    private readonly Scheduler _scheduler;
     private readonly ManualResetEventSlim _startupComplete = new(false, spinCount: 0);
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _workAvailable = new(false, spinCount: 0);
-    private ConcurrentQueueScheduler? _overflow;
     private int _isWaiting;
     private Exception? _startupException;
     private int _stopRequested;
     private long _wakeSignalCount;
 
-    internal DirectThreadWorker(
+    internal SchedulerWorker(
+        Scheduler scheduler,
         int workerIndex,
-        DirectMailboxSlice queue,
-        DirectExceptionRegistry exceptions,
+        bool hasDirectQueue,
+        DirectMailboxSlice directQueue,
         ThreadAffinityTarget? affinityTarget)
     {
+        _scheduler = scheduler;
+        _hasDirectQueue = hasDirectQueue;
+        _directQueue = directQueue;
         _affinityTarget = affinityTarget;
-        _exceptions = exceptions;
-        _queue = queue;
         _thread = new Thread(Run)
         {
             IsBackground = true,
-            Name = $"DirectThreadScheduler Worker {workerIndex}",
+            Name = $"Scheduler Worker {workerIndex}",
         };
     }
 
@@ -38,15 +39,7 @@ internal sealed unsafe class DirectThreadWorker
 
     internal long WakeSignalCount => Volatile.Read(ref _wakeSignalCount);
 
-    internal void Start()
-    {
-        _thread.Start();
-    }
-
-    internal void AttachOverflow(ConcurrentQueueScheduler overflow)
-    {
-        Volatile.Write(ref _overflow, overflow);
-    }
+    internal void Start() => _thread.Start();
 
     internal void RequestStop()
     {
@@ -54,10 +47,7 @@ internal sealed unsafe class DirectThreadWorker
         _workAvailable.Set();
     }
 
-    internal void Join()
-    {
-        _thread.Join();
-    }
+    internal void Join() => _thread.Join();
 
     internal void WaitForStartup()
     {
@@ -92,7 +82,7 @@ internal sealed unsafe class DirectThreadWorker
         {
             if (_affinityTarget is { } affinityTarget)
             {
-                DirectThreadAffinity.ApplyToCurrentThread(affinityTarget);
+                SchedulerAffinity.ApplyToCurrentThread(affinityTarget);
             }
         }
         catch (Exception exception)
@@ -109,12 +99,11 @@ internal sealed unsafe class DirectThreadWorker
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void RunScheduler()
     {
-        var directCompletionBatcher = new DirectCompletionBatcher();
-        var overflowCompletionBatcher = new CompletionBatcher();
-        var idleBackoff = DirectWorkerIdleBackoff.CreateForCurrentPlatform();
+        var completionBatcher = new CompletionBatcher();
+        var idleBackoff = WorkerIdleBackoff.CreateForCurrentPlatform();
         idleBackoff.Begin(Stopwatch.GetTimestamp());
 
-        var timestampChecksRemaining = DirectWorkerIdleBackoff.TimestampCheckInterval;
+        var timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
         var sleeping = false;
         var executedWork = false;
 
@@ -122,21 +111,14 @@ internal sealed unsafe class DirectThreadWorker
         {
             while (true)
             {
-                if (_queue.TryDequeue(out var item))
+                if (TryTakeWork(out var item))
                 {
-                    Execute(item, ref directCompletionBatcher);
+                    _scheduler.Execute(item, ref completionBatcher);
                     executedWork = true;
                     continue;
                 }
 
-                directCompletionBatcher.Flush();
-
-                var overflow = Volatile.Read(ref _overflow);
-                if (overflow is not null && overflow.TryExecuteOne(ref overflowCompletionBatcher))
-                {
-                    executedWork = true;
-                    continue;
-                }
+                completionBatcher.Flush();
 
                 if (Volatile.Read(ref _stopRequested) != 0)
                 {
@@ -146,7 +128,7 @@ internal sealed unsafe class DirectThreadWorker
                 if (executedWork)
                 {
                     idleBackoff.Begin(Stopwatch.GetTimestamp());
-                    timestampChecksRemaining = DirectWorkerIdleBackoff.TimestampCheckInterval;
+                    timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
                     sleeping = false;
                     executedWork = false;
                 }
@@ -156,20 +138,12 @@ internal sealed unsafe class DirectThreadWorker
                     Volatile.Write(ref _isWaiting, 1);
                     _workAvailable.Reset();
 
-                    // A producer may have published before observing _isWaiting or may
-                    // race with Reset. Rechecking after Reset prevents a lost wake-up.
-                    if (_queue.TryDequeue(out item))
+                    // Recheck after Reset so publication cannot be lost between the
+                    // producer observing _isWaiting and this worker going to sleep.
+                    if (TryTakeWork(out item))
                     {
                         Volatile.Write(ref _isWaiting, 0);
-                        Execute(item, ref directCompletionBatcher);
-                        executedWork = true;
-                        continue;
-                    }
-
-                    overflow = Volatile.Read(ref _overflow);
-                    if (overflow is not null && overflow.TryExecuteOne(ref overflowCompletionBatcher))
-                    {
-                        Volatile.Write(ref _isWaiting, 0);
+                        _scheduler.Execute(item, ref completionBatcher);
                         executedWork = true;
                         continue;
                     }
@@ -180,12 +154,12 @@ internal sealed unsafe class DirectThreadWorker
                         return;
                     }
 
-                    _workAvailable.Wait(DirectWorkerIdleBackoff.SleepMilliseconds);
+                    _workAvailable.Wait(WorkerIdleBackoff.SleepMilliseconds);
                     Volatile.Write(ref _isWaiting, 0);
                     continue;
                 }
 
-                DirectWorkerIdleBackoff.LowPowerPause();
+                WorkerIdleBackoff.LowPowerPause();
                 timestampChecksRemaining--;
 
                 if (timestampChecksRemaining != 0)
@@ -193,33 +167,24 @@ internal sealed unsafe class DirectThreadWorker
                     continue;
                 }
 
-                timestampChecksRemaining = DirectWorkerIdleBackoff.TimestampCheckInterval;
+                timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
                 sleeping = idleBackoff.ShouldSleep(Stopwatch.GetTimestamp());
             }
         }
         finally
         {
-            directCompletionBatcher.Flush();
-            overflowCompletionBatcher.Flush();
+            completionBatcher.Flush();
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void Execute(DirectWorkItem item, ref DirectCompletionBatcher completionBatcher)
+    private bool TryTakeWork(out SchedulerWorkItem item)
     {
-        completionBatcher.Prepare(item.RemainingJobs);
+        if (_hasDirectQueue && _directQueue.TryDequeue(out item))
+        {
+            return true;
+        }
 
-        try
-        {
-            item.Execute();
-        }
-        catch (Exception exception)
-        {
-            _exceptions.Record((nint)item.RemainingJobs, exception);
-        }
-        finally
-        {
-            completionBatcher.RecordCompletion();
-        }
+        return _scheduler.TryTakeConcurrent(out item);
     }
 }

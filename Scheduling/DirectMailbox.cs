@@ -2,7 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-namespace StarEcs.StarSchedulerVariants.DirectThread;
+namespace StarEcs.Scheduling;
 
 internal sealed unsafe class DirectMailboxStorage : IDisposable
 {
@@ -103,7 +103,7 @@ internal unsafe struct DirectMailboxSlice
     internal nuint StartAddress => (nuint)_slots;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TryDequeue(out DirectWorkItem item)
+    internal bool TryDequeue(out SchedulerWorkItem item)
     {
         var slotIndex = _nextSlotIndex;
 
@@ -120,5 +120,113 @@ internal unsafe struct DirectMailboxSlice
 
         item = default;
         return false;
+    }
+}
+
+[StructLayout(LayoutKind.Explicit, Size = 32)]
+internal unsafe struct DirectJobSlot
+{
+    [FieldOffset(0)]
+    private int _start;
+
+    [FieldOffset(4)]
+    private int _end;
+
+    [FieldOffset(8)]
+    private nint _execute;
+
+    [FieldOffset(16)]
+    private nint _context;
+
+    [FieldOffset(24)]
+    private int* _remainingJobs;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryPublish(SchedulerWorkItem item)
+    {
+        if (Volatile.Read(ref _execute) != 0)
+        {
+            return false;
+        }
+
+        _start = item.Start;
+        _end = item.End;
+        _context = item.Context;
+        _remainingJobs = item.RemainingJobs;
+        Volatile.Write(ref _execute, (nint)item.ExecutePointer);
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryTake(out SchedulerWorkItem item)
+    {
+        var execute = Volatile.Read(ref _execute);
+        if (execute == 0)
+        {
+            item = default;
+            return false;
+        }
+
+        item = new(
+            _start,
+            _end,
+            (delegate* managed<int, int, nint, void>)execute,
+            _context,
+            _remainingJobs);
+        Volatile.Write(ref _execute, 0);
+        return true;
+    }
+}
+
+internal sealed unsafe class DirectRoundRobinDispatcher
+{
+    private readonly DirectJobSlot* _firstSlot;
+    private readonly int _queueCapacityMask;
+    private readonly int _workerCount;
+    private readonly nuint _workerStrideInBytes;
+    private DirectJobSlot* _nextSlot;
+    private int _nextSlotOffset;
+    private int _nextWorkerIndex;
+
+    internal DirectRoundRobinDispatcher(DirectMailboxStorage storage)
+    {
+        _firstSlot = storage.FirstSlot;
+        _nextSlot = _firstSlot;
+        _queueCapacityMask = storage.QueueCapacity - 1;
+        _workerCount = storage.WorkerCount;
+        _workerStrideInBytes = storage.WorkerStrideInBytes;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryEnqueue(SchedulerWorkItem item, out int acceptedWorkerIndex)
+    {
+        var slot = _nextSlot;
+        var workerIndex = _nextWorkerIndex;
+        Advance(slot, workerIndex);
+
+        if (!slot->TryPublish(item))
+        {
+            acceptedWorkerIndex = -1;
+            return false;
+        }
+
+        acceptedWorkerIndex = workerIndex;
+        return true;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Advance(DirectJobSlot* currentSlot, int currentWorkerIndex)
+    {
+        var nextWorkerIndex = currentWorkerIndex + 1;
+        if (nextWorkerIndex != _workerCount)
+        {
+            _nextWorkerIndex = nextWorkerIndex;
+            _nextSlot = (DirectJobSlot*)((byte*)currentSlot + _workerStrideInBytes);
+            return;
+        }
+
+        _nextWorkerIndex = 0;
+        _nextSlotOffset = (_nextSlotOffset + 1) & _queueCapacityMask;
+        _nextSlot = _firstSlot + _nextSlotOffset;
     }
 }
