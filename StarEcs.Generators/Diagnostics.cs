@@ -6,35 +6,15 @@ internal static class Diagnostics
 {
     private const string Category = "StarEcs.Schema";
 
-    internal static readonly DiagnosticDescriptor InvalidArchetype = new(
-        "SECS001",
-        "Invalid archetype declaration",
-        "Archetype '{0}' is invalid: {1}",
-        Category,
-        DiagnosticSeverity.Error,
+    internal static readonly DiagnosticDescriptor InvalidArchetype = new("SECS001", "Invalid archetype declaration", "Archetype '{0}' is invalid: {1}", Category, DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
-    internal static readonly DiagnosticDescriptor InvalidComponent = new(
-        "SECS002",
-        "Invalid component declaration",
-        "Component '{0}' is invalid: {1}",
-        Category,
-        DiagnosticSeverity.Error,
+    internal static readonly DiagnosticDescriptor InvalidComponent = new("SECS002", "Invalid component declaration", "Component '{0}' is invalid: {1}", Category, DiagnosticSeverity.Error,
         isEnabledByDefault: true);
 
-    internal static readonly DiagnosticDescriptor InvalidArchetypeTarget = new(
-        "SECS003",
-        "Component target is not an archetype",
-        "Component '{0}' targets '{1}', which is not a valid source archetype",
-        Category,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
+    internal static readonly DiagnosticDescriptor InvalidArchetypeTarget = new("SECS003", "Component target is not an archetype",
+        "Component '{0}' targets '{1}', which is not a valid source archetype", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    internal static readonly DiagnosticDescriptor DuplicateMembership = new(
-        "SECS004",
-        "Duplicate component membership",
-        "Component '{0}' declares membership in archetype '{1}' more than once",
-        Category,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true);
+    internal static readonly DiagnosticDescriptor DuplicateMembership = new("SECS004", "Duplicate component membership",
+        "Component '{0}' declares membership in archetype '{1}' more than once", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

@@ -228,11 +228,7 @@ public sealed class GeneratorTests
         AssertDoesNotContain(result.GeneratedSource, ".GetType(");
     }
 
-    private static void AssertMetadata(
-        GeneratorTestResult result,
-        string metadataName,
-        int expectedLocalId,
-        int expectedComponentCount)
+    private static void AssertMetadata(GeneratorTestResult result, string metadataName, int expectedLocalId, int expectedComponentCount)
     {
         var archetype = result.Compilation.GetTypeByMetadataName(metadataName);
         Assert.IsNotNull(archetype, $"Could not find {metadataName}.");
@@ -247,16 +243,11 @@ public sealed class GeneratorTests
 
         var expectedSchema = result.Compilation.GetTypeByMetadataName("StarEcs.IArchetypeSchema`1");
         Assert.IsNotNull(expectedSchema, "The schema contract is missing from the test compilation.");
-        Assert.IsTrue(
-            archetype.AllInterfaces.Any(candidate =>
-                SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, expectedSchema)),
+        Assert.IsTrue(archetype.AllInterfaces.Any(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, expectedSchema)),
             $"{metadataName} does not implement IArchetypeSchema<TArchetype>.");
     }
 
-    private static void AssertMembership(
-        GeneratorTestResult result,
-        string archetypeName,
-        params string[] expectedComponentNames)
+    private static void AssertMembership(GeneratorTestResult result, string archetypeName, params string[] expectedComponentNames)
     {
         var archetype = result.Compilation.GetTypeByMetadataName(archetypeName);
         Assert.IsNotNull(archetype, $"Could not find {archetypeName}.");
@@ -264,9 +255,7 @@ public sealed class GeneratorTests
         Assert.IsNotNull(membershipContract, "The component-membership contract is missing.");
 
         var actualComponentNames = archetype.AllInterfaces
-            .Where(candidate => SymbolEqualityComparer.Default.Equals(
-                candidate.OriginalDefinition,
-                membershipContract))
+            .Where(candidate => SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, membershipContract))
             .Select(static candidate => candidate.TypeArguments[0].ToDisplayString())
             .Order(StringComparer.Ordinal)
             .ToArray();
@@ -287,9 +276,7 @@ public sealed class GeneratorTests
         var instance = module.GetMembers("Instance").OfType<IFieldSymbol>().SingleOrDefault();
         Assert.IsNotNull(instance, "The generated schema module has no singleton Instance field.");
         Assert.IsTrue(instance.IsStatic && instance.IsReadOnly, "The schema-module Instance field must be static and readonly.");
-        Assert.IsTrue(
-            SymbolEqualityComparer.Default.Equals(instance.Type, module),
-            "The schema-module Instance field has the wrong type.");
+        Assert.IsTrue(SymbolEqualityComparer.Default.Equals(instance.Type, module), "The schema-module Instance field has the wrong type.");
 
         var count = module.GetMembers("ArchetypeCount").OfType<IPropertySymbol>().SingleOrDefault();
         Assert.IsNotNull(count, "The generated schema module has no ArchetypeCount override.");
@@ -310,10 +297,8 @@ public sealed class GeneratorTests
             return expressionBody.Expression;
         }
 
-        var getter = property.AccessorList?.Accessors.SingleOrDefault(static accessor =>
-            accessor.IsKind(SyntaxKind.GetAccessorDeclaration));
-        return getter?.ExpressionBody?.Expression ??
-            getter?.Body?.Statements.OfType<ReturnStatementSyntax>().SingleOrDefault()?.Expression;
+        var getter = property.AccessorList?.Accessors.SingleOrDefault(static accessor => accessor.IsKind(SyntaxKind.GetAccessorDeclaration));
+        return getter?.ExpressionBody?.Expression ?? getter?.Body?.Statements.OfType<ReturnStatementSyntax>().SingleOrDefault()?.Expression;
     }
 
     private static IEnumerable<INamedTypeSymbol> GetAllTypes(INamespaceSymbol root)
@@ -336,24 +321,18 @@ public sealed class GeneratorTests
     {
         var diagnostics = result.Diagnostics.ToArray();
         var match = diagnostics.FirstOrDefault(diagnostic => diagnostic.Id == diagnosticId);
-        Assert.IsNotNull(
-            match,
-            $"Expected {diagnosticId}. Diagnostics were: {string.Join(", ", diagnostics.Select(static diagnostic => diagnostic.Id))}");
+        Assert.IsNotNull(match, $"Expected {diagnosticId}. Diagnostics were: {string.Join(", ", diagnostics.Select(static diagnostic => diagnostic.Id))}");
         Assert.IsTrue(match.Location.IsInSource, $"{diagnosticId} must point to the invalid source declaration.");
     }
 
     private static void AssertNoCompilationErrors(GeneratorTestResult result)
     {
-        var errors = result.Compilation.GetDiagnostics()
-            .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
-            .ToArray();
+        var errors = result.Compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(static error => error.ToString())));
     }
 
     private static void AssertDoesNotContain(string value, string forbidden)
     {
-        Assert.IsFalse(
-            value.Contains(forbidden, StringComparison.Ordinal),
-            $"Generated source unexpectedly contained '{forbidden}'.");
+        Assert.IsFalse(value.Contains(forbidden, StringComparison.Ordinal), $"Generated source unexpectedly contained '{forbidden}'.");
     }
 }

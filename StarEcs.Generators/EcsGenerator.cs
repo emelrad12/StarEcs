@@ -18,30 +18,16 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var archetypes = context.SyntaxProvider.ForAttributeWithMetadataName(
-            ArchetypeAttributeName,
-            static (node, _) => node is TypeDeclarationSyntax,
-            static (attributeContext, _) => (INamedTypeSymbol)attributeContext.TargetSymbol)
-            .Collect();
+        var archetypes = context.SyntaxProvider.ForAttributeWithMetadataName(ArchetypeAttributeName, static (node, _) => node is TypeDeclarationSyntax,
+            static (attributeContext, _) => (INamedTypeSymbol)attributeContext.TargetSymbol).Collect();
 
-        var components = context.SyntaxProvider.ForAttributeWithMetadataName(
-            ComponentAttributeName,
-            static (node, _) => node is TypeDeclarationSyntax,
-            static (attributeContext, _) => (INamedTypeSymbol)attributeContext.TargetSymbol)
-            .Collect();
+        var components = context.SyntaxProvider.ForAttributeWithMetadataName(ComponentAttributeName, static (node, _) => node is TypeDeclarationSyntax,
+            static (attributeContext, _) => (INamedTypeSymbol)attributeContext.TargetSymbol).Collect();
 
-        context.RegisterSourceOutput(
-            archetypes.Combine(components),
-            static (productionContext, candidates) => Generate(
-                productionContext,
-                candidates.Left,
-                candidates.Right));
+        context.RegisterSourceOutput(archetypes.Combine(components), static (productionContext, candidates) => Generate(productionContext, candidates.Left, candidates.Right));
     }
 
-    private static void Generate(
-        SourceProductionContext context,
-        ImmutableArray<INamedTypeSymbol> archetypeCandidates,
-        ImmutableArray<INamedTypeSymbol> componentCandidates)
+    private static void Generate(SourceProductionContext context, ImmutableArray<INamedTypeSymbol> archetypeCandidates, ImmutableArray<INamedTypeSymbol> componentCandidates)
     {
         var validArchetypes = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var archetype in Distinct(archetypeCandidates))
@@ -53,15 +39,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
                 continue;
             }
 
-            context.ReportDiagnostic(Diagnostic.Create(
-                Diagnostics.InvalidArchetype,
-                GetLocation(archetype),
-                archetype.ToDisplayString(),
-                violation));
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidArchetype, GetLocation(archetype), archetype.ToDisplayString(), violation));
         }
 
-        var componentsByArchetype =
-            new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
+        var componentsByArchetype = new Dictionary<INamedTypeSymbol, List<INamedTypeSymbol>>(SymbolEqualityComparer.Default);
         foreach (var archetype in validArchetypes)
         {
             componentsByArchetype.Add(archetype, new List<INamedTypeSymbol>());
@@ -72,11 +53,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
             var violation = GetComponentViolation(component);
             if (violation is not null)
             {
-                context.ReportDiagnostic(Diagnostic.Create(
-                    Diagnostics.InvalidComponent,
-                    GetLocation(component),
-                    component.ToDisplayString(),
-                    violation));
+                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidComponent, GetLocation(component), component.ToDisplayString(), violation));
                 continue;
             }
 
@@ -86,24 +63,14 @@ public sealed class EcsGenerator : IIncrementalGenerator
                 var target = attribute.AttributeClass!.TypeArguments[0] as INamedTypeSymbol;
                 if (target is null || !seenTargets.Add(target))
                 {
-                    var descriptor = target is null
-                        ? Diagnostics.InvalidArchetypeTarget
-                        : Diagnostics.DuplicateMembership;
-                    context.ReportDiagnostic(Diagnostic.Create(
-                        descriptor,
-                        GetLocation(attribute, component),
-                        component.ToDisplayString(),
-                        target?.ToDisplayString() ?? "<unknown>"));
+                    var descriptor = target is null ? Diagnostics.InvalidArchetypeTarget : Diagnostics.DuplicateMembership;
+                    context.ReportDiagnostic(Diagnostic.Create(descriptor, GetLocation(attribute, component), component.ToDisplayString(), target?.ToDisplayString() ?? "<unknown>"));
                     continue;
                 }
 
                 if (!validArchetypes.Contains(target))
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(
-                        Diagnostics.InvalidArchetypeTarget,
-                        GetLocation(attribute, component),
-                        component.ToDisplayString(),
-                        target.ToDisplayString()));
+                    context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidArchetypeTarget, GetLocation(attribute, component), component.ToDisplayString(), target.ToDisplayString()));
                     continue;
                 }
 
@@ -111,16 +78,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
             }
         }
 
-        var orderedArchetypes = validArchetypes
-            .OrderBy(GetMetadataName, StringComparer.Ordinal)
-            .ToArray();
-        context.AddSource(
-            "StarEcs.Schema.g.cs",
-            SourceText.From(EmitSchema(orderedArchetypes, componentsByArchetype), Encoding.UTF8));
+        var orderedArchetypes = validArchetypes.OrderBy(GetMetadataName, StringComparer.Ordinal).ToArray();
+        context.AddSource("StarEcs.Schema.g.cs", SourceText.From(EmitSchema(orderedArchetypes, componentsByArchetype), Encoding.UTF8));
     }
 
-    private static IEnumerable<INamedTypeSymbol> Distinct(
-        ImmutableArray<INamedTypeSymbol> candidates)
+    private static IEnumerable<INamedTypeSymbol> Distinct(ImmutableArray<INamedTypeSymbol> candidates)
     {
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
         foreach (var candidate in candidates)
@@ -154,9 +116,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
             return "it must be declared partial";
         }
 
-        for (var containingType = archetype.ContainingType;
-             containingType is not null;
-             containingType = containingType.ContainingType)
+        for (var containingType = archetype.ContainingType; containingType is not null; containingType = containingType.ContainingType)
         {
             if (!IsPartial(containingType))
             {
@@ -184,9 +144,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     private static bool IsInGenericType(INamedTypeSymbol type)
     {
-        for (INamedTypeSymbol? current = type;
-             current is not null;
-             current = current.ContainingType)
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
         {
             if (current.Arity != 0)
             {
@@ -197,20 +155,15 @@ public sealed class EcsGenerator : IIncrementalGenerator
         return false;
     }
 
-    private static bool IsPartial(INamedTypeSymbol type) =>
-        type.DeclaringSyntaxReferences.All(static syntaxReference =>
-            syntaxReference.GetSyntax() is TypeDeclarationSyntax declaration &&
-            declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
+    private static bool IsPartial(INamedTypeSymbol type) => type.DeclaringSyntaxReferences.All(static syntaxReference =>
+        syntaxReference.GetSyntax() is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
 
-    private static bool IsComponentAttribute(AttributeData attribute) =>
-        attribute.AttributeClass is { MetadataName: "ComponentOfAttribute`1" } attributeClass &&
+    private static bool IsComponentAttribute(AttributeData attribute) => attribute.AttributeClass is { MetadataName: "ComponentOfAttribute`1" } attributeClass &&
         attributeClass.ContainingNamespace.ToDisplayString() == "StarEcs";
 
-    private static Location GetLocation(INamedTypeSymbol symbol) =>
-        symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None;
+    private static Location GetLocation(INamedTypeSymbol symbol) => symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None;
 
-    private static Location GetLocation(AttributeData attribute, INamedTypeSymbol fallback) =>
-        attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? GetLocation(fallback);
+    private static Location GetLocation(AttributeData attribute, INamedTypeSymbol fallback) => attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? GetLocation(fallback);
 
     private static string GetMetadataName(INamedTypeSymbol type)
     {
@@ -220,26 +173,16 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         var namespaceName = type.ContainingNamespace.ToDisplayString();
-        return string.IsNullOrEmpty(namespaceName)
-            ? type.MetadataName
-            : namespaceName + "." + type.MetadataName;
+        return string.IsNullOrEmpty(namespaceName) ? type.MetadataName : namespaceName + "." + type.MetadataName;
     }
 
-    private static string EmitSchema(
-        IReadOnlyList<INamedTypeSymbol> archetypes,
-        IReadOnlyDictionary<INamedTypeSymbol, List<INamedTypeSymbol>> componentsByArchetype)
+    private static string EmitSchema(IReadOnlyList<INamedTypeSymbol> archetypes, IReadOnlyDictionary<INamedTypeSymbol, List<INamedTypeSymbol>> componentsByArchetype)
     {
         var source = new StringBuilder("#nullable enable\n\n");
         for (var index = 0; index < archetypes.Count; index++)
         {
             var archetype = archetypes[index];
-            EmitArchetype(
-                source,
-                archetype,
-                index,
-                componentsByArchetype[archetype]
-                    .OrderBy(GetMetadataName, StringComparer.Ordinal)
-                    .ToArray());
+            EmitArchetype(source, archetype, index, componentsByArchetype[archetype].OrderBy(GetMetadataName, StringComparer.Ordinal).ToArray());
         }
 
         source.AppendLine("namespace StarEcs.Generated")
@@ -258,11 +201,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         return source.ToString();
     }
 
-    private static void EmitArchetype(
-        StringBuilder source,
-        INamedTypeSymbol archetype,
-        int localId,
-        IReadOnlyList<INamedTypeSymbol> components)
+    private static void EmitArchetype(StringBuilder source, INamedTypeSymbol archetype, int localId, IReadOnlyList<INamedTypeSymbol> components)
     {
         var namespaceName = archetype.ContainingNamespace.ToDisplayString();
         var indent = 0;
@@ -282,16 +221,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         var qualifiedArchetype = archetype.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-        source.Append(' ', indent * 4)
-            .Append(GetDeclaration(archetype))
-            .Append(" : global::StarEcs.IArchetypeSchema<")
-            .Append(qualifiedArchetype)
-            .Append('>');
+        source.Append(' ', indent * 4).Append(GetDeclaration(archetype)).Append(" : global::StarEcs.IArchetypeSchema<").Append(qualifiedArchetype).Append('>');
         foreach (var component in components)
         {
-            source.Append(", global::StarEcs.IArchetypeComponent<")
-                .Append(component.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
-                .Append('>');
+            source.Append(", global::StarEcs.IArchetypeComponent<").Append(component.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)).Append('>');
         }
 
         source.AppendLine();
@@ -301,22 +234,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "private const int __StarEcsLocalId = " + localId + ";");
         AppendLine(source, indent, "private const int __StarEcsComponentCount = " + components.Count + ";");
         source.AppendLine();
-        AppendLine(
-            source,
-            indent,
-            "static int global::StarEcs.IArchetypeSchema<" + qualifiedArchetype +
-                ">.LocalId => __StarEcsLocalId;");
-        AppendLine(
-            source,
-            indent,
-            "static int global::StarEcs.IArchetypeSchema<" + qualifiedArchetype +
-                ">.ComponentCount => __StarEcsComponentCount;");
-        AppendLine(
-            source,
-            indent,
-            "static global::StarEcs.SchemaModule global::StarEcs.IArchetypeSchema<" +
-                qualifiedArchetype +
-                ">.Module => global::StarEcs.Generated.__StarEcsSchemaModule.Instance;");
+        AppendLine(source, indent, "static int global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.LocalId => __StarEcsLocalId;");
+        AppendLine(source, indent, "static int global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.ComponentCount => __StarEcsComponentCount;");
+        AppendLine(source, indent,
+            "static global::StarEcs.SchemaModule global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.Module => global::StarEcs.Generated.__StarEcsSchemaModule.Instance;");
 
         indent--;
         AppendLine(source, indent, "}");
@@ -337,9 +258,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
     private static List<INamedTypeSymbol> GetContainingTypes(INamedTypeSymbol type)
     {
         var result = new List<INamedTypeSymbol>();
-        for (var containingType = type.ContainingType;
-             containingType is not null;
-             containingType = containingType.ContainingType)
+        for (var containingType = type.ContainingType; containingType is not null; containingType = containingType.ContainingType)
         {
             result.Add(containingType);
         }
@@ -396,8 +315,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
         else
         {
-            declaration.Append(type.TypeKind == TypeKind.Struct ? "struct " :
-                type.TypeKind == TypeKind.Interface ? "interface " : "class ");
+            declaration.Append(type.TypeKind == TypeKind.Struct ? "struct " : type.TypeKind == TypeKind.Interface ? "interface " : "class ");
         }
 
         declaration.Append(EscapeIdentifier(type.Name));
@@ -425,12 +343,9 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
     }
 
-    private static string EscapeIdentifier(string identifier) =>
-        SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None ||
-        SyntaxFacts.GetContextualKeywordKind(identifier) != SyntaxKind.None
-            ? "@" + identifier
-            : identifier;
+    private static string EscapeIdentifier(string identifier) => SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(identifier) != SyntaxKind.None
+        ? "@" + identifier
+        : identifier;
 
-    private static void AppendLine(StringBuilder source, int indent, string value) =>
-        source.Append(' ', indent * 4).AppendLine(value);
+    private static void AppendLine(StringBuilder source, int indent, string value) => source.Append(' ', indent * 4).AppendLine(value);
 }
