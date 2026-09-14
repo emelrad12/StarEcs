@@ -9,6 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="StarEcs.Generators\**;StarEcs.Generators.Tests\**" />
     <Compile Remove="StarEcs.Benchmarks\**" />
     <Compile Remove="StarEcs.Tests\**" />
     <EmbeddedResource Remove="StarEcs.Benchmarks\**" />
