@@ -61,6 +61,33 @@ public sealed class GeneratorTests
     }
 
     [TestMethod]
+    public void Distinct_component_sets_are_emitted()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+
+            namespace Game;
+
+            [Archetype] public partial struct Ship;
+            [Archetype] public partial struct Station;
+
+            [ComponentOf<Ship>]
+            [ComponentOf<Station>]
+            public struct Position;
+
+            [ComponentOf<Ship>]
+            public struct Fuel;
+
+            [ComponentOf<Station>]
+            public struct Inventory;
+            """);
+
+        AssertNoCompilationErrors(result);
+        AssertMembership(result, "Game.Ship", "Game.Fuel", "Game.Position");
+        AssertMembership(result, "Game.Station", "Game.Inventory", "Game.Position");
+    }
+
+    [TestMethod]
     public void Component_containing_managed_references_is_accepted()
     {
         var result = GeneratorTestHost.Run("""
@@ -224,6 +251,27 @@ public sealed class GeneratorTests
             archetype.AllInterfaces.Any(candidate =>
                 SymbolEqualityComparer.Default.Equals(candidate.OriginalDefinition, expectedSchema)),
             $"{metadataName} does not implement IArchetypeSchema<TArchetype>.");
+    }
+
+    private static void AssertMembership(
+        GeneratorTestResult result,
+        string archetypeName,
+        params string[] expectedComponentNames)
+    {
+        var archetype = result.Compilation.GetTypeByMetadataName(archetypeName);
+        Assert.IsNotNull(archetype, $"Could not find {archetypeName}.");
+        var membershipContract = result.Compilation.GetTypeByMetadataName("StarEcs.IArchetypeComponent`1");
+        Assert.IsNotNull(membershipContract, "The component-membership contract is missing.");
+
+        var actualComponentNames = archetype.AllInterfaces
+            .Where(candidate => SymbolEqualityComparer.Default.Equals(
+                candidate.OriginalDefinition,
+                membershipContract))
+            .Select(static candidate => candidate.TypeArguments[0].ToDisplayString())
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+        CollectionAssert.AreEqual(expectedComponentNames, actualComponentNames);
     }
 
     private static void AssertSingleSchemaModule(GeneratorTestResult result, int expectedArchetypeCount)
