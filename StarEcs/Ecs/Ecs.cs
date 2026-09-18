@@ -68,6 +68,8 @@ internal static class ProgramState
     private static int _activeWorldCount;
     private static Scheduler? _scheduler;
 
+    internal static Scheduler Scheduler => _scheduler ?? throw new InvalidOperationException("StarEcs is not initialized.");
+
     internal static void Initialize()
     {
         lock (Sync)
@@ -137,6 +139,8 @@ internal static class WorldState<TWorld>
     private static int _version;
 
     internal static int Version => Volatile.Read(ref _version);
+
+    internal static void CompleteJobsAndThrowFailures() => throw new NotSupportedException("Phase 3 world job completion is not implemented.");
 
     internal static void Create()
     {

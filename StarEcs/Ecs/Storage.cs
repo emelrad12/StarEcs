@@ -8,6 +8,7 @@ namespace StarEcs;
 internal static class ComponentArray<TWorld, TArchetype, TComponent> where TArchetype : struct, IArchetypeSchema<TArchetype> where TComponent : struct
 {
     internal static TComponent[] Items = Array.Empty<TComponent>();
+    internal static readonly PermissionGate Permission = new();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ref TComponent GetUnchecked(int slot) => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Items), slot);
@@ -19,7 +20,7 @@ internal static class ArchetypeState<TWorld, TArchetype> where TArchetype : stru
     internal static FreeSlot[] FreeSlots = Array.Empty<FreeSlot>();
     internal static int FreeSlotCount;
     internal static uint[] Generations = Array.Empty<uint>();
-    internal static PermissionGate StructuralPermission;
+    internal static readonly PermissionGate StructuralPermission = new();
     internal static int UsedLength;
 }
 

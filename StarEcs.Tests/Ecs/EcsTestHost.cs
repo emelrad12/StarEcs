@@ -1,12 +1,13 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Collections.Concurrent;
 
 namespace StarEcs.Tests.Ecs;
 
 [TestClass]
 public sealed class EcsTestHost
 {
+    private static readonly BlockingCollection<Action> OwnerActions = [];
     private static readonly ManualResetEventSlim StartupCompleted = new(false);
-    private static readonly ManualResetEventSlim ShutdownRequested = new(false);
     private static Thread? _ownerThread;
     private static Exception? _startupFailure;
     private static Exception? _shutdownFailure;
@@ -36,18 +37,35 @@ public sealed class EcsTestHost
     [AssemblyCleanup]
     public static void Cleanup()
     {
-        ShutdownRequested.Set();
+        OwnerActions.CompleteAdding();
         if (_ownerThread is null || !_ownerThread.Join(TimeSpan.FromSeconds(30)))
         {
             throw new TimeoutException("StarEcs test shutdown timed out.");
         }
 
         StartupCompleted.Dispose();
-        ShutdownRequested.Dispose();
+        OwnerActions.Dispose();
         if (_shutdownFailure is not null)
         {
             throw new InvalidOperationException("StarEcs test shutdown failed.", _shutdownFailure);
         }
+    }
+
+    internal static T RunOnOwner<T>(Func<T> action)
+    {
+        var completion = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        OwnerActions.Add(() =>
+        {
+            try
+            {
+                completion.SetResult(action());
+            }
+            catch (Exception exception)
+            {
+                completion.SetException(exception);
+            }
+        });
+        return completion.Task.GetAwaiter().GetResult();
     }
 
     private static void RunOwnerThread()
@@ -70,9 +88,13 @@ public sealed class EcsTestHost
             return;
         }
 
-        ShutdownRequested.Wait();
         try
         {
+            foreach (var action in OwnerActions.GetConsumingEnumerable())
+            {
+                action();
+            }
+
             _lifetime!.Dispose();
         }
         catch (Exception exception)
