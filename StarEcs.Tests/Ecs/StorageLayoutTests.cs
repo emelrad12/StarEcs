@@ -70,21 +70,29 @@ public sealed class StorageLayoutTests
     }
 
     [TestMethod]
-    public void Destroy_resets_scalar_and_managed_reference_components()
+    public void Destroyed_managed_reference_slot_is_reset_and_immediately_reused_after_growth()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ResetWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
-        ref var scalar = ref entity.Get<ScalarComponent>();
-        ref var managed = ref entity.Get<ManagedReferenceComponent>();
+        for (var index = 0; index < 16; index++)
+        {
+            global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
+        }
+
+        var stale = global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
+        ref var scalar = ref stale.Get<ScalarComponent>();
+        ref var managed = ref stale.Get<ManagedReferenceComponent>();
         scalar.Value = 42;
         managed.Text = "retained";
         managed.Values = [1, 2, 3];
 
-        global::StarEcs.Ecs.Destroy(entity);
+        global::StarEcs.Ecs.Destroy(stale);
+        var replacement = global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
 
-        Assert.AreEqual(0, ComponentArray<ResetWorld, StorageArchetype, ScalarComponent>.Items[entity.Slot].Value);
-        Assert.IsNull(ComponentArray<ResetWorld, StorageArchetype, ManagedReferenceComponent>.Items[entity.Slot].Text);
-        Assert.IsNull(ComponentArray<ResetWorld, StorageArchetype, ManagedReferenceComponent>.Items[entity.Slot].Values);
+        Assert.AreEqual(stale.Slot, replacement.Slot);
+        Assert.AreNotEqual(stale.Generation, replacement.Generation);
+        Assert.AreEqual(0, replacement.Get<ScalarComponent>().Value);
+        Assert.IsNull(replacement.Get<ManagedReferenceComponent>().Text);
+        Assert.IsNull(replacement.Get<ManagedReferenceComponent>().Values);
     }
 
     [TestMethod]

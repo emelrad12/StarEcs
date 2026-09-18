@@ -17,4 +17,7 @@ internal static class Diagnostics
 
     internal static readonly DiagnosticDescriptor DuplicateMembership = new("SECS004", "Duplicate component membership",
         "Component '{0}' declares membership in archetype '{1}' more than once", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ComponentMembership = new("SECS005", "Component does not belong to entity archetype",
+        "Component '{0}' cannot be accessed through archetype '{1}' because membership cannot be proven", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

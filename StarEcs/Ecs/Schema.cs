@@ -19,6 +19,12 @@ public interface IArchetypeSchema<TArchetype> where TArchetype : struct, IArchet
     static abstract int ComponentCount { get; }
 
     static abstract SchemaModule Module { get; }
+
+    static abstract void EnsureCapacity<TWorld>(int requiredCapacity);
+
+    static abstract void ResetSlot<TWorld>(int slot);
+
+    static abstract void Clear<TWorld>();
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]

@@ -24,8 +24,48 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var components = context.SyntaxProvider.ForAttributeWithMetadataName(ComponentAttributeName, static (node, _) => node is TypeDeclarationSyntax,
             static (attributeContext, _) => (INamedTypeSymbol)attributeContext.TargetSymbol).Collect();
 
+        var invalidComponentAccesses = context.SyntaxProvider.CreateSyntaxProvider(static (node, _) => IsGetInvocation(node),
+            static (syntaxContext, _) => AnalyzeGetInvocation(syntaxContext)).Where(static diagnostic => diagnostic is not null);
+
         context.RegisterSourceOutput(archetypes.Combine(components), static (productionContext, candidates) => Generate(productionContext, candidates.Left, candidates.Right));
+        context.RegisterSourceOutput(invalidComponentAccesses, static (productionContext, diagnostic) => productionContext.ReportDiagnostic(diagnostic!));
     }
+
+    private static bool IsGetInvocation(SyntaxNode node) => node is InvocationExpressionSyntax
+    {
+        Expression: MemberAccessExpressionSyntax
+        {
+            Name: GenericNameSyntax
+            {
+                Identifier.ValueText: "Get",
+                TypeArgumentList.Arguments.Count: 1,
+            },
+        },
+    };
+
+    private static Diagnostic? AnalyzeGetInvocation(GeneratorSyntaxContext context)
+    {
+        var invocation = (InvocationExpressionSyntax)context.Node;
+        var memberAccess = (MemberAccessExpressionSyntax)invocation.Expression;
+        var entityType = context.SemanticModel.GetTypeInfo(memberAccess.Expression).Type as INamedTypeSymbol;
+        if (entityType is null || entityType.ContainingNamespace.ToDisplayString() != "StarEcs" || entityType.Name != "Entity" || entityType.Arity is < 1 or > 2)
+        {
+            return null;
+        }
+
+        var archetype = entityType.TypeArguments[entityType.Arity - 1];
+        var componentSyntax = ((GenericNameSyntax)memberAccess.Name).TypeArgumentList.Arguments[0];
+        var component = context.SemanticModel.GetTypeInfo(componentSyntax).Type;
+        if (component is INamedTypeSymbol namedComponent && HasMembership(namedComponent, archetype))
+        {
+            return null;
+        }
+
+        return Diagnostic.Create(Diagnostics.ComponentMembership, componentSyntax.GetLocation(), component?.ToDisplayString() ?? componentSyntax.ToString(), archetype.ToDisplayString());
+    }
+
+    private static bool HasMembership(INamedTypeSymbol component, ITypeSymbol archetype) => component.GetAttributes().Any(attribute =>
+        IsComponentAttribute(attribute) && SymbolEqualityComparer.Default.Equals(attribute.AttributeClass!.TypeArguments[0], archetype));
 
     private static void Generate(SourceProductionContext context, ImmutableArray<INamedTypeSymbol> archetypeCandidates, ImmutableArray<INamedTypeSymbol> componentCandidates)
     {
@@ -238,6 +278,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "static int global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.ComponentCount => __StarEcsComponentCount;");
         AppendLine(source, indent,
             "static global::StarEcs.SchemaModule global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.Module => global::StarEcs.Generated.__StarEcsSchemaModule.Instance;");
+        source.AppendLine();
+        EmitStorageMethods(source, indent, qualifiedArchetype, components);
 
         indent--;
         AppendLine(source, indent, "}");
@@ -253,6 +295,63 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         source.AppendLine();
+    }
+
+    private static void EmitStorageMethods(StringBuilder source, int indent, string qualifiedArchetype, IReadOnlyList<INamedTypeSymbol> components)
+    {
+        AppendLine(source, indent,
+            "static void global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.EnsureCapacity<TWorld>(int requiredCapacity)");
+        AppendLine(source, indent, "{");
+        indent++;
+        AppendLine(source, indent,
+            "var capacity = global::StarEcs.GeneratedStorage.GetGrowthCapacity<TWorld, " + qualifiedArchetype + ">(requiredCapacity);");
+        AppendLine(source, indent, "if (capacity == 0)");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "return;");
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+        AppendLine(source, indent,
+            "var generations = global::StarEcs.GeneratedStorage.CopyGenerations<TWorld, " + qualifiedArchetype + ">(capacity);");
+        for (var index = 0; index < components.Count; index++)
+        {
+            AppendLine(source, indent, "var component" + index + " = global::StarEcs.GeneratedStorage.CopyComponents<TWorld, " + qualifiedArchetype + ", " +
+                components[index].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ">(capacity);");
+        }
+
+        source.AppendLine();
+        AppendLine(source, indent,
+            "global::StarEcs.GeneratedStorage.PublishGenerations<TWorld, " + qualifiedArchetype + ">(generations);");
+        for (var index = 0; index < components.Count; index++)
+        {
+            AppendLine(source, indent, "global::StarEcs.GeneratedStorage.PublishComponents<TWorld, " + qualifiedArchetype + ", " +
+                components[index].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ">(component" + index + ");");
+        }
+
+        indent--;
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+
+        AppendLine(source, indent, "static void global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.ResetSlot<TWorld>(int slot)");
+        AppendLine(source, indent, "{");
+        foreach (var component in components)
+        {
+            AppendLine(source, indent + 1, "global::StarEcs.GeneratedStorage.ResetComponent<TWorld, " + qualifiedArchetype + ", " +
+                component.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ">(slot);");
+        }
+
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+
+        AppendLine(source, indent, "static void global::StarEcs.IArchetypeSchema<" + qualifiedArchetype + ">.Clear<TWorld>()");
+        AppendLine(source, indent, "{");
+        foreach (var component in components)
+        {
+            AppendLine(source, indent + 1, "global::StarEcs.GeneratedStorage.ClearComponent<TWorld, " + qualifiedArchetype + ", " +
+                component.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + ">();");
+        }
+
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedStorage.ClearArchetype<TWorld, " + qualifiedArchetype + ">();");
+        AppendLine(source, indent, "}");
     }
 
     private static List<INamedTypeSymbol> GetContainingTypes(INamedTypeSymbol type)
