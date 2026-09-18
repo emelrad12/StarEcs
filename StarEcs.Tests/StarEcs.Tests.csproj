@@ -14,6 +14,6 @@
     <PackageReference Include="MSTest.TestFramework" Version="4.0.2" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\StarEcs.csproj" />
+    <ProjectReference Include="..\StarEcs\StarEcs.csproj" />
   </ItemGroup>
 </Project>

@@ -9,6 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="BenchmarkDotNet" Version="0.15.8" />
-    <ProjectReference Include="..\StarEcs.csproj" />
+    <ProjectReference Include="..\StarEcs\StarEcs.csproj" />
   </ItemGroup>
 </Project>
