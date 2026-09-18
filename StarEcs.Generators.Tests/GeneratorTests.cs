@@ -12,6 +12,7 @@ public sealed class GeneratorTests
     private const string ComponentDiagnostic = "SECS002";
     private const string TargetDiagnostic = "SECS003";
     private const string DuplicateMembershipDiagnostic = "SECS004";
+    private const string ComponentMembershipDiagnostic = "SECS005";
 
     [TestMethod]
     public void Valid_schema_emits_compilable_metadata()
@@ -226,6 +227,56 @@ public sealed class GeneratorTests
         AssertDoesNotContain(result.GeneratedSource, "System.Type");
         AssertDoesNotContain(result.GeneratedSource, "typeof(");
         AssertDoesNotContain(result.GeneratedSource, ".GetType(");
+    }
+
+    [TestMethod]
+    public void Get_of_declared_component_compiles()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct EntityWithComponent;
+            [ComponentOf<EntityWithComponent>] public struct Position;
+            public static class Access
+            {
+                public static ref Position Get(ref Entity<EntityWithComponent> entity) => ref entity.Get<Position>();
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+    }
+
+    [TestMethod]
+    public void Get_of_non_member_reports_component_membership_diagnostic()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct EntityWithComponent;
+            public struct MissingComponent;
+            public static class Access
+            {
+                public static ref MissingComponent Get(ref Entity<EntityWithComponent> entity) => ref entity.Get<MissingComponent>();
+            }
+            """);
+
+        AssertHasDiagnostic(result, ComponentMembershipDiagnostic);
+    }
+
+    [TestMethod]
+    public void Get_with_unresolved_component_type_reports_component_membership_diagnostic()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct EntityWithComponent;
+            public static class Access
+            {
+                public static ref TComponent Get<TComponent>(ref Entity<EntityWithComponent> entity) where TComponent : struct => ref entity.Get<TComponent>();
+            }
+            """);
+
+        AssertHasDiagnostic(result, ComponentMembershipDiagnostic);
     }
 
     private static void AssertMetadata(GeneratorTestResult result, string metadataName, int expectedLocalId, int expectedComponentCount)
