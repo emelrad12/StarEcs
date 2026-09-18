@@ -12,6 +12,7 @@ public sealed class EcsTestHost
     private static Exception? _startupFailure;
     private static Exception? _shutdownFailure;
     private static EcsLifetime? _lifetime;
+    private static int _cleanupStarted;
 
     [AssemblyInitialize]
     public static void Initialize(TestContext _)
@@ -37,6 +38,11 @@ public sealed class EcsTestHost
     [AssemblyCleanup]
     public static void Cleanup()
     {
+        if (Interlocked.Exchange(ref _cleanupStarted, 1) != 0)
+        {
+            return;
+        }
+
         OwnerActions.CompleteAdding();
         if (_ownerThread is null || !_ownerThread.Join(TimeSpan.FromSeconds(30)))
         {

@@ -11,6 +11,7 @@ public enum EcsPermissionAccess
 public sealed class EcsPermissionException : InvalidOperationException
 {
     internal EcsPermissionException(Type worldType, Type archetypeType, Type? componentType, EcsPermissionAccess requestedAccess, int observedState)
+        : base(CreateMessage(worldType, archetypeType, componentType, requestedAccess, observedState))
     {
         WorldType = worldType;
         ArchetypeType = archetypeType;
@@ -28,18 +29,41 @@ public sealed class EcsPermissionException : InvalidOperationException
     public EcsPermissionAccess RequestedAccess { get; }
 
     public int ObservedState { get; }
+
+    private static string CreateMessage(Type worldType, Type archetypeType, Type? componentType, EcsPermissionAccess requestedAccess, int observedState)
+    {
+        var target = componentType is null ? $"archetype {archetypeType}" : $"component {componentType} in archetype {archetypeType}";
+        return $"Cannot acquire {requestedAccess.ToString().ToLowerInvariant()} permission for {target} in world {worldType}; gate state was {observedState}.";
+    }
 }
 
 internal sealed class PermissionGate
 {
     private int _state;
 
-    internal int TryEnterRead() => throw new NotSupportedException("Phase 3 permission reads are not implemented.");
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int TryEnterRead()
+    {
+        var observedState = Volatile.Read(ref _state);
+        while (observedState >= 0 && observedState != int.MaxValue)
+        {
+            var previousState = Interlocked.CompareExchange(ref _state, observedState + 1, observedState);
+            if (previousState == observedState)
+            {
+                return observedState;
+            }
+
+            observedState = previousState;
+        }
+
+        return observedState;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int TryEnterWrite() => Interlocked.CompareExchange(ref _state, -1, 0);
 
-    internal void ExitRead() => throw new NotSupportedException("Phase 3 permission reads are not implemented.");
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ExitRead() => Interlocked.Decrement(ref _state);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void ExitWrite() => Volatile.Write(ref _state, 0);
@@ -78,7 +102,36 @@ internal readonly struct PermissionRequest
 
 internal static class PermissionSet
 {
-    internal static void Acquire(ReadOnlySpan<PermissionRequest> requests) => throw new NotSupportedException("Phase 3 composite permissions are not implemented.");
+    internal static void Acquire(ReadOnlySpan<PermissionRequest> requests)
+    {
+        for (var index = 0; index < requests.Length; index++)
+        {
+            var request = requests[index];
+            var observedState = request.Access == EcsPermissionAccess.Read ? request.Gate.TryEnterRead() : request.Gate.TryEnterWrite();
+            var acquired = request.Access == EcsPermissionAccess.Read ? observedState >= 0 && observedState != int.MaxValue : observedState == 0;
+            if (acquired)
+            {
+                continue;
+            }
 
-    internal static void Release(ReadOnlySpan<PermissionRequest> requests) => throw new NotSupportedException("Phase 3 composite permissions are not implemented.");
+            Release(requests[..index]);
+            throw new EcsPermissionException(request.WorldType, request.ArchetypeType, request.ComponentType, request.Access, observedState);
+        }
+    }
+
+    internal static void Release(ReadOnlySpan<PermissionRequest> requests)
+    {
+        for (var index = requests.Length - 1; index >= 0; index--)
+        {
+            var request = requests[index];
+            if (request.Access == EcsPermissionAccess.Read)
+            {
+                request.Gate.ExitRead();
+            }
+            else
+            {
+                request.Gate.ExitWrite();
+            }
+        }
+    }
 }
