@@ -143,6 +143,7 @@ public sealed class JobHandleTests
     private readonly struct PermissionReleaseWorld;
     private readonly struct HelpingWorld;
     private readonly struct AsyncWorld;
+    private readonly struct AsyncObservationWorld;
     private readonly struct RetainedFailureWorld;
     private readonly struct RangeFailureWorld;
     private readonly struct AggregateFailureWorld;
@@ -150,6 +151,7 @@ public sealed class JobHandleTests
     private readonly struct PendingFailureWorld;
     private readonly struct DisposalWaitWorld;
     private readonly struct DisposalFailureWorld;
+    private readonly struct MultipleDisposalFailureWorld;
     private readonly struct OtherDisposalWorld;
     private readonly struct OwnerPublicationWorld;
     private readonly struct NonOwnerPublicationWorld;
@@ -214,7 +216,7 @@ public sealed class JobHandleTests
         var handle = JobScheduler.Schedule(state, 0, itemCount, stealPollInterval: 1);
         handle.Complete();
 
-        Assert.IsGreaterThan(rangeCalls, 1);
+        Assert.IsGreaterThan(1, rangeCalls);
         Assert.IsTrue(handle.IsCompleted);
         foreach (var visitsForItem in visits)
         {
@@ -318,11 +320,46 @@ public sealed class JobHandleTests
             Assert.AreSame(first, second);
             release.Set();
             first.GetAwaiter().GetResult();
+            Assert.AreSame(first, handle.Async().AsTask());
         }
         finally
         {
             release.Set();
             handle.Complete();
+        }
+    }
+
+    [TestMethod]
+    public void Async_transfers_failure_observation_from_the_world_to_the_shared_task()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<AsyncObservationWorld>();
+        using var started = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        var expected = new TestJobException(3);
+        var state = new CallbackJobState<AsyncObservationWorld>((_, _) =>
+        {
+            started.Set();
+            release.Wait();
+            throw expected;
+        });
+        var handle = JobScheduler.Schedule(state, 0, 1);
+
+        try
+        {
+            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The asynchronous job never started.");
+            var completion = handle.Async().AsTask();
+            release.Set();
+            Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The asynchronous job never completed.");
+
+            var entity = global::StarEcs.Ecs.Spawn<AsyncObservationWorld, StorageArchetype>();
+            Assert.IsTrue(entity.IsAlive);
+            var exception = Assert.ThrowsExactly<AggregateException>(() => completion.GetAwaiter().GetResult());
+            Assert.AreSame(expected, exception.InnerExceptions.Single());
+        }
+        finally
+        {
+            release.Set();
+            Assert.ThrowsExactly<AggregateException>(handle.Complete);
         }
     }
 
@@ -367,7 +404,7 @@ public sealed class JobHandleTests
 
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
         var skippedEnd = Volatile.Read(ref failedRangeEnd);
-        Assert.IsGreaterThan(skippedEnd, 1);
+        Assert.IsGreaterThan(1, skippedEnd);
         Assert.IsFalse(processed.ContainsKey(1));
         Assert.IsTrue(processed.ContainsKey(skippedEnd));
         Assert.IsTrue(processed.ContainsKey(itemCount - 1));
@@ -381,7 +418,7 @@ public sealed class JobHandleTests
         var handle = JobScheduler.Schedule(state, 0, 4_096, stealPollInterval: int.MaxValue);
 
         var exception = Assert.ThrowsExactly<AggregateException>(handle.Complete);
-        Assert.IsGreaterThan(exception.InnerExceptions.Count, 1);
+        Assert.IsGreaterThan(1, exception.InnerExceptions.Count);
     }
 
     [TestMethod]
@@ -453,6 +490,33 @@ public sealed class JobHandleTests
 
         Assert.ThrowsExactly<AggregateException>(WorldState<DisposalFailureWorld>.CompleteJobsAndThrowFailures);
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
+    }
+
+    [TestMethod]
+    public void World_completion_surfaces_every_unobserved_job_failure()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<MultipleDisposalFailureWorld>();
+        using var firstStarted = new ManualResetEventSlim(false);
+        using var releaseFirst = new ManualResetEventSlim(false);
+        var firstFailure = new TestJobException(1);
+        var secondFailure = new TestJobException(2);
+        var firstState = new CallbackJobState<MultipleDisposalFailureWorld>((_, _) =>
+        {
+            firstStarted.Set();
+            releaseFirst.Wait();
+            throw firstFailure;
+        });
+        var secondState = new CallbackJobState<MultipleDisposalFailureWorld>((_, _) => throw secondFailure);
+        var firstHandle = JobScheduler.Schedule(firstState, 0, 1);
+        Assert.IsTrue(firstStarted.Wait(TimeSpan.FromSeconds(10)), "The first failing job never started.");
+        var secondHandle = JobScheduler.Schedule(secondState, 0, 1);
+        releaseFirst.Set();
+        Assert.IsTrue(SpinWait.SpinUntil(() => firstHandle.IsCompleted && secondHandle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing jobs never completed.");
+
+        var exception = Assert.ThrowsExactly<AggregateException>(WorldState<MultipleDisposalFailureWorld>.CompleteJobsAndThrowFailures);
+        Assert.ThrowsExactly<AggregateException>(firstHandle.Complete);
+        Assert.ThrowsExactly<AggregateException>(secondHandle.Complete);
+        CollectionAssert.AreEquivalent(new Exception[] { firstFailure, secondFailure }, exception.InnerExceptions.ToArray());
     }
 
     [TestMethod]

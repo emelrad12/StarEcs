@@ -135,12 +135,20 @@ internal static class WorldState<TWorld>
 {
     private static readonly Lock Sync = new();
     private static bool _active;
+    private static JobState? _activeJobs;
+    private static bool _disposing;
+    private static JobState? _failedJobs;
     private static List<ModuleRegistration>? _modules;
     private static int _version;
 
     internal static int Version => Volatile.Read(ref _version);
 
-    internal static void CompleteJobsAndThrowFailures() => throw new NotSupportedException("Phase 3 world job completion is not implemented.");
+    internal static void CompleteJobsAndThrowFailures()
+    {
+        ThrowIfUnavailable();
+        CompleteJobs();
+        ThrowPendingFailures();
+    }
 
     internal static void Create()
     {
@@ -152,6 +160,9 @@ internal static class WorldState<TWorld>
             }
 
             ProgramState.WorldCreated();
+            _activeJobs = null;
+            _disposing = false;
+            _failedJobs = null;
             _modules = null;
             _version = unchecked(_version + 1);
             if (_version == 0)
@@ -167,7 +178,15 @@ internal static class WorldState<TWorld>
     {
         lock (Sync)
         {
-            ThrowIfInactive();
+            ThrowIfUnavailable();
+            _disposing = true;
+        }
+
+        CompleteJobs();
+        ThrowPendingFailures();
+
+        lock (Sync)
+        {
             if (_modules is not null)
             {
                 foreach (var module in _modules)
@@ -178,15 +197,109 @@ internal static class WorldState<TWorld>
 
             _modules = null;
             Volatile.Write(ref _active, false);
+            _disposing = false;
             ProgramState.WorldDisposed();
+        }
+    }
+
+    internal static void RegisterJob(JobState job)
+    {
+        while (true)
+        {
+            JobState? failure;
+            lock (Sync)
+            {
+                ThrowIfUnavailable();
+                failure = _failedJobs;
+                if (failure is null)
+                {
+                    job.ActiveNext = _activeJobs;
+                    if (_activeJobs is not null)
+                    {
+                        _activeJobs.ActivePrevious = job;
+                    }
+
+                    _activeJobs = job;
+                    job.IsActiveTracked = true;
+                    return;
+                }
+            }
+
+            if (failure.ObservePendingFailure() is { } exception)
+            {
+                throw exception;
+            }
+        }
+    }
+
+    internal static void JobFinishing(JobState job, bool failed)
+    {
+        if (!failed)
+        {
+            return;
+        }
+
+        lock (Sync)
+        {
+            if (job.IsFailureObserved)
+            {
+                return;
+            }
+
+            job.FailedNext = _failedJobs;
+            if (_failedJobs is not null)
+            {
+                _failedJobs.FailedPrevious = job;
+            }
+
+            Volatile.Write(ref _failedJobs, job);
+            job.IsFailureTracked = true;
+        }
+    }
+
+    internal static void JobCompleted(JobState job)
+    {
+        lock (Sync)
+        {
+            RemoveActiveJob(job);
+        }
+    }
+
+    internal static void FailureObserved(JobState job)
+    {
+        lock (Sync)
+        {
+            if (!job.IsFailureTracked)
+            {
+                return;
+            }
+
+            if (job.FailedPrevious is null)
+            {
+                Volatile.Write(ref _failedJobs, job.FailedNext);
+            }
+            else
+            {
+                job.FailedPrevious.FailedNext = job.FailedNext;
+            }
+
+            if (job.FailedNext is not null)
+            {
+                job.FailedNext.FailedPrevious = job.FailedPrevious;
+            }
+
+            job.FailedPrevious = null;
+            job.FailedNext = null;
+            job.IsFailureTracked = false;
         }
     }
 
     internal static void RegisterStorage(SchemaModule module, int localId, Action clear)
     {
+        ThrowIfInactive();
         lock (Sync)
         {
-            ThrowIfInactive();
+            ThrowIfUnavailable();
             _modules ??= [];
 
             ModuleRegistration? registration = null;
@@ -211,9 +324,95 @@ internal static class WorldState<TWorld>
 
     internal static void ThrowIfInactive()
     {
-        if (!Volatile.Read(ref _active))
+        ThrowIfUnavailable();
+        ThrowPendingFailures();
+    }
+
+    private static void CompleteJobs()
+    {
+        while (true)
+        {
+            JobState? job;
+            lock (Sync)
+            {
+                job = _activeJobs;
+            }
+
+            if (job is null)
+            {
+                return;
+            }
+
+            job.WaitForCompletion();
+        }
+    }
+
+    private static void RemoveActiveJob(JobState job)
+    {
+        if (!job.IsActiveTracked)
+        {
+            return;
+        }
+
+        if (job.ActivePrevious is null)
+        {
+            _activeJobs = job.ActiveNext;
+        }
+        else
+        {
+            job.ActivePrevious.ActiveNext = job.ActiveNext;
+        }
+
+        if (job.ActiveNext is not null)
+        {
+            job.ActiveNext.ActivePrevious = job.ActivePrevious;
+        }
+
+        job.ActivePrevious = null;
+        job.ActiveNext = null;
+        job.IsActiveTracked = false;
+    }
+
+    private static void ThrowIfUnavailable()
+    {
+        if (!Volatile.Read(ref _active) || Volatile.Read(ref _disposing))
         {
             throw new InvalidOperationException($"World {typeof(TWorld)} is not active.");
+        }
+    }
+
+    private static void ThrowPendingFailures()
+    {
+        AggregateException? firstFailure = null;
+        List<Exception>? combinedFailures = null;
+        while (Volatile.Read(ref _failedJobs) is { } failure)
+        {
+            if (failure.ObservePendingFailure() is { } exception)
+            {
+                if (firstFailure is null)
+                {
+                    firstFailure = exception;
+                    continue;
+                }
+
+                if (combinedFailures is null)
+                {
+                    combinedFailures = new(firstFailure.InnerExceptions.Count + exception.InnerExceptions.Count);
+                    combinedFailures.AddRange(firstFailure.InnerExceptions);
+                }
+
+                combinedFailures.AddRange(exception.InnerExceptions);
+            }
+        }
+
+        if (combinedFailures is not null)
+        {
+            throw new AggregateException(combinedFailures);
+        }
+
+        if (firstFailure is not null)
+        {
+            throw firstFailure;
         }
     }
 

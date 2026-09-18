@@ -348,6 +348,69 @@ internal sealed unsafe class Scheduler : IDisposable
         }
     }
 
+    internal void PublishRange(
+        int start,
+        int end,
+        delegate* managed<int, int, nint, void> execute,
+        nint context,
+        int stealPollInterval = DefaultStealPollInterval)
+    {
+        if (execute == null)
+        {
+            ThrowNullCallback();
+        }
+
+        if (end <= start)
+        {
+            ThrowInvalidRange(start, end);
+        }
+
+        if (stealPollInterval <= 0)
+        {
+            ThrowInvalidStealPollInterval(stealPollInterval);
+        }
+
+        if (Volatile.Read(ref _disposeState) != 0)
+        {
+            ThrowDisposed();
+        }
+
+        if (_workers.Length == 0)
+        {
+            global::StarEcs.JobScheduler.RetainRange(context);
+            var item = new SchedulerWorkItem(start, end, execute, context, null);
+            var completionBatcher = new CompletionBatcher();
+            Execute(item, ref completionBatcher);
+            return;
+        }
+
+        var rangeLength = (long)end - start;
+        var initialRangeCount = (int)Math.Min(rangeLength, _workers.Length);
+        var rangeSize = rangeLength / initialRangeCount;
+        var largerRangeCount = rangeLength % initialRangeCount;
+        var effectiveStealPollInterval = _concurrentJobs is null ? 0 : stealPollInterval;
+        var useDirectQueues = Environment.CurrentManagedThreadId == _producerThreadId;
+        long nextStart = start;
+
+        for (var rangeIndex = 0; rangeIndex < initialRangeCount; rangeIndex++)
+        {
+            var nextEnd = nextStart + rangeSize + (rangeIndex < largerRangeCount ? 1 : 0);
+            var item = new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, null, effectiveStealPollInterval);
+            global::StarEcs.JobScheduler.RetainRange(context);
+            try
+            {
+                SchedulePublishedRange(item, rangeIndex, useDirectQueues);
+            }
+            catch
+            {
+                global::StarEcs.JobScheduler.CompleteRange(context, null);
+                throw;
+            }
+
+            nextStart = nextEnd;
+        }
+    }
+
     internal void Complete(int* remainingJobs)
     {
         if (remainingJobs == null)
@@ -449,7 +512,7 @@ internal sealed unsafe class Scheduler : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void RequestSteal()
     {
-        if (_concurrentJobs is null || Volatile.Read(ref _rangeState) != 2)
+        if (_concurrentJobs is null)
         {
             return;
         }
@@ -473,9 +536,48 @@ internal sealed unsafe class Scheduler : IDisposable
         return false;
     }
 
+    internal bool TryExecuteConcurrentForCompletion()
+    {
+        var completionBatcher = new CompletionBatcher();
+        try
+        {
+            return TryExecuteConcurrent(ref completionBatcher);
+        }
+        finally
+        {
+            completionBatcher.Flush();
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(SchedulerWorkItem item, ref CompletionBatcher completionBatcher)
     {
+        if (item.RemainingJobs == null)
+        {
+            Exception? failure = null;
+            try
+            {
+                if (item.StealPollInterval == 0)
+                {
+                    item.Execute();
+                }
+                else
+                {
+                    ExecuteStealable(item);
+                }
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+            }
+            finally
+            {
+                global::StarEcs.JobScheduler.CompleteRange(item.Context, failure);
+            }
+
+            return;
+        }
+
         completionBatcher.Prepare(item.RemainingJobs);
 
         try
@@ -537,7 +639,14 @@ internal sealed unsafe class Scheduler : IDisposable
         var previousEnd = end;
         var split = (int)(start + (remainingLength / 2));
         end = split;
-        Interlocked.Increment(ref *item.RemainingJobs);
+        if (item.RemainingJobs == null)
+        {
+            global::StarEcs.JobScheduler.RetainRange(item.Context);
+        }
+        else
+        {
+            Interlocked.Increment(ref *item.RemainingJobs);
+        }
 
         try
         {
@@ -546,7 +655,15 @@ internal sealed unsafe class Scheduler : IDisposable
         catch
         {
             end = previousEnd;
-            Interlocked.Decrement(ref *item.RemainingJobs);
+            if (item.RemainingJobs == null)
+            {
+                global::StarEcs.JobScheduler.CompleteRange(item.Context, null);
+            }
+            else
+            {
+                Interlocked.Decrement(ref *item.RemainingJobs);
+            }
+
             throw;
         }
 
@@ -563,6 +680,25 @@ internal sealed unsafe class Scheduler : IDisposable
 
         Execute(item, ref completionBatcher);
         return true;
+    }
+
+    private void SchedulePublishedRange(SchedulerWorkItem item, int rangeIndex, bool useDirectQueues)
+    {
+        if (useDirectQueues)
+        {
+            ScheduleInitialRange(item, rangeIndex);
+            return;
+        }
+
+        var concurrentJobs = _concurrentJobs;
+        if (concurrentJobs is null)
+        {
+            ThrowWrongProducerThread();
+            return;
+        }
+
+        concurrentJobs.Enqueue(item);
+        SignalConcurrentWorker();
     }
 
     private void ScheduleInitialRange(SchedulerWorkItem item, int rangeIndex)
