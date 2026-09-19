@@ -18,6 +18,11 @@ internal static class Program
             return;
         }
 
+        if (args.Length == 0)
+        {
+            args = ["--filter", "*"];
+        }
+
         var config = ManualConfig.CreateEmpty()
             .AddColumnProvider(DefaultColumnProviders.Instance)
             .AddLogger(NullLogger.Instance)
