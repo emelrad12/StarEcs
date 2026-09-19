@@ -95,6 +95,9 @@ public readonly struct PermissionRequest
     internal static PermissionRequest StructuralRead<TWorld, TArchetype>(PermissionGate gate) =>
         new(gate, EcsPermissionAccess.Read, typeof(TWorld), typeof(TArchetype), null);
 
+    internal static PermissionRequest StructuralWrite<TWorld, TArchetype>(PermissionGate gate) =>
+        new(gate, EcsPermissionAccess.Write, typeof(TWorld), typeof(TArchetype), null);
+
     internal static PermissionRequest Read<TWorld, TArchetype, TComponent>(PermissionGate gate) =>
         new(gate, EcsPermissionAccess.Read, typeof(TWorld), typeof(TArchetype), typeof(TComponent));
 

@@ -46,6 +46,29 @@ public static class Ecs
         return lifetime;
     }
 
+    public static MutationBuffer<MainWorld> CreateBuffer() => throw new NotImplementedException();
+
+    public static MutationBuffer<TWorld> CreateBuffer<TWorld>() => throw new NotImplementedException();
+
+    public static void SpawnBuffered<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> => throw new NotImplementedException();
+
+    public static void SpawnBuffered<TArchetype>(out PendingEntity<TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+        throw new NotImplementedException();
+
+    public static void SpawnBuffered<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> => throw new NotImplementedException();
+
+    public static void SpawnBuffered<TWorld, TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+        throw new NotImplementedException();
+
+    public static void DestroyBuffered<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> => throw new NotImplementedException();
+
+    public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+        throw new NotImplementedException();
+
+    public static void Replay() => throw new NotImplementedException();
+
+    public static void Replay<TWorld>() => throw new NotImplementedException();
+
     public static Entity<TArchetype> Spawn<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype>
     {
         var entity = DirectStorage<MainWorld, TArchetype>.Spawn();
@@ -142,6 +165,8 @@ internal static class WorldState<TWorld>
     private static int _version;
 
     internal static int Version => Volatile.Read(ref _version);
+
+    internal static void ThrowIfBuffersNotEmpty() => throw new NotImplementedException();
 
     internal static void CompleteJobsAndThrowFailures()
     {
