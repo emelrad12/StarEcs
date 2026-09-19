@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
 namespace StarEcs;
@@ -69,7 +70,8 @@ internal sealed class PermissionGate
     internal void ExitWrite() => Volatile.Write(ref _state, 0);
 }
 
-internal readonly struct PermissionRequest
+[EditorBrowsable(EditorBrowsableState.Never)]
+public readonly struct PermissionRequest
 {
     private PermissionRequest(PermissionGate gate, EcsPermissionAccess access, Type worldType, Type archetypeType, Type? componentType)
     {
