@@ -30,10 +30,12 @@ public sealed class WorldLifetime<TWorld> : IDisposable
 
 public static class Ecs
 {
-    public static EcsLifetime Initialize()
+    public static EcsLifetime Initialize() => Initialize(SchedulerFeatures.Direct | SchedulerFeatures.Concurrent);
+
+    internal static EcsLifetime Initialize(SchedulerFeatures schedulerFeatures)
     {
         var lifetime = new EcsLifetime();
-        ProgramState.Initialize();
+        ProgramState.Initialize(schedulerFeatures);
         return lifetime;
     }
 
@@ -104,7 +106,7 @@ internal static class ProgramState
 
     internal static Scheduler Scheduler => _scheduler ?? throw new InvalidOperationException("StarEcs is not initialized.");
 
-    internal static void Initialize()
+    internal static void Initialize(SchedulerFeatures schedulerFeatures)
     {
         lock (Sync)
         {
@@ -113,7 +115,7 @@ internal static class ProgramState
                 throw new InvalidOperationException("StarEcs is already initialized.");
             }
 
-            _scheduler = new(SchedulerFeatures.Direct | SchedulerFeatures.Concurrent);
+            _scheduler = new(schedulerFeatures);
         }
     }
 

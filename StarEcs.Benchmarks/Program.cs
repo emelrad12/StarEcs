@@ -2,7 +2,6 @@ using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
-using StarEcs.Benchmarks.Workloads;
 
 namespace StarEcs.Benchmarks;
 
@@ -12,7 +11,7 @@ internal static class Program
     {
         if (args is ["--validate-workloads"])
         {
-            FrameScenarioValidator.ValidateAll();
+            BenchmarkValidator.ValidateAll();
             return;
         }
 
