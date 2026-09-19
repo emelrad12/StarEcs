@@ -310,6 +310,34 @@ public sealed class GeneratorTests
     }
 
     [TestMethod]
+    [DataRow("Position", false)]
+    [DataRow("MissingComponent", true)]
+    public void Conditional_Get_validates_component_membership(string component, bool invalid)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct Ship;
+            [ComponentOf<Ship>] public struct Position;
+            public struct MissingComponent;
+            public static class Access
+            {
+                public static {{component}}? Read(Entity<Ship>? entity) => entity?.Get<{{component}}>();
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+        if (invalid)
+        {
+            AssertHasDiagnostic(result, ComponentMembershipDiagnostic);
+        }
+        else
+        {
+            Assert.IsEmpty(result.RunResult.Diagnostics);
+        }
+    }
+
+    [TestMethod]
     public void Global_namespace_schema_compiles()
     {
         var result = GeneratorTestHost.Run("""

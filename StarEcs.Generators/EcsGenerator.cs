@@ -28,38 +28,44 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var queries = context.SyntaxProvider.ForAttributeWithMetadataName(QueryAttributeName, static (node, _) => node is MethodDeclarationSyntax,
             static (attributeContext, _) => (IMethodSymbol)attributeContext.TargetSymbol).Collect();
 
-        var invalidComponentAccesses = context.SyntaxProvider.CreateSyntaxProvider(static (node, _) => IsGetInvocation(node),
-            static (syntaxContext, _) => AnalyzeGetInvocation(syntaxContext)).Where(static diagnostic => diagnostic is not null);
+        var invalidComponentAccesses = context.SyntaxProvider.CreateSyntaxProvider(static (node, _) => IsGetAccess(node),
+            static (syntaxContext, _) => AnalyzeGetAccess(syntaxContext)).Where(static diagnostic => diagnostic is not null);
 
         context.RegisterSourceOutput(archetypes.Combine(components), static (productionContext, candidates) => Generate(productionContext, candidates.Left, candidates.Right));
         context.RegisterSourceOutput(queries, static (productionContext, candidates) => GenerateQueries(productionContext, candidates));
         context.RegisterSourceOutput(invalidComponentAccesses, static (productionContext, diagnostic) => productionContext.ReportDiagnostic(diagnostic!));
     }
 
-    private static bool IsGetInvocation(SyntaxNode node) => node is InvocationExpressionSyntax
+    private static bool IsGetAccess(SyntaxNode node) => node is GenericNameSyntax
     {
-        Expression: MemberAccessExpressionSyntax
-        {
-            Name: GenericNameSyntax
-            {
-                Identifier.ValueText: "Get",
-                TypeArgumentList.Arguments.Count: 1,
-            },
-        },
-    };
+        Identifier.ValueText: "Get",
+        TypeArgumentList.Arguments.Count: 1,
+    } && node.Parent is MemberAccessExpressionSyntax or MemberBindingExpressionSyntax;
 
-    private static Diagnostic? AnalyzeGetInvocation(GeneratorSyntaxContext context)
+    private static Diagnostic? AnalyzeGetAccess(GeneratorSyntaxContext context)
     {
-        var invocation = (InvocationExpressionSyntax)context.Node;
-        var memberAccess = (MemberAccessExpressionSyntax)invocation.Expression;
-        var entityType = context.SemanticModel.GetTypeInfo(memberAccess.Expression).Type as INamedTypeSymbol;
+        var name = (GenericNameSyntax)context.Node;
+        var receiver = name.Parent is MemberAccessExpressionSyntax memberAccess
+            ? memberAccess.Expression
+            : name.Ancestors().OfType<ConditionalAccessExpressionSyntax>().FirstOrDefault()?.Expression;
+        if (receiver is null)
+        {
+            return null;
+        }
+
+        var entityType = context.SemanticModel.GetTypeInfo(receiver).Type as INamedTypeSymbol;
+        if (name.Parent is MemberBindingExpressionSyntax && entityType?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
+        {
+            entityType = entityType.TypeArguments[0] as INamedTypeSymbol;
+        }
+
         if (entityType is null || entityType.ContainingNamespace.ToDisplayString() != "StarEcs" || entityType.Name != "Entity" || entityType.Arity is < 1 or > 2)
         {
             return null;
         }
 
         var archetype = entityType.TypeArguments[entityType.Arity - 1];
-        var componentSyntax = ((GenericNameSyntax)memberAccess.Name).TypeArgumentList.Arguments[0];
+        var componentSyntax = name.TypeArgumentList.Arguments[0];
         var component = context.SemanticModel.GetTypeInfo(componentSyntax).Type;
         if (component is INamedTypeSymbol namedComponent && HasMembership(namedComponent, archetype))
         {
@@ -351,6 +357,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
             return "it must not be a ref struct";
         }
 
+        if (!IsAccessibleFromModule(archetype))
+        {
+            return "it and its containing types must be accessible from the generated schema module";
+        }
+
         if (!IsPartial(archetype))
         {
             return "it must be declared partial";
@@ -379,7 +390,25 @@ public sealed class EcsGenerator : IIncrementalGenerator
             return "it and its containing types must be non-generic";
         }
 
-        return component.IsRefLikeType ? "it must not be a ref struct" : null;
+        if (component.IsRefLikeType)
+        {
+            return "it must not be a ref struct";
+        }
+
+        return IsAccessibleFromModule(component) ? null : "it and its containing types must be accessible from the generated schema module";
+    }
+
+    private static bool IsAccessibleFromModule(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        {
+            if (current.IsFileLocal || current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool IsInGenericType(INamedTypeSymbol type)
@@ -412,9 +441,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
             return GetMetadataName(type.ContainingType) + "+" + type.MetadataName;
         }
 
-        var namespaceName = type.ContainingNamespace.ToDisplayString();
+        var namespaceName = GetNamespaceName(type);
         return string.IsNullOrEmpty(namespaceName) ? type.MetadataName : namespaceName + "." + type.MetadataName;
     }
+
+    private static string GetNamespaceName(INamedTypeSymbol type) => type.ContainingNamespace.IsGlobalNamespace ? string.Empty : type.ContainingNamespace.ToDisplayString();
 
     private static string EmitQueries(IReadOnlyList<QueryModel> queries)
     {
@@ -430,7 +461,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
     private static void EmitQuery(StringBuilder source, QueryModel query, int queryIndex)
     {
         var containingType = query.Method.ContainingType;
-        var namespaceName = containingType.ContainingNamespace.ToDisplayString();
+        var namespaceName = GetNamespaceName(containingType);
         var indent = 0;
         if (!string.IsNullOrEmpty(namespaceName))
         {
@@ -872,7 +903,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     private static void EmitArchetype(StringBuilder source, INamedTypeSymbol archetype, int localId, IReadOnlyList<INamedTypeSymbol> components)
     {
-        var namespaceName = archetype.ContainingNamespace.ToDisplayString();
+        var namespaceName = GetNamespaceName(archetype);
         var indent = 0;
         if (!string.IsNullOrEmpty(namespaceName))
         {
