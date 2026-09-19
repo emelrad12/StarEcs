@@ -121,14 +121,14 @@ public sealed class GeneratedQueryTests
     }
 
     [TestMethod]
-    public void Write_query_conflicts_with_a_reader_and_another_writer()
+    public void Caller_synchronized_queries_can_overlap_on_the_same_component()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<WriterConflictWorld>();
         global::StarEcs.Ecs.Spawn<WriterConflictWorld, EntityWithQueryComponents>();
         using var writerEntered = new CountdownEvent(1);
         using var writerRelease = new ManualResetEventSlim(false);
-        using var unexpectedEntered = new CountdownEvent(1);
-        using var unexpectedRelease = new ManualResetEventSlim(false);
+        using var readerEntered = new CountdownEvent(1);
+        using var secondWriterEntered = new CountdownEvent(1);
         var writer = default(JobHandle);
         var unexpectedReader = default(JobHandle);
         var unexpectedWriter = default(JobHandle);
@@ -142,21 +142,15 @@ public sealed class GeneratedQueryTests
             writerScheduled = true;
             Assert.IsTrue(writerEntered.Wait(TimeSpan.FromSeconds(10)), "The writer never entered its callback.");
 
-            Assert.ThrowsExactly<EcsPermissionException>(() =>
-            {
-                unexpectedReader = StaticQuerySystem.HoldFirstReadQuery<WriterConflictWorld>(unexpectedEntered, unexpectedRelease);
-                unexpectedReaderScheduled = true;
-            });
-            Assert.ThrowsExactly<EcsPermissionException>(() =>
-            {
-                unexpectedWriter = StaticQuerySystem.HoldFirstWriteQuery<WriterConflictWorld>(unexpectedEntered, unexpectedRelease);
-                unexpectedWriterScheduled = true;
-            });
+            unexpectedReader = StaticQuerySystem.HoldFirstReadQuery<WriterConflictWorld>(readerEntered, writerRelease);
+            unexpectedReaderScheduled = true;
+            unexpectedWriter = StaticQuerySystem.HoldFirstWriteQuery<WriterConflictWorld>(secondWriterEntered, writerRelease);
+            unexpectedWriterScheduled = true;
+            Assert.IsFalse(writer.IsCompleted);
         }
         finally
         {
             writerRelease.Set();
-            unexpectedRelease.Set();
             if (unexpectedReaderScheduled)
             {
                 unexpectedReader.Complete();
@@ -172,6 +166,9 @@ public sealed class GeneratedQueryTests
                 writer.Complete();
             }
         }
+
+        Assert.AreEqual(0, readerEntered.CurrentCount);
+        Assert.AreEqual(0, secondWriterEntered.CurrentCount);
     }
 
     [TestMethod]
@@ -214,10 +211,14 @@ public sealed class GeneratedQueryTests
     }
 
     [TestMethod]
-    public void Structural_mutation_conflicts_with_a_running_query()
+    [DataRow(false)]
+    [DataRow(true)]
+    [DoNotParallelize]
+    public void Caller_synchronized_structural_mutation_is_not_rejected_by_a_running_query(bool buffered)
     {
         using var world = global::StarEcs.Ecs.CreateWorld<StructuralConflictWorld>();
         var entity = global::StarEcs.Ecs.Spawn<StructuralConflictWorld, EntityWithQueryComponents>();
+        using var buffer = global::StarEcs.Ecs.CreateBuffer<StructuralConflictWorld>();
         using var entered = new CountdownEvent(1);
         using var release = new ManualResetEventSlim(false);
         var handle = default(JobHandle);
@@ -229,16 +230,21 @@ public sealed class GeneratedQueryTests
             scheduled = true;
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)), "The query never entered its callback.");
 
-            var spawnFailure = Assert.ThrowsExactly<EcsPermissionException>(() => global::StarEcs.Ecs.Spawn<StructuralConflictWorld, EntityWithQueryComponents>());
-            var destroyFailure = Assert.ThrowsExactly<EcsPermissionException>(() => global::StarEcs.Ecs.Destroy(entity));
-            foreach (var failure in new[] { spawnFailure, destroyFailure })
+            // The callback is parked and does not access component storage while the caller mutates it.
+            if (buffered)
             {
-                Assert.AreEqual(typeof(StructuralConflictWorld), failure.WorldType);
-                Assert.AreEqual(typeof(EntityWithQueryComponents), failure.ArchetypeType);
-                Assert.IsNull(failure.ComponentType);
-                Assert.AreEqual(EcsPermissionAccess.Write, failure.RequestedAccess);
-                Assert.AreEqual(1, failure.ObservedState);
+                buffer.Destroy(entity);
+                buffer.Spawn<EntityWithQueryComponents>();
+                buffer.Replay();
             }
+            else
+            {
+                global::StarEcs.Ecs.Destroy(entity);
+                global::StarEcs.Ecs.Spawn<StructuralConflictWorld, EntityWithQueryComponents>();
+            }
+
+            Assert.IsFalse(entity.IsAlive);
+            Assert.AreEqual(1, ArchetypeState<StructuralConflictWorld, EntityWithQueryComponents>.ActiveCount);
         }
         finally
         {
@@ -247,9 +253,10 @@ public sealed class GeneratedQueryTests
             {
                 handle.Complete();
             }
-        }
 
-        global::StarEcs.Ecs.Destroy(entity);
+            // Drain any commands retained by the old permission rejection so the red test cleans up.
+            buffer.Replay();
+        }
     }
 
     [TestMethod]
