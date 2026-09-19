@@ -13,7 +13,7 @@ namespace StarEcs.Benchmarks;
 [MaxColumn]
 [Outliers(OutlierMode.DontRemove)]
 [SimpleJob(RunStrategy.Monitoring, launchCount: 1, warmupCount: 2, iterationCount: 5, invocationCount: 1)]
-public sealed class SchedulerBenchmarks
+public class SchedulerBenchmarks
 {
     private SchedulerBenchmarkScenario _scenario = null!;
 
