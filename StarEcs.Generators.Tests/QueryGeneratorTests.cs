@@ -174,6 +174,75 @@ public sealed class QueryGeneratorTests
     }
 
     [TestMethod]
+    [DataRow("permissions")]
+    [DataRow("usedLength")]
+    [DataRow("state")]
+    [DataRow("TWorld")]
+    [DataRow("__StarEcsWorld")]
+    [DataRow("__starEcsPermissions")]
+    [DataRow("__starEcsUsedLength")]
+    [DataRow("__starEcsState")]
+    public void Uniform_name_cannot_collide_with_generated_identifiers(string uniformName)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            public readonly struct OtherWorld;
+            [Archetype] public partial struct EntityWithComponents;
+            public static partial class QuerySystem
+            {
+                [Query<EntityWithComponents>]
+                private static void Move(int {{uniformName}}) { }
+
+                public static void CompileCallForms()
+                {
+                    _ = MoveQuery(1);
+                    _ = MoveQuery<OtherWorld>(1);
+                }
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+    }
+
+    [TestMethod]
+    [DataRow("private static void ExecuteRange<TWorld>(int amount) { }")]
+    [DataRow("private static void ExecuteRange(int start, int end) { }")]
+    public void Static_callback_is_qualified_when_its_name_matches_generated_state_member(string callback)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct EntityWithComponents;
+            public static partial class QuerySystem
+            {
+                [Query<EntityWithComponents>]
+                {{callback}}
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+        StringAssert.Contains(result.GeneratedSource, "global::Game.QuerySystem.ExecuteRange");
+    }
+
+    [TestMethod]
+    public void Instance_callback_requires_a_reference_type_target()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct EntityWithComponents;
+            public partial struct QuerySystem
+            {
+                [Query<EntityWithComponents>]
+                private void Move<TWorld>() { }
+            }
+            """);
+
+        AssertHasDiagnostic(result, QueryDeclarationDiagnostic);
+    }
+
+    [TestMethod]
     public void Generated_query_surface_has_no_public_scheduling_wrapper()
     {
         var result = GeneratorTestHost.Run("""
