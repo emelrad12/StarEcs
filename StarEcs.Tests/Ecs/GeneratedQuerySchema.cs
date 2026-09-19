@@ -78,20 +78,6 @@ public static partial class StaticQuerySystem
         }
     }
 
-    // Temporary red-phase scaffolding. The generator replaces these signatures after this contract is approved.
-    public static JobHandle VisitQuery<TWorld>(int multiplier, int[] visits, int[] slots, uint[] generations) => throw new NotSupportedException("Generated queries are not implemented.");
-
-    public static JobHandle HoldFirstReadQuery<TWorld>(CountdownEvent entered, ManualResetEventSlim release) => throw new NotSupportedException("Generated queries are not implemented.");
-
-    public static JobHandle HoldFirstWriteQuery<TWorld>(CountdownEvent entered, ManualResetEventSlim release) => throw new NotSupportedException("Generated queries are not implemented.");
-
-    public static JobHandle HoldSecondWriteQuery<TWorld>(CountdownEvent entered, ManualResetEventSlim release) => throw new NotSupportedException("Generated queries are not implemented.");
-
-    public static JobHandle ReadManagedQuery<TWorld>() => throw new NotSupportedException("Generated queries are not implemented.");
-
-    public static JobHandle WriteManagedQuery<TWorld>(string suffix) => throw new NotSupportedException("Generated queries are not implemented.");
-
-    public static JobHandle ThrowWhenIdMatchesQuery<TWorld>(int id) => throw new NotSupportedException("Generated queries are not implemented.");
 }
 
 public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualResetEventSlim release)
@@ -107,8 +93,6 @@ public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualRe
         Interlocked.Increment(ref Calls);
     }
 
-    // Temporary red-phase scaffolding. The generator replaces this signature after this contract is approved.
-    public JobHandle HoldQuery<TWorld>() => throw new NotSupportedException("Generated queries are not implemented.");
 }
 
 public sealed class QueryCallbackException(int id) : Exception($"Query callback failed for component {id}.")

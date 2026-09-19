@@ -15,6 +15,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
 {
     private const string ArchetypeAttributeName = "StarEcs.ArchetypeAttribute";
     private const string ComponentAttributeName = "StarEcs.ComponentOfAttribute`1";
+    private const string QueryAttributeName = "StarEcs.QueryAttribute`1";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -24,10 +25,14 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var components = context.SyntaxProvider.ForAttributeWithMetadataName(ComponentAttributeName, static (node, _) => node is TypeDeclarationSyntax,
             static (attributeContext, _) => (INamedTypeSymbol)attributeContext.TargetSymbol).Collect();
 
+        var queries = context.SyntaxProvider.ForAttributeWithMetadataName(QueryAttributeName, static (node, _) => node is MethodDeclarationSyntax,
+            static (attributeContext, _) => (IMethodSymbol)attributeContext.TargetSymbol).Collect();
+
         var invalidComponentAccesses = context.SyntaxProvider.CreateSyntaxProvider(static (node, _) => IsGetInvocation(node),
             static (syntaxContext, _) => AnalyzeGetInvocation(syntaxContext)).Where(static diagnostic => diagnostic is not null);
 
         context.RegisterSourceOutput(archetypes.Combine(components), static (productionContext, candidates) => Generate(productionContext, candidates.Left, candidates.Right));
+        context.RegisterSourceOutput(queries, static (productionContext, candidates) => GenerateQueries(productionContext, candidates));
         context.RegisterSourceOutput(invalidComponentAccesses, static (productionContext, diagnostic) => productionContext.ReportDiagnostic(diagnostic!));
     }
 
@@ -122,9 +127,204 @@ public sealed class EcsGenerator : IIncrementalGenerator
         context.AddSource("StarEcs.Schema.g.cs", SourceText.From(EmitSchema(orderedArchetypes, componentsByArchetype), Encoding.UTF8));
     }
 
+    private static void GenerateQueries(SourceProductionContext context, ImmutableArray<IMethodSymbol> queryCandidates)
+    {
+        var queries = new List<QueryModel>();
+        foreach (var method in Distinct(queryCandidates).OrderBy(static method => method.ToDisplayString(), StringComparer.Ordinal))
+        {
+            var query = CreateQueryModel(context, method);
+            if (query is not null)
+            {
+                queries.Add(query);
+            }
+        }
+
+        if (queries.Count != 0)
+        {
+            context.AddSource("StarEcs.Queries.g.cs", SourceText.From(EmitQueries(queries), Encoding.UTF8));
+        }
+    }
+
+    private static QueryModel? CreateQueryModel(SourceProductionContext context, IMethodSymbol method)
+    {
+        var attribute = method.GetAttributes().First(IsQueryAttribute);
+        var declarationViolation = GetQueryDeclarationViolation(method);
+        if (declarationViolation is not null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidQuery, GetLocation(method), method.ToDisplayString(), declarationViolation));
+            return null;
+        }
+
+        var archetype = attribute.AttributeClass!.TypeArguments[0] as INamedTypeSymbol;
+        if (archetype is null || !IsArchetype(archetype) || GetArchetypeViolation(archetype) is not null)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidQueryTarget, GetLocation(attribute, method), method.ToDisplayString(),
+                archetype?.ToDisplayString() ?? "<unknown>"));
+            return null;
+        }
+
+        var parameters = new List<QueryParameterModel>(method.Parameters.Length);
+        var components = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var hasEntity = false;
+        var isValid = true;
+        foreach (var parameter in method.Parameters)
+        {
+            if (IsEntity(parameter.Type))
+            {
+                var entity = parameter.Type as INamedTypeSymbol;
+                var validEntity = !hasEntity && parameter.RefKind == RefKind.None && entity?.Arity == 2 && method.Arity == 1 &&
+                    SymbolEqualityComparer.Default.Equals(entity.TypeArguments[0], method.TypeParameters[0]) &&
+                    SymbolEqualityComparer.Default.Equals(entity.TypeArguments[1], archetype);
+                if (!validEntity)
+                {
+                    ReportInvalidQueryParameter(context, method, parameter, "the optional entity must be a by-value Entity<TWorld, TArchetype> for this query");
+                    isValid = false;
+                    continue;
+                }
+
+                hasEntity = true;
+                parameters.Add(new(parameter, QueryParameterKind.Entity));
+                continue;
+            }
+
+            if (parameter.RefKind is RefKind.In or RefKind.Ref)
+            {
+                if (parameter.Type is not INamedTypeSymbol component || !HasMembership(component, archetype))
+                {
+                    ReportInvalidQueryParameter(context, method, parameter, $"component '{parameter.Type.ToDisplayString()}' does not belong to archetype '{archetype.ToDisplayString()}'");
+                    isValid = false;
+                    continue;
+                }
+
+                if (!components.Add(component))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DuplicateQueryComponent, GetLocation(parameter), method.ToDisplayString(), component.ToDisplayString()));
+                    isValid = false;
+                    continue;
+                }
+
+                parameters.Add(new(parameter, parameter.RefKind == RefKind.In ? QueryParameterKind.Read : QueryParameterKind.Write));
+                continue;
+            }
+
+            if (parameter.RefKind != RefKind.None)
+            {
+                ReportInvalidQueryParameter(context, method, parameter, "only by-value uniform, in component, and ref component parameters are supported");
+                isValid = false;
+                continue;
+            }
+
+            if (parameter.Type.IsRefLikeType || parameter.Type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer ||
+                method.Arity == 1 && ContainsTypeParameter(parameter.Type, method.TypeParameters[0]))
+            {
+                ReportInvalidQueryParameter(context, method, parameter, "uniform arguments must be storable independently of the query world");
+                isValid = false;
+                continue;
+            }
+
+            parameters.Add(new(parameter, QueryParameterKind.Uniform));
+        }
+
+        return isValid ? new(method, archetype, parameters.ToArray()) : null;
+    }
+
+    private static string? GetQueryDeclarationViolation(IMethodSymbol method)
+    {
+        if (method.MethodKind != MethodKind.Ordinary || method.IsAbstract || method.IsExtern || method.IsVirtual || method.IsOverride ||
+            method.ExplicitInterfaceImplementations.Length != 0)
+        {
+            return "it must be a concrete ordinary method";
+        }
+
+        if (method.IsAsync)
+        {
+            return "it must not be async";
+        }
+
+        if (ContainsYield(method))
+        {
+            return "it must not be an iterator";
+        }
+
+        if (!method.ReturnsVoid)
+        {
+            return "it must return void";
+        }
+
+        if (method.Arity > 1 || method.Arity == 1 && HasConstraints(method.TypeParameters[0]))
+        {
+            return "it may declare only one unconstrained world type parameter";
+        }
+
+        if (method.ContainingType is null || method.ContainingType.TypeKind is not (TypeKind.Class or TypeKind.Struct) || IsInGenericType(method.ContainingType))
+        {
+            return "it must be declared in a non-generic containing type";
+        }
+
+        if (!method.IsStatic && method.ContainingType.IsRefLikeType)
+        {
+            return "an instance callback cannot be declared in a ref struct";
+        }
+
+        for (var containingType = method.ContainingType; containingType is not null; containingType = containingType.ContainingType)
+        {
+            if (!IsPartial(containingType))
+            {
+                return $"containing type '{containingType.ToDisplayString()}' must be declared partial";
+            }
+        }
+
+        return null;
+    }
+
+    private static bool HasConstraints(ITypeParameterSymbol parameter) => parameter.HasConstructorConstraint || parameter.HasNotNullConstraint ||
+        parameter.HasReferenceTypeConstraint || parameter.HasUnmanagedTypeConstraint || parameter.HasValueTypeConstraint || parameter.ConstraintTypes.Length != 0;
+
+    private static bool ContainsYield(IMethodSymbol method) => method.DeclaringSyntaxReferences.Any(static reference =>
+        reference.GetSyntax() is MethodDeclarationSyntax declaration && declaration.DescendantNodes(static node => node is not AnonymousFunctionExpressionSyntax and not LocalFunctionStatementSyntax)
+            .OfType<YieldStatementSyntax>().Any());
+
+    private static bool ContainsTypeParameter(ITypeSymbol type, ITypeParameterSymbol parameter)
+    {
+        if (SymbolEqualityComparer.Default.Equals(type, parameter))
+        {
+            return true;
+        }
+
+        if (type is IArrayTypeSymbol array)
+        {
+            return ContainsTypeParameter(array.ElementType, parameter);
+        }
+
+        return type is INamedTypeSymbol named && named.TypeArguments.Any(argument => ContainsTypeParameter(argument, parameter));
+    }
+
+    private static bool IsArchetype(INamedTypeSymbol type) => type.GetAttributes().Any(static attribute =>
+        attribute.AttributeClass is { MetadataName: "ArchetypeAttribute" } attributeClass && attributeClass.ContainingNamespace.ToDisplayString() == "StarEcs");
+
+    private static bool IsEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 1 or 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    private static bool IsQueryAttribute(AttributeData attribute) => attribute.AttributeClass is { MetadataName: "QueryAttribute`1" } attributeClass &&
+        attributeClass.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    private static void ReportInvalidQueryParameter(SourceProductionContext context, IMethodSymbol method, IParameterSymbol parameter, string violation) =>
+        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidQueryParameter, GetLocation(parameter), method.ToDisplayString(), parameter.Name, violation));
+
     private static IEnumerable<INamedTypeSymbol> Distinct(ImmutableArray<INamedTypeSymbol> candidates)
     {
         var seen = new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
+        foreach (var candidate in candidates)
+        {
+            if (seen.Add(candidate))
+            {
+                yield return candidate;
+            }
+        }
+    }
+
+    private static IEnumerable<IMethodSymbol> Distinct(ImmutableArray<IMethodSymbol> candidates)
+    {
+        var seen = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
         foreach (var candidate in candidates)
         {
             if (seen.Add(candidate))
@@ -201,9 +401,9 @@ public sealed class EcsGenerator : IIncrementalGenerator
     private static bool IsComponentAttribute(AttributeData attribute) => attribute.AttributeClass is { MetadataName: "ComponentOfAttribute`1" } attributeClass &&
         attributeClass.ContainingNamespace.ToDisplayString() == "StarEcs";
 
-    private static Location GetLocation(INamedTypeSymbol symbol) => symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None;
+    private static Location GetLocation(ISymbol symbol) => symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None;
 
-    private static Location GetLocation(AttributeData attribute, INamedTypeSymbol fallback) => attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? GetLocation(fallback);
+    private static Location GetLocation(AttributeData attribute, ISymbol fallback) => attribute.ApplicationSyntaxReference?.GetSyntax().GetLocation() ?? GetLocation(fallback);
 
     private static string GetMetadataName(INamedTypeSymbol type)
     {
@@ -214,6 +414,285 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
         var namespaceName = type.ContainingNamespace.ToDisplayString();
         return string.IsNullOrEmpty(namespaceName) ? type.MetadataName : namespaceName + "." + type.MetadataName;
+    }
+
+    private static string EmitQueries(IReadOnlyList<QueryModel> queries)
+    {
+        var source = new StringBuilder("#nullable enable\n\n");
+        for (var index = 0; index < queries.Count; index++)
+        {
+            EmitQuery(source, queries[index], index);
+        }
+
+        return source.ToString();
+    }
+
+    private static void EmitQuery(StringBuilder source, QueryModel query, int queryIndex)
+    {
+        var containingType = query.Method.ContainingType;
+        var namespaceName = containingType.ContainingNamespace.ToDisplayString();
+        var indent = 0;
+        if (!string.IsNullOrEmpty(namespaceName))
+        {
+            source.Append("namespace ").Append(namespaceName).AppendLine();
+            AppendLine(source, indent, "{");
+            indent++;
+        }
+
+        var containingTypes = GetContainingTypes(containingType);
+        containingTypes.Add(containingType);
+        foreach (var type in containingTypes)
+        {
+            AppendLine(source, indent, GetDeclaration(type));
+            AppendLine(source, indent, "{");
+            indent++;
+        }
+
+        var stateName = "__StarEcsQueryState" + queryIndex;
+        EmitQueryState(source, indent, query, stateName);
+        source.AppendLine();
+        EmitQueryMethods(source, indent, query, stateName);
+
+        for (var index = containingTypes.Count - 1; index >= 0; index--)
+        {
+            indent--;
+            AppendLine(source, indent, "}");
+        }
+
+        if (!string.IsNullOrEmpty(namespaceName))
+        {
+            AppendLine(source, 0, "}");
+        }
+
+        source.AppendLine();
+    }
+
+    private static void EmitQueryState(StringBuilder source, int indent, QueryModel query, string stateName)
+    {
+        var archetype = query.Archetype.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var targetType = query.Method.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var uniforms = query.Parameters.Where(static parameter => parameter.Kind == QueryParameterKind.Uniform).ToArray();
+        var components = query.Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write).ToArray();
+
+        AppendLine(source, indent, "private sealed class " + stateName + "<TWorld> : global::StarEcs.JobState<TWorld>");
+        AppendLine(source, indent, "{");
+        indent++;
+        AppendLine(source, indent, "internal static readonly global::StarEcs.PermissionRequest[] Requests =");
+        AppendLine(source, indent, "[");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.StructuralRead<TWorld, " + archetype + ">(),");
+        foreach (var component in components.OrderBy(static parameter => GetMetadataName((INamedTypeSymbol)parameter.Parameter.Type), StringComparer.Ordinal))
+        {
+            var access = component.Kind == QueryParameterKind.Read ? "Read" : "Write";
+            var componentType = component.Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery." + access + "<TWorld, " + archetype + ", " + componentType + ">(),");
+        }
+
+        AppendLine(source, indent, "];");
+        source.AppendLine();
+
+        if (!query.Method.IsStatic)
+        {
+            AppendLine(source, indent, "private readonly " + targetType + " _target;");
+        }
+
+        for (var index = 0; index < uniforms.Length; index++)
+        {
+            AppendLine(source, indent, "private readonly " + uniforms[index].Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " _uniform" + index + ";");
+        }
+
+        if (!query.Method.IsStatic || uniforms.Length != 0)
+        {
+            source.AppendLine();
+        }
+
+        var constructorParameters = new List<string>();
+        if (!query.Method.IsStatic)
+        {
+            constructorParameters.Add(targetType + " target");
+        }
+
+        for (var index = 0; index < uniforms.Length; index++)
+        {
+            constructorParameters.Add(uniforms[index].Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " uniform" + index);
+        }
+
+        AppendLine(source, indent, "internal " + stateName + "(" + string.Join(", ", constructorParameters) + ") : base(Requests)");
+        AppendLine(source, indent, "{");
+        if (!query.Method.IsStatic)
+        {
+            AppendLine(source, indent + 1, "_target = target;");
+        }
+
+        for (var index = 0; index < uniforms.Length; index++)
+        {
+            AppendLine(source, indent + 1, "_uniform" + index + " = uniform" + index + ";");
+        }
+
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+        AppendLine(source, indent, "protected override void ExecuteRange(int start, int end)");
+        AppendLine(source, indent, "{");
+        indent++;
+        AppendLine(source, indent, "var generations = global::StarEcs.GeneratedQuery.GetGenerations<TWorld, " + archetype + ">();");
+        for (var index = 0; index < components.Length; index++)
+        {
+            var componentType = components[index].Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            AppendLine(source, indent, "var component" + index + " = global::StarEcs.GeneratedQuery.GetComponents<");
+            AppendLine(source, indent + 1, "TWorld,");
+            AppendLine(source, indent + 1, archetype + ",");
+            AppendLine(source, indent + 1, componentType + ">();");
+        }
+
+        AppendLine(source, indent, "for (var slot = start; slot < end; slot++)");
+        AppendLine(source, indent, "{");
+        indent++;
+        AppendLine(source, indent, "var generation = global::System.Threading.Volatile.Read(ref generations[slot]);");
+        AppendLine(source, indent, "if (generation == 0)");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "continue;");
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+        EmitCallbackInvocation(source, indent, query, archetype);
+        indent--;
+        AppendLine(source, indent, "}");
+        indent--;
+        AppendLine(source, indent, "}");
+        indent--;
+        AppendLine(source, indent, "}");
+    }
+
+    private static void EmitCallbackInvocation(StringBuilder source, int indent, QueryModel query, string archetype)
+    {
+        var arguments = new List<string>(query.Parameters.Length);
+        var componentIndex = 0;
+        var uniformIndex = 0;
+        foreach (var parameter in query.Parameters)
+        {
+            switch (parameter.Kind)
+            {
+                case QueryParameterKind.Entity:
+                    arguments.Add("global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(slot, generation)");
+                    break;
+                case QueryParameterKind.Read:
+                    arguments.Add("in component" + componentIndex++ + "[slot]");
+                    break;
+                case QueryParameterKind.Write:
+                    arguments.Add("ref component" + componentIndex++ + "[slot]");
+                    break;
+                case QueryParameterKind.Uniform:
+                    arguments.Add("_uniform" + uniformIndex++);
+                    break;
+            }
+        }
+
+        var target = query.Method.IsStatic ? string.Empty : "_target.";
+        var typeArguments = query.Method.Arity == 1 ? "<TWorld>" : string.Empty;
+        if (arguments.Count == 0)
+        {
+            AppendLine(source, indent, target + EscapeIdentifier(query.Method.Name) + typeArguments + "();");
+            return;
+        }
+
+        AppendLine(source, indent, target + EscapeIdentifier(query.Method.Name) + typeArguments + "(");
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            AppendLine(source, indent + 1, arguments[index] + (index == arguments.Count - 1 ? ");" : ","));
+        }
+    }
+
+    private static void EmitQueryMethods(StringBuilder source, int indent, QueryModel query, string stateName)
+    {
+        var archetype = query.Archetype.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var methodName = EscapeIdentifier(query.Method.Name + "Query");
+        var staticKeyword = query.Method.IsStatic ? "static " : string.Empty;
+        var uniforms = query.Parameters.Where(static parameter => parameter.Kind == QueryParameterKind.Uniform).ToArray();
+        var uniformDeclarations = uniforms.Select(static parameter =>
+            parameter.Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " " + EscapeIdentifier(parameter.Parameter.Name)).ToArray();
+        var uniformArguments = uniforms.Select(static parameter => EscapeIdentifier(parameter.Parameter.Name)).ToArray();
+
+        EmitDefaultQueryMethod(source, indent, staticKeyword, methodName, uniformDeclarations, uniformArguments);
+        source.AppendLine();
+        EmitTypedQueryMethodDeclaration(source, indent, staticKeyword, methodName, uniformDeclarations);
+        AppendLine(source, indent, "{");
+        indent++;
+        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.ValidateWorld<TWorld>();");
+        AppendLine(source, indent, "var permissions = " + stateName + "<TWorld>.Requests;");
+        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.Acquire(permissions, 0, 1);");
+        AppendLine(source, indent, "if (global::StarEcs.GeneratedQuery.GetActiveCount<TWorld, " + archetype + ">() == 0)");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(permissions, 0, 1);");
+        AppendLine(source, indent + 1, "return default;");
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+        AppendLine(source, indent, "try");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Acquire(permissions, 1, permissions.Length - 1);");
+        AppendLine(source, indent, "}");
+        AppendLine(source, indent, "catch");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(permissions, 0, 1);");
+        AppendLine(source, indent + 1, "throw;");
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+        AppendLine(source, indent, "var usedLength = global::StarEcs.GeneratedQuery.GetUsedLength<TWorld, " + archetype + ">();");
+        AppendLine(source, indent, stateName + "<TWorld> state;");
+        AppendLine(source, indent, "try");
+        AppendLine(source, indent, "{");
+        var stateArguments = new List<string>();
+        if (!query.Method.IsStatic)
+        {
+            stateArguments.Add("this");
+        }
+
+        stateArguments.AddRange(uniformArguments);
+        AppendLine(source, indent + 1, "state = new(" + string.Join(", ", stateArguments) + ");");
+        AppendLine(source, indent, "}");
+        AppendLine(source, indent, "catch");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(permissions, 0, permissions.Length);");
+        AppendLine(source, indent + 1, "throw;");
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+        AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<TWorld>(state, usedLength);");
+        indent--;
+        AppendLine(source, indent, "}");
+    }
+
+    private static void EmitDefaultQueryMethod(StringBuilder source, int indent, string staticKeyword, string methodName, IReadOnlyList<string> declarations,
+        IReadOnlyList<string> arguments)
+    {
+        if (declarations.Count == 0)
+        {
+            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "() => " + methodName + "<global::StarEcs.MainWorld>();");
+            return;
+        }
+
+        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "(");
+        for (var index = 0; index < declarations.Count; index++)
+        {
+            AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ") =>" : ","));
+        }
+
+        AppendLine(source, indent + 1, methodName + "<global::StarEcs.MainWorld>(");
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            AppendLine(source, indent + 2, arguments[index] + (index == arguments.Count - 1 ? ");" : ","));
+        }
+    }
+
+    private static void EmitTypedQueryMethodDeclaration(StringBuilder source, int indent, string staticKeyword, string methodName, IReadOnlyList<string> declarations)
+    {
+        if (declarations.Count == 0)
+        {
+            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<TWorld>()");
+            return;
+        }
+
+        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<TWorld>(");
+        for (var index = 0; index < declarations.Count; index++)
+        {
+            AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ")" : ","));
+        }
     }
 
     private static string EmitSchema(IReadOnlyList<INamedTypeSymbol> archetypes, IReadOnlyDictionary<INamedTypeSymbol, List<INamedTypeSymbol>> componentsByArchetype)
@@ -445,6 +924,43 @@ public sealed class EcsGenerator : IIncrementalGenerator
     private static string EscapeIdentifier(string identifier) => SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None || SyntaxFacts.GetContextualKeywordKind(identifier) != SyntaxKind.None
         ? "@" + identifier
         : identifier;
+
+    private enum QueryParameterKind
+    {
+        Entity,
+        Read,
+        Write,
+        Uniform,
+    }
+
+    private sealed class QueryModel
+    {
+        internal QueryModel(IMethodSymbol method, INamedTypeSymbol archetype, QueryParameterModel[] parameters)
+        {
+            Method = method;
+            Archetype = archetype;
+            Parameters = parameters;
+        }
+
+        internal IMethodSymbol Method { get; }
+
+        internal INamedTypeSymbol Archetype { get; }
+
+        internal QueryParameterModel[] Parameters { get; }
+    }
+
+    private sealed class QueryParameterModel
+    {
+        internal QueryParameterModel(IParameterSymbol parameter, QueryParameterKind kind)
+        {
+            Parameter = parameter;
+            Kind = kind;
+        }
+
+        internal IParameterSymbol Parameter { get; }
+
+        internal QueryParameterKind Kind { get; }
+    }
 
     private static void AppendLine(StringBuilder source, int indent, string value) => source.Append(' ', indent * 4).AppendLine(value);
 }
