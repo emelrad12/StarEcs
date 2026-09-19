@@ -23,11 +23,13 @@ internal static class Program
             args = ["--filter", "*"];
         }
 
+        var table = new BenchmarkTableEventProcessor();
         var config = ManualConfig.CreateEmpty()
             .AddColumnProvider(DefaultColumnProviders.Instance)
             .AddLogger(NullLogger.Instance)
             .AddAnalyser(DefaultConfig.Instance.GetAnalysers().ToArray())
             .AddValidator(DefaultConfig.Instance.GetValidators().ToArray())
+            .AddEventProcessor(table)
             .HideColumns("Job", "OutlierMode")
             .AddJob(Job.Default
                 .WithStrategy(RunStrategy.Monitoring)
@@ -44,18 +46,11 @@ internal static class Program
             throw new InvalidOperationException(string.Join(Environment.NewLine, summary.ValidationErrors));
         }
 
-        var meanColumn = summary.Table.Columns.Single(column => column.Header == "Mean");
-        var results = summary.Reports.Select((report, index) =>
+        foreach (var report in summary.Reports)
         {
-            BenchmarkSchedulerMode? schedulerMode = report.BenchmarkCase.Parameters[nameof(EcsUsageBenchmarks.SchedulerMode)] is BenchmarkSchedulerMode mode ? mode : null;
-            var statistics = report.ResultStatistics ?? throw new InvalidOperationException($"Benchmark {report.BenchmarkCase.DisplayInfo} produced no statistics.");
-            return new BenchmarkResult(
-                report.BenchmarkCase.Descriptor.Type.Name,
-                report.BenchmarkCase.Descriptor.WorkloadMethod.Name,
-                schedulerMode,
-                meanColumn.Content[index],
-                statistics.Mean);
-        }).ToArray();
-        Console.WriteLine(BenchmarkTable.Format(results));
+            _ = report.ResultStatistics ?? throw new InvalidOperationException($"Benchmark {report.BenchmarkCase.DisplayInfo} produced no statistics.");
+        }
+
+        table.ValidateComplete();
     }
 }

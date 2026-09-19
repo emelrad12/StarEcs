@@ -31,17 +31,24 @@ internal static class BenchmarkValidator
 
     private static void ValidateTableFormatting()
     {
-        var table = BenchmarkTable.Format([
-            new("Queries", "Dense", BenchmarkSchedulerMode.SingleThreaded, "100 ms", 100),
-            new("Queries", "Dense", BenchmarkSchedulerMode.Parallel, "10 ms", 10),
-            new("Mutations", "Replay", null, "5 ms", 5),
-        ]);
+        var single = new BenchmarkResult("Queries", "Dense", BenchmarkSchedulerMode.SingleThreaded, 100_000_000);
+        var parallel = new BenchmarkResult("Queries", "Dense", BenchmarkSchedulerMode.Parallel, 10_000_000);
+        if (BenchmarkTable.TryFormatRow([single], expectsParallel: true) is not null)
+        {
+            throw new InvalidOperationException("Benchmark table emitted a scheduler comparison before both modes completed.");
+        }
+
+        var rows = new[] {
+            BenchmarkTable.TryFormatRow([single, parallel], expectsParallel: true),
+            BenchmarkTable.TryFormatRow([new("Mutations", "Replay", null, 2_200)], expectsParallel: false),
+        };
+        var table = string.Join(Environment.NewLine, new[] { BenchmarkTable.Header }.Concat(rows));
         var expected = string.Join(Environment.NewLine,
-            "| Type      | Method | Mean Single Thread | Parallel Speedup |",
-            "| --------- | ------ | ------------------ | ---------------- |",
-            "| Queries   | Dense  | 100 ms             | 10.00x           |",
-            "| Mutations | Replay | 5 ms               |                  |");
-        if (table != expected)
+            "| Type                     | Method                           | Mean Single Thread | Parallel Speedup |",
+            "| ------------------------ | -------------------------------- | ------------------ | ---------------- |",
+            "| Queries                  | Dense                            | 100.000 ms         | 10.00x           |",
+            "| Mutations                | Replay                           | 2.200 µs           |                  |");
+        if (table != expected || BenchmarkTable.FormatMean(999) != "999.000 ns" || BenchmarkTable.FormatMean(1_000_000_000) != "1.000 s")
         {
             throw new InvalidOperationException($"Benchmark table formatting mismatch.{Environment.NewLine}{table}");
         }
