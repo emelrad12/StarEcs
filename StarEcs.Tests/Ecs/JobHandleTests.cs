@@ -5,142 +5,11 @@ using StarEcs.Tests.Ecs.Storage;
 namespace StarEcs.Tests.Ecs.Jobs;
 
 [TestClass]
-public sealed class PermissionTests
-{
-    private readonly struct PermissionWorld;
-
-    [TestMethod]
-    public void Many_readers_may_share_a_gate()
-    {
-        var gate = new PermissionGate();
-
-        Assert.AreEqual(0, gate.TryEnterRead());
-        Assert.AreEqual(1, gate.TryEnterRead());
-
-        gate.ExitRead();
-        gate.ExitRead();
-        Assert.AreEqual(0, gate.TryEnterWrite());
-        gate.ExitWrite();
-    }
-
-    [TestMethod]
-    public void Reader_conflicts_with_a_writer_until_release()
-    {
-        var gate = new PermissionGate();
-        Assert.AreEqual(0, gate.TryEnterWrite());
-
-        Assert.AreEqual(-1, gate.TryEnterRead());
-
-        gate.ExitWrite();
-        Assert.AreEqual(0, gate.TryEnterRead());
-        gate.ExitRead();
-    }
-
-    [TestMethod]
-    public void Writer_conflicts_with_readers_until_release()
-    {
-        var gate = new PermissionGate();
-        Assert.AreEqual(0, gate.TryEnterRead());
-        Assert.AreEqual(1, gate.TryEnterRead());
-
-        Assert.AreEqual(2, gate.TryEnterWrite());
-
-        gate.ExitRead();
-        Assert.AreEqual(1, gate.TryEnterWrite());
-        gate.ExitRead();
-        Assert.AreEqual(0, gate.TryEnterWrite());
-        gate.ExitWrite();
-    }
-
-    [TestMethod]
-    public void Writer_conflicts_with_another_writer_until_release()
-    {
-        var gate = new PermissionGate();
-        Assert.AreEqual(0, gate.TryEnterWrite());
-        Assert.AreEqual(-1, gate.TryEnterWrite());
-
-        gate.ExitWrite();
-        Assert.AreEqual(0, gate.TryEnterWrite());
-        gate.ExitWrite();
-    }
-
-    [TestMethod]
-    public void Composite_acquisition_releases_earlier_gates_after_a_conflict()
-    {
-        var first = new PermissionGate();
-        var blocked = new PermissionGate();
-        var last = new PermissionGate();
-        Assert.AreEqual(0, blocked.TryEnterWrite());
-        var requests = new[]
-        {
-            PermissionRequest.Read<PermissionWorld, StorageArchetype, ScalarComponent>(first),
-            PermissionRequest.Read<PermissionWorld, StorageArchetype, ManagedReferenceComponent>(blocked),
-            PermissionRequest.Write<PermissionWorld, StorageArchetype, ScalarComponent>(last),
-        };
-
-        try
-        {
-            Assert.ThrowsExactly<EcsPermissionException>(() => PermissionSet.Acquire(requests));
-            Assert.AreEqual(0, first.TryEnterWrite());
-            first.ExitWrite();
-            Assert.AreEqual(0, last.TryEnterWrite());
-            last.ExitWrite();
-        }
-        finally
-        {
-            blocked.ExitWrite();
-        }
-    }
-
-    [TestMethod]
-    public void Permission_exception_reports_the_failed_request()
-    {
-        var gate = new PermissionGate();
-        Assert.AreEqual(0, gate.TryEnterRead());
-        var request = PermissionRequest.Write<PermissionWorld, StorageArchetype, ScalarComponent>(gate);
-
-        try
-        {
-            var exception = Assert.ThrowsExactly<EcsPermissionException>(() => PermissionSet.Acquire([request]));
-            Assert.AreEqual(typeof(PermissionWorld), exception.WorldType);
-            Assert.AreEqual(typeof(StorageArchetype), exception.ArchetypeType);
-            Assert.AreEqual(typeof(ScalarComponent), exception.ComponentType);
-            Assert.AreEqual(EcsPermissionAccess.Write, exception.RequestedAccess);
-            Assert.AreEqual(1, exception.ObservedState);
-        }
-        finally
-        {
-            gate.ExitRead();
-        }
-    }
-
-    [TestMethod]
-    public void Structural_permission_exception_has_no_component_type()
-    {
-        var gate = new PermissionGate();
-        Assert.AreEqual(0, gate.TryEnterWrite());
-        var request = PermissionRequest.StructuralRead<PermissionWorld, StorageArchetype>(gate);
-
-        try
-        {
-            var exception = Assert.ThrowsExactly<EcsPermissionException>(() => PermissionSet.Acquire([request]));
-            Assert.IsNull(exception.ComponentType);
-            Assert.AreEqual(EcsPermissionAccess.Read, exception.RequestedAccess);
-            Assert.AreEqual(-1, exception.ObservedState);
-        }
-        finally
-        {
-            gate.ExitWrite();
-        }
-    }
-}
-
-[TestClass]
 public sealed class JobHandleTests
 {
     private readonly struct ImmediateWorld;
     private readonly struct MultipleRangeWorld;
-    private readonly struct PermissionReleaseWorld;
+    private readonly struct LastRangeWorld;
     private readonly struct HelpingWorld;
     private readonly struct AsyncWorld;
     private readonly struct AsyncObservationWorld;
@@ -228,22 +97,19 @@ public sealed class JobHandleTests
     }
 
     [TestMethod]
-    public void Permission_is_released_only_after_the_last_range_finishes()
+    public void Job_completes_only_after_the_last_range_finishes()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<PermissionReleaseWorld>();
+        using var world = global::StarEcs.Ecs.CreateWorld<LastRangeWorld>();
         using var blockedRangeStarted = new ManualResetEventSlim(false);
         using var releaseBlockedRange = new ManualResetEventSlim(false);
-        var gate = new PermissionGate();
-        Assert.AreEqual(0, gate.TryEnterWrite());
-        var permissions = new[] { PermissionRequest.Write<PermissionReleaseWorld, StorageArchetype, ScalarComponent>(gate) };
-        var state = new CallbackJobState<PermissionReleaseWorld>((start, _) =>
+        var state = new CallbackJobState<LastRangeWorld>((start, _) =>
         {
             if (start == 0)
             {
                 blockedRangeStarted.Set();
                 releaseBlockedRange.Wait();
             }
-        }, permissions);
+        });
         var scheduled = false;
         var handle = default(JobHandle);
 
@@ -252,11 +118,10 @@ public sealed class JobHandleTests
             handle = JobScheduler.Schedule(state, 0, 4_096);
             scheduled = true;
             Assert.IsTrue(blockedRangeStarted.Wait(TimeSpan.FromSeconds(10)), "The blocked range never started.");
-            Assert.AreEqual(-1, gate.TryEnterWrite());
+            Assert.IsFalse(handle.IsCompleted);
             releaseBlockedRange.Set();
             handle.Complete();
-            Assert.AreEqual(0, gate.TryEnterWrite());
-            gate.ExitWrite();
+            Assert.IsTrue(handle.IsCompleted);
         }
         finally
         {
@@ -647,8 +512,7 @@ public sealed class JobHandleTests
     {
         private readonly Action<int, int> _callback;
 
-        internal CallbackJobState(Action<int, int> callback, PermissionRequest[]? permissions = null)
-            : base(permissions ?? [])
+        internal CallbackJobState(Action<int, int> callback)
         {
             _callback = callback;
         }

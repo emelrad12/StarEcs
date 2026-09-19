@@ -43,8 +43,6 @@ public abstract class SchemaModule
 
     public abstract int ArchetypeCount { get; }
 
-    public abstract PermissionRequest GetStructuralWrite<TWorld>(int localId);
-
     public abstract ArchetypeMutationState GetMutationState<TWorld>(int localId);
 
     public abstract bool IsAlive<TWorld>(int localId, int slot, uint generation);

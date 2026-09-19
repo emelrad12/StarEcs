@@ -46,8 +46,6 @@ internal sealed class InstrumentedSchemaModule : SchemaModule
 {
     public override int ArchetypeCount => 1;
 
-    public override PermissionRequest GetStructuralWrite<TWorld>(int localId) => GeneratedMutation.StructuralWrite<TWorld, InstrumentedArchetype>();
-
     public override ArchetypeMutationState GetMutationState<TWorld>(int localId) => GeneratedMutation.GetState<TWorld, InstrumentedArchetype>();
 
     public override bool IsAlive<TWorld>(int localId, int slot, uint generation) => GeneratedMutation.IsAlive<TWorld, InstrumentedArchetype>(slot, generation);

@@ -61,7 +61,6 @@ public abstract class JobState
                 _contextHandle.Free();
             }
 
-            ReleasePermissions();
             throw;
         }
     }
@@ -194,8 +193,6 @@ public abstract class JobState
 
     protected abstract void ObserveFailureWithWorld();
 
-    protected abstract void ReleasePermissions();
-
     private void Finish()
     {
         lock (this)
@@ -205,7 +202,6 @@ public abstract class JobState
                 _failure = new AggregateException(_failures);
             }
 
-            ReleasePermissions();
             _contextHandle.Free();
 
             if (_failure is not null && _asyncCompletion is not null)
@@ -241,13 +237,6 @@ public abstract class JobState
 [EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class JobState<TWorld> : JobState
 {
-    protected JobState(PermissionRequest[] permissions)
-    {
-        Permissions = permissions;
-    }
-
-    internal PermissionRequest[] Permissions { get; }
-
     protected sealed override void RegisterWithWorld() => WorldState<TWorld>.RegisterJob(this);
 
     protected sealed override void PrepareCompletionWithWorld(bool failed) => WorldState<TWorld>.JobFinishing(this, failed);
@@ -255,8 +244,6 @@ public abstract class JobState<TWorld> : JobState
     protected sealed override void CompleteWithWorld() => WorldState<TWorld>.JobCompleted(this);
 
     protected sealed override void ObserveFailureWithWorld() => WorldState<TWorld>.FailureObserved(this);
-
-    protected sealed override void ReleasePermissions() => PermissionSet.Release(Permissions);
 }
 
 internal static unsafe class JobScheduler
@@ -295,21 +282,6 @@ internal static unsafe class JobScheduler
 public static class GeneratedQuery
 {
     public static void ValidateWorld<TWorld>() => WorldState<TWorld>.ThrowIfInactive();
-
-    public static PermissionRequest StructuralRead<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        PermissionRequest.StructuralRead<TWorld, TArchetype>(ArchetypeState<TWorld, TArchetype>.StructuralPermission);
-
-    public static PermissionRequest Read<TWorld, TArchetype, TComponent>()
-        where TArchetype : struct, IArchetypeSchema<TArchetype>
-        where TComponent : struct => PermissionRequest.Read<TWorld, TArchetype, TComponent>(ComponentArray<TWorld, TArchetype, TComponent>.Permission);
-
-    public static PermissionRequest Write<TWorld, TArchetype, TComponent>()
-        where TArchetype : struct, IArchetypeSchema<TArchetype>
-        where TComponent : struct => PermissionRequest.Write<TWorld, TArchetype, TComponent>(ComponentArray<TWorld, TArchetype, TComponent>.Permission);
-
-    public static void Acquire(PermissionRequest[] requests, int start, int length) => PermissionSet.Acquire(requests.AsSpan(start, length));
-
-    public static void Release(PermissionRequest[] requests, int start, int length) => PermissionSet.Release(requests.AsSpan(start, length));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetActiveCount<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> => ArchetypeState<TWorld, TArchetype>.ActiveCount;

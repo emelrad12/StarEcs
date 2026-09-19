@@ -3,11 +3,14 @@ using System.ComponentModel;
 
 namespace StarEcs;
 
+/// <summary>
+/// Accepts concurrent independent appends. The caller must exclude other buffer operations during replay or disposal
+/// and coordinate replay with access to the affected archetypes.
+/// </summary>
 public sealed class MutationBuffer<TWorld> : IDisposable
 {
     private readonly ConcurrentQueue<MutationCommand> _commands = new();
     private readonly OneShotDisposal _disposal = new();
-    private readonly PermissionGate _gate = new();
     private int _worldLifetimeEnded;
 
     internal MutationBuffer()
@@ -18,154 +21,58 @@ public sealed class MutationBuffer<TWorld> : IDisposable
 
     public void Spawn<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype>
     {
-        EnterAppend();
-        try
-        {
-            WorldState<TWorld>.ThrowIfInactive();
-            StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
-            _commands.Enqueue(MutationCommand.ForSpawn<TArchetype>(0));
-        }
-        finally
-        {
-            ExitAppend();
-        }
+        ThrowIfDisposed();
+        WorldState<TWorld>.ThrowIfInactive();
+        StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
+        _commands.Enqueue(MutationCommand.ForSpawn<TArchetype>(0));
     }
 
     public void Spawn<TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype>
     {
-        EnterAppend();
-        try
-        {
-            WorldState<TWorld>.ThrowIfInactive();
-            StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
-            var pendingId = WorldState<TWorld>.AllocatePendingId();
-            _commands.Enqueue(MutationCommand.ForSpawn<TArchetype>(pendingId));
-            pending = new(pendingId);
-        }
-        finally
-        {
-            ExitAppend();
-        }
+        ThrowIfDisposed();
+        WorldState<TWorld>.ThrowIfInactive();
+        StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
+        var pendingId = WorldState<TWorld>.AllocatePendingId();
+        _commands.Enqueue(MutationCommand.ForSpawn<TArchetype>(pendingId));
+        pending = new(pendingId);
     }
 
     public void Destroy<TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype>
     {
-        EnterAppend();
-        try
-        {
-            WorldState<TWorld>.ThrowIfInactive();
-            StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
-            _commands.Enqueue(MutationCommand.ForDestroy(entity));
-        }
-        finally
-        {
-            ExitAppend();
-        }
+        ThrowIfDisposed();
+        WorldState<TWorld>.ThrowIfInactive();
+        StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
+        _commands.Enqueue(MutationCommand.ForDestroy(entity));
     }
 
     public void Replay()
     {
         WorldState<TWorld>.ThrowIfInactive();
-        EnterReplay();
-        try
+        ThrowIfDisposed();
+        var commands = Snapshot();
+        if (commands.Length == 0)
         {
-            var commands = Snapshot();
-            if (commands.Length == 0)
-            {
-                return;
-            }
-
-            MutationReplay.Execute<TWorld>(commands);
-            for (var index = 0; index < commands.Length; index++)
-            {
-                if (!_commands.TryDequeue(out _))
-                {
-                    throw new InvalidOperationException("The mutation buffer changed while replay owned its writer gate.");
-                }
-            }
+            return;
         }
-        finally
+
+        MutationReplay.Execute<TWorld>(commands);
+        for (var index = 0; index < commands.Length; index++)
         {
-            ExitReplay();
+            if (!_commands.TryDequeue(out _))
+            {
+                throw new InvalidOperationException("The mutation buffer changed during replay.");
+            }
         }
     }
 
     public void Dispose()
     {
         _disposal.Consume();
-        var observedState = _gate.TryEnterWrite();
-        if (observedState != 0)
-        {
-            throw new InvalidOperationException($"Mutation buffer disposal permission is unavailable; gate state was {observedState}.");
-        }
-
-        try
-        {
-            ThrowIfNotEmpty();
-            WorldState<TWorld>.UnregisterBuffer(this);
-        }
-        finally
-        {
-            _gate.ExitWrite();
-        }
+        ThrowIfNotEmpty();
+        WorldState<TWorld>.UnregisterBuffer(this);
     }
 
     internal MutationCommand[] Snapshot() => _commands.ToArray();
-
-    internal void EnterAppend()
-    {
-        ThrowIfDisposed();
-        var observedState = _gate.TryEnterRead();
-        if (observedState < 0 || observedState == int.MaxValue)
-        {
-            throw new InvalidOperationException($"Mutation buffer append permission is unavailable; gate state was {observedState}.");
-        }
-
-        try
-        {
-            ThrowIfDisposed();
-        }
-        catch
-        {
-            _gate.ExitRead();
-            throw;
-        }
-    }
-
-    internal void ExitAppend() => _gate.ExitRead();
-
-    internal void EnterReplay()
-    {
-        ThrowIfDisposed();
-        var observedState = _gate.TryEnterWrite();
-        if (observedState != 0)
-        {
-            throw new InvalidOperationException($"Mutation buffer replay permission is unavailable; gate state was {observedState}.");
-        }
-
-        try
-        {
-            ThrowIfDisposed();
-        }
-        catch
-        {
-            _gate.ExitWrite();
-            throw;
-        }
-    }
-
-    internal void ExitReplay() => _gate.ExitWrite();
-
-    internal void EnterWorldDisposal()
-    {
-        var observedState = _gate.TryEnterWrite();
-        if (observedState != 0)
-        {
-            throw new InvalidOperationException($"Mutation buffer disposal permission is unavailable; gate state was {observedState}.");
-        }
-    }
-
-    internal void ExitWorldDisposal() => _gate.ExitWrite();
 
     internal void InvalidateForWorldDisposal() => Volatile.Write(ref _worldLifetimeEnded, 1);
 
@@ -289,9 +196,6 @@ public sealed class PreparedArchetypeStorage
 [EditorBrowsable(EditorBrowsableState.Never)]
 public static class GeneratedMutation
 {
-    public static PermissionRequest StructuralWrite<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        PermissionRequest.StructuralWrite<TWorld, TArchetype>(ArchetypeState<TWorld, TArchetype>.StructuralPermission);
-
     public static ArchetypeMutationState GetState<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
         new(ArchetypeState<TWorld, TArchetype>.UsedLength, ArchetypeState<TWorld, TArchetype>.FreeSlotCount);
 
@@ -342,38 +246,28 @@ internal static class MutationReplay
         }
 
         var plans = CreatePlans<TWorld>(commands);
-        var orderedPlans = plans.Values.OrderBy(static plan => plan.Key).ToArray();
-        var permissions = orderedPlans.Select(static plan => plan.Module.GetStructuralWrite<TWorld>(plan.LocalId)).ToArray();
-        PermissionSet.Acquire(permissions);
+        ValidateAndPlan<TWorld>(commands, plans);
+        foreach (var plan in plans.Values)
+        {
+            plan.Prepared = plan.Module.Prepare<TWorld>(plan.LocalId, plan.RequiredCapacity, plan.RequiredFreeSlotCapacity);
+        }
+
+        var trackedCount = CountTrackedSpawns(commands);
+        var pendingPublications = trackedCount == 0 ? Array.Empty<PendingPublication>() : new PendingPublication[trackedCount];
+        WorldState<TWorld>.ReservePendingResults(trackedCount);
         try
         {
-            ValidateAndPlan<TWorld>(commands, plans);
-            foreach (var plan in orderedPlans)
+            foreach (var plan in plans.Values)
             {
-                plan.Prepared = plan.Module.Prepare<TWorld>(plan.LocalId, plan.RequiredCapacity, plan.RequiredFreeSlotCapacity);
+                plan.Module.Publish<TWorld>(plan.LocalId, plan.Prepared!);
             }
 
-            var trackedCount = CountTrackedSpawns(commands);
-            var pendingPublications = trackedCount == 0 ? Array.Empty<PendingPublication>() : new PendingPublication[trackedCount];
-            WorldState<TWorld>.ReservePendingResults(trackedCount);
-            try
-            {
-                foreach (var plan in orderedPlans)
-                {
-                    plan.Module.Publish<TWorld>(plan.LocalId, plan.Prepared!);
-                }
-
-                Apply<TWorld>(commands, plans, pendingPublications);
-                WorldState<TWorld>.PublishPending(pendingPublications);
-            }
-            finally
-            {
-                WorldState<TWorld>.ReleasePendingReservation(trackedCount);
-            }
+            Apply<TWorld>(commands, plans, pendingPublications);
+            WorldState<TWorld>.PublishPending(pendingPublications);
         }
         finally
         {
-            PermissionSet.Release(permissions);
+            WorldState<TWorld>.ReleasePendingReservation(trackedCount);
         }
     }
 
@@ -389,7 +283,7 @@ internal static class MutationReplay
 
             var moduleId = (int)(command.ArchetypeKey >> 32);
             var localId = (int)(uint)command.ArchetypeKey;
-            plans.Add(command.ArchetypeKey, new(command.ArchetypeKey, localId, WorldState<TWorld>.GetModule(moduleId)));
+            plans.Add(command.ArchetypeKey, new(localId, WorldState<TWorld>.GetModule(moduleId)));
         }
 
         return plans;
@@ -469,16 +363,13 @@ internal static class MutationReplay
 
     private sealed class ReplayPlan
     {
-        internal ReplayPlan(ulong key, int localId, SchemaModule module)
+        internal ReplayPlan(int localId, SchemaModule module)
         {
-            Key = key;
             LocalId = localId;
             Module = module;
         }
 
         internal int AvailableFreeSlots { get; set; }
-
-        internal ulong Key { get; }
 
         internal int LocalId { get; }
 

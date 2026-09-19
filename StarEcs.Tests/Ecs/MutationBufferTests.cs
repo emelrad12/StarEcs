@@ -11,10 +11,7 @@ public sealed class MutationBufferTests
     private readonly struct DefaultBufferFastPathWorld;
     private readonly struct ConcurrentExplicitWorld;
     private readonly struct FifoWorld;
-    private readonly struct GateWorld;
-    private readonly struct PermissionRetryWorld;
     private readonly struct MultiArchetypeWorld;
-    private readonly struct DisjointWorld;
     private readonly struct ValidationWorld;
     private readonly struct CapacityWorld;
     private readonly struct ReuseWorld;
@@ -99,109 +96,18 @@ public sealed class MutationBufferTests
     }
 
     [TestMethod]
-    public void Append_and_replay_gate_conflicts_fail_immediately()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<GateWorld>();
-        using var buffer = global::StarEcs.Ecs.CreateBuffer<GateWorld>();
-
-        buffer.EnterAppend();
-        try
-        {
-            Assert.ThrowsExactly<InvalidOperationException>(buffer.Replay);
-        }
-        finally
-        {
-            buffer.ExitAppend();
-        }
-
-        buffer.EnterReplay();
-        try
-        {
-            Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>());
-        }
-        finally
-        {
-            buffer.ExitReplay();
-        }
-    }
-
-    [TestMethod]
-    public void Permission_failure_retains_the_queue_and_can_be_retried()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<PermissionRetryWorld>();
-        using var buffer = global::StarEcs.Ecs.CreateBuffer<PermissionRetryWorld>();
-        buffer.Spawn<StorageArchetype>(out var pending);
-        var permission = PermissionRequest.StructuralRead<PermissionRetryWorld, StorageArchetype>(ArchetypeState<PermissionRetryWorld, StorageArchetype>.StructuralPermission);
-
-        PermissionSet.Acquire([permission]);
-        try
-        {
-            Assert.ThrowsExactly<EcsPermissionException>(buffer.Replay);
-            Assert.AreEqual(1, buffer.Count);
-            Assert.AreEqual(0, ArchetypeState<PermissionRetryWorld, StorageArchetype>.ActiveCount);
-            Assert.ThrowsExactly<InvalidOperationException>(() => pending.Resolve());
-        }
-        finally
-        {
-            PermissionSet.Release([permission]);
-        }
-
-        buffer.Replay();
-        Assert.IsTrue(pending.Resolve().IsAlive);
-        Assert.AreEqual(0, buffer.Count);
-    }
-
-    [TestMethod]
-    public void Multi_archetype_lock_failure_releases_every_writer_already_acquired()
+    public void Replay_applies_commands_to_every_affected_archetype()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<MultiArchetypeWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<MultiArchetypeWorld>();
-        buffer.Spawn<StorageArchetype>();
-        buffer.Spawn<OtherStorageArchetype>();
-        var blocked = ArchetypeState<MultiArchetypeWorld, OtherStorageArchetype>.StructuralPermission;
-        var blockedRead = PermissionRequest.StructuralRead<MultiArchetypeWorld, OtherStorageArchetype>(blocked);
-
-        PermissionSet.Acquire([blockedRead]);
-        try
-        {
-            Assert.ThrowsExactly<EcsPermissionException>(buffer.Replay);
-            var firstGate = ArchetypeState<MultiArchetypeWorld, StorageArchetype>.StructuralPermission;
-            Assert.AreEqual(0, firstGate.TryEnterWrite());
-            firstGate.ExitWrite();
-        }
-        finally
-        {
-            PermissionSet.Release([blockedRead]);
-        }
+        buffer.Spawn<StorageArchetype>(out var first);
+        buffer.Spawn<OtherStorageArchetype>(out var second);
 
         buffer.Replay();
-    }
 
-    [TestMethod]
-    public void Disjoint_replay_can_commit_while_an_overlapping_archetype_is_locked()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<DisjointWorld>();
-        using var overlapping = global::StarEcs.Ecs.CreateBuffer<DisjointWorld>();
-        using var disjoint = global::StarEcs.Ecs.CreateBuffer<DisjointWorld>();
-        overlapping.Spawn<StorageArchetype>();
-        disjoint.Spawn<OtherStorageArchetype>();
-        var gate = ArchetypeState<DisjointWorld, StorageArchetype>.StructuralPermission;
-        var writer = PermissionRequest.StructuralWrite<DisjointWorld, StorageArchetype>(gate);
-
-        PermissionSet.Acquire([writer]);
-        try
-        {
-            Assert.ThrowsExactly<EcsPermissionException>(overlapping.Replay);
-            disjoint.Replay();
-        }
-        finally
-        {
-            PermissionSet.Release([writer]);
-        }
-
-        overlapping.Replay();
-        Assert.AreEqual(1, ArchetypeState<DisjointWorld, StorageArchetype>.ActiveCount);
-        Assert.AreEqual(1, ArchetypeState<DisjointWorld, OtherStorageArchetype>.ActiveCount);
+        Assert.IsTrue(first.Resolve().IsAlive);
+        Assert.IsTrue(second.Resolve().IsAlive);
+        Assert.AreEqual(0, buffer.Count);
     }
 
     [TestMethod]

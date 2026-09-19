@@ -9,7 +9,6 @@ public sealed class MutationBufferLifecycleTests
     private readonly struct PreflightWorld;
     private readonly struct ResultCleanupWorld;
     private readonly struct FailedDisposeWorld;
-    private readonly struct ActiveAppendWorld;
     private readonly struct RecreatedWorld;
     private readonly struct InvalidationWorld;
 
@@ -42,32 +41,19 @@ public sealed class MutationBufferLifecycleTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<FailedDisposeWorld>();
         var buffer = global::StarEcs.Ecs.CreateBuffer<FailedDisposeWorld>();
-        buffer.EnterAppend();
+        buffer.Spawn<StorageArchetype>();
         try
         {
             Assert.ThrowsExactly<InvalidOperationException>(buffer.Dispose);
+            Assert.AreEqual(1, buffer.Count);
+            Assert.ThrowsExactly<ObjectDisposedException>(buffer.Dispose);
+            Assert.ThrowsExactly<ObjectDisposedException>(() => buffer.Spawn<StorageArchetype>());
+            Assert.ThrowsExactly<ObjectDisposedException>(buffer.Replay);
         }
         finally
         {
-            buffer.ExitAppend();
-        }
-
-        Assert.ThrowsExactly<ObjectDisposedException>(buffer.Dispose);
-    }
-
-    [TestMethod]
-    public void World_preflight_fails_while_a_buffer_append_is_active()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<ActiveAppendWorld>();
-        using var buffer = global::StarEcs.Ecs.CreateBuffer<ActiveAppendWorld>();
-        buffer.EnterAppend();
-        try
-        {
-            Assert.ThrowsExactly<InvalidOperationException>(WorldState<ActiveAppendWorld>.ThrowIfBuffersNotEmpty);
-        }
-        finally
-        {
-            buffer.ExitAppend();
+            // Failed disposal is terminal; detach this deliberately invalid fixture before world cleanup.
+            WorldState<FailedDisposeWorld>.UnregisterBuffer(buffer);
         }
     }
 
@@ -114,7 +100,7 @@ public sealed class MutationBufferLifecycleTests
 
         world.Dispose();
 
-        Assert.ThrowsExactly<InvalidOperationException>(buffer.EnterAppend);
+        Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>());
         buffer.Dispose();
     }
 }

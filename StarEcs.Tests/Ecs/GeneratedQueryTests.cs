@@ -8,9 +8,9 @@ public sealed class GeneratedQueryTests
     private readonly struct DenseWorld;
     private readonly struct SparseWorld;
     private readonly struct ReaderWorld;
-    private readonly struct WriterConflictWorld;
+    private readonly struct OverlappingQueryWorld;
     private readonly struct DisjointWriterWorld;
-    private readonly struct StructuralConflictWorld;
+    private readonly struct CallerMutationWorld;
     private readonly struct EmptyWorld;
     private readonly struct ManagedWorld;
     private readonly struct InstanceWorld;
@@ -80,7 +80,7 @@ public sealed class GeneratedQueryTests
     }
 
     [TestMethod]
-    public void Read_queries_can_hold_the_same_component_permission_together()
+    public void Read_queries_can_run_together()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ReaderWorld>();
         global::StarEcs.Ecs.Spawn<ReaderWorld, EntityWithQueryComponents>();
@@ -123,42 +123,42 @@ public sealed class GeneratedQueryTests
     [TestMethod]
     public void Caller_synchronized_queries_can_overlap_on_the_same_component()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<WriterConflictWorld>();
-        global::StarEcs.Ecs.Spawn<WriterConflictWorld, EntityWithQueryComponents>();
+        using var world = global::StarEcs.Ecs.CreateWorld<OverlappingQueryWorld>();
+        global::StarEcs.Ecs.Spawn<OverlappingQueryWorld, EntityWithQueryComponents>();
         using var writerEntered = new CountdownEvent(1);
         using var writerRelease = new ManualResetEventSlim(false);
         using var readerEntered = new CountdownEvent(1);
         using var secondWriterEntered = new CountdownEvent(1);
         var writer = default(JobHandle);
-        var unexpectedReader = default(JobHandle);
-        var unexpectedWriter = default(JobHandle);
+        var reader = default(JobHandle);
+        var secondWriter = default(JobHandle);
         var writerScheduled = false;
-        var unexpectedReaderScheduled = false;
-        var unexpectedWriterScheduled = false;
+        var readerScheduled = false;
+        var secondWriterScheduled = false;
 
         try
         {
-            writer = StaticQuerySystem.HoldFirstWriteQuery<WriterConflictWorld>(writerEntered, writerRelease);
+            writer = StaticQuerySystem.HoldFirstWriteQuery<OverlappingQueryWorld>(writerEntered, writerRelease);
             writerScheduled = true;
             Assert.IsTrue(writerEntered.Wait(TimeSpan.FromSeconds(10)), "The writer never entered its callback.");
 
-            unexpectedReader = StaticQuerySystem.HoldFirstReadQuery<WriterConflictWorld>(readerEntered, writerRelease);
-            unexpectedReaderScheduled = true;
-            unexpectedWriter = StaticQuerySystem.HoldFirstWriteQuery<WriterConflictWorld>(secondWriterEntered, writerRelease);
-            unexpectedWriterScheduled = true;
+            reader = StaticQuerySystem.HoldFirstReadQuery<OverlappingQueryWorld>(readerEntered, writerRelease);
+            readerScheduled = true;
+            secondWriter = StaticQuerySystem.HoldFirstWriteQuery<OverlappingQueryWorld>(secondWriterEntered, writerRelease);
+            secondWriterScheduled = true;
             Assert.IsFalse(writer.IsCompleted);
         }
         finally
         {
             writerRelease.Set();
-            if (unexpectedReaderScheduled)
+            if (readerScheduled)
             {
-                unexpectedReader.Complete();
+                reader.Complete();
             }
 
-            if (unexpectedWriterScheduled)
+            if (secondWriterScheduled)
             {
-                unexpectedWriter.Complete();
+                secondWriter.Complete();
             }
 
             if (writerScheduled)
@@ -216,9 +216,9 @@ public sealed class GeneratedQueryTests
     [DoNotParallelize]
     public void Caller_synchronized_structural_mutation_is_not_rejected_by_a_running_query(bool buffered)
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<StructuralConflictWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<StructuralConflictWorld, EntityWithQueryComponents>();
-        using var buffer = global::StarEcs.Ecs.CreateBuffer<StructuralConflictWorld>();
+        using var world = global::StarEcs.Ecs.CreateWorld<CallerMutationWorld>();
+        var entity = global::StarEcs.Ecs.Spawn<CallerMutationWorld, EntityWithQueryComponents>();
+        using var buffer = global::StarEcs.Ecs.CreateBuffer<CallerMutationWorld>();
         using var entered = new CountdownEvent(1);
         using var release = new ManualResetEventSlim(false);
         var handle = default(JobHandle);
@@ -226,7 +226,7 @@ public sealed class GeneratedQueryTests
 
         try
         {
-            handle = StaticQuerySystem.HoldFirstReadQuery<StructuralConflictWorld>(entered, release);
+            handle = StaticQuerySystem.HoldFirstReadQuery<CallerMutationWorld>(entered, release);
             scheduled = true;
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)), "The query never entered its callback.");
 
@@ -240,11 +240,11 @@ public sealed class GeneratedQueryTests
             else
             {
                 global::StarEcs.Ecs.Destroy(entity);
-                global::StarEcs.Ecs.Spawn<StructuralConflictWorld, EntityWithQueryComponents>();
+                global::StarEcs.Ecs.Spawn<CallerMutationWorld, EntityWithQueryComponents>();
             }
 
             Assert.IsFalse(entity.IsAlive);
-            Assert.AreEqual(1, ArchetypeState<StructuralConflictWorld, EntityWithQueryComponents>.ActiveCount);
+            Assert.AreEqual(1, ArchetypeState<CallerMutationWorld, EntityWithQueryComponents>.ActiveCount);
         }
         finally
         {
@@ -254,33 +254,20 @@ public sealed class GeneratedQueryTests
                 handle.Complete();
             }
 
-            // Drain any commands retained by the old permission rejection so the red test cleans up.
+            // Drain retained commands after completion if replay failed.
             buffer.Replay();
         }
     }
 
     [TestMethod]
-    public void Empty_query_returns_default_without_touching_component_permissions()
+    public void Empty_query_returns_default_without_running_the_callback()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<EmptyWorld>();
         using var entered = new CountdownEvent(1);
         using var release = new ManualResetEventSlim(false);
-        var componentPermission = ComponentArray<EmptyWorld, EntityWithQueryComponents, FirstQueryComponent>.Permission;
-        var structuralPermission = ArchetypeState<EmptyWorld, EntityWithQueryComponents>.StructuralPermission;
-        Assert.AreEqual(0, componentPermission.TryEnterWrite());
-
-        try
-        {
-            var handle = StaticQuerySystem.HoldFirstReadQuery<EmptyWorld>(entered, release);
-            Assert.AreEqual(default(JobHandle), handle);
-            Assert.AreEqual(1L, entered.CurrentCount);
-            Assert.AreEqual(0, structuralPermission.TryEnterWrite(), "The empty query retained structural permission.");
-            structuralPermission.ExitWrite();
-        }
-        finally
-        {
-            componentPermission.ExitWrite();
-        }
+        var handle = StaticQuerySystem.HoldFirstReadQuery<EmptyWorld>(entered, release);
+        Assert.AreEqual(default(JobHandle), handle);
+        Assert.AreEqual(1L, entered.CurrentCount);
     }
 
     [TestMethod]

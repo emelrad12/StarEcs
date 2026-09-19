@@ -508,19 +508,6 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "private sealed class " + stateName + "<TWorld> : global::StarEcs.JobState<TWorld>");
         AppendLine(source, indent, "{");
         indent++;
-        AppendLine(source, indent, "internal static readonly global::StarEcs.PermissionRequest[] Requests =");
-        AppendLine(source, indent, "[");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.StructuralRead<TWorld, " + archetype + ">(),");
-        foreach (var component in components.OrderBy(static parameter => GetMetadataName((INamedTypeSymbol)parameter.Parameter.Type), StringComparer.Ordinal))
-        {
-            var access = component.Kind == QueryParameterKind.Read ? "Read" : "Write";
-            var componentType = component.Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
-            AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery." + access + "<TWorld, " + archetype + ", " + componentType + ">(),");
-        }
-
-        AppendLine(source, indent, "];");
-        source.AppendLine();
-
         if (!query.Method.IsStatic)
         {
             AppendLine(source, indent, "private readonly " + targetType + " _target;");
@@ -547,7 +534,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
             constructorParameters.Add(uniforms[index].Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " uniform" + index);
         }
 
-        AppendLine(source, indent, "internal " + stateName + "(" + string.Join(", ", constructorParameters) + ") : base(Requests)");
+        AppendLine(source, indent, "internal " + stateName + "(" + string.Join(", ", constructorParameters) + ")");
         AppendLine(source, indent, "{");
         if (!query.Method.IsStatic)
         {
@@ -644,7 +631,6 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var uniformArguments = uniforms.Select(static parameter => EscapeIdentifier(parameter.Parameter.Name)).ToArray();
         var occupiedNames = new HashSet<string>(uniforms.Select(static parameter => parameter.Parameter.Name), StringComparer.Ordinal);
         var worldTypeName = GetGeneratedName("__StarEcsWorld", occupiedNames);
-        var permissionsName = GetGeneratedName("__starEcsPermissions", occupiedNames);
         var usedLengthName = GetGeneratedName("__starEcsUsedLength", occupiedNames);
         var stateVariableName = GetGeneratedName("__starEcsState", occupiedNames);
 
@@ -654,28 +640,12 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "{");
         indent++;
         AppendLine(source, indent, "global::StarEcs.GeneratedQuery.ValidateWorld<" + worldTypeName + ">();");
-        AppendLine(source, indent, "var " + permissionsName + " = " + stateName + "<" + worldTypeName + ">.Requests;");
-        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.Acquire(" + permissionsName + ", 0, 1);");
         AppendLine(source, indent, "if (global::StarEcs.GeneratedQuery.GetActiveCount<" + worldTypeName + ", " + archetype + ">() == 0)");
         AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(" + permissionsName + ", 0, 1);");
         AppendLine(source, indent + 1, "return default;");
         AppendLine(source, indent, "}");
         source.AppendLine();
-        AppendLine(source, indent, "try");
-        AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Acquire(" + permissionsName + ", 1, " + permissionsName + ".Length - 1);");
-        AppendLine(source, indent, "}");
-        AppendLine(source, indent, "catch");
-        AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(" + permissionsName + ", 0, 1);");
-        AppendLine(source, indent + 1, "throw;");
-        AppendLine(source, indent, "}");
-        source.AppendLine();
         AppendLine(source, indent, "var " + usedLengthName + " = global::StarEcs.GeneratedQuery.GetUsedLength<" + worldTypeName + ", " + archetype + ">();");
-        AppendLine(source, indent, stateName + "<" + worldTypeName + "> " + stateVariableName + ";");
-        AppendLine(source, indent, "try");
-        AppendLine(source, indent, "{");
         var stateArguments = new List<string>();
         if (!query.Method.IsStatic)
         {
@@ -683,14 +653,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         stateArguments.AddRange(uniformArguments);
-        AppendLine(source, indent + 1, stateVariableName + " = new(" + string.Join(", ", stateArguments) + ");");
-        AppendLine(source, indent, "}");
-        AppendLine(source, indent, "catch");
-        AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(" + permissionsName + ", 0, " + permissionsName + ".Length);");
-        AppendLine(source, indent + 1, "throw;");
-        AppendLine(source, indent, "}");
-        source.AppendLine();
+        AppendLine(source, indent, "var " + stateVariableName + " = new " + stateName + "<" + worldTypeName + ">(" + string.Join(", ", stateArguments) + ");");
         AppendLine(source, indent,
             "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ">(" + stateVariableName + ", " + usedLengthName + ");");
         indent--;
@@ -774,8 +737,6 @@ public sealed class EcsGenerator : IIncrementalGenerator
     private static void EmitMutationDispatch(StringBuilder source, IReadOnlyList<INamedTypeSymbol> archetypes,
         IReadOnlyDictionary<INamedTypeSymbol, List<INamedTypeSymbol>> componentsByArchetype)
     {
-        EmitMutationExpressionSwitch(source, archetypes, "global::StarEcs.PermissionRequest", "GetStructuralWrite<TWorld>", string.Empty,
-            static archetype => "global::StarEcs.GeneratedMutation.StructuralWrite<TWorld, " + archetype + ">()");
         EmitMutationExpressionSwitch(source, archetypes, "global::StarEcs.ArchetypeMutationState", "GetMutationState<TWorld>", string.Empty,
             static archetype => "global::StarEcs.GeneratedMutation.GetState<TWorld, " + archetype + ">()");
         EmitMutationExpressionSwitch(source, archetypes, "bool", "IsAlive<TWorld>", ", int slot, uint generation",

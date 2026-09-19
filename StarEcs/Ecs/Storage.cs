@@ -8,7 +8,6 @@ namespace StarEcs;
 internal static class ComponentArray<TWorld, TArchetype, TComponent> where TArchetype : struct, IArchetypeSchema<TArchetype> where TComponent : struct
 {
     internal static TComponent[] Items = Array.Empty<TComponent>();
-    internal static readonly PermissionGate Permission = new();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ref TComponent GetUnchecked(int slot) => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Items), slot);
@@ -22,7 +21,6 @@ internal static class ArchetypeState<TWorld, TArchetype> where TArchetype : stru
     internal static uint[] Generations = Array.Empty<uint>();
     // Last issued generation across completed lifetimes; uint.MaxValue permanently retires a slot.
     internal static uint[] GenerationHistory = Array.Empty<uint>();
-    internal static readonly PermissionGate StructuralPermission = new();
     internal static int UsedLength;
 }
 
@@ -129,59 +127,20 @@ internal static class DirectStorage<TWorld, TArchetype> where TArchetype : struc
     {
         WorldState<TWorld>.ThrowIfInactive();
         StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
-        EnterStructuralWrite();
-        try
-        {
-            return StorageMutation<TWorld, TArchetype>.SpawnDirect();
-        }
-        finally
-        {
-            ArchetypeState<TWorld, TArchetype>.StructuralPermission.ExitWrite();
-        }
+        return StorageMutation<TWorld, TArchetype>.SpawnDirect();
     }
 
     internal static void Destroy(Entity<TWorld, TArchetype> entity)
     {
         WorldState<TWorld>.ThrowIfInactive();
-        EnterStructuralWrite();
-        try
+        if (!StorageMutation<TWorld, TArchetype>.IsAlive(entity.Slot, entity.Generation))
         {
-            if (!StorageMutation<TWorld, TArchetype>.IsAlive(entity.Slot, entity.Generation))
-            {
-                throw new InvalidEntityException();
-            }
+            throw new InvalidEntityException();
+        }
 
-            StorageMutation<TWorld, TArchetype>.EnsureFreeSlotCapacity(entity.Generation);
-            StorageMutation<TWorld, TArchetype>.DestroyPrepared(entity.Slot, entity.Generation);
-        }
-        finally
-        {
-            ArchetypeState<TWorld, TArchetype>.StructuralPermission.ExitWrite();
-        }
+        StorageMutation<TWorld, TArchetype>.EnsureFreeSlotCapacity(entity.Generation);
+        StorageMutation<TWorld, TArchetype>.DestroyPrepared(entity.Slot, entity.Generation);
     }
-
-    internal static void Clear()
-    {
-        EnterStructuralWrite();
-        try
-        {
-            TArchetype.Clear<TWorld>();
-        }
-        finally
-        {
-            ArchetypeState<TWorld, TArchetype>.StructuralPermission.ExitWrite();
-        }
-    }
-
-    private static void EnterStructuralWrite()
-    {
-        var observedState = ArchetypeState<TWorld, TArchetype>.StructuralPermission.TryEnterWrite();
-        if (observedState != 0)
-        {
-            throw new EcsPermissionException(typeof(TWorld), typeof(TArchetype), null, EcsPermissionAccess.Write, observedState);
-        }
-    }
-
 }
 
 internal static class StorageMutation<TWorld, TArchetype> where TArchetype : struct, IArchetypeSchema<TArchetype>
@@ -271,7 +230,7 @@ internal static class StorageMutation<TWorld, TArchetype> where TArchetype : str
 
 internal static class StorageRegistration<TWorld, TArchetype> where TArchetype : struct, IArchetypeSchema<TArchetype>
 {
-    private static readonly Action ClearAction = DirectStorage<TWorld, TArchetype>.Clear;
+    private static readonly Action ClearAction = TArchetype.Clear<TWorld>;
     private static int _registeredWorldVersion;
 
     internal static void EnsureRegistered()

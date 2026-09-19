@@ -190,12 +190,10 @@ public sealed class QueryGeneratorTests
     }
 
     [TestMethod]
-    [DataRow("permissions")]
     [DataRow("usedLength")]
     [DataRow("state")]
     [DataRow("TWorld")]
     [DataRow("__StarEcsWorld")]
-    [DataRow("__starEcsPermissions")]
     [DataRow("__starEcsUsedLength")]
     [DataRow("__starEcsState")]
     public void Uniform_name_cannot_collide_with_generated_identifiers(string uniformName)

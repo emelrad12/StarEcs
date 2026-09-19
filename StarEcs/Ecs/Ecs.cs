@@ -189,16 +189,7 @@ internal static class WorldState<TWorld>
         lock (Sync)
         {
             ThrowIfUnavailable();
-            var buffers = GetBuffersCore();
-            var acquired = AcquireBufferDisposalPermissions(buffers);
-            try
-            {
-                ThrowIfBuffersNotEmptyCore();
-            }
-            finally
-            {
-                ReleaseBufferDisposalPermissions(buffers, acquired);
-            }
+            ThrowIfBuffersNotEmptyCore();
         }
     }
 
@@ -251,19 +242,11 @@ internal static class WorldState<TWorld>
                 }
 
                 var buffers = GetBuffersCore();
-                var acquired = AcquireBufferDisposalPermissions(buffers);
-                try
+                ThrowIfBuffersNotEmptyCore();
+                _disposing = true;
+                foreach (var buffer in buffers)
                 {
-                    ThrowIfBuffersNotEmptyCore();
-                    _disposing = true;
-                    foreach (var buffer in buffers)
-                    {
-                        buffer.InvalidateForWorldDisposal();
-                    }
-                }
-                finally
-                {
-                    ReleaseBufferDisposalPermissions(buffers, acquired);
+                    buffer.InvalidateForWorldDisposal();
                 }
 
                 break;
@@ -624,33 +607,6 @@ internal static class WorldState<TWorld>
         }
 
         return buffers;
-    }
-
-    private static int AcquireBufferDisposalPermissions(MutationBuffer<TWorld>[] buffers)
-    {
-        var acquired = 0;
-        try
-        {
-            for (; acquired < buffers.Length; acquired++)
-            {
-                buffers[acquired].EnterWorldDisposal();
-            }
-
-            return acquired;
-        }
-        catch
-        {
-            ReleaseBufferDisposalPermissions(buffers, acquired);
-            throw;
-        }
-    }
-
-    private static void ReleaseBufferDisposalPermissions(MutationBuffer<TWorld>[] buffers, int acquired)
-    {
-        for (var index = acquired - 1; index >= 0; index--)
-        {
-            buffers[index].ExitWorldDisposal();
-        }
     }
 
     private static void ThrowIfUnavailable()
