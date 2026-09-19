@@ -155,6 +155,9 @@ public sealed class JobHandleTests
     private readonly struct OtherDisposalWorld;
     private readonly struct OwnerPublicationWorld;
     private readonly struct NonOwnerPublicationWorld;
+    private readonly struct BufferFailureWorld;
+    private readonly struct ReceiptFailureWorld;
+    private readonly struct DisposalAccessWorld;
 
     [TestMethod]
     public void Default_handle_is_completed_success_without_state()
@@ -445,6 +448,101 @@ public sealed class JobHandleTests
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
         var entity = global::StarEcs.Ecs.Spawn<PendingFailureWorld, StorageArchetype>();
         Assert.IsTrue(entity.IsAlive);
+    }
+
+    [TestMethod]
+    public void Creating_a_buffer_surfaces_an_unobserved_failure()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<BufferFailureWorld>();
+        var expected = new TestJobException(0);
+        var handle = JobScheduler.Schedule(new CallbackJobState<BufferFailureWorld>((_, _) => throw expected), 0, 1);
+        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
+        try
+        {
+            var failure = Assert.ThrowsExactly<AggregateException>(() =>
+            {
+                using var buffer = global::StarEcs.Ecs.CreateBuffer<BufferFailureWorld>();
+            });
+            Assert.AreSame(expected, failure.InnerExceptions.Single());
+            using var retry = global::StarEcs.Ecs.CreateBuffer<BufferFailureWorld>();
+        }
+        finally
+        {
+            Assert.ThrowsExactly<AggregateException>(handle.Complete);
+        }
+    }
+
+    [TestMethod]
+    public void Resolving_a_receipt_surfaces_an_unobserved_failure_without_consuming_the_result()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<ReceiptFailureWorld>();
+        global::StarEcs.Ecs.SpawnBuffered<ReceiptFailureWorld, StorageArchetype>(out var pending);
+        global::StarEcs.Ecs.Replay<ReceiptFailureWorld>();
+        var expected = new TestJobException(0);
+        var handle = JobScheduler.Schedule(new CallbackJobState<ReceiptFailureWorld>((_, _) => throw expected), 0, 1);
+        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
+        try
+        {
+            var failure = Assert.ThrowsExactly<AggregateException>(() => pending.Resolve());
+            Assert.AreSame(expected, failure.InnerExceptions.Single());
+            Assert.IsTrue(pending.Resolve().IsAlive);
+        }
+        finally
+        {
+            Assert.ThrowsExactly<AggregateException>(handle.Complete);
+        }
+    }
+
+    [TestMethod]
+    public void World_disposal_keeps_existing_jobs_world_access_valid_until_they_finish()
+    {
+        var world = global::StarEcs.Ecs.CreateWorld<DisposalAccessWorld>();
+        var entity = global::StarEcs.Ecs.Spawn<DisposalAccessWorld, StorageArchetype>();
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        Exception? callbackFailure = null;
+        Exception? disposalFailure = null;
+        var handle = JobScheduler.Schedule(new CallbackJobState<DisposalAccessWorld>((_, _) =>
+        {
+            started.Set();
+            release.Wait();
+            try
+            {
+                Assert.IsTrue(entity.IsAlive);
+            }
+            catch (Exception exception)
+            {
+                callbackFailure = exception;
+            }
+        }), 0, 1);
+        var disposalThread = new Thread(() =>
+        {
+            try
+            {
+                world.Dispose();
+            }
+            catch (Exception exception)
+            {
+                disposalFailure = exception;
+            }
+        });
+
+        Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
+        disposalThread.Start();
+        try
+        {
+            Assert.IsTrue(SpinWait.SpinUntil(() => (disposalThread.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(10)), "Disposal did not wait for its outstanding job.");
+            Assert.IsFalse(handle.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            Assert.IsTrue(disposalThread.Join(TimeSpan.FromSeconds(10)));
+            handle.Complete();
+        }
+
+        Assert.IsNull(disposalFailure);
+        Assert.IsNull(callbackFailure, callbackFailure?.ToString());
     }
 
     [TestMethod]

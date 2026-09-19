@@ -12,6 +12,22 @@ public sealed class QueryGeneratorTests
     private const string DuplicateQueryComponentDiagnostic = "SECS009";
 
     [TestMethod]
+    public void Global_namespace_query_compiles()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game { [Archetype] public partial struct Ship; }
+            public static partial class Queries
+            {
+                [Query<Game.Ship>] private static void Visit() { }
+                public static void Invoke() => VisitQuery().Complete();
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+    }
+
+    [TestMethod]
     [DataRow("[Query<EntityWithComponents>] private static int Process<TWorld>() => 0;", DisplayName = "non-void")]
     [DataRow("[Query<EntityWithComponents>] private static async void Process<TWorld>() { await System.Threading.Tasks.Task.Yield(); }", DisplayName = "async")]
     [DataRow("[Query<EntityWithComponents>] private static System.Collections.Generic.IEnumerable<int> Process<TWorld>() { yield return 1; }", DisplayName = "iterator")]

@@ -229,8 +229,16 @@ public sealed class GeneratedQueryTests
             scheduled = true;
             Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)), "The query never entered its callback.");
 
-            Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<StructuralConflictWorld, EntityWithQueryComponents>());
-            Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Destroy(entity));
+            var spawnFailure = Assert.ThrowsExactly<EcsPermissionException>(() => global::StarEcs.Ecs.Spawn<StructuralConflictWorld, EntityWithQueryComponents>());
+            var destroyFailure = Assert.ThrowsExactly<EcsPermissionException>(() => global::StarEcs.Ecs.Destroy(entity));
+            foreach (var failure in new[] { spawnFailure, destroyFailure })
+            {
+                Assert.AreEqual(typeof(StructuralConflictWorld), failure.WorldType);
+                Assert.AreEqual(typeof(EntityWithQueryComponents), failure.ArchetypeType);
+                Assert.IsNull(failure.ComponentType);
+                Assert.AreEqual(EcsPermissionAccess.Write, failure.RequestedAccess);
+                Assert.AreEqual(1, failure.ObservedState);
+            }
         }
         finally
         {

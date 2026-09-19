@@ -279,6 +279,88 @@ public sealed class GeneratorTests
         AssertHasDiagnostic(result, ComponentMembershipDiagnostic);
     }
 
+    [TestMethod]
+    [DataRow("Position", false)]
+    [DataRow("MissingComponent", true)]
+    [DataRow("TComponent", true)]
+    public void Get_method_group_validates_component_membership(string component, bool invalid)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct Ship;
+            [ComponentOf<Ship>] public struct Position;
+            public struct MissingComponent;
+            public delegate ref T Getter<T>();
+            public static class Access
+            {
+                public static Getter<{{component}}> Bind<TComponent>(Entity<Ship> entity) where TComponent : struct => entity.Get<{{component}}>;
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+        if (invalid)
+        {
+            AssertHasDiagnostic(result, ComponentMembershipDiagnostic);
+        }
+        else
+        {
+            Assert.IsEmpty(result.RunResult.Diagnostics);
+        }
+    }
+
+    [TestMethod]
+    public void Global_namespace_schema_compiles()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            [Archetype] public partial struct Ship;
+            [ComponentOf<Ship>] public struct Position;
+            """);
+
+        AssertNoCompilationErrors(result);
+        AssertMetadata(result, "Ship", expectedLocalId: 0, expectedComponentCount: 1);
+    }
+
+    [TestMethod]
+    [DataRow("private")]
+    [DataRow("protected")]
+    [DataRow("private protected")]
+    public void Inaccessible_archetype_is_rejected_before_module_emission(string accessibility)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            public partial class Container
+            {
+                [Archetype] {{accessibility}} partial struct Ship;
+            }
+            """);
+
+        AssertHasDiagnostic(result, ArchetypeDiagnostic);
+        AssertNoCompilationErrors(result);
+    }
+
+    [TestMethod]
+    public void Component_in_private_containing_type_is_rejected_before_module_emission()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            [Archetype] public partial struct Ship;
+            public class Outer
+            {
+                private class Container
+                {
+                    [ComponentOf<Ship>] public struct Position;
+                }
+            }
+            """);
+
+        AssertHasDiagnostic(result, ComponentDiagnostic);
+        AssertNoCompilationErrors(result);
+    }
+
     private static void AssertMetadata(GeneratorTestResult result, string metadataName, int expectedLocalId, int expectedComponentCount)
     {
         var archetype = result.Compilation.GetTypeByMetadataName(metadataName);
