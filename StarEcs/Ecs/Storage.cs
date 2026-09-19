@@ -57,6 +57,9 @@ public static class GeneratedStorage
         where TArchetype : struct, IArchetypeSchema<TArchetype>
         where TComponent : struct => Copy(ComponentArray<TWorld, TArchetype, TComponent>.Items, capacity);
 
+    internal static FreeSlot[] CopyFreeSlots<TWorld, TArchetype>(int capacity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+        Copy(ArchetypeState<TWorld, TArchetype>.FreeSlots, capacity);
+
     public static void PublishGenerations<TWorld, TArchetype>(uint[] generations) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
         ArchetypeState<TWorld, TArchetype>.Generations = generations;
 
@@ -99,25 +102,7 @@ internal static class DirectStorage<TWorld, TArchetype> where TArchetype : struc
         EnterStructuralWrite();
         try
         {
-            int slot;
-            uint generation;
-            if (ArchetypeState<TWorld, TArchetype>.FreeSlotCount != 0)
-            {
-                var freeSlot = ArchetypeState<TWorld, TArchetype>.FreeSlots[--ArchetypeState<TWorld, TArchetype>.FreeSlotCount];
-                slot = freeSlot.Slot;
-                generation = freeSlot.NextGeneration;
-            }
-            else
-            {
-                slot = ArchetypeState<TWorld, TArchetype>.UsedLength;
-                TArchetype.EnsureCapacity<TWorld>(slot + 1);
-                ArchetypeState<TWorld, TArchetype>.UsedLength = slot + 1;
-                generation = 1;
-            }
-
-            Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], generation);
-            ArchetypeState<TWorld, TArchetype>.ActiveCount++;
-            return new(slot, generation);
+            return StorageMutation<TWorld, TArchetype>.SpawnDirect();
         }
         finally
         {
@@ -131,23 +116,13 @@ internal static class DirectStorage<TWorld, TArchetype> where TArchetype : struc
         EnterStructuralWrite();
         try
         {
-            var slot = entity.Slot;
-            if ((uint)slot >= (uint)ArchetypeState<TWorld, TArchetype>.UsedLength ||
-                entity.Generation == 0 ||
-                Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]) != entity.Generation)
+            if (!StorageMutation<TWorld, TArchetype>.IsAlive(entity.Slot, entity.Generation))
             {
                 throw new InvalidEntityException();
             }
 
-            TArchetype.ResetSlot<TWorld>(slot);
-            Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], 0);
-            ArchetypeState<TWorld, TArchetype>.ActiveCount--;
-
-            var nextGeneration = entity.Generation + 1;
-            if (nextGeneration != 0)
-            {
-                PushFreeSlot(new(slot, nextGeneration));
-            }
+            StorageMutation<TWorld, TArchetype>.EnsureFreeSlotCapacity(entity.Generation);
+            StorageMutation<TWorld, TArchetype>.DestroyPrepared(entity.Slot, entity.Generation);
         }
         finally
         {
@@ -177,16 +152,78 @@ internal static class DirectStorage<TWorld, TArchetype> where TArchetype : struc
         }
     }
 
-    private static void PushFreeSlot(FreeSlot freeSlot)
+}
+
+internal static class StorageMutation<TWorld, TArchetype> where TArchetype : struct, IArchetypeSchema<TArchetype>
+{
+    internal static Entity<TWorld, TArchetype> SpawnDirect()
     {
+        if (ArchetypeState<TWorld, TArchetype>.FreeSlotCount == 0)
+        {
+            TArchetype.EnsureCapacity<TWorld>(ArchetypeState<TWorld, TArchetype>.UsedLength + 1);
+        }
+
+        return SpawnPrepared();
+    }
+
+    internal static Entity<TWorld, TArchetype> SpawnPrepared()
+    {
+        int slot;
+        uint generation;
+        if (ArchetypeState<TWorld, TArchetype>.FreeSlotCount != 0)
+        {
+            var freeSlot = ArchetypeState<TWorld, TArchetype>.FreeSlots[--ArchetypeState<TWorld, TArchetype>.FreeSlotCount];
+            slot = freeSlot.Slot;
+            generation = freeSlot.NextGeneration;
+        }
+        else
+        {
+            slot = ArchetypeState<TWorld, TArchetype>.UsedLength++;
+            generation = 1;
+        }
+
+        TArchetype.ResetSlot<TWorld>(slot);
+        Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], generation);
+        ArchetypeState<TWorld, TArchetype>.ActiveCount++;
+        return new(slot, generation);
+    }
+
+    internal static bool IsAlive(int slot, uint generation) =>
+        (uint)slot < (uint)ArchetypeState<TWorld, TArchetype>.UsedLength && generation != 0 &&
+        Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]) == generation;
+
+    internal static void DestroyPrepared(int slot, uint generation)
+    {
+        var nextGeneration = generation + 1;
+        if (nextGeneration != 0 && ArchetypeState<TWorld, TArchetype>.FreeSlotCount == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length)
+        {
+            throw new InvalidOperationException("Buffered mutation replay did not prepare enough free-slot capacity.");
+        }
+
+        TArchetype.ResetSlot<TWorld>(slot);
+        Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], 0);
+        ArchetypeState<TWorld, TArchetype>.ActiveCount--;
+
+        if (nextGeneration != 0)
+        {
+            var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
+            ArchetypeState<TWorld, TArchetype>.FreeSlots[count] = new(slot, nextGeneration);
+            ArchetypeState<TWorld, TArchetype>.FreeSlotCount = count + 1;
+        }
+    }
+
+    internal static void EnsureFreeSlotCapacity(uint generation)
+    {
+        if (generation == uint.MaxValue)
+        {
+            return;
+        }
+
         var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
         if (count == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length)
         {
             Array.Resize(ref ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, count * 2));
         }
-
-        ArchetypeState<TWorld, TArchetype>.FreeSlots[count] = freeSlot;
-        ArchetypeState<TWorld, TArchetype>.FreeSlotCount = count + 1;
     }
 }
 

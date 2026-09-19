@@ -8,6 +8,7 @@ public sealed class MutationBufferLifecycleTests
     private readonly struct EmptyDisposeWorld;
     private readonly struct PreflightWorld;
     private readonly struct ResultCleanupWorld;
+    private readonly struct FailedDisposeWorld;
 
     [TestMethod]
     public void Empty_explicit_buffer_disposes_unregisters_and_is_one_shot()
@@ -31,6 +32,24 @@ public sealed class MutationBufferLifecycleTests
         Assert.AreEqual(1, buffer.Count);
 
         buffer.Replay();
+    }
+
+    [TestMethod]
+    public void Failed_buffer_disposal_is_consumed_on_entry()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<FailedDisposeWorld>();
+        var buffer = global::StarEcs.Ecs.CreateBuffer<FailedDisposeWorld>();
+        buffer.EnterAppend();
+        try
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(buffer.Dispose);
+        }
+        finally
+        {
+            buffer.ExitAppend();
+        }
+
+        Assert.ThrowsExactly<ObjectDisposedException>(buffer.Dispose);
     }
 
     [TestMethod]

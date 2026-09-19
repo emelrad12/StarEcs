@@ -733,10 +733,141 @@ public sealed class EcsGenerator : IIncrementalGenerator
             .AppendLine()
             .Append("        public override int ArchetypeCount => ")
             .Append(archetypes.Count)
-            .AppendLine(";")
-            .AppendLine("    }")
+            .AppendLine(";");
+        EmitMutationDispatch(source, archetypes, componentsByArchetype);
+        source.AppendLine("    }")
             .AppendLine("}");
         return source.ToString();
+    }
+
+    private static void EmitMutationDispatch(StringBuilder source, IReadOnlyList<INamedTypeSymbol> archetypes,
+        IReadOnlyDictionary<INamedTypeSymbol, List<INamedTypeSymbol>> componentsByArchetype)
+    {
+        EmitMutationExpressionSwitch(source, archetypes, "global::StarEcs.PermissionRequest", "GetStructuralWrite<TWorld>", string.Empty,
+            static archetype => "global::StarEcs.GeneratedMutation.StructuralWrite<TWorld, " + archetype + ">()");
+        EmitMutationExpressionSwitch(source, archetypes, "global::StarEcs.ArchetypeMutationState", "GetMutationState<TWorld>", string.Empty,
+            static archetype => "global::StarEcs.GeneratedMutation.GetState<TWorld, " + archetype + ">()");
+        EmitMutationExpressionSwitch(source, archetypes, "bool", "IsAlive<TWorld>", ", int slot, uint generation",
+            static archetype => "global::StarEcs.GeneratedMutation.IsAlive<TWorld, " + archetype + ">(slot, generation)");
+        EmitMutationExpressionSwitch(source, archetypes, "global::StarEcs.PreparedArchetypeStorage", "Prepare<TWorld>",
+            ", int requiredCapacity, int requiredFreeSlotCapacity", static (_, index) => "Prepare" + index + "<TWorld>(requiredCapacity, requiredFreeSlotCapacity)");
+        EmitMutationStatementSwitch(source, archetypes, "Publish<TWorld>", ", global::StarEcs.PreparedArchetypeStorage prepared",
+            static (_, index) => "Publish" + index + "<TWorld>(prepared)");
+        EmitMutationExpressionSwitch(source, archetypes, "global::StarEcs.GeneratedEntity", "Spawn<TWorld>", string.Empty,
+            static archetype => "global::StarEcs.GeneratedMutation.Spawn<TWorld, " + archetype + ">()");
+        EmitMutationStatementSwitch(source, archetypes, "Destroy<TWorld>", ", int slot, uint generation",
+            static archetype => "global::StarEcs.GeneratedMutation.Destroy<TWorld, " + archetype + ">(slot, generation)");
+
+        for (var index = 0; index < archetypes.Count; index++)
+        {
+            var archetype = archetypes[index];
+            var qualifiedArchetype = archetype.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            var components = componentsByArchetype[archetype].OrderBy(GetMetadataName, StringComparer.Ordinal).ToArray();
+            EmitPrepareHelper(source, index, qualifiedArchetype, components);
+            EmitPublishHelper(source, index, qualifiedArchetype, components);
+        }
+    }
+
+    private static void EmitMutationExpressionSwitch(StringBuilder source, IReadOnlyList<INamedTypeSymbol> archetypes, string returnType, string method,
+        string parameters, Func<string, string> getExpression) =>
+        EmitMutationExpressionSwitch(source, archetypes, returnType, method, parameters, (archetype, _) => getExpression(archetype));
+
+    private static void EmitMutationExpressionSwitch(StringBuilder source, IReadOnlyList<INamedTypeSymbol> archetypes, string returnType, string method,
+        string parameters, Func<string, int, string> getExpression)
+    {
+        source.AppendLine()
+            .Append("        public override ").Append(returnType).Append(' ').Append(method).Append("(int localId").Append(parameters).AppendLine(") =>")
+            .AppendLine("            localId switch")
+            .AppendLine("            {");
+        for (var index = 0; index < archetypes.Count; index++)
+        {
+            var archetype = archetypes[index].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            source.Append("                ").Append(index).Append(" => ").Append(getExpression(archetype, index)).AppendLine(",");
+        }
+
+        source.AppendLine("                _ => throw new global::System.ArgumentOutOfRangeException(nameof(localId)),")
+            .AppendLine("            };");
+    }
+
+    private static void EmitMutationStatementSwitch(StringBuilder source, IReadOnlyList<INamedTypeSymbol> archetypes, string method, string parameters,
+        Func<string, string> getStatement) =>
+        EmitMutationStatementSwitch(source, archetypes, method, parameters, (archetype, _) => getStatement(archetype));
+
+    private static void EmitMutationStatementSwitch(StringBuilder source, IReadOnlyList<INamedTypeSymbol> archetypes, string method, string parameters,
+        Func<string, int, string> getStatement)
+    {
+        source.AppendLine()
+            .Append("        public override void ").Append(method).Append("(int localId").Append(parameters).AppendLine(")")
+            .AppendLine("        {")
+            .AppendLine("            switch (localId)")
+            .AppendLine("            {");
+        for (var index = 0; index < archetypes.Count; index++)
+        {
+            var archetype = archetypes[index].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            source.Append("                case ").Append(index).AppendLine(":")
+                .Append("                    ").Append(getStatement(archetype, index)).AppendLine(";")
+                .AppendLine("                    return;");
+        }
+
+        source.AppendLine("                default:")
+            .AppendLine("                    throw new global::System.ArgumentOutOfRangeException(nameof(localId));")
+            .AppendLine("            }")
+            .AppendLine("        }");
+    }
+
+    private static void EmitPrepareHelper(StringBuilder source, int index, string archetype, IReadOnlyList<INamedTypeSymbol> components)
+    {
+        source.AppendLine()
+            .Append("        private static global::StarEcs.PreparedArchetypeStorage Prepare").Append(index)
+            .AppendLine("<TWorld>(int requiredCapacity, int requiredFreeSlotCapacity)")
+            .AppendLine("        {")
+            .Append("            var prepared = global::StarEcs.GeneratedMutation.Prepare<TWorld, ").Append(archetype)
+            .Append(">(requiredCapacity, requiredFreeSlotCapacity, ").Append(components.Count).AppendLine(");")
+            .AppendLine("            if (!prepared.CapacityChanged)")
+            .AppendLine("            {")
+            .AppendLine("                return prepared;")
+            .AppendLine("            }")
+            .AppendLine();
+        for (var componentIndex = 0; componentIndex < components.Count; componentIndex++)
+        {
+            source.Append("            prepared.SetComponent(").Append(componentIndex).Append(", global::StarEcs.GeneratedStorage.CopyComponents<TWorld, ")
+                .Append(archetype).Append(", ").Append(components[componentIndex].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat))
+                .AppendLine(">(prepared.Capacity));");
+        }
+
+        source.AppendLine("            return prepared;")
+            .AppendLine("        }");
+    }
+
+    private static void EmitPublishHelper(StringBuilder source, int index, string archetype, IReadOnlyList<INamedTypeSymbol> components)
+    {
+        source.AppendLine()
+            .Append("        private static void Publish").Append(index).AppendLine("<TWorld>(global::StarEcs.PreparedArchetypeStorage prepared)")
+            .AppendLine("        {");
+        for (var componentIndex = 0; componentIndex < components.Count; componentIndex++)
+        {
+            var component = components[componentIndex].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            source.Append("            var component").Append(componentIndex).Append(" = prepared.CapacityChanged ? prepared.GetComponent<").Append(component)
+                .Append('>').Append('(').Append(componentIndex).AppendLine(") : null;");
+        }
+
+        if (components.Count != 0)
+        {
+            source.AppendLine();
+        }
+
+        source.Append("            global::StarEcs.GeneratedMutation.Publish<TWorld, ").Append(archetype).AppendLine(">(prepared);");
+        for (var componentIndex = 0; componentIndex < components.Count; componentIndex++)
+        {
+            var component = components[componentIndex].ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+            source.Append("            if (component").Append(componentIndex).AppendLine(" is not null)")
+                .AppendLine("            {")
+                .Append("                global::StarEcs.GeneratedStorage.PublishComponents<TWorld, ").Append(archetype).Append(", ").Append(component)
+                .Append(">(component").Append(componentIndex).AppendLine(");")
+                .AppendLine("            }");
+        }
+
+        source.AppendLine("        }");
     }
 
     private static void EmitArchetype(StringBuilder source, INamedTypeSymbol archetype, int localId, IReadOnlyList<INamedTypeSymbol> components)

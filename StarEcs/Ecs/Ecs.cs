@@ -46,28 +46,39 @@ public static class Ecs
         return lifetime;
     }
 
-    public static MutationBuffer<MainWorld> CreateBuffer() => throw new NotImplementedException();
+    public static MutationBuffer<MainWorld> CreateBuffer() => CreateBuffer<MainWorld>();
 
-    public static MutationBuffer<TWorld> CreateBuffer<TWorld>() => throw new NotImplementedException();
+    public static MutationBuffer<TWorld> CreateBuffer<TWorld>()
+    {
+        var buffer = new MutationBuffer<TWorld>();
+        WorldState<TWorld>.RegisterBuffer(buffer);
+        return buffer;
+    }
 
-    public static void SpawnBuffered<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> => throw new NotImplementedException();
+    public static void SpawnBuffered<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+        WorldState<MainWorld>.GetDefaultBuffer().Spawn<TArchetype>();
 
-    public static void SpawnBuffered<TArchetype>(out PendingEntity<TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        throw new NotImplementedException();
+    public static void SpawnBuffered<TArchetype>(out PendingEntity<TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype>
+    {
+        WorldState<MainWorld>.GetDefaultBuffer().Spawn<TArchetype>(out var typedPending);
+        pending = new(typedPending.Id);
+    }
 
-    public static void SpawnBuffered<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> => throw new NotImplementedException();
+    public static void SpawnBuffered<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+        WorldState<TWorld>.GetDefaultBuffer().Spawn<TArchetype>();
 
     public static void SpawnBuffered<TWorld, TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        throw new NotImplementedException();
+        WorldState<TWorld>.GetDefaultBuffer().Spawn<TArchetype>(out pending);
 
-    public static void DestroyBuffered<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> => throw new NotImplementedException();
+    public static void DestroyBuffered<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+        WorldState<MainWorld>.GetDefaultBuffer().Destroy(new Entity<MainWorld, TArchetype>(entity.Slot, entity.Generation));
 
     public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        throw new NotImplementedException();
+        WorldState<TWorld>.GetDefaultBuffer().Destroy(entity);
 
-    public static void Replay() => throw new NotImplementedException();
+    public static void Replay() => Replay<MainWorld>();
 
-    public static void Replay<TWorld>() => throw new NotImplementedException();
+    public static void Replay<TWorld>() => WorldState<TWorld>.GetDefaultBuffer().Replay();
 
     public static Entity<TArchetype> Spawn<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype>
     {
@@ -160,13 +171,25 @@ internal static class WorldState<TWorld>
     private static bool _active;
     private static JobState? _activeJobs;
     private static bool _disposing;
+    private static MutationBuffer<TWorld>? _defaultBuffer;
+    private static HashSet<MutationBuffer<TWorld>>? _explicitBuffers;
     private static JobState? _failedJobs;
     private static List<ModuleRegistration>? _modules;
+    private static long _nextPendingId;
+    private static Dictionary<long, PendingResult>? _pendingResults;
+    private static int _pendingReservations;
     private static int _version;
 
     internal static int Version => Volatile.Read(ref _version);
 
-    internal static void ThrowIfBuffersNotEmpty() => throw new NotImplementedException();
+    internal static void ThrowIfBuffersNotEmpty()
+    {
+        lock (Sync)
+        {
+            ThrowIfUnavailable();
+            ThrowIfBuffersNotEmptyCore();
+        }
+    }
 
     internal static void CompleteJobsAndThrowFailures()
     {
@@ -186,9 +209,13 @@ internal static class WorldState<TWorld>
 
             ProgramState.WorldCreated();
             _activeJobs = null;
+            _defaultBuffer = null;
             _disposing = false;
+            _explicitBuffers = null;
             _failedJobs = null;
             _modules = null;
+            _pendingResults = null;
+            _pendingReservations = 0;
             _version = unchecked(_version + 1);
             if (_version == 0)
             {
@@ -204,6 +231,7 @@ internal static class WorldState<TWorld>
         lock (Sync)
         {
             ThrowIfUnavailable();
+            ThrowIfBuffersNotEmptyCore();
             _disposing = true;
         }
 
@@ -220,7 +248,11 @@ internal static class WorldState<TWorld>
                 }
             }
 
+            _defaultBuffer = null;
+            _explicitBuffers = null;
             _modules = null;
+            _pendingResults = null;
+            _pendingReservations = 0;
             Volatile.Write(ref _active, false);
             _disposing = false;
             ProgramState.WorldDisposed();
@@ -347,6 +379,119 @@ internal static class WorldState<TWorld>
         }
     }
 
+    internal static MutationBuffer<TWorld> GetDefaultBuffer()
+    {
+        lock (Sync)
+        {
+            ThrowIfUnavailable();
+            return _defaultBuffer ??= new();
+        }
+    }
+
+    internal static void RegisterBuffer(MutationBuffer<TWorld> buffer)
+    {
+        lock (Sync)
+        {
+            ThrowIfUnavailable();
+            _explicitBuffers ??= [];
+            _explicitBuffers.Add(buffer);
+        }
+    }
+
+    internal static void UnregisterBuffer(MutationBuffer<TWorld> buffer)
+    {
+        lock (Sync)
+        {
+            _explicitBuffers?.Remove(buffer);
+        }
+    }
+
+    internal static SchemaModule GetModule(int moduleId)
+    {
+        lock (Sync)
+        {
+            ThrowIfUnavailable();
+            if (_modules is not null)
+            {
+                foreach (var registration in _modules)
+                {
+                    if (registration.Module.Id == moduleId)
+                    {
+                        return registration.Module;
+                    }
+                }
+            }
+
+            throw new InvalidOperationException($"Schema module {moduleId} is not registered with world {typeof(TWorld)}.");
+        }
+    }
+
+    internal static long AllocatePendingId()
+    {
+        lock (Sync)
+        {
+            ThrowIfUnavailable();
+            do
+            {
+                _nextPendingId = unchecked(_nextPendingId + 1);
+            }
+            while (_nextPendingId == 0);
+
+            return _nextPendingId;
+        }
+    }
+
+    internal static void ReservePendingResults(int count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        lock (Sync)
+        {
+            ThrowIfUnavailable();
+            _pendingResults ??= [];
+            _pendingResults.EnsureCapacity(checked(_pendingResults.Count + _pendingReservations + count));
+            _pendingReservations += count;
+        }
+    }
+
+    internal static void ReleasePendingReservation(int count)
+    {
+        if (count == 0)
+        {
+            return;
+        }
+
+        lock (Sync)
+        {
+            _pendingReservations -= count;
+        }
+    }
+
+    internal static void PublishPending(long pendingId, PendingResult result)
+    {
+        lock (Sync)
+        {
+            _pendingResults!.Add(pendingId, result);
+        }
+    }
+
+    internal static PendingResult ResolvePending(long pendingId, ulong archetypeKey)
+    {
+        lock (Sync)
+        {
+            ThrowIfUnavailable();
+            if (pendingId == 0 || _pendingResults is null || !_pendingResults.Remove(pendingId, out var result) || result.ArchetypeKey != archetypeKey)
+            {
+                throw new InvalidOperationException("The pending entity has not completed or was already resolved.");
+            }
+
+            return result;
+        }
+    }
+
     internal static void ThrowIfInactive()
     {
         ThrowIfUnavailable();
@@ -396,6 +541,20 @@ internal static class WorldState<TWorld>
         job.ActivePrevious = null;
         job.ActiveNext = null;
         job.IsActiveTracked = false;
+    }
+
+    private static void ThrowIfBuffersNotEmptyCore()
+    {
+        _defaultBuffer?.ThrowIfNotEmpty();
+        if (_explicitBuffers is null)
+        {
+            return;
+        }
+
+        foreach (var buffer in _explicitBuffers)
+        {
+            buffer.ThrowIfNotEmpty();
+        }
     }
 
     private static void ThrowIfUnavailable()
@@ -469,13 +628,19 @@ internal sealed class OneShotDisposal
 {
     private int _consumed;
 
+    internal bool IsConsumed => Volatile.Read(ref _consumed) != 0;
+
     internal void Dispose(Action action)
+    {
+        Consume();
+        action();
+    }
+
+    internal void Consume()
     {
         if (Interlocked.Exchange(ref _consumed, 1) != 0)
         {
             throw new ObjectDisposedException(nameof(OneShotDisposal));
         }
-
-        action();
     }
 }

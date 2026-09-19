@@ -35,5 +35,25 @@ public interface IArchetypeComponent<TComponent>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public abstract class SchemaModule
 {
+    private static int _nextId;
+
+    protected SchemaModule() => Id = Interlocked.Increment(ref _nextId);
+
+    internal int Id { get; }
+
     public abstract int ArchetypeCount { get; }
+
+    public abstract PermissionRequest GetStructuralWrite<TWorld>(int localId);
+
+    public abstract ArchetypeMutationState GetMutationState<TWorld>(int localId);
+
+    public abstract bool IsAlive<TWorld>(int localId, int slot, uint generation);
+
+    public abstract PreparedArchetypeStorage Prepare<TWorld>(int localId, int requiredCapacity, int requiredFreeSlotCapacity);
+
+    public abstract void Publish<TWorld>(int localId, PreparedArchetypeStorage prepared);
+
+    public abstract GeneratedEntity Spawn<TWorld>(int localId);
+
+    public abstract void Destroy<TWorld>(int localId, int slot, uint generation);
 }
