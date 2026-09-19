@@ -8,7 +8,7 @@ internal static class Program
     {
         using var ecs = Ecs.Initialize();
 
-        Console.WriteLine("StarEcs Phase 2 example");
+        Console.WriteLine("StarEcs Phase 4 example");
         Console.WriteLine("EntityWithOneComponent: SharedComponent");
         Console.WriteLine("EntityWithMultipleComponents: SharedComponent, ValueComponent, ManagedReferenceComponent");
 
@@ -19,6 +19,9 @@ internal static class Program
             entity.Get<ValueComponent>().Value = 1.5f;
             entity.Get<ManagedReferenceComponent>().Value = "managed data";
 
+            StaticExampleQueries.AddQuery(2).Complete();
+            new InstanceExampleQueries().PrefixQuery("main: ").Complete();
+
             Console.WriteLine($"MainWorld entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ValueComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}");
             Console.WriteLine($"Alive before destroy: {entity.IsAlive}");
             Ecs.Destroy(entity);
@@ -27,9 +30,15 @@ internal static class Program
 
         using (var world = Ecs.CreateWorld<ExampleWorld>())
         {
-            Entity<ExampleWorld, EntityWithOneComponent> entity = Ecs.Spawn<ExampleWorld, EntityWithOneComponent>();
+            Entity<ExampleWorld, EntityWithMultipleComponents> entity = Ecs.Spawn<ExampleWorld, EntityWithMultipleComponents>();
             entity.Get<SharedComponent>().Value = 7;
-            Console.WriteLine($"Typed world entity: {entity.Get<SharedComponent>().Value}");
+            entity.Get<ValueComponent>().Value = 2;
+            entity.Get<ManagedReferenceComponent>().Value = "managed data";
+
+            StaticExampleQueries.AddQuery<ExampleWorld>(3).Complete();
+            new InstanceExampleQueries().PrefixQuery<ExampleWorld>("typed: ").Complete();
+
+            Console.WriteLine($"Typed world entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}");
             Ecs.Destroy(entity);
         }
     }
@@ -60,4 +69,22 @@ public struct ValueComponent
 public struct ManagedReferenceComponent
 {
     public string? Value;
+}
+
+public static partial class StaticExampleQueries
+{
+    [Query<EntityWithMultipleComponents>]
+    private static void Add<TWorld>(ref SharedComponent shared, in ValueComponent value, int multiplier)
+    {
+        shared.Value += (int)value.Value * multiplier;
+    }
+}
+
+public sealed partial class InstanceExampleQueries
+{
+    [Query<EntityWithMultipleComponents>]
+    private void Prefix<TWorld>(ref ManagedReferenceComponent managed, string prefix)
+    {
+        managed.Value = prefix + managed.Value;
+    }
 }
