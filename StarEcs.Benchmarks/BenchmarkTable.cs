@@ -21,7 +21,8 @@ internal static class BenchmarkTable
             >= 1_000 => (nanoseconds / 1_000, "µs"),
             _ => (nanoseconds, "ns"),
         };
-        return $"{value.ToString("0.000", CultureInfo.InvariantCulture)} {unit}";
+        var rounded = Math.Round(value, 1, MidpointRounding.AwayFromZero);
+        return $"{value.ToString(rounded < 10 ? "0.0" : "0", CultureInfo.InvariantCulture)} {unit}";
     }
 
     internal static string? TryFormatRow(IReadOnlyList<BenchmarkResult> results, bool expectsParallel)

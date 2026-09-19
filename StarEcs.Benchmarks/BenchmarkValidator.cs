@@ -46,9 +46,14 @@ internal static class BenchmarkValidator
         var expected = string.Join(Environment.NewLine,
             "| Type                     | Method                           | Mean Single Thread | Parallel Speedup |",
             "| ------------------------ | -------------------------------- | ------------------ | ---------------- |",
-            "| Queries                  | Dense                            | 100.000 ms         | 10.00x           |",
-            "| Mutations                | Replay                           | 2.200 µs           |                  |");
-        if (table != expected || BenchmarkTable.FormatMean(999) != "999.000 ns" || BenchmarkTable.FormatMean(1_000_000_000) != "1.000 s")
+            "| Queries                  | Dense                            | 100 ms             | 10.00x           |",
+            "| Mutations                | Replay                           | 2.2 µs             |                  |");
+        if (table != expected ||
+            BenchmarkTable.FormatMean(999) != "999 ns" ||
+            BenchmarkTable.FormatMean(9_940) != "9.9 µs" ||
+            BenchmarkTable.FormatMean(9_990) != "10 µs" ||
+            BenchmarkTable.FormatMean(10_490) != "10 µs" ||
+            BenchmarkTable.FormatMean(1_000_000_000) != "1.0 s")
         {
             throw new InvalidOperationException($"Benchmark table formatting mismatch.{Environment.NewLine}{table}");
         }
