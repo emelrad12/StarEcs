@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Engines;
 using Perfolizer.Mathematics.OutlierDetection;
 using StarEcs.Scheduling;
 
@@ -12,7 +11,6 @@ namespace StarEcs.Benchmarks;
 [MinColumn]
 [MaxColumn]
 [Outliers(OutlierMode.DontRemove)]
-[SimpleJob(RunStrategy.Monitoring, launchCount: 1, warmupCount: 2, iterationCount: 5, invocationCount: 1)]
 public class SchedulerBenchmarks
 {
     private SchedulerBenchmarkScenario _scenario = null!;

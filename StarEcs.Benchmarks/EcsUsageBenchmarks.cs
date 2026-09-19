@@ -1,5 +1,4 @@
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Engines;
 using Perfolizer.Mathematics.OutlierDetection;
 
 namespace StarEcs.Benchmarks;
@@ -9,7 +8,6 @@ namespace StarEcs.Benchmarks;
 [MinColumn]
 [MaxColumn]
 [Outliers(OutlierMode.DontRemove)]
-[SimpleJob(RunStrategy.Monitoring, launchCount: 1, warmupCount: 2, iterationCount: 5, invocationCount: 1)]
 public class EcsUsageBenchmarks
 {
     private EcsUsageScenario _scenario = null!;
