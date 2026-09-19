@@ -308,10 +308,12 @@ public sealed class GeneratedQueryTests
             scheduled.Handle.Complete();
         }
 
-        var target = scheduled.Target.Target as InstanceQuerySystem;
-        Assert.IsNotNull(target);
-        Assert.AreEqual(1, target.Calls);
         Assert.AreEqual(1, entity.Get<FirstQueryComponent>().Value);
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.IsFalse(scheduled.Target.IsAlive, "The consumed job retained its callback target.");
+        GC.KeepAlive(scheduled.Handle);
     }
 
     [TestMethod]

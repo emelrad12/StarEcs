@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Tests.Ecs.Storage;
 
@@ -14,6 +15,11 @@ public sealed class JobHandleTests
     private readonly struct AsyncWorld;
     private readonly struct AsyncObservationWorld;
     private readonly struct RetainedFailureWorld;
+    private readonly struct ConsumedWorld;
+    private readonly struct ConcurrentCompletionWorld;
+    private readonly struct AbandonedWorld;
+    private readonly struct FailingDisposeWorld;
+    private readonly struct DrainRaceWorld;
     private readonly struct RangeFailureWorld;
     private readonly struct AggregateFailureWorld;
     private readonly struct ObservedFailureWorld;
@@ -27,6 +33,176 @@ public sealed class JobHandleTests
     private readonly struct BufferFailureWorld;
     private readonly struct ReceiptFailureWorld;
     private readonly struct DisposalAccessWorld;
+
+    [TestMethod]
+    public void Job_handles_do_not_contain_managed_references()
+    {
+        Assert.IsFalse(RuntimeHelpers.IsReferenceOrContainsReferences<JobHandle>());
+    }
+
+    [TestMethod]
+    public void Completing_a_job_invalidates_all_handle_copies()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<ConsumedWorld>();
+        var handle = JobScheduler.Schedule(new CallbackJobState<ConsumedWorld>((_, _) => { }), 0, 1);
+        var copy = handle;
+        handle.Complete();
+
+        var next = JobScheduler.Schedule(new CallbackJobState<ConsumedWorld>((_, _) => { }), 0, 1);
+        try
+        {
+            Assert.ThrowsExactly<ObjectDisposedException>(copy.Complete);
+            Assert.ThrowsExactly<ObjectDisposedException>(() => _ = handle.IsCompleted);
+        }
+        finally
+        {
+            next.Complete();
+        }
+    }
+
+    [TestMethod]
+    public void Concurrent_completion_consumes_a_job_exactly_once()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<ConcurrentCompletionWorld>();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var handle = JobScheduler.Schedule(new CallbackJobState<ConcurrentCompletionWorld>((_, _) =>
+        {
+            entered.Set();
+            release.Wait();
+        }), 0, 1);
+        var completed = 0;
+        var expired = 0;
+        var failures = new ConcurrentQueue<Exception>();
+        var waiters = Enumerable.Range(0, 8).Select(_ => new Thread(() =>
+        {
+            try
+            {
+                handle.Complete();
+                Interlocked.Increment(ref completed);
+            }
+            catch (ObjectDisposedException)
+            {
+                Interlocked.Increment(ref expired);
+            }
+            catch (Exception exception)
+            {
+                failures.Enqueue(exception);
+            }
+        })).ToArray();
+
+        try
+        {
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)));
+            foreach (var waiter in waiters)
+            {
+                waiter.Start();
+            }
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => waiters.All(thread => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0), TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            release.Set();
+            foreach (var waiter in waiters)
+            {
+                if ((waiter.ThreadState & ThreadState.Unstarted) == 0)
+                {
+                    Assert.IsTrue(waiter.Join(TimeSpan.FromSeconds(10)));
+                }
+            }
+        }
+
+        Assert.IsEmpty(failures);
+        Assert.AreEqual(1, completed);
+        Assert.AreEqual(7, expired);
+    }
+
+    [TestMethod]
+    public void World_disposal_consumes_abandoned_job_handles()
+    {
+        var world = global::StarEcs.Ecs.CreateWorld<AbandonedWorld>();
+        var handle = JobScheduler.Schedule(new CallbackJobState<AbandonedWorld>((_, _) => { }), 0, 1);
+        world.Dispose();
+
+        Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
+        Assert.ThrowsExactly<ObjectDisposedException>(() => _ = handle.IsCompleted);
+    }
+
+    [TestMethod]
+    public void Failing_world_disposal_consumes_all_job_handles_before_throwing()
+    {
+        var world = global::StarEcs.Ecs.CreateWorld<FailingDisposeWorld>();
+        using var release = new ManualResetEventSlim();
+        var first = JobScheduler.Schedule(new CallbackJobState<FailingDisposeWorld>((_, _) =>
+        {
+            release.Wait();
+            throw new TestJobException(1);
+        }), 0, 1);
+        var second = JobScheduler.Schedule(new CallbackJobState<FailingDisposeWorld>((_, _) =>
+        {
+            release.Wait();
+            throw new TestJobException(2);
+        }), 0, 1);
+        release.Set();
+        try
+        {
+            var failure = Assert.ThrowsExactly<AggregateException>(world.Dispose);
+            Assert.HasCount(2, failure.InnerExceptions);
+            Assert.ThrowsExactly<ObjectDisposedException>(first.Complete);
+            Assert.ThrowsExactly<ObjectDisposedException>(second.Complete);
+            Assert.ThrowsExactly<ObjectDisposedException>(world.Dispose);
+        }
+        finally
+        {
+            // Disposal failure is terminal; clean up this intentionally failed lifetime through the test's internal access.
+            WorldState<FailingDisposeWorld>.CompleteJobsAndThrowFailures();
+            WorldState<FailingDisposeWorld>.Dispose();
+        }
+    }
+
+    [TestMethod]
+    public void World_completion_can_race_with_explicit_completion()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<DrainRaceWorld>();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        using var consumersStarted = new CountdownEvent(2);
+        var handle = JobScheduler.Schedule(new CallbackJobState<DrainRaceWorld>((_, _) =>
+        {
+            entered.Set();
+            release.Wait();
+        }), 0, 1);
+        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)));
+        var consumer = Task.Run(() =>
+        {
+            consumersStarted.Signal();
+            try
+            {
+                handle.Complete();
+            }
+            catch (ObjectDisposedException)
+            {
+                // World completion is allowed to consume this handle first.
+            }
+        });
+        var drain = Task.Run(() =>
+        {
+            consumersStarted.Signal();
+            WorldState<DrainRaceWorld>.CompleteJobsAndThrowFailures();
+        });
+        try
+        {
+            Assert.IsTrue(consumersStarted.Wait(TimeSpan.FromSeconds(10)));
+        }
+        finally
+        {
+            release.Set();
+            Assert.IsTrue(Task.WaitAll([consumer, drain], TimeSpan.FromSeconds(10)));
+        }
+
+        Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
+    }
 
     [TestMethod]
     public void Default_handle_is_completed_success_without_state()
@@ -232,7 +408,7 @@ public sealed class JobHandleTests
     }
 
     [TestMethod]
-    public void Copied_handles_repeat_the_same_retained_failure()
+    public void Failing_completion_releases_the_job_and_invalidates_copies()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<RetainedFailureWorld>();
         var expected = new TestJobException(7);
@@ -241,10 +417,8 @@ public sealed class JobHandleTests
         var copiedHandle = firstHandle;
 
         var first = Assert.ThrowsExactly<AggregateException>(firstHandle.Complete);
-        var second = Assert.ThrowsExactly<AggregateException>(copiedHandle.Complete);
-        var third = Assert.ThrowsExactly<AggregateException>(() => copiedHandle.Async().AsTask().GetAwaiter().GetResult());
-        Assert.AreSame(first, second);
-        Assert.AreSame(first, third);
+        Assert.ThrowsExactly<ObjectDisposedException>(copiedHandle.Complete);
+        Assert.ThrowsExactly<ObjectDisposedException>(() => _ = copiedHandle.IsCompleted);
         Assert.AreSame(expected, first.InnerExceptions.Single());
     }
 
