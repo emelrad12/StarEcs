@@ -105,8 +105,9 @@ internal sealed class EcsUsageScenario : IDisposable
         using var ecs = Ecs.Initialize(mode.Features());
         mode.Validate(ProgramState.Scheduler);
         using var scenario = new EcsUsageScenario();
+        var initialGenerations = GeneratedQuery.GetGenerations<UsageWorld, BenchmarkEntity>().ToArray();
         var stableResult = scenario.StableFrame();
-        var stableHash = scenario.StateHash(stableResult);
+        var stableHash = scenario.StateHash(stableResult, initialGenerations);
         var replacedEntities = scenario._entities[..ChurnBatchSize].ToArray();
         var churnResult = scenario.ChurnFrame();
         var replacedCount = 0;
@@ -119,7 +120,7 @@ internal sealed class EcsUsageScenario : IDisposable
             }
         }
 
-        return new(stableHash, scenario.StateHash(churnResult), GeneratedQuery.GetActiveCount<UsageWorld, BenchmarkEntity>(), replacedCount);
+        return new(stableHash, scenario.StateHash(churnResult, initialGenerations), GeneratedQuery.GetActiveCount<UsageWorld, BenchmarkEntity>(), replacedCount);
     }
 
     public void Dispose()
@@ -140,7 +141,7 @@ internal sealed class EcsUsageScenario : IDisposable
         return _system.Result;
     }
 
-    private ulong StateHash(long reduction)
+    private ulong StateHash(long reduction, ReadOnlySpan<uint> initialGenerations)
     {
         const ulong offset = 14_695_981_039_346_656_037UL;
         var generations = GeneratedQuery.GetGenerations<UsageWorld, BenchmarkEntity>();
@@ -152,7 +153,8 @@ internal sealed class EcsUsageScenario : IDisposable
         var hash = AddHash(AddHash(offset, (ulong)reduction), (uint)length);
         for (var index = 0; index < length; index++)
         {
-            hash = AddHash(hash, generations[index]);
+            // World recreation preserves generation history; compare occupancy and advances within this scenario.
+            hash = AddHash(hash, generations[index] == 0 ? 0 : generations[index] - initialGenerations[index] + 1);
             hash = AddHash(hash, seeds[index].Value);
             hash = AddHash(hash, fixedResults[index].Value);
             hash = AddHash(hash, unevenResults[index].Value);

@@ -20,6 +20,8 @@ internal static class ArchetypeState<TWorld, TArchetype> where TArchetype : stru
     internal static FreeSlot[] FreeSlots = Array.Empty<FreeSlot>();
     internal static int FreeSlotCount;
     internal static uint[] Generations = Array.Empty<uint>();
+    // Last issued generation across completed lifetimes; uint.MaxValue permanently retires a slot.
+    internal static uint[] GenerationHistory = Array.Empty<uint>();
     internal static readonly PermissionGate StructuralPermission = new();
     internal static int UsedLength;
 }
@@ -31,6 +33,15 @@ public static class GeneratedStorage
 {
     public static int GetGrowthCapacity<TWorld, TArchetype>(int requiredCapacity) where TArchetype : struct, IArchetypeSchema<TArchetype>
     {
+        var history = ArchetypeState<TWorld, TArchetype>.GenerationHistory;
+        for (var slot = ArchetypeState<TWorld, TArchetype>.UsedLength; slot < requiredCapacity && slot < history.Length; slot++)
+        {
+            if (history[slot] == uint.MaxValue)
+            {
+                requiredCapacity = checked(requiredCapacity + 1);
+            }
+        }
+
         if (requiredCapacity <= ArchetypeState<TWorld, TArchetype>.Generations.Length)
         {
             return 0;
@@ -78,6 +89,25 @@ public static class GeneratedStorage
 
     public static void ClearArchetype<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype>
     {
+        var usedLength = ArchetypeState<TWorld, TArchetype>.UsedLength;
+        if (ArchetypeState<TWorld, TArchetype>.GenerationHistory.Length < usedLength)
+        {
+            Array.Resize(ref ArchetypeState<TWorld, TArchetype>.GenerationHistory, usedLength);
+        }
+
+        var history = ArchetypeState<TWorld, TArchetype>.GenerationHistory;
+        for (var slot = 0; slot < usedLength; slot++)
+        {
+            var generation = ArchetypeState<TWorld, TArchetype>.Generations[slot];
+            history[slot] = generation == 0 ? uint.MaxValue : generation;
+        }
+
+        for (var index = 0; index < ArchetypeState<TWorld, TArchetype>.FreeSlotCount; index++)
+        {
+            var freeSlot = ArchetypeState<TWorld, TArchetype>.FreeSlots[index];
+            history[freeSlot.Slot] = freeSlot.NextGeneration - 1;
+        }
+
         ArchetypeState<TWorld, TArchetype>.ActiveCount = 0;
         ArchetypeState<TWorld, TArchetype>.FreeSlots = Array.Empty<FreeSlot>();
         ArchetypeState<TWorld, TArchetype>.FreeSlotCount = 0;
@@ -148,7 +178,7 @@ internal static class DirectStorage<TWorld, TArchetype> where TArchetype : struc
         var observedState = ArchetypeState<TWorld, TArchetype>.StructuralPermission.TryEnterWrite();
         if (observedState != 0)
         {
-            throw new InvalidOperationException($"Structural write permission is unavailable for {typeof(TArchetype)} in {typeof(TWorld)}; gate state was {observedState}.");
+            throw new EcsPermissionException(typeof(TWorld), typeof(TArchetype), null, EcsPermissionAccess.Write, observedState);
         }
     }
 
@@ -181,8 +211,13 @@ internal static class StorageMutation<TWorld, TArchetype> where TArchetype : str
         }
         else
         {
-            slot = ArchetypeState<TWorld, TArchetype>.UsedLength++;
-            generation = 1;
+            var history = ArchetypeState<TWorld, TArchetype>.GenerationHistory;
+            do
+            {
+                slot = ArchetypeState<TWorld, TArchetype>.UsedLength++;
+                generation = slot < history.Length ? unchecked(history[slot] + 1) : 1;
+            }
+            while (generation == 0);
         }
 
         if (resetSlot)

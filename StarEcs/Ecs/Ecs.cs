@@ -239,28 +239,36 @@ internal static class WorldState<TWorld>
 
     internal static void Dispose()
     {
-        lock (Sync)
+        while (true)
         {
-            ThrowIfUnavailable();
-            var buffers = GetBuffersCore();
-            var acquired = AcquireBufferDisposalPermissions(buffers);
-            try
+            CompleteJobsAndThrowFailures();
+            lock (Sync)
             {
-                ThrowIfBuffersNotEmptyCore();
-                _disposing = true;
-                foreach (var buffer in buffers)
+                ThrowIfUnavailable();
+                if (_activeJobs is not null || _failedJobs is not null)
                 {
-                    buffer.InvalidateForWorldDisposal();
+                    continue;
                 }
-            }
-            finally
-            {
-                ReleaseBufferDisposalPermissions(buffers, acquired);
+
+                var buffers = GetBuffersCore();
+                var acquired = AcquireBufferDisposalPermissions(buffers);
+                try
+                {
+                    ThrowIfBuffersNotEmptyCore();
+                    _disposing = true;
+                    foreach (var buffer in buffers)
+                    {
+                        buffer.InvalidateForWorldDisposal();
+                    }
+                }
+                finally
+                {
+                    ReleaseBufferDisposalPermissions(buffers, acquired);
+                }
+
+                break;
             }
         }
-
-        CompleteJobs();
-        ThrowPendingFailures();
 
         lock (Sync)
         {
@@ -420,6 +428,7 @@ internal static class WorldState<TWorld>
 
     internal static void RegisterBuffer(MutationBuffer<TWorld> buffer)
     {
+        ThrowIfInactive();
         lock (Sync)
         {
             ThrowIfUnavailable();
@@ -518,6 +527,7 @@ internal static class WorldState<TWorld>
 
     internal static PendingResult ResolvePending(long pendingId, ulong archetypeKey)
     {
+        ThrowIfInactive();
         lock (Sync)
         {
             ThrowIfUnavailable();
