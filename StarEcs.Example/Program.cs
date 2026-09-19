@@ -8,7 +8,7 @@ internal static class Program
     {
         using var ecs = Ecs.Initialize();
 
-        Console.WriteLine("StarEcs Phase 4 example");
+        Console.WriteLine("StarEcs Phase 5 example");
         Console.WriteLine("EntityWithOneComponent: SharedComponent");
         Console.WriteLine("EntityWithMultipleComponents: SharedComponent, ValueComponent, ManagedReferenceComponent");
 
@@ -29,6 +29,16 @@ internal static class Program
             Console.WriteLine($"Alive before destroy: {entity.IsAlive}");
             Ecs.Destroy(entity);
             Console.WriteLine($"Alive after destroy: {entity.IsAlive}");
+
+            Ecs.SpawnBuffered<EntityWithOneComponent>(out var pending);
+            Ecs.SpawnBuffered<EntityWithOneComponent>();
+            Ecs.Replay();
+            Entity<EntityWithOneComponent> bufferedEntity = pending.Resolve();
+            bufferedEntity.Get<SharedComponent>().Value = 9;
+            Console.WriteLine($"Default buffer entity: {bufferedEntity.Get<SharedComponent>().Value}");
+            Ecs.DestroyBuffered(bufferedEntity);
+            Ecs.Replay();
+            Console.WriteLine($"Default buffer entity alive after replayed destroy: {bufferedEntity.IsAlive}");
         }
 
         using (var world = Ecs.CreateWorld<ExampleWorld>())
@@ -44,7 +54,14 @@ internal static class Program
             new InstanceExampleQueries().PrefixQuery<ExampleWorld>("typed: ").Complete();
 
             Console.WriteLine($"Typed world entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}, visits {entityVisits[0]}");
-            Ecs.Destroy(entity);
+            using MutationBuffer<ExampleWorld> buffer = Ecs.CreateBuffer<ExampleWorld>();
+            buffer.Spawn<EntityWithOneComponent>(out var pending);
+            buffer.Destroy(entity);
+            buffer.Replay();
+            Entity<ExampleWorld, EntityWithOneComponent> bufferedEntity = pending.Resolve();
+            Console.WriteLine($"Explicit buffer entity defaults to: {bufferedEntity.Get<SharedComponent>().Value}");
+            buffer.Destroy(bufferedEntity);
+            buffer.Replay();
         }
     }
 }
