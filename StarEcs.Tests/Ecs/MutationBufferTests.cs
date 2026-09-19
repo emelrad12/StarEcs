@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs.Storage;
@@ -7,6 +8,7 @@ namespace StarEcs.Tests.Ecs.Storage;
 public sealed class MutationBufferTests
 {
     private readonly struct ConcurrentWorld;
+    private readonly struct DefaultBufferFastPathWorld;
     private readonly struct ConcurrentExplicitWorld;
     private readonly struct FifoWorld;
     private readonly struct GateWorld;
@@ -26,6 +28,28 @@ public sealed class MutationBufferTests
         global::StarEcs.Ecs.Replay<ConcurrentWorld>();
 
         Assert.AreEqual(256, ArchetypeState<ConcurrentWorld, StorageArchetype>.ActiveCount);
+    }
+
+    [TestMethod]
+    public void Initialized_default_buffer_does_not_take_the_world_lock()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<DefaultBufferFastPathWorld>();
+        var expected = WorldState<DefaultBufferFastPathWorld>.GetDefaultBuffer();
+        var syncField = typeof(WorldState<DefaultBufferFastPathWorld>).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var sync = (Lock)syncField.GetValue(null)!;
+
+        using (sync.EnterScope())
+        {
+            using var started = new ManualResetEventSlim();
+            var retrieval = Task.Run(() =>
+            {
+                started.Set();
+                return WorldState<DefaultBufferFastPathWorld>.GetDefaultBuffer();
+            });
+            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)));
+            Assert.IsTrue(retrieval.Wait(TimeSpan.FromSeconds(1)), "An initialized default-buffer lookup waited for the world lock.");
+            Assert.AreSame(expected, retrieval.Result);
+        }
     }
 
     [TestMethod]

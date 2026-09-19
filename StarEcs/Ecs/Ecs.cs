@@ -187,7 +187,16 @@ internal static class WorldState<TWorld>
         lock (Sync)
         {
             ThrowIfUnavailable();
-            ThrowIfBuffersNotEmptyCore();
+            var buffers = GetBuffersCore();
+            var acquired = AcquireBufferDisposalPermissions(buffers);
+            try
+            {
+                ThrowIfBuffersNotEmptyCore();
+            }
+            finally
+            {
+                ReleaseBufferDisposalPermissions(buffers, acquired);
+            }
         }
     }
 
@@ -231,8 +240,21 @@ internal static class WorldState<TWorld>
         lock (Sync)
         {
             ThrowIfUnavailable();
-            ThrowIfBuffersNotEmptyCore();
-            _disposing = true;
+            var buffers = GetBuffersCore();
+            var acquired = AcquireBufferDisposalPermissions(buffers);
+            try
+            {
+                ThrowIfBuffersNotEmptyCore();
+                _disposing = true;
+                foreach (var buffer in buffers)
+                {
+                    buffer.InvalidateForWorldDisposal();
+                }
+            }
+            finally
+            {
+                ReleaseBufferDisposalPermissions(buffers, acquired);
+            }
         }
 
         CompleteJobs();
@@ -381,6 +403,12 @@ internal static class WorldState<TWorld>
 
     internal static MutationBuffer<TWorld> GetDefaultBuffer()
     {
+        var buffer = Volatile.Read(ref _defaultBuffer);
+        if (buffer is not null)
+        {
+            return buffer;
+        }
+
         lock (Sync)
         {
             ThrowIfUnavailable();
@@ -470,11 +498,19 @@ internal static class WorldState<TWorld>
         }
     }
 
-    internal static void PublishPending(long pendingId, PendingResult result)
+    internal static void PublishPending(ReadOnlySpan<PendingPublication> publications)
     {
+        if (publications.IsEmpty)
+        {
+            return;
+        }
+
         lock (Sync)
         {
-            _pendingResults!.Add(pendingId, result);
+            foreach (var publication in publications)
+            {
+                _pendingResults!.Add(publication.PendingId, publication.Result);
+            }
         }
     }
 
@@ -554,6 +590,54 @@ internal static class WorldState<TWorld>
         foreach (var buffer in _explicitBuffers)
         {
             buffer.ThrowIfNotEmpty();
+        }
+    }
+
+    private static MutationBuffer<TWorld>[] GetBuffersCore()
+    {
+        var explicitCount = _explicitBuffers?.Count ?? 0;
+        var buffers = new MutationBuffer<TWorld>[explicitCount + (_defaultBuffer is null ? 0 : 1)];
+        var index = 0;
+        if (_defaultBuffer is not null)
+        {
+            buffers[index++] = _defaultBuffer;
+        }
+
+        if (_explicitBuffers is not null)
+        {
+            foreach (var buffer in _explicitBuffers)
+            {
+                buffers[index++] = buffer;
+            }
+        }
+
+        return buffers;
+    }
+
+    private static int AcquireBufferDisposalPermissions(MutationBuffer<TWorld>[] buffers)
+    {
+        var acquired = 0;
+        try
+        {
+            for (; acquired < buffers.Length; acquired++)
+            {
+                buffers[acquired].EnterWorldDisposal();
+            }
+
+            return acquired;
+        }
+        catch
+        {
+            ReleaseBufferDisposalPermissions(buffers, acquired);
+            throw;
+        }
+    }
+
+    private static void ReleaseBufferDisposalPermissions(MutationBuffer<TWorld>[] buffers, int acquired)
+    {
+        for (var index = acquired - 1; index >= 0; index--)
+        {
+            buffers[index].ExitWorldDisposal();
         }
     }
 

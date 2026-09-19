@@ -11,6 +11,7 @@ public sealed class StorageLayoutTests
     private readonly struct GrowthWorld;
     private readonly struct GenerationWorld;
     private readonly struct ResetWorld;
+    private readonly struct DirectSpawnResetWorld;
     private readonly struct ReuseWorld;
     private readonly struct StaleWorld;
     private readonly struct InvalidWorld;
@@ -93,6 +94,18 @@ public sealed class StorageLayoutTests
         Assert.AreEqual(0, replacement.Get<ScalarComponent>().Value);
         Assert.IsNull(replacement.Get<ManagedReferenceComponent>().Text);
         Assert.IsNull(replacement.Get<ManagedReferenceComponent>().Values);
+    }
+
+    [TestMethod]
+    public void Direct_spawn_does_not_reclear_a_slot_that_storage_already_defaulted()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<DirectSpawnResetWorld>();
+
+        var entity = global::StarEcs.Ecs.Spawn<DirectSpawnResetWorld, InstrumentedArchetype>();
+
+        Assert.AreEqual(0, InstrumentedArchetypeState<DirectSpawnResetWorld>.ResetCount);
+        global::StarEcs.Ecs.Destroy(entity);
+        Assert.AreEqual(1, InstrumentedArchetypeState<DirectSpawnResetWorld>.ResetCount);
     }
 
     [TestMethod]

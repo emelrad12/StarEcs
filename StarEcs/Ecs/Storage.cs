@@ -163,10 +163,13 @@ internal static class StorageMutation<TWorld, TArchetype> where TArchetype : str
             TArchetype.EnsureCapacity<TWorld>(ArchetypeState<TWorld, TArchetype>.UsedLength + 1);
         }
 
-        return SpawnPrepared();
+        return SpawnPrepared(resetSlot: false);
     }
 
-    internal static Entity<TWorld, TArchetype> SpawnPrepared()
+    internal static Entity<TWorld, TArchetype> SpawnPrepared() => SpawnPrepared(resetSlot: true);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Entity<TWorld, TArchetype> SpawnPrepared(bool resetSlot)
     {
         int slot;
         uint generation;
@@ -182,7 +185,11 @@ internal static class StorageMutation<TWorld, TArchetype> where TArchetype : str
             generation = 1;
         }
 
-        TArchetype.ResetSlot<TWorld>(slot);
+        if (resetSlot)
+        {
+            TArchetype.ResetSlot<TWorld>(slot);
+        }
+
         Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], generation);
         ArchetypeState<TWorld, TArchetype>.ActiveCount++;
         return new(slot, generation);

@@ -8,6 +8,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable
     private readonly ConcurrentQueue<MutationCommand> _commands = new();
     private readonly OneShotDisposal _disposal = new();
     private readonly PermissionGate _gate = new();
+    private int _worldLifetimeEnded;
 
     internal MutationBuffer()
     {
@@ -119,6 +120,16 @@ public sealed class MutationBuffer<TWorld> : IDisposable
         {
             throw new InvalidOperationException($"Mutation buffer append permission is unavailable; gate state was {observedState}.");
         }
+
+        try
+        {
+            ThrowIfDisposed();
+        }
+        catch
+        {
+            _gate.ExitRead();
+            throw;
+        }
     }
 
     internal void ExitAppend() => _gate.ExitRead();
@@ -131,9 +142,32 @@ public sealed class MutationBuffer<TWorld> : IDisposable
         {
             throw new InvalidOperationException($"Mutation buffer replay permission is unavailable; gate state was {observedState}.");
         }
+
+        try
+        {
+            ThrowIfDisposed();
+        }
+        catch
+        {
+            _gate.ExitWrite();
+            throw;
+        }
     }
 
     internal void ExitReplay() => _gate.ExitWrite();
+
+    internal void EnterWorldDisposal()
+    {
+        var observedState = _gate.TryEnterWrite();
+        if (observedState != 0)
+        {
+            throw new InvalidOperationException($"Mutation buffer disposal permission is unavailable; gate state was {observedState}.");
+        }
+    }
+
+    internal void ExitWorldDisposal() => _gate.ExitWrite();
+
+    internal void InvalidateForWorldDisposal() => Volatile.Write(ref _worldLifetimeEnded, 1);
 
     internal void ThrowIfNotEmpty()
     {
@@ -148,6 +182,11 @@ public sealed class MutationBuffer<TWorld> : IDisposable
         if (_disposal.IsConsumed)
         {
             throw new ObjectDisposedException(nameof(MutationBuffer<TWorld>));
+        }
+
+        if (Volatile.Read(ref _worldLifetimeEnded) != 0)
+        {
+            throw new InvalidOperationException($"Mutation buffer belongs to an earlier lifetime of world {typeof(TWorld)}.");
         }
     }
 }
@@ -315,6 +354,7 @@ internal static class MutationReplay
             }
 
             var trackedCount = CountTrackedSpawns(commands);
+            var pendingPublications = trackedCount == 0 ? Array.Empty<PendingPublication>() : new PendingPublication[trackedCount];
             WorldState<TWorld>.ReservePendingResults(trackedCount);
             try
             {
@@ -323,7 +363,8 @@ internal static class MutationReplay
                     plan.Module.Publish<TWorld>(plan.LocalId, plan.Prepared!);
                 }
 
-                Apply<TWorld>(commands, plans);
+                Apply<TWorld>(commands, plans, pendingPublications);
+                WorldState<TWorld>.PublishPending(pendingPublications);
             }
             finally
             {
@@ -377,7 +418,7 @@ internal static class MutationReplay
 
                 if (command.Generation != uint.MaxValue)
                 {
-                    plan.AvailableFreeSlots++;
+                    plan.AvailableFreeSlots = checked(plan.AvailableFreeSlots + 1);
                     plan.RequiredFreeSlotCapacity = Math.Max(plan.RequiredFreeSlotCapacity, plan.AvailableFreeSlots);
                 }
             }
@@ -387,7 +428,7 @@ internal static class MutationReplay
             }
             else
             {
-                plan.RequiredCapacity++;
+                plan.RequiredCapacity = checked(plan.RequiredCapacity + 1);
             }
         }
     }
@@ -406,8 +447,9 @@ internal static class MutationReplay
         return count;
     }
 
-    private static void Apply<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<ulong, ReplayPlan> plans)
+    private static void Apply<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<ulong, ReplayPlan> plans, Span<PendingPublication> pendingPublications)
     {
+        var publicationIndex = 0;
         foreach (var command in commands)
         {
             var plan = plans[command.ArchetypeKey];
@@ -420,7 +462,7 @@ internal static class MutationReplay
             var entity = plan.Module.Spawn<TWorld>(plan.LocalId);
             if (command.PendingId != 0)
             {
-                WorldState<TWorld>.PublishPending(command.PendingId, new(command.ArchetypeKey, entity.Slot, entity.Generation));
+                pendingPublications[publicationIndex++] = new(command.PendingId, new(command.ArchetypeKey, entity.Slot, entity.Generation));
             }
         }
     }
@@ -451,3 +493,5 @@ internal static class MutationReplay
 }
 
 internal readonly record struct PendingResult(ulong ArchetypeKey, int Slot, uint Generation);
+
+internal readonly record struct PendingPublication(long PendingId, PendingResult Result);

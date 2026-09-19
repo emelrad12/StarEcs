@@ -7,6 +7,7 @@ namespace StarEcs.Tests.Ecs.Storage;
 public sealed class MutationBufferReceiptTests
 {
     private readonly struct ReceiptWorld;
+    private readonly struct PublicationWorld;
     private readonly struct UntrackedWorld;
 
     [TestMethod]
@@ -42,6 +43,39 @@ public sealed class MutationBufferReceiptTests
         secondBuffer.Replay();
         Assert.IsTrue(first.Resolve().IsAlive);
         Assert.IsTrue(second.Resolve().IsAlive);
+    }
+
+    [TestMethod]
+    public void Tracked_spawn_cannot_resolve_until_the_whole_replay_has_committed()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<PublicationWorld>();
+        using var buffer = global::StarEcs.Ecs.CreateBuffer<PublicationWorld>();
+        using var secondSpawnStarted = new ManualResetEventSlim();
+        using var allowSecondSpawn = new ManualResetEventSlim();
+        InstrumentedArchetypeState<PublicationWorld>.BeforeSpawn = spawnCount =>
+        {
+            if (spawnCount == 2)
+            {
+                secondSpawnStarted.Set();
+                allowSecondSpawn.Wait();
+            }
+        };
+        buffer.Spawn<InstrumentedArchetype>(out var pending);
+        buffer.Spawn<InstrumentedArchetype>();
+        var replay = Task.Run(buffer.Replay);
+
+        Assert.IsTrue(secondSpawnStarted.Wait(TimeSpan.FromSeconds(5)));
+        try
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(() => pending.Resolve());
+        }
+        finally
+        {
+            allowSecondSpawn.Set();
+            replay.GetAwaiter().GetResult();
+        }
+
+        Assert.IsTrue(pending.Resolve().IsAlive);
     }
 
     [TestMethod]
