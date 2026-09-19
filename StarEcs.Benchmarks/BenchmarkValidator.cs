@@ -4,6 +4,7 @@ internal static class BenchmarkValidator
 {
     internal static void ValidateAll()
     {
+        ValidateTableFormatting();
         ValidateUnevenDistribution();
 
         var singleThreadedScheduler = SchedulerBenchmarkScenario.RunValidation(BenchmarkSchedulerMode.SingleThreaded);
@@ -26,6 +27,24 @@ internal static class BenchmarkValidator
         }
 
         Console.WriteLine($"Validated scheduler checksum {parallelScheduler} and ECS checksum {parallelEcs} in both scheduler modes.");
+    }
+
+    private static void ValidateTableFormatting()
+    {
+        var table = BenchmarkTable.Format([
+            new("Queries", "Dense", BenchmarkSchedulerMode.SingleThreaded, "100 ms", 100),
+            new("Queries", "Dense", BenchmarkSchedulerMode.Parallel, "10 ms", 10),
+            new("Mutations", "Replay", null, "5 ms", 5),
+        ]);
+        var expected = string.Join(Environment.NewLine,
+            "| Type      | Method | Mean Single Thread | Parallel Speedup |",
+            "| --------- | ------ | ------------------ | ---------------- |",
+            "| Queries   | Dense  | 100 ms             | 10.00x           |",
+            "| Mutations | Replay | 5 ms               |                  |");
+        if (table != expected)
+        {
+            throw new InvalidOperationException($"Benchmark table formatting mismatch.{Environment.NewLine}{table}");
+        }
     }
 
     private static void ValidateUnevenDistribution()

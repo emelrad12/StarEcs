@@ -44,20 +44,18 @@ internal static class Program
             throw new InvalidOperationException(string.Join(Environment.NewLine, summary.ValidationErrors));
         }
 
-        PrintTable(summary.Table);
-    }
-
-    private static void PrintTable(SummaryTable table)
-    {
-        var columns = table.Columns.Where(column => column.NeedToShow).ToArray();
-        var widths = columns.Select(column => Math.Max(column.Header.Length, column.Content.Max(value => value.Length))).ToArray();
-        PrintRow(columns.Select(column => column.Header), widths);
-        PrintRow(widths.Select(width => new string('-', width)), widths);
-        for (var row = 0; row < table.FullContent.Length; row++)
+        var meanColumn = summary.Table.Columns.Single(column => column.Header == "Mean");
+        var results = summary.Reports.Select((report, index) =>
         {
-            PrintRow(columns.Select(column => column.Content[row]), widths);
-        }
+            BenchmarkSchedulerMode? schedulerMode = report.BenchmarkCase.Parameters[nameof(EcsUsageBenchmarks.SchedulerMode)] is BenchmarkSchedulerMode mode ? mode : null;
+            var statistics = report.ResultStatistics ?? throw new InvalidOperationException($"Benchmark {report.BenchmarkCase.DisplayInfo} produced no statistics.");
+            return new BenchmarkResult(
+                report.BenchmarkCase.Descriptor.Type.Name,
+                report.BenchmarkCase.Descriptor.WorkloadMethod.Name,
+                schedulerMode,
+                meanColumn.Content[index],
+                statistics.Mean);
+        }).ToArray();
+        Console.WriteLine(BenchmarkTable.Format(results));
     }
-
-    private static void PrintRow(IEnumerable<string> values, int[] widths) => Console.WriteLine($"| {string.Join(" | ", values.Select((value, index) => value.PadRight(widths[index])))} |");
 }

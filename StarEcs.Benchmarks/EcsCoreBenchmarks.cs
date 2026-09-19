@@ -1,125 +1,49 @@
 using BenchmarkDotNet.Attributes;
-using BenchmarkDotNet.Configs;
 
 namespace StarEcs.Benchmarks;
 
 [MemoryDiagnoser]
 [MedianColumn]
-[GroupBenchmarksBy(BenchmarkLogicalGroupRule.ByCategory)]
-public partial class EcsCoreBenchmarks
+public class EcsCoreBenchmarks
 {
     private const int EntityCount = 10_000;
-    private const int MutationBatchSize = 256;
-    private readonly Entity<DirectMutationWorld, EntityWithNumericComponents>[] _directEntities = new Entity<DirectMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
-    private readonly Entity<BufferedMutationWorld, EntityWithNumericComponents>[] _bufferedEntities = new Entity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
-    private readonly PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[] _pendingEntities = new PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
     private readonly List<IDisposable> _worlds = [];
-    private MutationBuffer<BufferedMutationWorld> _buffer = null!;
     private EcsLifetime _ecs = null!;
     private int _setupThreadId;
+
+    [Params(BenchmarkSchedulerMode.SingleThreaded, BenchmarkSchedulerMode.Parallel)]
+    public BenchmarkSchedulerMode SchedulerMode { get; set; }
 
     [GlobalSetup]
     public void Setup()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        _ecs = Ecs.Initialize();
+        _ecs = Ecs.Initialize(SchedulerMode.Features());
+        SchedulerMode.Validate(ProgramState.Scheduler);
         CreateWorld<GeneratedDenseWorld>();
-        CreateWorld<HandwrittenDenseWorld>();
         CreateWorld<GeneratedSparseWorld>();
-        CreateWorld<HandwrittenSparseWorld>();
         CreateWorld<ManagedReferenceWorld>();
-        CreateWorld<HandwrittenManagedReferenceWorld>();
-        CreateWorld<DirectMutationWorld>();
-        CreateWorld<BufferedMutationWorld>();
         PopulateDense<GeneratedDenseWorld>();
-        PopulateDense<HandwrittenDenseWorld>();
         PopulateSparse<GeneratedSparseWorld>();
-        PopulateSparse<HandwrittenSparseWorld>();
         PopulateManaged<ManagedReferenceWorld>();
-        PopulateManaged<HandwrittenManagedReferenceWorld>();
-        _buffer = Ecs.CreateBuffer<BufferedMutationWorld>();
         ValidateChecksums();
     }
 
-    [Benchmark(Baseline = true)]
-    [BenchmarkCategory("DenseQuery")]
-    public long HandwrittenDenseQuery()
-    {
-        RunHandwritten<HandwrittenDenseWorld>();
-        return GeneratedQuery.GetComponents<HandwrittenDenseWorld, EntityWithNumericComponents, AccumulatedComponent>()[0].Value;
-    }
-
     [Benchmark]
-    [BenchmarkCategory("DenseQuery")]
     public long GeneratedDenseQuery()
     {
         CoreBenchmarkQueries.AddQuery<GeneratedDenseWorld>().Complete();
         return GeneratedQuery.GetComponents<GeneratedDenseWorld, EntityWithNumericComponents, AccumulatedComponent>()[0].Value;
     }
 
-    [Benchmark(Baseline = true)]
-    [BenchmarkCategory("SparseQuery")]
-    public long HandwrittenSparseQuery()
-    {
-        RunHandwritten<HandwrittenSparseWorld>();
-        return GeneratedQuery.GetComponents<HandwrittenSparseWorld, EntityWithNumericComponents, AccumulatedComponent>()[1].Value;
-    }
-
     [Benchmark]
-    [BenchmarkCategory("SparseQuery")]
     public long GeneratedSparseQuery()
     {
         CoreBenchmarkQueries.AddQuery<GeneratedSparseWorld>().Complete();
         return GeneratedQuery.GetComponents<GeneratedSparseWorld, EntityWithNumericComponents, AccumulatedComponent>()[1].Value;
     }
 
-    [Benchmark(Baseline = true)]
-    [BenchmarkCategory("Mutation")]
-    public int DirectSpawnDestroyReuse()
-    {
-        for (var index = 0; index < MutationBatchSize; index++)
-        {
-            _directEntities[index] = Ecs.Spawn<DirectMutationWorld, EntityWithNumericComponents>();
-        }
-
-        for (var index = 0; index < MutationBatchSize; index++)
-        {
-            Ecs.Destroy(_directEntities[index]);
-        }
-
-        return _directEntities[0].IsAlive ? 1 : 0;
-    }
-
     [Benchmark]
-    [BenchmarkCategory("Mutation")]
-    public int BufferedSpawnReplay()
-    {
-        for (var index = 0; index < MutationBatchSize; index++)
-        {
-            _buffer.Spawn<EntityWithNumericComponents>(out _pendingEntities[index]);
-        }
-
-        _buffer.Replay();
-        for (var index = 0; index < MutationBatchSize; index++)
-        {
-            _bufferedEntities[index] = _pendingEntities[index].Resolve();
-            _buffer.Destroy(_bufferedEntities[index]);
-        }
-
-        _buffer.Replay();
-        return _bufferedEntities[0].IsAlive ? 1 : 0;
-    }
-
-    [Benchmark(Baseline = true)]
-    [BenchmarkCategory("ManagedReferenceQuery")]
-    public long HandwrittenManagedReferenceQuery()
-    {
-        RunHandwrittenManaged<HandwrittenManagedReferenceWorld>();
-        return GeneratedQuery.GetComponents<HandwrittenManagedReferenceWorld, EntityWithManagedReference, AccumulatedComponent>()[0].Value;
-    }
-
-    [Benchmark]
-    [BenchmarkCategory("ManagedReferenceQuery")]
     public long ManagedReferenceQuery()
     {
         CoreBenchmarkQueries.MeasureManagedQuery<ManagedReferenceWorld>().Complete();
@@ -134,7 +58,6 @@ public partial class EcsCoreBenchmarks
             throw new InvalidOperationException("Benchmark setup and cleanup must run on the same thread.");
         }
 
-        _buffer.Dispose();
         for (var index = _worlds.Count - 1; index >= 0; index--)
         {
             _worlds[index].Dispose();
@@ -181,21 +104,6 @@ public partial class EcsCoreBenchmarks
         }
     }
 
-    private static void RunHandwritten<TWorld>()
-    {
-        var generations = GeneratedQuery.GetGenerations<TWorld, EntityWithNumericComponents>();
-        var accumulated = GeneratedQuery.GetComponents<TWorld, EntityWithNumericComponents, AccumulatedComponent>();
-        var added = GeneratedQuery.GetComponents<TWorld, EntityWithNumericComponents, AddedComponent>();
-        var length = GeneratedQuery.GetUsedLength<TWorld, EntityWithNumericComponents>();
-        for (var index = 0; index < length; index++)
-        {
-            if (generations[index] != 0)
-            {
-                accumulated[index].Value += added[index].Value;
-            }
-        }
-    }
-
     private static long Checksum<TWorld>()
     {
         var generations = GeneratedQuery.GetGenerations<TWorld, EntityWithNumericComponents>();
@@ -213,54 +121,123 @@ public partial class EcsCoreBenchmarks
         return checksum;
     }
 
-    private static void RunHandwrittenManaged<TWorld>()
+    private static long ExpectedNumericChecksum(bool sparse)
     {
-        var generations = GeneratedQuery.GetGenerations<TWorld, EntityWithManagedReference>();
-        var accumulated = GeneratedQuery.GetComponents<TWorld, EntityWithManagedReference, AccumulatedComponent>();
-        var managed = GeneratedQuery.GetComponents<TWorld, EntityWithManagedReference, ManagedReferenceComponent>();
-        var length = GeneratedQuery.GetUsedLength<TWorld, EntityWithManagedReference>();
-        for (var index = 0; index < length; index++)
+        long checksum = 0;
+        for (var index = 0; index < EntityCount; index++)
         {
-            if (generations[index] != 0)
+            if (!sparse || index % 3 != 0)
             {
-                accumulated[index].Value += managed[index].Value!.Length;
+                checksum += index + 3;
             }
         }
+
+        return checksum;
     }
 
     private static void ValidateChecksums()
     {
         CoreBenchmarkQueries.AddQuery<GeneratedDenseWorld>().Complete();
-        RunHandwritten<HandwrittenDenseWorld>();
-        if (Checksum<GeneratedDenseWorld>() != Checksum<HandwrittenDenseWorld>())
+        if (Checksum<GeneratedDenseWorld>() != ExpectedNumericChecksum(sparse: false))
         {
-            throw new InvalidOperationException("Dense generated and handwritten query checksums differ.");
+            throw new InvalidOperationException("Dense generated query checksum is invalid.");
         }
 
         CoreBenchmarkQueries.AddQuery<GeneratedSparseWorld>().Complete();
-        RunHandwritten<HandwrittenSparseWorld>();
-        if (Checksum<GeneratedSparseWorld>() != Checksum<HandwrittenSparseWorld>())
+        if (Checksum<GeneratedSparseWorld>() != ExpectedNumericChecksum(sparse: true))
         {
-            throw new InvalidOperationException("Sparse generated and handwritten query checksums differ.");
+            throw new InvalidOperationException("Sparse generated query checksum is invalid.");
         }
 
         CoreBenchmarkQueries.MeasureManagedQuery<ManagedReferenceWorld>().Complete();
-        RunHandwrittenManaged<HandwrittenManagedReferenceWorld>();
         var generatedManaged = GeneratedQuery.GetComponents<ManagedReferenceWorld, EntityWithManagedReference, AccumulatedComponent>();
-        var handwrittenManaged = GeneratedQuery.GetComponents<HandwrittenManagedReferenceWorld, EntityWithManagedReference, AccumulatedComponent>();
-        if (generatedManaged[0].Value != "managed".Length || generatedManaged[0].Value != handwrittenManaged[0].Value)
+        if (generatedManaged[0].Value != "managed".Length)
         {
             throw new InvalidOperationException("Managed-reference query checksum is invalid.");
         }
     }
 }
 
+[MemoryDiagnoser]
+[MedianColumn]
+public class EcsMutationBenchmarks
+{
+    private const int MutationBatchSize = 256;
+    private readonly Entity<DirectMutationWorld, EntityWithNumericComponents>[] _directEntities = new Entity<DirectMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
+    private readonly Entity<BufferedMutationWorld, EntityWithNumericComponents>[] _bufferedEntities = new Entity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
+    private readonly PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[] _pendingEntities = new PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
+    private readonly List<IDisposable> _worlds = [];
+    private MutationBuffer<BufferedMutationWorld> _buffer = null!;
+    private EcsLifetime _ecs = null!;
+    private int _setupThreadId;
+
+    [GlobalSetup]
+    public void Setup()
+    {
+        _setupThreadId = Environment.CurrentManagedThreadId;
+        _ecs = Ecs.Initialize(BenchmarkSchedulerMode.SingleThreaded.Features());
+        BenchmarkSchedulerMode.SingleThreaded.Validate(ProgramState.Scheduler);
+        _worlds.Add(Ecs.CreateWorld<DirectMutationWorld>());
+        _worlds.Add(Ecs.CreateWorld<BufferedMutationWorld>());
+        _buffer = Ecs.CreateBuffer<BufferedMutationWorld>();
+    }
+
+    [Benchmark]
+    public int DirectSpawnDestroyReuse()
+    {
+        for (var index = 0; index < MutationBatchSize; index++)
+        {
+            _directEntities[index] = Ecs.Spawn<DirectMutationWorld, EntityWithNumericComponents>();
+        }
+
+        for (var index = 0; index < MutationBatchSize; index++)
+        {
+            Ecs.Destroy(_directEntities[index]);
+        }
+
+        return _directEntities[0].IsAlive ? 1 : 0;
+    }
+
+    [Benchmark]
+    public int BufferedSpawnReplay()
+    {
+        for (var index = 0; index < MutationBatchSize; index++)
+        {
+            _buffer.Spawn<EntityWithNumericComponents>(out _pendingEntities[index]);
+        }
+
+        _buffer.Replay();
+        for (var index = 0; index < MutationBatchSize; index++)
+        {
+            _bufferedEntities[index] = _pendingEntities[index].Resolve();
+            _buffer.Destroy(_bufferedEntities[index]);
+        }
+
+        _buffer.Replay();
+        return _bufferedEntities[0].IsAlive ? 1 : 0;
+    }
+
+    [GlobalCleanup]
+    public void Cleanup()
+    {
+        if (_setupThreadId != Environment.CurrentManagedThreadId)
+        {
+            throw new InvalidOperationException("Benchmark setup and cleanup must run on the same thread.");
+        }
+
+        _buffer.Dispose();
+        for (var index = _worlds.Count - 1; index >= 0; index--)
+        {
+            _worlds[index].Dispose();
+        }
+
+        _ecs.Dispose();
+    }
+}
+
 public readonly struct GeneratedDenseWorld;
-public readonly struct HandwrittenDenseWorld;
 public readonly struct GeneratedSparseWorld;
-public readonly struct HandwrittenSparseWorld;
 public readonly struct ManagedReferenceWorld;
-public readonly struct HandwrittenManagedReferenceWorld;
 public readonly struct DirectMutationWorld;
 public readonly struct BufferedMutationWorld;
 
