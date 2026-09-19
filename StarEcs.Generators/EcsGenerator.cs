@@ -261,9 +261,9 @@ public sealed class EcsGenerator : IIncrementalGenerator
             return "it must be declared in a non-generic containing type";
         }
 
-        if (!method.IsStatic && method.ContainingType.IsRefLikeType)
+        if (!method.IsStatic && method.ContainingType.TypeKind != TypeKind.Class)
         {
-            return "an instance callback cannot be declared in a ref struct";
+            return "an instance callback must be declared in a class so the exact target can be retained";
         }
 
         for (var containingType = method.ContainingType; containingType is not null; containingType = containingType.ContainingType)
@@ -585,7 +585,9 @@ public sealed class EcsGenerator : IIncrementalGenerator
             }
         }
 
-        var target = query.Method.IsStatic ? string.Empty : "_target.";
+        var target = query.Method.IsStatic
+            ? query.Method.ContainingType.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + "."
+            : "_target.";
         var typeArguments = query.Method.Arity == 1 ? "<TWorld>" : string.Empty;
         if (arguments.Count == 0)
         {
@@ -609,33 +611,38 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var uniformDeclarations = uniforms.Select(static parameter =>
             parameter.Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " " + EscapeIdentifier(parameter.Parameter.Name)).ToArray();
         var uniformArguments = uniforms.Select(static parameter => EscapeIdentifier(parameter.Parameter.Name)).ToArray();
+        var occupiedNames = new HashSet<string>(uniforms.Select(static parameter => parameter.Parameter.Name), StringComparer.Ordinal);
+        var worldTypeName = GetGeneratedName("__StarEcsWorld", occupiedNames);
+        var permissionsName = GetGeneratedName("__starEcsPermissions", occupiedNames);
+        var usedLengthName = GetGeneratedName("__starEcsUsedLength", occupiedNames);
+        var stateVariableName = GetGeneratedName("__starEcsState", occupiedNames);
 
         EmitDefaultQueryMethod(source, indent, staticKeyword, methodName, uniformDeclarations, uniformArguments);
         source.AppendLine();
-        EmitTypedQueryMethodDeclaration(source, indent, staticKeyword, methodName, uniformDeclarations);
+        EmitTypedQueryMethodDeclaration(source, indent, staticKeyword, methodName, worldTypeName, uniformDeclarations);
         AppendLine(source, indent, "{");
         indent++;
-        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.ValidateWorld<TWorld>();");
-        AppendLine(source, indent, "var permissions = " + stateName + "<TWorld>.Requests;");
-        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.Acquire(permissions, 0, 1);");
-        AppendLine(source, indent, "if (global::StarEcs.GeneratedQuery.GetActiveCount<TWorld, " + archetype + ">() == 0)");
+        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.ValidateWorld<" + worldTypeName + ">();");
+        AppendLine(source, indent, "var " + permissionsName + " = " + stateName + "<" + worldTypeName + ">.Requests;");
+        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.Acquire(" + permissionsName + ", 0, 1);");
+        AppendLine(source, indent, "if (global::StarEcs.GeneratedQuery.GetActiveCount<" + worldTypeName + ", " + archetype + ">() == 0)");
         AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(permissions, 0, 1);");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(" + permissionsName + ", 0, 1);");
         AppendLine(source, indent + 1, "return default;");
         AppendLine(source, indent, "}");
         source.AppendLine();
         AppendLine(source, indent, "try");
         AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Acquire(permissions, 1, permissions.Length - 1);");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Acquire(" + permissionsName + ", 1, " + permissionsName + ".Length - 1);");
         AppendLine(source, indent, "}");
         AppendLine(source, indent, "catch");
         AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(permissions, 0, 1);");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(" + permissionsName + ", 0, 1);");
         AppendLine(source, indent + 1, "throw;");
         AppendLine(source, indent, "}");
         source.AppendLine();
-        AppendLine(source, indent, "var usedLength = global::StarEcs.GeneratedQuery.GetUsedLength<TWorld, " + archetype + ">();");
-        AppendLine(source, indent, stateName + "<TWorld> state;");
+        AppendLine(source, indent, "var " + usedLengthName + " = global::StarEcs.GeneratedQuery.GetUsedLength<" + worldTypeName + ", " + archetype + ">();");
+        AppendLine(source, indent, stateName + "<" + worldTypeName + "> " + stateVariableName + ";");
         AppendLine(source, indent, "try");
         AppendLine(source, indent, "{");
         var stateArguments = new List<string>();
@@ -645,17 +652,28 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         stateArguments.AddRange(uniformArguments);
-        AppendLine(source, indent + 1, "state = new(" + string.Join(", ", stateArguments) + ");");
+        AppendLine(source, indent + 1, stateVariableName + " = new(" + string.Join(", ", stateArguments) + ");");
         AppendLine(source, indent, "}");
         AppendLine(source, indent, "catch");
         AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(permissions, 0, permissions.Length);");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.Release(" + permissionsName + ", 0, " + permissionsName + ".Length);");
         AppendLine(source, indent + 1, "throw;");
         AppendLine(source, indent, "}");
         source.AppendLine();
-        AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<TWorld>(state, usedLength);");
+        AppendLine(source, indent,
+            "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ">(" + stateVariableName + ", " + usedLengthName + ");");
         indent--;
         AppendLine(source, indent, "}");
+    }
+
+    private static string GetGeneratedName(string preferredName, ISet<string> occupiedNames)
+    {
+        while (!occupiedNames.Add(preferredName))
+        {
+            preferredName += "_";
+        }
+
+        return preferredName;
     }
 
     private static void EmitDefaultQueryMethod(StringBuilder source, int indent, string staticKeyword, string methodName, IReadOnlyList<string> declarations,
@@ -680,15 +698,16 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
     }
 
-    private static void EmitTypedQueryMethodDeclaration(StringBuilder source, int indent, string staticKeyword, string methodName, IReadOnlyList<string> declarations)
+    private static void EmitTypedQueryMethodDeclaration(StringBuilder source, int indent, string staticKeyword, string methodName, string worldTypeName,
+        IReadOnlyList<string> declarations)
     {
         if (declarations.Count == 0)
         {
-            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<TWorld>()");
+            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<" + worldTypeName + ">()");
             return;
         }
 
-        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<TWorld>(");
+        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<" + worldTypeName + ">(");
         for (var index = 0; index < declarations.Count; index++)
         {
             AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ")" : ","));
