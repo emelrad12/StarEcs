@@ -6,6 +6,7 @@ internal static class BenchmarkValidator
     {
         ValidateTableFormatting();
         ValidateUnevenDistribution();
+        ValidateJobStartWorkloads();
 
         var singleThreadedScheduler = SchedulerBenchmarkScenario.RunValidation(BenchmarkSchedulerMode.SingleThreaded);
         var parallelScheduler = SchedulerBenchmarkScenario.RunValidation(BenchmarkSchedulerMode.Parallel);
@@ -72,6 +73,24 @@ internal static class BenchmarkValidator
         if (lastQuarter < firstQuarter * 4)
         {
             throw new InvalidOperationException($"Uneven workload is too balanced across contiguous ranges: {firstQuarter} versus {lastQuarter} iterations.");
+        }
+    }
+
+    private static void ValidateJobStartWorkloads()
+    {
+        int[] counts = [1, 10, 100, 1_000, 10_000, 100_000];
+        foreach (var count in counts)
+        {
+            var expected = (ulong)count * (ulong)(count + 1) / 2;
+            foreach (var mode in Enum.GetValues<BenchmarkSchedulerMode>())
+            {
+                var handwritten = JobStartBenchmarkValidation.RunHandwritten(mode, count);
+                var ecs = JobStartBenchmarkValidation.RunEcs(mode, count);
+                if (handwritten != expected || ecs != expected)
+                {
+                    throw new InvalidOperationException($"Simple-job validation failed for {count} items in {mode}: handwritten {handwritten}, ECS {ecs}, expected {expected}.");
+                }
+            }
         }
     }
 }
