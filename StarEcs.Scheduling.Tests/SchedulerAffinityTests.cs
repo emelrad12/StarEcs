@@ -1,5 +1,6 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Scheduling;
-using ProductionScheduler = StarEcs.Scheduling.Scheduler;
+using ProductionScheduler = StarEcs.Scheduling.SchedulerEngine;
 
 namespace StarEcs.Tests.Scheduling;
 
@@ -109,7 +110,7 @@ public sealed class SchedulerAffinityTests
     public void DirectWorkersAreCappedOnlyWhenA3dCacheDomainIsDetected()
     {
         var requestedWorkerCount = Environment.ProcessorCount;
-        using var scheduler = new ProductionScheduler(SchedulerFeatures.Direct, requestedWorkerCount);
+        using var scheduler = new ProductionScheduler(SchedulerThreadingMode.MultiThreaded, requestedWorkerCount);
 
         if (scheduler.Is3dCacheRestricted)
         {
@@ -132,7 +133,7 @@ public sealed class SchedulerAffinityTests
         }
 
         var affinityBefore = SchedulerAffinity.GetCurrentThreadAffinity();
-        var scheduler = new ProductionScheduler(SchedulerFeatures.Direct, Environment.ProcessorCount);
+        var scheduler = new ProductionScheduler(SchedulerThreadingMode.MultiThreaded, Environment.ProcessorCount);
 
         try
         {

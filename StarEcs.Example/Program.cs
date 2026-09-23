@@ -1,4 +1,5 @@
 using StarEcs;
+using StarEcs.Scheduling;
 
 namespace StarEcs.Example;
 
@@ -6,63 +7,73 @@ internal static class Program
 {
     private static void Main()
     {
-        using var ecs = Ecs.Initialize();
-
-        Console.WriteLine("StarEcs Phase 5 example");
-        Console.WriteLine("EntityWithOneComponent: SharedComponent");
-        Console.WriteLine("EntityWithMultipleComponents: SharedComponent, ValueComponent, ManagedReferenceComponent");
-
-        using (var world = Ecs.CreateWorld())
+        Ecs.Initialize();
+        try
         {
-            Entity<EntityWithMultipleComponents> entity = Ecs.Spawn<EntityWithMultipleComponents>();
-            int[] entityVisits = [0];
-            entity.Get<SharedComponent>().Value = 42;
-            entity.Get<ValueComponent>().Value = 1.5f;
-            entity.Get<ManagedReferenceComponent>().Value = "managed data";
+            Console.WriteLine("StarEcs Phase 5 example");
+            Console.WriteLine("EntityWithOneComponent: SharedComponent");
+            Console.WriteLine("EntityWithMultipleComponents: SharedComponent, ValueComponent, ManagedReferenceComponent");
 
-            StaticExampleQueries.AddQuery(2).Complete();
-            StaticExampleQueries.CountEntityQuery(entityVisits).Complete();
-            new InstanceExampleQueries().PrefixQuery("main: ").Complete();
+            using (var world = Ecs.CreateWorld())
+            {
+                Entity<EntityWithMultipleComponents> entity = Ecs.Spawn<EntityWithMultipleComponents>();
+                int[] entityVisits = [0];
+                entity.Get<SharedComponent>().Value = 42;
+                entity.Get<ValueComponent>().Value = 1.5f;
+                entity.Get<ManagedReferenceComponent>().Value = "managed data";
 
-            Console.WriteLine(
-                $"MainWorld entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ValueComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}, visits {entityVisits[0]}");
-            Console.WriteLine($"Alive before destroy: {entity.IsAlive}");
-            Ecs.Destroy(entity);
-            Console.WriteLine($"Alive after destroy: {entity.IsAlive}");
+                StaticExampleQueries.AddQuery(2).Complete();
+                StaticExampleQueries.CountEntityQuery(entityVisits).Complete();
+                new InstanceExampleQueries().PrefixQuery("main: ").Complete();
 
-            Ecs.SpawnBuffered<EntityWithOneComponent>(out var pending);
-            Ecs.SpawnBuffered<EntityWithOneComponent>();
-            Ecs.Replay();
-            Entity<EntityWithOneComponent> bufferedEntity = pending.Resolve();
-            bufferedEntity.Get<SharedComponent>().Value = 9;
-            Console.WriteLine($"Default buffer entity: {bufferedEntity.Get<SharedComponent>().Value}");
-            Ecs.DestroyBuffered(bufferedEntity);
-            Ecs.Replay();
-            Console.WriteLine($"Default buffer entity alive after replayed destroy: {bufferedEntity.IsAlive}");
+                Console.WriteLine(
+                    $"MainWorld entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ValueComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}, visits {entityVisits[0]}");
+                Console.WriteLine($"Alive before destroy: {entity.IsAlive}");
+                Ecs.Destroy(entity);
+                Console.WriteLine($"Alive after destroy: {entity.IsAlive}");
+
+                Ecs.SpawnBuffered<EntityWithOneComponent>(out var pending);
+                Ecs.SpawnBuffered<EntityWithOneComponent>();
+                Ecs.Replay();
+                Entity<EntityWithOneComponent> bufferedEntity = pending.Resolve();
+                bufferedEntity.Get<SharedComponent>().Value = 9;
+                Console.WriteLine($"Default buffer entity: {bufferedEntity.Get<SharedComponent>().Value}");
+                Ecs.DestroyBuffered(bufferedEntity);
+                Ecs.Replay();
+                Console.WriteLine($"Default buffer entity alive after replayed destroy: {bufferedEntity.IsAlive}");
+            }
+
+            using (var world = Ecs.CreateWorld<ExampleWorld>())
+            {
+                Entity<ExampleWorld, EntityWithMultipleComponents> entity = Ecs.Spawn<ExampleWorld, EntityWithMultipleComponents>();
+                int[] entityVisits = [0];
+                entity.Get<SharedComponent>().Value = 7;
+                entity.Get<ValueComponent>().Value = 2;
+                entity.Get<ManagedReferenceComponent>().Value = "managed data";
+
+                StaticExampleQueries.AddQuery<ExampleWorld>(3).Complete();
+                StaticExampleQueries.CountEntityQuery<ExampleWorld>(entityVisits).Complete();
+                new InstanceExampleQueries().PrefixQuery<ExampleWorld>("typed: ").Complete();
+
+                Console.WriteLine($"Typed world entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}, visits {entityVisits[0]}");
+                using MutationBuffer<ExampleWorld> buffer = Ecs.CreateBuffer<ExampleWorld>();
+                buffer.Spawn<EntityWithOneComponent>(out var pending);
+                buffer.Destroy(entity);
+                buffer.Replay();
+                Entity<ExampleWorld, EntityWithOneComponent> bufferedEntity = pending.Resolve();
+                Console.WriteLine($"Explicit buffer entity defaults to: {bufferedEntity.Get<SharedComponent>().Value}");
+                buffer.Destroy(bufferedEntity);
+                buffer.Replay();
+            }
+
+            var squares = new int[4];
+            Scheduler.ParallelFor(0, squares.Length, index => squares[index] = index * index);
+            var sum = 0;
+            var loop = Scheduler.ParallelForEachAsync(squares, value => Interlocked.Add(ref sum, value));
+            loop.Complete();
+            Console.WriteLine($"Parallel sum: {sum}");
         }
-
-        using (var world = Ecs.CreateWorld<ExampleWorld>())
-        {
-            Entity<ExampleWorld, EntityWithMultipleComponents> entity = Ecs.Spawn<ExampleWorld, EntityWithMultipleComponents>();
-            int[] entityVisits = [0];
-            entity.Get<SharedComponent>().Value = 7;
-            entity.Get<ValueComponent>().Value = 2;
-            entity.Get<ManagedReferenceComponent>().Value = "managed data";
-
-            StaticExampleQueries.AddQuery<ExampleWorld>(3).Complete();
-            StaticExampleQueries.CountEntityQuery<ExampleWorld>(entityVisits).Complete();
-            new InstanceExampleQueries().PrefixQuery<ExampleWorld>("typed: ").Complete();
-
-            Console.WriteLine($"Typed world entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}, visits {entityVisits[0]}");
-            using MutationBuffer<ExampleWorld> buffer = Ecs.CreateBuffer<ExampleWorld>();
-            buffer.Spawn<EntityWithOneComponent>(out var pending);
-            buffer.Destroy(entity);
-            buffer.Replay();
-            Entity<ExampleWorld, EntityWithOneComponent> bufferedEntity = pending.Resolve();
-            Console.WriteLine($"Explicit buffer entity defaults to: {bufferedEntity.Get<SharedComponent>().Value}");
-            buffer.Destroy(bufferedEntity);
-            buffer.Replay();
-        }
+        finally { Ecs.Dispose(); }
     }
 }
 

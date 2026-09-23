@@ -138,9 +138,6 @@ internal unsafe struct DirectJobSlot
     [FieldOffset(16)]
     private nint _context;
 
-    [FieldOffset(24)]
-    private int* _remainingJobs;
-
     [FieldOffset(32)]
     private int _stealPollInterval;
 
@@ -155,7 +152,6 @@ internal unsafe struct DirectJobSlot
         _start = item.Start;
         _end = item.End;
         _context = item.Context;
-        _remainingJobs = item.RemainingJobs;
         _stealPollInterval = item.StealPollInterval;
         Volatile.Write(ref _execute, (nint)item.ExecutePointer);
         return true;
@@ -176,7 +172,6 @@ internal unsafe struct DirectJobSlot
             _end,
             (delegate* managed<int, int, nint, void>)execute,
             _context,
-            _remainingJobs,
             _stealPollInterval);
         Volatile.Write(ref _execute, 0);
         return true;

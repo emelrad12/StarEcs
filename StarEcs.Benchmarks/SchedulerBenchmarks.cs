@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using BenchmarkDotNet.Attributes;
 using Perfolizer.Mathematics.OutlierDetection;
 using StarEcs.Scheduling;
@@ -31,25 +29,24 @@ public class SchedulerBenchmarks
     public void Cleanup() => _scenario.Dispose();
 }
 
-internal sealed unsafe class SchedulerBenchmarkScenario : IDisposable
+internal sealed class SchedulerBenchmarkScenario : IDisposable
 {
     private const int ItemCount = 65_536;
-    private readonly Scheduler _scheduler;
-    private readonly uint[] _values = GC.AllocateUninitializedArray<uint>(ItemCount, pinned: true);
-    private readonly uint* _valuesPointer;
+    private readonly uint[] _values = new uint[ItemCount];
+    private readonly Action<int> _unevenWork;
 
     internal SchedulerBenchmarkScenario(BenchmarkSchedulerMode mode)
     {
-        _scheduler = new(mode.Features());
-        mode.Validate(_scheduler);
-        _valuesPointer = (uint*)Unsafe.AsPointer(ref MemoryMarshal.GetArrayDataReference(_values));
+        Scheduler.Initialize(mode.Features());
+        mode.Validate(Scheduler.Engine);
+        _unevenWork = index => _values[index] = BenchmarkHelper.UnevenLoad((uint)index);
     }
 
-    internal void NoWorkJobs() => _scheduler.RunRange(0, ItemCount, &NoWork, 0);
+    internal void NoWorkJobs() => Scheduler.ParallelFor(0, ItemCount, static _ => { });
 
     internal ulong UnevenWorkJobs()
     {
-        _scheduler.RunRange(0, ItemCount, &UnevenWork, (nint)_valuesPointer);
+        Scheduler.ParallelFor(0, ItemCount, _unevenWork);
         return _values[0] ^ ((ulong)_values[ItemCount / 2] << 32) ^ _values[^1];
     }
 
@@ -61,7 +58,7 @@ internal sealed unsafe class SchedulerBenchmarkScenario : IDisposable
         return scenario.Checksum();
     }
 
-    public void Dispose() => _scheduler.Dispose();
+    public void Dispose() => Scheduler.Dispose();
 
     private ulong Checksum()
     {
@@ -75,16 +72,4 @@ internal sealed unsafe class SchedulerBenchmarkScenario : IDisposable
         return checksum;
     }
 
-    private static void NoWork(int start, int end, nint context)
-    {
-    }
-
-    private static void UnevenWork(int start, int end, nint context)
-    {
-        var values = (uint*)context;
-        for (var index = start; index < end; index++)
-        {
-            values[index] = BenchmarkHelper.UnevenLoad((uint)index);
-        }
-    }
 }

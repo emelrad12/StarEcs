@@ -1,0 +1,90 @@
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace StarEcs.Scheduling.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class SchedulerLifecycleTests
+{
+    [TestMethod]
+    public void OpenGroupPreventsShutdownAndCanBeClosed()
+    {
+        Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+        var group = Scheduler.CreateJobGroup();
+        Assert.ThrowsExactly<InvalidOperationException>(Scheduler.Dispose);
+        group.CompleteAndClose();
+        Scheduler.Dispose();
+    }
+
+    [TestMethod]
+    public void SchedulerCanRestartButOldGroupsCannotSubmit()
+    {
+        Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+        Assert.ThrowsExactly<InvalidOperationException>(Scheduler.Initialize);
+        var group = Scheduler.CreateJobGroup();
+        group.CompleteAndClose();
+        Scheduler.Dispose();
+
+        Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+        try
+        {
+            Assert.ThrowsExactly<ObjectDisposedException>(() => Scheduler.ScheduleRange(group, new EmptyJob(), 0, 1));
+        }
+        finally { Scheduler.Dispose(); }
+    }
+
+    [TestMethod]
+    public void ShutdownRequiresInitializingThread()
+    {
+        Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+        try
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(() => Task.Run(Scheduler.Dispose).GetAwaiter().GetResult());
+        }
+        finally { Scheduler.Dispose(); }
+    }
+
+    [TestMethod]
+    public void ShutdownReportsAbandonedDefaultGroupFailureAndAllowsRestart()
+    {
+        Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+        Scheduler.ParallelForAsync(0, 1, _ => throw new InvalidOperationException("Expected failure."));
+        Assert.ThrowsExactly<AggregateException>(Scheduler.Dispose);
+        Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+        Scheduler.Dispose();
+    }
+
+    [TestMethod]
+    public void ClosingGroupWaitsForAcceptedRange()
+    {
+        Scheduler.Initialize();
+        try
+        {
+            var group = Scheduler.CreateJobGroup();
+            using var started = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release), 0, 1);
+            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
+            var closing = Task.Run(group.CompleteAndClose);
+            Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(20)));
+            release.Set();
+            Assert.IsTrue(closing.Wait(TimeSpan.FromSeconds(10)));
+            Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
+        }
+        finally { Scheduler.Dispose(); }
+    }
+
+    private readonly record struct EmptyJob : IRangeJob
+    {
+        public void ExecuteRange(int start, int end) { }
+    }
+
+    private readonly record struct BlockingJob(ManualResetEventSlim Started, ManualResetEventSlim Release) : IRangeJob
+    {
+        public void ExecuteRange(int start, int end)
+        {
+            Started.Set();
+            Release.Wait();
+        }
+    }
+}

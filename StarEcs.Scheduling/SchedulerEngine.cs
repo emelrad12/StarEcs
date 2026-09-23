@@ -3,45 +3,32 @@ using System.Runtime.CompilerServices;
 
 namespace StarEcs.Scheduling;
 
-internal sealed unsafe class Scheduler : IDisposable
+internal sealed unsafe class SchedulerEngine : IDisposable
 {
     internal const int DefaultStealPollInterval = 32;
-    private const SchedulerFeatures SupportedFeatures =
-        SchedulerFeatures.Direct | SchedulerFeatures.Concurrent | SchedulerFeatures.SingleThreaded;
 
     private readonly SchedulerAffinityPlan? _affinityPlan;
     private readonly ConcurrentQueue<SchedulerWorkItem>? _concurrentJobs;
     private readonly SchedulerWorker[] _concurrentWakeWorkers;
     private readonly DirectRoundRobinDispatcher? _directDispatcher;
     private readonly DirectMailboxStorage? _directStorage;
-    private readonly ExceptionRegistry _exceptions = new();
-    private readonly SchedulerFeatures _features;
+    private readonly SchedulerThreadingMode _mode;
     private readonly int _producerThreadId;
     private readonly SchedulerWorker[] _workers;
     private int _disposeState;
     private bool _mainAffinityApplied;
     private int _nextConcurrentWakeWorker = -1;
-    private int _rangeState;
     private int _stealRequested;
     private SchedulerAffinity.WindowsGroupAffinity _previousMainAffinity;
 
-    internal Scheduler(
-        SchedulerFeatures features,
-        int workerCount = 0,
-        int directQueueCapacity = DirectMailboxStorage.DefaultCapacity)
+    internal SchedulerEngine(SchedulerThreadingMode mode, int workerCount = 0, int directQueueCapacity = DirectMailboxStorage.DefaultCapacity)
     {
-        var singleThreaded = (features & SchedulerFeatures.SingleThreaded) != 0;
-        if (features == SchedulerFeatures.None ||
-            (features & ~SupportedFeatures) != 0 ||
-            (singleThreaded && features != SchedulerFeatures.SingleThreaded))
+        if (mode is not SchedulerThreadingMode.SingleThreaded and not SchedulerThreadingMode.MultiThreaded)
         {
-            throw new ArgumentOutOfRangeException(
-                nameof(features),
-                features,
-                "Enable single-threaded, direct, concurrent, or direct with concurrent overflow.");
+            throw new ArgumentOutOfRangeException(nameof(mode));
         }
 
-        var directEnabled = (features & SchedulerFeatures.Direct) != 0;
+        var singleThreaded = mode == SchedulerThreadingMode.SingleThreaded;
         if (singleThreaded)
         {
             workerCount = 0;
@@ -52,28 +39,17 @@ internal sealed unsafe class Scheduler : IDisposable
         }
         else if (workerCount < 0)
         {
-            if (directEnabled)
-            {
-                throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Direct scheduling requires at least one worker.");
-            }
-
-            workerCount = 0;
+            throw new ArgumentOutOfRangeException(nameof(workerCount));
         }
 
-        _features = features;
+        _mode = mode;
         _producerThreadId = Environment.CurrentManagedThreadId;
-        _affinityPlan = directEnabled ? SchedulerAffinityDetector.DetectPlan() : null;
-
-        DirectWorkerCount = GetDirectWorkerCount(workerCount, directEnabled, _affinityPlan);
-        ConcurrentOnlyWorkerCount = GetConcurrentOnlyWorkerCount(
-            workerCount,
-            DirectWorkerCount,
-            features,
-            _affinityPlan);
-
-        _concurrentJobs = (features & SchedulerFeatures.Concurrent) != 0
-            ? new ConcurrentQueue<SchedulerWorkItem>()
-            : null;
+        _affinityPlan = singleThreaded ? null : SchedulerAffinityDetector.DetectPlan();
+        DirectWorkerCount = singleThreaded ? 0 : GetDirectWorkerCount(workerCount, _affinityPlan);
+        ConcurrentOnlyWorkerCount = singleThreaded ? 0 : _affinityPlan?.ConcurrentWorkerTarget is { } target
+            ? Math.Min(workerCount - DirectWorkerCount, target.LogicalProcessorCount)
+            : 0;
+        _concurrentJobs = singleThreaded ? null : new ConcurrentQueue<SchedulerWorkItem>();
         _directStorage = DirectWorkerCount == 0
             ? null
             : new DirectMailboxStorage(DirectWorkerCount, directQueueCapacity);
@@ -179,172 +155,20 @@ internal sealed unsafe class Scheduler : IDisposable
     {
         get
         {
-            if (_features == SchedulerFeatures.SingleThreaded)
+            if (_mode == SchedulerThreadingMode.SingleThreaded)
             {
                 return "Single-threaded inline execution";
             }
 
             if (_affinityPlan is not { } plan)
             {
-                return (_features & SchedulerFeatures.Direct) != 0
-                    ? "Unrestricted: all workers use direct mailboxes"
-                    : "Unrestricted: all workers use the concurrent queue";
+                return "Unrestricted: all workers use direct mailboxes";
             }
-
             var direct = $"3D cache CCD: L3 {plan.Cache.CacheSizeInBytes / (1_024 * 1_024)} MiB, group {plan.Cache.Group}, " +
                 $"main mask 0x{plan.MainThreadTarget.ProcessorMask:X}, direct mask 0x{plan.DirectWorkerTarget.ProcessorMask:X}";
             return ConcurrentOnlyWorkerCount != 0 && plan.ConcurrentWorkerTarget is { } concurrent
                 ? $"{direct}; concurrent group {concurrent.Group}, mask 0x{concurrent.ProcessorMask:X}"
                 : direct;
-        }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TrySchedule(
-        int start,
-        int end,
-        delegate* managed<int, int, nint, void> execute,
-        nint context,
-        int* remainingJobs)
-    {
-        if (execute == null)
-        {
-            ThrowNullCallback();
-        }
-
-        if (remainingJobs == null)
-        {
-            ThrowNullCompletionPointer();
-        }
-
-        if (end <= start)
-        {
-            ThrowInvalidRange(start, end);
-        }
-
-        EnsureProducerThreadForDirect();
-
-        if (Volatile.Read(ref _disposeState) != 0)
-        {
-            ThrowDisposed();
-        }
-
-        var item = new SchedulerWorkItem(start, end, execute, context, remainingJobs);
-        if (_features == SchedulerFeatures.SingleThreaded)
-        {
-            var completionBatcher = new CompletionBatcher();
-            Execute(item, ref completionBatcher);
-            completionBatcher.Flush();
-            return true;
-        }
-
-        if (_directDispatcher is not null &&
-            _directDispatcher.TryEnqueue(item, out var directWorkerIndex))
-        {
-            _workers[directWorkerIndex].SignalIfWaiting();
-            return true;
-        }
-
-        var concurrentJobs = _concurrentJobs;
-        if (concurrentJobs is null)
-        {
-            return false;
-        }
-
-        concurrentJobs.Enqueue(item);
-        SignalConcurrentWorker();
-        return true;
-    }
-
-    internal void RunRange(
-        int start,
-        int end,
-        delegate* managed<int, int, nint, void> execute,
-        nint context,
-        int stealPollInterval = DefaultStealPollInterval)
-    {
-        if (execute == null)
-        {
-            ThrowNullCallback();
-        }
-
-        if (end <= start)
-        {
-            ThrowInvalidRange(start, end);
-        }
-
-        if (stealPollInterval <= 0)
-        {
-            ThrowInvalidStealPollInterval(stealPollInterval);
-        }
-
-        EnsureProducerThreadForDirect();
-
-        if (Volatile.Read(ref _disposeState) != 0)
-        {
-            ThrowDisposed();
-        }
-
-        if (_workers.Length == 0)
-        {
-            var remainingJob = 1;
-            TrySchedule(start, end, execute, context, &remainingJob);
-            Complete(&remainingJob);
-            return;
-        }
-
-        if (Interlocked.CompareExchange(ref _rangeState, 1, 0) != 0)
-        {
-            ThrowRangeAlreadyRunning();
-        }
-
-        var rangeLength = (long)end - start;
-        var initialRangeCount = (int)Math.Min(rangeLength, _workers.Length);
-        var remainingJobs = initialRangeCount;
-        var scheduledRangeCount = 0;
-        var effectiveStealPollInterval = _concurrentJobs is null ? 0 : stealPollInterval;
-
-        try
-        {
-            Volatile.Write(ref _stealRequested, 0);
-            var rangeSize = rangeLength / initialRangeCount;
-            var largerRangeCount = rangeLength % initialRangeCount;
-            long nextStart = start;
-
-            for (var rangeIndex = 0; rangeIndex < initialRangeCount; rangeIndex++)
-            {
-                var nextEnd = nextStart + rangeSize + (rangeIndex < largerRangeCount ? 1 : 0);
-                var item = new SchedulerWorkItem(
-                    (int)nextStart,
-                    (int)nextEnd,
-                    execute,
-                    context,
-                    &remainingJobs,
-                    effectiveStealPollInterval);
-                ScheduleInitialRange(item, rangeIndex);
-                scheduledRangeCount++;
-                nextStart = nextEnd;
-            }
-
-            Volatile.Write(ref _rangeState, 2);
-            Complete(&remainingJobs);
-        }
-        catch
-        {
-            var unscheduledRangeCount = initialRangeCount - scheduledRangeCount;
-            if (unscheduledRangeCount != 0)
-            {
-                Interlocked.Add(ref remainingJobs, -unscheduledRangeCount);
-            }
-
-            Volatile.Write(ref _rangeState, 2);
-            Complete(&remainingJobs);
-            throw;
-        }
-        finally
-        {
-            Volatile.Write(ref _rangeState, 0);
-            Volatile.Write(ref _stealRequested, 0);
         }
     }
 
@@ -357,17 +181,17 @@ internal sealed unsafe class Scheduler : IDisposable
     {
         if (execute == null)
         {
-            ThrowNullCallback();
+            throw new ArgumentNullException(nameof(execute));
         }
 
         if (end <= start)
         {
-            ThrowInvalidRange(start, end);
+            throw new ArgumentOutOfRangeException(nameof(end));
         }
 
         if (stealPollInterval <= 0)
         {
-            ThrowInvalidStealPollInterval(stealPollInterval);
+            throw new ArgumentOutOfRangeException(nameof(stealPollInterval));
         }
 
         if (Volatile.Read(ref _disposeState) != 0)
@@ -377,10 +201,9 @@ internal sealed unsafe class Scheduler : IDisposable
 
         if (_workers.Length == 0)
         {
-            global::StarEcs.JobScheduler.RetainRange(context);
-            var item = new SchedulerWorkItem(start, end, execute, context, null);
-            var completionBatcher = new CompletionBatcher();
-            Execute(item, ref completionBatcher);
+            new JobState(unchecked((ulong)context)).RetainRange();
+            var item = new SchedulerWorkItem(start, end, execute, context);
+            Execute(item);
             return;
         }
 
@@ -395,68 +218,20 @@ internal sealed unsafe class Scheduler : IDisposable
         for (var rangeIndex = 0; rangeIndex < initialRangeCount; rangeIndex++)
         {
             var nextEnd = nextStart + rangeSize + (rangeIndex < largerRangeCount ? 1 : 0);
-            var item = new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, null, effectiveStealPollInterval);
-            global::StarEcs.JobScheduler.RetainRange(context);
+            var item = new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, effectiveStealPollInterval);
+            new JobState(unchecked((ulong)context)).RetainRange();
             try
             {
                 SchedulePublishedRange(item, rangeIndex, useDirectQueues);
             }
             catch
             {
-                global::StarEcs.JobScheduler.CompleteRange(context, null);
+                new JobState(unchecked((ulong)context)).CompleteRange(null);
                 throw;
             }
 
             nextStart = nextEnd;
         }
-    }
-
-    internal void Complete(int* remainingJobs)
-    {
-        if (remainingJobs == null)
-        {
-            ThrowNullCompletionPointer();
-        }
-
-        EnsureProducerThreadForDirect();
-
-        if (Volatile.Read(ref _disposeState) != 0)
-        {
-            ThrowDisposed();
-        }
-
-        var completionBatcher = new CompletionBatcher();
-        try
-        {
-            while (true)
-            {
-                var remaining = Volatile.Read(ref *remainingJobs);
-                if (remaining == 0)
-                {
-                    break;
-                }
-
-                if (remaining < 0)
-                {
-                    ThrowNegativeCompletionCount(remaining);
-                }
-
-                if (TryExecuteConcurrent(ref completionBatcher))
-                {
-                    continue;
-                }
-
-                completionBatcher.Flush();
-                RequestSteal();
-                WorkerIdleBackoff.LowPowerPause();
-            }
-        }
-        finally
-        {
-            completionBatcher.Flush();
-        }
-
-        _exceptions.ThrowIfAny((nint)remainingJobs);
     }
 
     public void Dispose()
@@ -475,17 +250,7 @@ internal sealed unsafe class Scheduler : IDisposable
                 worker.RequestStop();
             }
 
-            var completionBatcher = new CompletionBatcher();
-            try
-            {
-                while (TryExecuteConcurrent(ref completionBatcher))
-                {
-                }
-            }
-            finally
-            {
-                completionBatcher.Flush();
-            }
+            while (TryExecuteConcurrent()) { }
 
             foreach (var worker in _workers)
             {
@@ -536,71 +301,20 @@ internal sealed unsafe class Scheduler : IDisposable
         return false;
     }
 
-    internal bool TryExecuteConcurrentForCompletion()
-    {
-        var completionBatcher = new CompletionBatcher();
-        try
-        {
-            return TryExecuteConcurrent(ref completionBatcher);
-        }
-        finally
-        {
-            completionBatcher.Flush();
-        }
-    }
+    internal bool TryExecuteConcurrentForCompletion() => TryExecuteConcurrent();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Execute(SchedulerWorkItem item, ref CompletionBatcher completionBatcher)
+    internal void Execute(SchedulerWorkItem item)
     {
-        if (item.RemainingJobs == null)
-        {
-            Exception? failure = null;
-            try
-            {
-                if (item.StealPollInterval == 0)
-                {
-                    item.Execute();
-                }
-                else
-                {
-                    ExecuteStealable(item);
-                }
-            }
-            catch (Exception exception)
-            {
-                failure = exception;
-            }
-            finally
-            {
-                global::StarEcs.JobScheduler.CompleteRange(item.Context, failure);
-            }
-
-            return;
-        }
-
-        completionBatcher.Prepare(item.RemainingJobs);
-
+        Exception? failure = null;
         try
         {
-            if (item.StealPollInterval == 0)
-            {
-                item.Execute();
-            }
-            else
-            {
-                ExecuteStealable(item);
-            }
+            if (item.StealPollInterval == 0) item.Execute();
+            else ExecuteStealable(item);
         }
-        catch (Exception exception)
-        {
-            _exceptions.Record((nint)item.RemainingJobs, exception);
-        }
-        finally
-        {
-            completionBatcher.RecordCompletion();
-        }
+        catch (Exception exception) { failure = exception; }
+        finally { new JobState(unchecked((ulong)item.Context)).CompleteRange(failure); }
     }
-
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ExecuteStealable(SchedulerWorkItem item)
     {
@@ -639,14 +353,7 @@ internal sealed unsafe class Scheduler : IDisposable
         var previousEnd = end;
         var split = (int)(start + (remainingLength / 2));
         end = split;
-        if (item.RemainingJobs == null)
-        {
-            global::StarEcs.JobScheduler.RetainRange(item.Context);
-        }
-        else
-        {
-            Interlocked.Increment(ref *item.RemainingJobs);
-        }
+        new JobState(unchecked((ulong)item.Context)).RetainRange();
 
         try
         {
@@ -655,14 +362,7 @@ internal sealed unsafe class Scheduler : IDisposable
         catch
         {
             end = previousEnd;
-            if (item.RemainingJobs == null)
-            {
-                global::StarEcs.JobScheduler.CompleteRange(item.Context, null);
-            }
-            else
-            {
-                Interlocked.Decrement(ref *item.RemainingJobs);
-            }
+            new JobState(unchecked((ulong)item.Context)).CompleteRange(null);
 
             throw;
         }
@@ -671,14 +371,14 @@ internal sealed unsafe class Scheduler : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryExecuteConcurrent(ref CompletionBatcher completionBatcher)
+    private bool TryExecuteConcurrent()
     {
         if (!TryTakeConcurrent(out var item))
         {
             return false;
         }
 
-        Execute(item, ref completionBatcher);
+        Execute(item);
         return true;
     }
 
@@ -728,41 +428,8 @@ internal sealed unsafe class Scheduler : IDisposable
         _workers[directWorkerIndex].SignalIfWaiting();
     }
 
-    private static int GetDirectWorkerCount(
-        int workerCount,
-        bool directEnabled,
-        SchedulerAffinityPlan? affinityPlan)
-    {
-        if (!directEnabled)
-        {
-            return 0;
-        }
-
-        return affinityPlan is { } plan
-            ? Math.Min(workerCount, plan.DirectWorkerTarget.LogicalProcessorCount)
-            : workerCount;
-    }
-
-    private static int GetConcurrentOnlyWorkerCount(
-        int workerCount,
-        int directWorkerCount,
-        SchedulerFeatures features,
-        SchedulerAffinityPlan? affinityPlan)
-    {
-        if ((features & SchedulerFeatures.Concurrent) == 0)
-        {
-            return 0;
-        }
-
-        if ((features & SchedulerFeatures.Direct) == 0)
-        {
-            return workerCount;
-        }
-
-        return affinityPlan?.ConcurrentWorkerTarget is { } target
-            ? Math.Min(workerCount - directWorkerCount, target.LogicalProcessorCount)
-            : 0;
-    }
+    private static int GetDirectWorkerCount(int workerCount, SchedulerAffinityPlan? affinityPlan) =>
+        affinityPlan is { } plan ? Math.Min(workerCount, plan.DirectWorkerTarget.LogicalProcessorCount) : workerCount;
 
     private static SchedulerWorker[] CreateConcurrentWakeWorkers(
         SchedulerWorker[] workers,
@@ -805,13 +472,11 @@ internal sealed unsafe class Scheduler : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void EnsureProducerThreadForDirect()
     {
-        if ((_features & SchedulerFeatures.Direct) != 0 &&
-            Environment.CurrentManagedThreadId != _producerThreadId)
+        if (_mode == SchedulerThreadingMode.MultiThreaded && Environment.CurrentManagedThreadId != _producerThreadId)
         {
             ThrowWrongProducerThread();
         }
     }
-
     private void RestoreMainThreadAffinity()
     {
         if (!_mainAffinityApplied)
@@ -830,47 +495,10 @@ internal sealed unsafe class Scheduler : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowNullCallback()
-    {
-        throw new ArgumentNullException("execute");
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowNullCompletionPointer()
-    {
-        throw new ArgumentNullException("remainingJobs");
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowInvalidRange(int start, int end)
-    {
-        throw new ArgumentOutOfRangeException(nameof(end), end, $"End must be greater than start ({start}).");
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowInvalidStealPollInterval(int stealPollInterval)
-    {
-        throw new ArgumentOutOfRangeException(
-            nameof(stealPollInterval),
-            stealPollInterval,
-            "The steal poll interval must be positive.");
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowNegativeCompletionCount(int remaining)
-    {
-        throw new InvalidOperationException($"The completion counter became negative ({remaining}). It must equal the exact number of scheduled jobs.");
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowDisposed()
     {
         throw new ObjectDisposedException(nameof(Scheduler));
     }
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowRangeAlreadyRunning()
-    {
-        throw new InvalidOperationException("Only one RunRange operation may execute at a time.");
-    }
+
 }

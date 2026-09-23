@@ -9,6 +9,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\StarEcs.Scheduling\StarEcs.Scheduling.csproj" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="StarEcs.Tests" />
     <InternalsVisibleTo Include="StarEcs.Benchmarks" />
   </ItemGroup>

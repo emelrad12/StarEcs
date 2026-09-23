@@ -12,14 +12,15 @@ public sealed class JobHandleTests
     private readonly struct MultipleRangeWorld;
     private readonly struct LastRangeWorld;
     private readonly struct HelpingWorld;
-    private readonly struct AsyncWorld;
-    private readonly struct AsyncObservationWorld;
     private readonly struct RetainedFailureWorld;
     private readonly struct ConsumedWorld;
     private readonly struct ConcurrentCompletionWorld;
     private readonly struct AbandonedWorld;
     private readonly struct FailingDisposeWorld;
     private readonly struct DrainRaceWorld;
+    private readonly struct InactiveWorld;
+    private readonly struct FailureRetentionWorld;
+    private readonly struct GenerationWorld;
     private readonly struct RangeFailureWorld;
     private readonly struct AggregateFailureWorld;
     private readonly struct ObservedFailureWorld;
@@ -38,19 +39,25 @@ public sealed class JobHandleTests
     public void Job_handles_do_not_contain_managed_references()
     {
         Assert.IsFalse(RuntimeHelpers.IsReferenceOrContainsReferences<JobHandle>());
+        Assert.AreEqual(sizeof(ulong), Unsafe.SizeOf<JobHandle>());
     }
 
     [TestMethod]
+    [DoNotParallelize]
     public void Completing_a_job_invalidates_all_handle_copies()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ConsumedWorld>();
-        var handle = JobScheduler.Schedule(new CallbackJobState<ConsumedWorld>((_, _) => { }), 0, 1);
+        var handle = Schedule(new CallbackJob<ConsumedWorld>((_, _) => { }), 0, 1);
         var copy = handle;
+        var originalId = Unsafe.As<JobHandle, ulong>(ref handle);
         handle.Complete();
 
-        var next = JobScheduler.Schedule(new CallbackJobState<ConsumedWorld>((_, _) => { }), 0, 1);
+        var next = Schedule(new CallbackJob<ConsumedWorld>((_, _) => { }), 0, 1);
         try
         {
+            var replacementId = Unsafe.As<JobHandle, ulong>(ref next);
+            Assert.AreEqual((uint)originalId, (uint)replacementId, "The test must exercise the same reused slot.");
+            Assert.AreNotEqual(originalId, replacementId);
             Assert.ThrowsExactly<ObjectDisposedException>(copy.Complete);
             Assert.ThrowsExactly<ObjectDisposedException>(() => _ = handle.IsCompleted);
         }
@@ -66,7 +73,7 @@ public sealed class JobHandleTests
         using var world = global::StarEcs.Ecs.CreateWorld<ConcurrentCompletionWorld>();
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        var handle = JobScheduler.Schedule(new CallbackJobState<ConcurrentCompletionWorld>((_, _) =>
+        var handle = Schedule(new CallbackJob<ConcurrentCompletionWorld>((_, _) =>
         {
             entered.Set();
             release.Wait();
@@ -122,7 +129,7 @@ public sealed class JobHandleTests
     public void World_disposal_consumes_abandoned_job_handles()
     {
         var world = global::StarEcs.Ecs.CreateWorld<AbandonedWorld>();
-        var handle = JobScheduler.Schedule(new CallbackJobState<AbandonedWorld>((_, _) => { }), 0, 1);
+        var handle = Schedule(new CallbackJob<AbandonedWorld>((_, _) => { }), 0, 1);
         world.Dispose();
 
         Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
@@ -134,31 +141,22 @@ public sealed class JobHandleTests
     {
         var world = global::StarEcs.Ecs.CreateWorld<FailingDisposeWorld>();
         using var release = new ManualResetEventSlim();
-        var first = JobScheduler.Schedule(new CallbackJobState<FailingDisposeWorld>((_, _) =>
+        var first = Schedule(new CallbackJob<FailingDisposeWorld>((_, _) =>
         {
             release.Wait();
             throw new TestJobException(1);
         }), 0, 1);
-        var second = JobScheduler.Schedule(new CallbackJobState<FailingDisposeWorld>((_, _) =>
+        var second = Schedule(new CallbackJob<FailingDisposeWorld>((_, _) =>
         {
             release.Wait();
             throw new TestJobException(2);
         }), 0, 1);
         release.Set();
-        try
-        {
-            var failure = Assert.ThrowsExactly<AggregateException>(world.Dispose);
-            Assert.HasCount(2, failure.InnerExceptions);
-            Assert.ThrowsExactly<ObjectDisposedException>(first.Complete);
-            Assert.ThrowsExactly<ObjectDisposedException>(second.Complete);
-            Assert.ThrowsExactly<ObjectDisposedException>(world.Dispose);
-        }
-        finally
-        {
-            // Disposal failure is terminal; clean up this intentionally failed lifetime through the test's internal access.
-            WorldState<FailingDisposeWorld>.CompleteJobsAndThrowFailures();
-            WorldState<FailingDisposeWorld>.Dispose();
-        }
+        var failure = Assert.ThrowsExactly<AggregateException>(world.Dispose);
+        Assert.HasCount(2, failure.InnerExceptions);
+        Assert.ThrowsExactly<ObjectDisposedException>(first.Complete);
+        Assert.ThrowsExactly<ObjectDisposedException>(second.Complete);
+        Assert.ThrowsExactly<ObjectDisposedException>(world.Dispose);
     }
 
     [TestMethod]
@@ -168,7 +166,7 @@ public sealed class JobHandleTests
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var consumersStarted = new CountdownEvent(2);
-        var handle = JobScheduler.Schedule(new CallbackJobState<DrainRaceWorld>((_, _) =>
+        var handle = Schedule(new CallbackJob<DrainRaceWorld>((_, _) =>
         {
             entered.Set();
             release.Wait();
@@ -211,7 +209,6 @@ public sealed class JobHandleTests
 
         Assert.IsTrue(handle.IsCompleted);
         handle.Complete();
-        Assert.IsTrue(handle.Async().IsCompletedSuccessfully);
     }
 
     [TestMethod]
@@ -220,7 +217,7 @@ public sealed class JobHandleTests
         using var world = global::StarEcs.Ecs.CreateWorld<ImmediateWorld>();
         using var started = new ManualResetEventSlim(false);
         using var release = new ManualResetEventSlim(false);
-        var state = new CallbackJobState<ImmediateWorld>((_, _) =>
+        var state = new CallbackJob<ImmediateWorld>((_, _) =>
         {
             started.Set();
             release.Wait();
@@ -230,7 +227,7 @@ public sealed class JobHandleTests
 
         try
         {
-            handle = JobScheduler.Schedule(state, 0, 1);
+            handle = Schedule(state, 0, 1);
             scheduled = true;
             Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The scheduled range never started.");
             Assert.IsFalse(handle.IsCompleted);
@@ -252,7 +249,7 @@ public sealed class JobHandleTests
         const int itemCount = 4_096;
         var visits = new int[itemCount];
         var rangeCalls = 0;
-        var state = new CallbackJobState<MultipleRangeWorld>((start, end) =>
+        var state = new CallbackJob<MultipleRangeWorld>((start, end) =>
         {
             Interlocked.Increment(ref rangeCalls);
             for (var index = start; index < end; index++)
@@ -261,11 +258,10 @@ public sealed class JobHandleTests
             }
         });
 
-        var handle = JobScheduler.Schedule(state, 0, itemCount, stealPollInterval: 1);
+        var handle = Schedule(state, 0, itemCount);
         handle.Complete();
 
         Assert.IsGreaterThan(1, rangeCalls);
-        Assert.IsTrue(handle.IsCompleted);
         foreach (var visitsForItem in visits)
         {
             Assert.AreEqual(1, visitsForItem);
@@ -278,7 +274,7 @@ public sealed class JobHandleTests
         using var world = global::StarEcs.Ecs.CreateWorld<LastRangeWorld>();
         using var blockedRangeStarted = new ManualResetEventSlim(false);
         using var releaseBlockedRange = new ManualResetEventSlim(false);
-        var state = new CallbackJobState<LastRangeWorld>((start, _) =>
+        var state = new CallbackJob<LastRangeWorld>((start, _) =>
         {
             if (start == 0)
             {
@@ -291,18 +287,18 @@ public sealed class JobHandleTests
 
         try
         {
-            handle = JobScheduler.Schedule(state, 0, 4_096);
+            handle = Schedule(state, 0, 4_096);
             scheduled = true;
             Assert.IsTrue(blockedRangeStarted.Wait(TimeSpan.FromSeconds(10)), "The blocked range never started.");
             Assert.IsFalse(handle.IsCompleted);
             releaseBlockedRange.Set();
             handle.Complete();
-            Assert.IsTrue(handle.IsCompleted);
+            scheduled = false;
         }
         finally
         {
             releaseBlockedRange.Set();
-            if (scheduled && !handle.IsCompleted)
+            if (scheduled)
             {
                 handle.Complete();
             }
@@ -314,23 +310,23 @@ public sealed class JobHandleTests
     public void Complete_executes_work_from_the_global_concurrent_queue()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<HelpingWorld>();
-        var workerCount = ProgramState.Scheduler.WorkerCount;
+        var workerCount = Scheduler.Engine.WorkerCount;
         using var workersBlocked = new CountdownEvent(workerCount);
         using var releaseWorkers = new ManualResetEventSlim(false);
-        var blocker = new CallbackJobState<HelpingWorld>((_, _) =>
+        var blocker = new CallbackJob<HelpingWorld>((_, _) =>
         {
             workersBlocked.Signal();
             releaseWorkers.Wait();
         });
-        var blockerHandle = JobScheduler.Schedule(blocker, 0, workerCount, stealPollInterval: int.MaxValue);
+        var blockerHandle = Schedule(blocker, 0, workerCount);
 
         try
         {
             Assert.IsTrue(workersBlocked.Wait(TimeSpan.FromSeconds(10)), "The scheduler workers did not all reach the blocking job.");
             var completingThread = Environment.CurrentManagedThreadId;
             var executionThread = 0;
-            var target = new CallbackJobState<HelpingWorld>((_, _) => executionThread = Environment.CurrentManagedThreadId);
-            var targetHandle = JobScheduler.Schedule(target, 0, 1);
+            var target = new CallbackJob<HelpingWorld>((_, _) => executionThread = Environment.CurrentManagedThreadId);
+            var targetHandle = Schedule(target, 0, 1);
             targetHandle.Complete();
             Assert.AreEqual(completingThread, executionThread);
         }
@@ -342,78 +338,12 @@ public sealed class JobHandleTests
     }
 
     [TestMethod]
-    public void Async_completion_state_is_created_lazily_and_shared()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<AsyncWorld>();
-        using var started = new ManualResetEventSlim(false);
-        using var release = new ManualResetEventSlim(false);
-        var state = new CallbackJobState<AsyncWorld>((_, _) =>
-        {
-            started.Set();
-            release.Wait();
-        });
-        var handle = JobScheduler.Schedule(state, 0, 1);
-
-        try
-        {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The asynchronous job never started.");
-            Assert.IsFalse(state.HasAsyncCompletion);
-            var first = handle.Async().AsTask();
-            var second = handle.Async().AsTask();
-            Assert.IsTrue(state.HasAsyncCompletion);
-            Assert.AreSame(first, second);
-            release.Set();
-            first.GetAwaiter().GetResult();
-            Assert.AreSame(first, handle.Async().AsTask());
-        }
-        finally
-        {
-            release.Set();
-            handle.Complete();
-        }
-    }
-
-    [TestMethod]
-    public void Async_transfers_failure_observation_from_the_world_to_the_shared_task()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<AsyncObservationWorld>();
-        using var started = new ManualResetEventSlim(false);
-        using var release = new ManualResetEventSlim(false);
-        var expected = new TestJobException(3);
-        var state = new CallbackJobState<AsyncObservationWorld>((_, _) =>
-        {
-            started.Set();
-            release.Wait();
-            throw expected;
-        });
-        var handle = JobScheduler.Schedule(state, 0, 1);
-
-        try
-        {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The asynchronous job never started.");
-            var completion = handle.Async().AsTask();
-            release.Set();
-            Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The asynchronous job never completed.");
-
-            var entity = global::StarEcs.Ecs.Spawn<AsyncObservationWorld, StorageArchetype>();
-            Assert.IsTrue(entity.IsAlive);
-            var exception = Assert.ThrowsExactly<AggregateException>(() => completion.GetAwaiter().GetResult());
-            Assert.AreSame(expected, exception.InnerExceptions.Single());
-        }
-        finally
-        {
-            release.Set();
-            Assert.ThrowsExactly<AggregateException>(handle.Complete);
-        }
-    }
-
-    [TestMethod]
     public void Failing_completion_releases_the_job_and_invalidates_copies()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<RetainedFailureWorld>();
         var expected = new TestJobException(7);
-        var state = new CallbackJobState<RetainedFailureWorld>((_, _) => throw expected);
-        var firstHandle = JobScheduler.Schedule(state, 0, 1);
+        var state = new CallbackJob<RetainedFailureWorld>((_, _) => throw expected);
+        var firstHandle = Schedule(state, 0, 1);
         var copiedHandle = firstHandle;
 
         var first = Assert.ThrowsExactly<AggregateException>(firstHandle.Complete);
@@ -429,7 +359,7 @@ public sealed class JobHandleTests
         const int itemCount = 4_096;
         var processed = new ConcurrentDictionary<int, byte>();
         var failedRangeEnd = 0;
-        var state = new CallbackJobState<RangeFailureWorld>((start, end) =>
+        var state = new CallbackJob<RangeFailureWorld>((start, end) =>
         {
             if (start == 0)
             {
@@ -442,13 +372,12 @@ public sealed class JobHandleTests
                 processed.TryAdd(index, 0);
             }
         });
-        var handle = JobScheduler.Schedule(state, 0, itemCount, stealPollInterval: int.MaxValue);
+        var handle = Schedule(state, 0, itemCount);
 
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
         var skippedEnd = Volatile.Read(ref failedRangeEnd);
         Assert.IsGreaterThan(1, skippedEnd);
         Assert.IsFalse(processed.ContainsKey(1));
-        Assert.IsTrue(processed.ContainsKey(skippedEnd));
         Assert.IsTrue(processed.ContainsKey(itemCount - 1));
     }
 
@@ -456,8 +385,8 @@ public sealed class JobHandleTests
     public void Failures_from_several_ranges_are_aggregated()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<AggregateFailureWorld>();
-        var state = new CallbackJobState<AggregateFailureWorld>((start, _) => throw new TestJobException(start));
-        var handle = JobScheduler.Schedule(state, 0, 4_096, stealPollInterval: int.MaxValue);
+        var state = new CallbackJob<AggregateFailureWorld>((start, _) => throw new TestJobException(start));
+        var handle = Schedule(state, 0, 4_096);
 
         var exception = Assert.ThrowsExactly<AggregateException>(handle.Complete);
         Assert.IsGreaterThan(1, exception.InnerExceptions.Count);
@@ -467,8 +396,8 @@ public sealed class JobHandleTests
     public void Observing_a_failed_handle_removes_the_world_failure()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ObservedFailureWorld>();
-        var state = new CallbackJobState<ObservedFailureWorld>((_, _) => throw new TestJobException(0));
-        var handle = JobScheduler.Schedule(state, 0, 1);
+        var state = new CallbackJob<ObservedFailureWorld>((_, _) => throw new TestJobException(0));
+        var handle = Schedule(state, 0, 1);
 
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
         var entity = global::StarEcs.Ecs.Spawn<ObservedFailureWorld, StorageArchetype>();
@@ -479,8 +408,8 @@ public sealed class JobHandleTests
     public void Next_world_operation_surfaces_an_unobserved_failure_once()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<PendingFailureWorld>();
-        var state = new CallbackJobState<PendingFailureWorld>((_, _) => throw new TestJobException(0));
-        var handle = JobScheduler.Schedule(state, 0, 1);
+        var state = new CallbackJob<PendingFailureWorld>((_, _) => throw new TestJobException(0));
+        var handle = Schedule(state, 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
 
         Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<PendingFailureWorld, StorageArchetype>());
@@ -494,7 +423,7 @@ public sealed class JobHandleTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<BufferFailureWorld>();
         var expected = new TestJobException(0);
-        var handle = JobScheduler.Schedule(new CallbackJobState<BufferFailureWorld>((_, _) => throw expected), 0, 1);
+        var handle = Schedule(new CallbackJob<BufferFailureWorld>((_, _) => throw expected), 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
         try
         {
@@ -518,7 +447,7 @@ public sealed class JobHandleTests
         global::StarEcs.Ecs.SpawnBuffered<ReceiptFailureWorld, StorageArchetype>(out var pending);
         global::StarEcs.Ecs.Replay<ReceiptFailureWorld>();
         var expected = new TestJobException(0);
-        var handle = JobScheduler.Schedule(new CallbackJobState<ReceiptFailureWorld>((_, _) => throw expected), 0, 1);
+        var handle = Schedule(new CallbackJob<ReceiptFailureWorld>((_, _) => throw expected), 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
         try
         {
@@ -541,7 +470,7 @@ public sealed class JobHandleTests
         using var release = new ManualResetEventSlim();
         Exception? callbackFailure = null;
         Exception? disposalFailure = null;
-        var handle = JobScheduler.Schedule(new CallbackJobState<DisposalAccessWorld>((_, _) =>
+        var handle = Schedule(new CallbackJob<DisposalAccessWorld>((_, _) =>
         {
             started.Set();
             release.Wait();
@@ -577,7 +506,7 @@ public sealed class JobHandleTests
         {
             release.Set();
             Assert.IsTrue(disposalThread.Join(TimeSpan.FromSeconds(10)));
-            handle.Complete();
+            Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
         }
 
         Assert.IsNull(disposalFailure);
@@ -591,13 +520,14 @@ public sealed class JobHandleTests
         using var otherWorld = global::StarEcs.Ecs.CreateWorld<OtherDisposalWorld>();
         using var started = new ManualResetEventSlim(false);
         using var release = new ManualResetEventSlim(false);
-        var state = new CallbackJobState<DisposalWaitWorld>((_, _) =>
+        var state = new CallbackJob<DisposalWaitWorld>((_, _) =>
         {
             started.Set();
             release.Wait();
         });
-        var handle = JobScheduler.Schedule(state, 0, 1);
+        var handle = Schedule(state, 0, 1);
 
+        var consumed = false;
         try
         {
             Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The blocked world job never started.");
@@ -605,12 +535,13 @@ public sealed class JobHandleTests
             Assert.IsFalse(handle.IsCompleted);
             release.Set();
             WorldState<DisposalWaitWorld>.CompleteJobsAndThrowFailures();
-            Assert.IsTrue(handle.IsCompleted);
+            consumed = true;
+            Assert.ThrowsExactly<ObjectDisposedException>(() => _ = handle.IsCompleted);
         }
         finally
         {
             release.Set();
-            if (!handle.IsCompleted)
+            if (!consumed)
             {
                 handle.Complete();
             }
@@ -618,15 +549,64 @@ public sealed class JobHandleTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void Exhausted_generations_retire_the_slot_instead_of_reusing_an_old_id()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<GenerationWorld>();
+        var index = SlotPool<JobRecord>.Rent();
+        SlotPool<JobRecord>.Get(index).Generation = uint.MaxValue - 1;
+        SlotPool<JobRecord>.Return(index);
+
+        var final = Schedule(new CallbackJob<GenerationWorld>((_, _) => { }), 0, 1);
+        var finalId = Unsafe.As<JobHandle, ulong>(ref final);
+        Assert.AreEqual((uint)(index + 1), (uint)finalId);
+        Assert.AreEqual(uint.MaxValue, (uint)(finalId >> 32));
+        final.Complete();
+
+        var next = Schedule(new CallbackJob<GenerationWorld>((_, _) => { }), 0, 1);
+        try
+        {
+            var nextId = Unsafe.As<JobHandle, ulong>(ref next);
+            Assert.AreNotEqual((uint)finalId, (uint)nextId);
+            Assert.ThrowsExactly<ObjectDisposedException>(final.Complete);
+        }
+        finally
+        {
+            next.Complete();
+        }
+    }
+
+    [TestMethod]
+    public void Rejected_registration_releases_the_callback_payload()
+    {
+        var target = ScheduleWithInactiveWorld();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.IsFalse(target.IsAlive, "A rejected job retained its callback payload.");
+    }
+
+    [TestMethod]
+    public void Consumed_failure_releases_its_exception_references()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<FailureRetentionWorld>();
+        var failure = ScheduleAndConsumeFailure();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        Assert.IsFalse(failure.IsAlive, "A returned slot retained its job exception.");
+    }
+
+    [TestMethod]
     public void World_completion_surfaces_an_unobserved_failure()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<DisposalFailureWorld>();
-        var state = new CallbackJobState<DisposalFailureWorld>((_, _) => throw new TestJobException(0));
-        var handle = JobScheduler.Schedule(state, 0, 1);
+        var state = new CallbackJob<DisposalFailureWorld>((_, _) => throw new TestJobException(0));
+        var handle = Schedule(state, 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
 
         Assert.ThrowsExactly<AggregateException>(WorldState<DisposalFailureWorld>.CompleteJobsAndThrowFailures);
-        Assert.ThrowsExactly<AggregateException>(handle.Complete);
+        Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
     }
 
     [TestMethod]
@@ -637,22 +617,22 @@ public sealed class JobHandleTests
         using var releaseFirst = new ManualResetEventSlim(false);
         var firstFailure = new TestJobException(1);
         var secondFailure = new TestJobException(2);
-        var firstState = new CallbackJobState<MultipleDisposalFailureWorld>((_, _) =>
+        var firstState = new CallbackJob<MultipleDisposalFailureWorld>((_, _) =>
         {
             firstStarted.Set();
             releaseFirst.Wait();
             throw firstFailure;
         });
-        var secondState = new CallbackJobState<MultipleDisposalFailureWorld>((_, _) => throw secondFailure);
-        var firstHandle = JobScheduler.Schedule(firstState, 0, 1);
+        var secondState = new CallbackJob<MultipleDisposalFailureWorld>((_, _) => throw secondFailure);
+        var firstHandle = Schedule(firstState, 0, 1);
         Assert.IsTrue(firstStarted.Wait(TimeSpan.FromSeconds(10)), "The first failing job never started.");
-        var secondHandle = JobScheduler.Schedule(secondState, 0, 1);
+        var secondHandle = Schedule(secondState, 0, 1);
         releaseFirst.Set();
         Assert.IsTrue(SpinWait.SpinUntil(() => firstHandle.IsCompleted && secondHandle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing jobs never completed.");
 
         var exception = Assert.ThrowsExactly<AggregateException>(WorldState<MultipleDisposalFailureWorld>.CompleteJobsAndThrowFailures);
-        Assert.ThrowsExactly<AggregateException>(firstHandle.Complete);
-        Assert.ThrowsExactly<AggregateException>(secondHandle.Complete);
+        Assert.ThrowsExactly<ObjectDisposedException>(firstHandle.Complete);
+        Assert.ThrowsExactly<ObjectDisposedException>(secondHandle.Complete);
         CollectionAssert.AreEquivalent(new Exception[] { firstFailure, secondFailure }, exception.InnerExceptions.ToArray());
     }
 
@@ -661,9 +641,9 @@ public sealed class JobHandleTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<OwnerPublicationWorld>();
         var calls = 0;
-        var state = new CallbackJobState<OwnerPublicationWorld>((_, _) => Interlocked.Increment(ref calls));
+        var state = new CallbackJob<OwnerPublicationWorld>((_, _) => Interlocked.Increment(ref calls));
 
-        var handle = EcsTestHost.RunOnOwner(() => JobScheduler.Schedule(state, 0, 1));
+        var handle = EcsTestHost.RunOnOwner(() => Schedule(state, 0, 1));
         handle.Complete();
 
         Assert.AreEqual(1, calls);
@@ -674,24 +654,47 @@ public sealed class JobHandleTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<NonOwnerPublicationWorld>();
         var calls = 0;
-        var state = new CallbackJobState<NonOwnerPublicationWorld>((_, _) => Interlocked.Increment(ref calls));
+        var state = new CallbackJob<NonOwnerPublicationWorld>((_, _) => Interlocked.Increment(ref calls));
 
-        var handle = JobScheduler.Schedule(state, 0, 1);
+        var handle = Schedule(state, 0, 1);
         handle.Complete();
 
         Assert.AreEqual(1, calls);
     }
 
-    private sealed class CallbackJobState<TWorld> : JobState<TWorld>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ScheduleWithInactiveWorld()
+    {
+        var target = new object();
+        var weak = new WeakReference(target);
+        var job = new CallbackJob<InactiveWorld>((_, _) => GC.KeepAlive(target));
+        Assert.ThrowsExactly<InvalidOperationException>(() => Schedule(job, 0, 1));
+        return weak;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference ScheduleAndConsumeFailure()
+    {
+        var expected = new TestJobException(1);
+        var weak = new WeakReference(expected);
+        var handle = Schedule(new CallbackJob<FailureRetentionWorld>((_, _) => throw expected), 0, 1);
+        Assert.ThrowsExactly<AggregateException>(handle.Complete);
+        return weak;
+    }
+
+    private static JobHandle Schedule<TWorld>(CallbackJob<TWorld> job, int start, int end) =>
+        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, start, end);
+
+    private readonly struct CallbackJob<TWorld> : IRangeJob
     {
         private readonly Action<int, int> _callback;
 
-        internal CallbackJobState(Action<int, int> callback)
+        internal CallbackJob(Action<int, int> callback)
         {
             _callback = callback;
         }
 
-        protected override void ExecuteRange(int start, int end) => _callback(start, end);
+        public void ExecuteRange(int start, int end) => _callback(start, end);
     }
 
     private sealed class TestJobException(int rangeStart) : Exception($"Range {rangeStart} failed.");

@@ -505,7 +505,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var uniforms = query.Parameters.Where(static parameter => parameter.Kind == QueryParameterKind.Uniform).ToArray();
         var components = query.Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write).ToArray();
 
-        AppendLine(source, indent, "private sealed class " + stateName + "<TWorld> : global::StarEcs.JobState<TWorld>");
+        AppendLine(source, indent, "private readonly struct " + stateName + "<TWorld> : global::StarEcs.Scheduling.IRangeJob");
         AppendLine(source, indent, "{");
         indent++;
         if (!query.Method.IsStatic)
@@ -534,21 +534,25 @@ public sealed class EcsGenerator : IIncrementalGenerator
             constructorParameters.Add(uniforms[index].Parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) + " uniform" + index);
         }
 
-        AppendLine(source, indent, "internal " + stateName + "(" + string.Join(", ", constructorParameters) + ")");
-        AppendLine(source, indent, "{");
-        if (!query.Method.IsStatic)
+        if (constructorParameters.Count != 0)
         {
-            AppendLine(source, indent + 1, "_target = target;");
+            AppendLine(source, indent, "internal " + stateName + "(" + string.Join(", ", constructorParameters) + ")");
+            AppendLine(source, indent, "{");
+            if (!query.Method.IsStatic)
+            {
+                AppendLine(source, indent + 1, "_target = target;");
+            }
+
+            for (var index = 0; index < uniforms.Length; index++)
+            {
+                AppendLine(source, indent + 1, "_uniform" + index + " = uniform" + index + ";");
+            }
+
+            AppendLine(source, indent, "}");
+            source.AppendLine();
         }
 
-        for (var index = 0; index < uniforms.Length; index++)
-        {
-            AppendLine(source, indent + 1, "_uniform" + index + " = uniform" + index + ";");
-        }
-
-        AppendLine(source, indent, "}");
-        source.AppendLine();
-        AppendLine(source, indent, "protected override void ExecuteRange(int start, int end)");
+        AppendLine(source, indent, "public void ExecuteRange(int start, int end)");
         AppendLine(source, indent, "{");
         indent++;
         AppendLine(source, indent, "var generations = global::StarEcs.GeneratedQuery.GetGenerations<TWorld, " + archetype + ">();");
@@ -655,7 +659,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         stateArguments.AddRange(uniformArguments);
         AppendLine(source, indent, "var " + stateVariableName + " = new " + stateName + "<" + worldTypeName + ">(" + string.Join(", ", stateArguments) + ");");
         AppendLine(source, indent,
-            "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ">(" + stateVariableName + ", " + usedLengthName + ");");
+            "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + stateName + "<" + worldTypeName + ">>(" + stateVariableName + ", " + usedLengthName + ");");
         indent--;
         AppendLine(source, indent, "}");
     }
@@ -675,11 +679,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
     {
         if (declarations.Count == 0)
         {
-            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "() => " + methodName + "<global::StarEcs.MainWorld>();");
+            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "() => " + methodName + "<global::StarEcs.MainWorld>();");
             return;
         }
 
-        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "(");
+        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "(");
         for (var index = 0; index < declarations.Count; index++)
         {
             AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ") =>" : ","));
@@ -697,11 +701,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
     {
         if (declarations.Count == 0)
         {
-            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<" + worldTypeName + ">()");
+            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "<" + worldTypeName + ">()");
             return;
         }
 
-        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.JobHandle " + methodName + "<" + worldTypeName + ">(");
+        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "<" + worldTypeName + ">(");
         for (var index = 0; index < declarations.Count; index++)
         {
             AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ")" : ","));

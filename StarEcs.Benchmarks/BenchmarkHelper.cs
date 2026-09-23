@@ -75,14 +75,14 @@ internal sealed class BenchmarkHelper
 
 internal static class BenchmarkSchedulerModeExtensions
 {
-    internal static SchedulerFeatures Features(this BenchmarkSchedulerMode mode) => mode switch
+    internal static SchedulerThreadingMode Features(this BenchmarkSchedulerMode mode) => mode switch
     {
-        BenchmarkSchedulerMode.SingleThreaded => SchedulerFeatures.SingleThreaded,
-        BenchmarkSchedulerMode.Parallel => SchedulerFeatures.Direct | SchedulerFeatures.Concurrent,
+        BenchmarkSchedulerMode.SingleThreaded => SchedulerThreadingMode.SingleThreaded,
+        BenchmarkSchedulerMode.Parallel => SchedulerThreadingMode.MultiThreaded,
         _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, null),
     };
 
-    internal static void Validate(this BenchmarkSchedulerMode mode, Scheduler scheduler)
+    internal static void Validate(this BenchmarkSchedulerMode mode, SchedulerEngine scheduler)
     {
         if (mode == BenchmarkSchedulerMode.SingleThreaded ? scheduler.WorkerCount != 0 : scheduler.WorkerCount == 0)
         {

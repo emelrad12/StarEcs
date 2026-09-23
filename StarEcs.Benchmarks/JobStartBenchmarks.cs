@@ -37,7 +37,6 @@ public class HandwrittenJobBenchmarks
 [MedianColumn]
 public class EcsJobBenchmarks
 {
-    private EcsLifetime _ecs = null!;
     private IDisposable _world = null!;
     private int _setupThreadId;
 
@@ -89,14 +88,14 @@ public class EcsJobBenchmarks
         }
 
         _world.Dispose();
-        _ecs.Dispose();
+        Ecs.Dispose();
     }
 
     private void Setup<TWorld>(int count)
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        _ecs = Ecs.Initialize(SchedulerMode.Features());
-        SchedulerMode.Validate(ProgramState.Scheduler);
+        Ecs.Initialize(SchedulerMode.Features());
+        SchedulerMode.Validate(StarEcs.Scheduling.Scheduler.Engine);
         _world = Ecs.CreateWorld<TWorld>();
         EcsJobWorkload.Populate<TWorld>(count);
     }
@@ -203,12 +202,16 @@ internal static class JobStartBenchmarkValidation
 
     private static ulong RunEcs<TWorld>(BenchmarkSchedulerMode mode, int count)
     {
-        using var ecs = Ecs.Initialize(mode.Features());
-        mode.Validate(ProgramState.Scheduler);
-        using var world = Ecs.CreateWorld<TWorld>();
-        EcsJobWorkload.Populate<TWorld>(count);
-        EcsJobWorkload.Run<TWorld>(count);
-        return EcsJobWorkload.Checksum<TWorld>(count);
+        Ecs.Initialize(mode.Features());
+        try
+        {
+            mode.Validate(StarEcs.Scheduling.Scheduler.Engine);
+            using var world = Ecs.CreateWorld<TWorld>();
+            EcsJobWorkload.Populate<TWorld>(count);
+            EcsJobWorkload.Run<TWorld>(count);
+            return EcsJobWorkload.Checksum<TWorld>(count);
+        }
+        finally { Ecs.Dispose(); }
     }
 }
 

@@ -11,7 +11,6 @@ namespace StarEcs.Benchmarks;
 public class EcsUsageBenchmarks
 {
     private EcsUsageScenario _scenario = null!;
-    private EcsLifetime _ecs = null!;
     private int _setupThreadId;
 
     [Params(BenchmarkSchedulerMode.SingleThreaded, BenchmarkSchedulerMode.Parallel)]
@@ -21,8 +20,8 @@ public class EcsUsageBenchmarks
     public void Setup()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        _ecs = Ecs.Initialize(SchedulerMode.Features());
-        SchedulerMode.Validate(ProgramState.Scheduler);
+        Ecs.Initialize(SchedulerMode.Features());
+        SchedulerMode.Validate(StarEcs.Scheduling.Scheduler.Engine);
         _scenario = new();
     }
 
@@ -41,7 +40,7 @@ public class EcsUsageBenchmarks
         }
 
         _scenario.Dispose();
-        _ecs.Dispose();
+        Ecs.Dispose();
     }
 }
 
@@ -100,25 +99,29 @@ internal sealed class EcsUsageScenario : IDisposable
 
     internal static EcsUsageValidationResult RunValidation(BenchmarkSchedulerMode mode)
     {
-        using var ecs = Ecs.Initialize(mode.Features());
-        mode.Validate(ProgramState.Scheduler);
-        using var scenario = new EcsUsageScenario();
-        var initialGenerations = GeneratedQuery.GetGenerations<UsageWorld, BenchmarkEntity>().ToArray();
-        var stableResult = scenario.StableFrame();
-        var stableHash = scenario.StateHash(stableResult, initialGenerations);
-        var replacedEntities = scenario._entities[..ChurnBatchSize].ToArray();
-        var churnResult = scenario.ChurnFrame();
-        var replacedCount = 0;
-        for (var index = 0; index < replacedEntities.Length; index++)
+        Ecs.Initialize(mode.Features());
+        try
         {
-            var replacement = scenario._entities[index];
-            if (!replacedEntities[index].IsAlive && replacement.IsAlive && replacedEntities[index].Generation != replacement.Generation)
+            mode.Validate(StarEcs.Scheduling.Scheduler.Engine);
+            using var scenario = new EcsUsageScenario();
+            var initialGenerations = GeneratedQuery.GetGenerations<UsageWorld, BenchmarkEntity>().ToArray();
+            var stableResult = scenario.StableFrame();
+            var stableHash = scenario.StateHash(stableResult, initialGenerations);
+            var replacedEntities = scenario._entities[..ChurnBatchSize].ToArray();
+            var churnResult = scenario.ChurnFrame();
+            var replacedCount = 0;
+            for (var index = 0; index < replacedEntities.Length; index++)
             {
-                replacedCount++;
+                var replacement = scenario._entities[index];
+                if (!replacedEntities[index].IsAlive && replacement.IsAlive && replacedEntities[index].Generation != replacement.Generation)
+                {
+                    replacedCount++;
+                }
             }
-        }
 
-        return new(stableHash, scenario.StateHash(churnResult, initialGenerations), GeneratedQuery.GetActiveCount<UsageWorld, BenchmarkEntity>(), replacedCount);
+            return new(stableHash, scenario.StateHash(churnResult, initialGenerations), GeneratedQuery.GetActiveCount<UsageWorld, BenchmarkEntity>(), replacedCount);
+        }
+        finally { Ecs.Dispose(); }
     }
 
     public void Dispose()

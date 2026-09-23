@@ -8,7 +8,6 @@ public class EcsCoreBenchmarks
 {
     private const int EntityCount = 10_000;
     private readonly List<IDisposable> _worlds = [];
-    private EcsLifetime _ecs = null!;
     private int _setupThreadId;
 
     [Params(BenchmarkSchedulerMode.SingleThreaded, BenchmarkSchedulerMode.Parallel)]
@@ -18,8 +17,8 @@ public class EcsCoreBenchmarks
     public void Setup()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        _ecs = Ecs.Initialize(SchedulerMode.Features());
-        SchedulerMode.Validate(ProgramState.Scheduler);
+        Ecs.Initialize(SchedulerMode.Features());
+        SchedulerMode.Validate(StarEcs.Scheduling.Scheduler.Engine);
         CreateWorld<GeneratedDenseWorld>();
         CreateWorld<GeneratedSparseWorld>();
         CreateWorld<ManagedReferenceWorld>();
@@ -63,7 +62,7 @@ public class EcsCoreBenchmarks
             _worlds[index].Dispose();
         }
 
-        _ecs.Dispose();
+        Ecs.Dispose();
     }
 
     private void CreateWorld<TWorld>() => _worlds.Add(Ecs.CreateWorld<TWorld>());
@@ -168,15 +167,14 @@ public class EcsMutationBenchmarks
     private readonly PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[] _pendingEntities = new PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
     private readonly List<IDisposable> _worlds = [];
     private MutationBuffer<BufferedMutationWorld> _buffer = null!;
-    private EcsLifetime _ecs = null!;
     private int _setupThreadId;
 
     [GlobalSetup]
     public void Setup()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        _ecs = Ecs.Initialize(BenchmarkSchedulerMode.SingleThreaded.Features());
-        BenchmarkSchedulerMode.SingleThreaded.Validate(ProgramState.Scheduler);
+        Ecs.Initialize(BenchmarkSchedulerMode.SingleThreaded.Features());
+        BenchmarkSchedulerMode.SingleThreaded.Validate(StarEcs.Scheduling.Scheduler.Engine);
         _worlds.Add(Ecs.CreateWorld<DirectMutationWorld>());
         _worlds.Add(Ecs.CreateWorld<BufferedMutationWorld>());
         _buffer = Ecs.CreateBuffer<BufferedMutationWorld>();
@@ -231,7 +229,7 @@ public class EcsMutationBenchmarks
             _worlds[index].Dispose();
         }
 
-        _ecs.Dispose();
+        Ecs.Dispose();
     }
 }
 

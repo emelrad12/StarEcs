@@ -8,7 +8,7 @@ internal sealed unsafe class SchedulerWorker
     private readonly ThreadAffinityTarget? _affinityTarget;
     private DirectMailboxSlice _directQueue;
     private readonly bool _hasDirectQueue;
-    private readonly Scheduler _scheduler;
+    private readonly SchedulerEngine _scheduler;
     private readonly ManualResetEventSlim _startupComplete = new(false, spinCount: 0);
     private readonly Thread _thread;
     private readonly ManualResetEventSlim _workAvailable = new(false, spinCount: 0);
@@ -18,7 +18,7 @@ internal sealed unsafe class SchedulerWorker
     private long _wakeSignalCount;
 
     internal SchedulerWorker(
-        Scheduler scheduler,
+        SchedulerEngine scheduler,
         int workerIndex,
         bool hasDirectQueue,
         DirectMailboxSlice directQueue,
@@ -99,7 +99,6 @@ internal sealed unsafe class SchedulerWorker
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void RunScheduler()
     {
-        var completionBatcher = new CompletionBatcher();
         var idleBackoff = WorkerIdleBackoff.CreateForCurrentPlatform();
         idleBackoff.Begin(Stopwatch.GetTimestamp());
 
@@ -107,75 +106,66 @@ internal sealed unsafe class SchedulerWorker
         var sleeping = false;
         var executedWork = false;
 
-        try
+        while (true)
         {
-            while (true)
+            if (TryTakeWork(out var item))
             {
-                if (TryTakeWork(out var item))
+                _scheduler.Execute(item);
+                executedWork = true;
+                continue;
+            }
+
+            if (Volatile.Read(ref _stopRequested) != 0)
+            {
+                return;
+            }
+
+            _scheduler.RequestSteal();
+
+            if (executedWork)
+            {
+                idleBackoff.Begin(Stopwatch.GetTimestamp());
+                timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
+                sleeping = false;
+                executedWork = false;
+            }
+
+            if (sleeping)
+            {
+                Volatile.Write(ref _isWaiting, 1);
+                _workAvailable.Reset();
+
+                // Recheck after Reset so publication cannot be lost between the
+                // producer observing _isWaiting and this worker going to sleep.
+                if (TryTakeWork(out item))
                 {
-                    _scheduler.Execute(item, ref completionBatcher);
+                    Volatile.Write(ref _isWaiting, 0);
+                    _scheduler.Execute(item);
                     executedWork = true;
                     continue;
                 }
 
-                completionBatcher.Flush();
-
                 if (Volatile.Read(ref _stopRequested) != 0)
                 {
+                    Volatile.Write(ref _isWaiting, 0);
                     return;
                 }
 
-                _scheduler.RequestSteal();
-
-                if (executedWork)
-                {
-                    idleBackoff.Begin(Stopwatch.GetTimestamp());
-                    timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
-                    sleeping = false;
-                    executedWork = false;
-                }
-
-                if (sleeping)
-                {
-                    Volatile.Write(ref _isWaiting, 1);
-                    _workAvailable.Reset();
-
-                    // Recheck after Reset so publication cannot be lost between the
-                    // producer observing _isWaiting and this worker going to sleep.
-                    if (TryTakeWork(out item))
-                    {
-                        Volatile.Write(ref _isWaiting, 0);
-                        _scheduler.Execute(item, ref completionBatcher);
-                        executedWork = true;
-                        continue;
-                    }
-
-                    if (Volatile.Read(ref _stopRequested) != 0)
-                    {
-                        Volatile.Write(ref _isWaiting, 0);
-                        return;
-                    }
-
-                    _workAvailable.Wait(WorkerIdleBackoff.SleepMilliseconds);
-                    Volatile.Write(ref _isWaiting, 0);
-                    continue;
-                }
-
-                WorkerIdleBackoff.LowPowerPause();
-                timestampChecksRemaining--;
-
-                if (timestampChecksRemaining != 0)
-                {
-                    continue;
-                }
-
-                timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
-                sleeping = idleBackoff.ShouldSleep(Stopwatch.GetTimestamp());
+                _workAvailable.Wait(WorkerIdleBackoff.SleepMilliseconds);
+                Volatile.Write(ref _isWaiting, 0);
+                continue;
             }
-        }
-        finally
-        {
-            completionBatcher.Flush();
+
+            WorkerIdleBackoff.LowPowerPause();
+            timestampChecksRemaining--;
+
+            if (timestampChecksRemaining != 0)
+            {
+                continue;
+            }
+
+            timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
+            sleeping = idleBackoff.ShouldSleep(Stopwatch.GetTimestamp());
         }
     }
 

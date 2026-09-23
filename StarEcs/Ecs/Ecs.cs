@@ -6,17 +6,6 @@ public readonly struct MainWorld;
 
 public sealed class InvalidEntityException : InvalidOperationException;
 
-public sealed class EcsLifetime : IDisposable
-{
-    private readonly OneShotDisposal _disposal = new();
-
-    internal EcsLifetime()
-    {
-    }
-
-    public void Dispose() => _disposal.Dispose(ProgramState.Dispose);
-}
-
 public sealed class WorldLifetime<TWorld> : IDisposable
 {
     private readonly OneShotDisposal _disposal = new();
@@ -30,15 +19,16 @@ public sealed class WorldLifetime<TWorld> : IDisposable
 
 public static class Ecs
 {
-    public static EcsLifetime Initialize() => Initialize(SchedulerFeatures.Direct | SchedulerFeatures.Concurrent);
+    public static void Initialize() => Initialize(SchedulerThreadingMode.MultiThreaded);
 
-    internal static EcsLifetime Initialize(SchedulerFeatures schedulerFeatures)
+    internal static void Initialize(SchedulerThreadingMode mode)
     {
-        var lifetime = new EcsLifetime();
-        ProgramState.Initialize(schedulerFeatures);
-        return lifetime;
+        Scheduler.Initialize(mode);
+        try { ProgramState.Initialize(); }
+        catch { Scheduler.Dispose(); throw; }
     }
 
+    public static void Dispose() => ProgramState.Dispose();
     public static WorldLifetime<MainWorld> CreateWorld() => CreateWorld<MainWorld>();
 
     public static WorldLifetime<TWorld> CreateWorld<TWorld>()
@@ -102,20 +92,14 @@ internal static class ProgramState
 {
     private static readonly Lock Sync = new();
     private static int _activeWorldCount;
-    private static Scheduler? _scheduler;
+    private static JobGroup? _guard;
 
-    internal static Scheduler Scheduler => _scheduler ?? throw new InvalidOperationException("StarEcs is not initialized.");
-
-    internal static void Initialize(SchedulerFeatures schedulerFeatures)
+    internal static void Initialize()
     {
         lock (Sync)
         {
-            if (_scheduler is not null)
-            {
-                throw new InvalidOperationException("StarEcs is already initialized.");
-            }
-
-            _scheduler = new(schedulerFeatures);
+            if (_guard is not null) throw new InvalidOperationException("StarEcs is already initialized.");
+            _guard = Scheduler.CreateJobGroup();
         }
     }
 
@@ -123,65 +107,60 @@ internal static class ProgramState
     {
         lock (Sync)
         {
-            if (_scheduler is null)
-            {
-                throw new InvalidOperationException("StarEcs must be initialized before creating a world.");
-            }
-
+            if (_guard is null) throw new InvalidOperationException("StarEcs must be initialized before creating a world.");
             _activeWorldCount++;
         }
     }
 
     internal static void WorldDisposed()
     {
-        lock (Sync)
-        {
-            _activeWorldCount--;
-        }
+        lock (Sync) { _activeWorldCount--; }
     }
 
     internal static void ThrowIfWorldsActive()
     {
         lock (Sync)
         {
-            if (_activeWorldCount != 0)
-            {
-                throw new InvalidOperationException("All StarEcs worlds must be disposed before disposing StarEcs.");
-            }
+            if (_activeWorldCount != 0) throw new InvalidOperationException("All StarEcs worlds must be disposed before disposing StarEcs.");
         }
     }
 
     internal static void Dispose()
     {
+        JobGroup guard;
         lock (Sync)
         {
-            if (_activeWorldCount != 0)
-            {
-                throw new InvalidOperationException("All StarEcs worlds must be disposed before disposing StarEcs.");
-            }
-
-            var scheduler = _scheduler ?? throw new InvalidOperationException("StarEcs is not initialized.");
-            scheduler.Dispose();
-            _scheduler = null;
+            if (_activeWorldCount != 0) throw new InvalidOperationException("All StarEcs worlds must be disposed before disposing StarEcs.");
+            guard = _guard ?? throw new InvalidOperationException("StarEcs is not initialized.");
+            _guard = null;
         }
+
+        try { guard.CompleteAndClose(); }
+        finally { Scheduler.Dispose(); }
     }
 }
-
 internal static class WorldState<TWorld>
 {
     private static readonly Lock Sync = new();
     private static bool _active;
-    private static JobState? _activeJobs;
+    private static JobGroup? _jobs;
     private static bool _disposing;
     private static MutationBuffer<TWorld>? _defaultBuffer;
     private static HashSet<MutationBuffer<TWorld>>? _explicitBuffers;
-    private static JobState? _failedJobs;
     private static List<ModuleRegistration>? _modules;
     private static long _nextPendingId;
     private static Dictionary<long, PendingResult>? _pendingResults;
     private static int _pendingReservations;
     private static int _version;
 
+    internal static JobGroup Jobs
+    {
+        get
+        {
+            ThrowIfInactive();
+            return _jobs!;
+        }
+    }
     internal static int Version => Volatile.Read(ref _version);
 
     internal static void ThrowIfBuffersNotEmpty()
@@ -196,10 +175,9 @@ internal static class WorldState<TWorld>
     internal static void CompleteJobsAndThrowFailures()
     {
         ThrowIfUnavailable();
-        CompleteJobs();
-        ThrowPendingFailures();
+        _jobs!.Complete();
+        _jobs.ThrowPendingFailures();
     }
-
     internal static void Create()
     {
         lock (Sync)
@@ -210,11 +188,10 @@ internal static class WorldState<TWorld>
             }
 
             ProgramState.WorldCreated();
-            _activeJobs = null;
+            _jobs = Scheduler.CreateJobGroup();
             _defaultBuffer = null;
             _disposing = false;
             _explicitBuffers = null;
-            _failedJobs = null;
             _modules = null;
             _pendingResults = null;
             _pendingReservations = 0;
@@ -230,37 +207,25 @@ internal static class WorldState<TWorld>
 
     internal static void Dispose()
     {
-        while (true)
+        JobGroup jobs;
+        lock (Sync)
         {
-            CompleteJobsAndThrowFailures();
-            lock (Sync)
-            {
-                ThrowIfUnavailable();
-                if (_activeJobs is not null || _failedJobs is not null)
-                {
-                    continue;
-                }
-
-                var buffers = GetBuffersCore();
-                ThrowIfBuffersNotEmptyCore();
-                _disposing = true;
-                foreach (var buffer in buffers)
-                {
-                    buffer.InvalidateForWorldDisposal();
-                }
-
-                break;
-            }
+            ThrowIfUnavailable();
+            ThrowIfBuffersNotEmptyCore();
+            jobs = _jobs!;
         }
+
+        AggregateException? failure = null;
+        try { jobs.CompleteAndClose(); }
+        catch (AggregateException exception) { failure = exception; }
 
         lock (Sync)
         {
+            _disposing = true;
+            foreach (var buffer in GetBuffersCore()) buffer.InvalidateForWorldDisposal();
             if (_modules is not null)
             {
-                foreach (var module in _modules)
-                {
-                    module.ClearAll();
-                }
+                foreach (var module in _modules) module.ClearAll();
             }
 
             _defaultBuffer = null;
@@ -268,104 +233,14 @@ internal static class WorldState<TWorld>
             _modules = null;
             _pendingResults = null;
             _pendingReservations = 0;
+            _jobs = null;
             Volatile.Write(ref _active, false);
             _disposing = false;
             ProgramState.WorldDisposed();
         }
+
+        if (failure is not null) throw failure;
     }
-
-    internal static void RegisterJob(JobState job)
-    {
-        while (true)
-        {
-            JobState? failure;
-            lock (Sync)
-            {
-                ThrowIfUnavailable();
-                failure = _failedJobs;
-                if (failure is null)
-                {
-                    job.ActiveNext = _activeJobs;
-                    if (_activeJobs is not null)
-                    {
-                        _activeJobs.ActivePrevious = job;
-                    }
-
-                    _activeJobs = job;
-                    job.IsActiveTracked = true;
-                    return;
-                }
-            }
-
-            if (failure.ObservePendingFailure() is { } exception)
-            {
-                throw exception;
-            }
-        }
-    }
-
-    internal static void JobFinishing(JobState job, bool failed)
-    {
-        if (!failed)
-        {
-            return;
-        }
-
-        lock (Sync)
-        {
-            if (job.IsFailureObserved)
-            {
-                return;
-            }
-
-            job.FailedNext = _failedJobs;
-            if (_failedJobs is not null)
-            {
-                _failedJobs.FailedPrevious = job;
-            }
-
-            Volatile.Write(ref _failedJobs, job);
-            job.IsFailureTracked = true;
-        }
-    }
-
-    internal static void JobCompleted(JobState job)
-    {
-        lock (Sync)
-        {
-            RemoveActiveJob(job);
-        }
-    }
-
-    internal static void FailureObserved(JobState job)
-    {
-        lock (Sync)
-        {
-            if (!job.IsFailureTracked)
-            {
-                return;
-            }
-
-            if (job.FailedPrevious is null)
-            {
-                Volatile.Write(ref _failedJobs, job.FailedNext);
-            }
-            else
-            {
-                job.FailedPrevious.FailedNext = job.FailedNext;
-            }
-
-            if (job.FailedNext is not null)
-            {
-                job.FailedNext.FailedPrevious = job.FailedPrevious;
-            }
-
-            job.FailedPrevious = null;
-            job.FailedNext = null;
-            job.IsFailureTracked = false;
-        }
-    }
-
     internal static void RegisterStorage(SchemaModule module, int localId, Action clear)
     {
         ThrowIfInactive();
@@ -529,51 +404,6 @@ internal static class WorldState<TWorld>
         ThrowPendingFailures();
     }
 
-    private static void CompleteJobs()
-    {
-        while (true)
-        {
-            JobState? job;
-            lock (Sync)
-            {
-                job = _activeJobs;
-            }
-
-            if (job is null)
-            {
-                return;
-            }
-
-            job.WaitForCompletion();
-        }
-    }
-
-    private static void RemoveActiveJob(JobState job)
-    {
-        if (!job.IsActiveTracked)
-        {
-            return;
-        }
-
-        if (job.ActivePrevious is null)
-        {
-            _activeJobs = job.ActiveNext;
-        }
-        else
-        {
-            job.ActivePrevious.ActiveNext = job.ActiveNext;
-        }
-
-        if (job.ActiveNext is not null)
-        {
-            job.ActiveNext.ActivePrevious = job.ActivePrevious;
-        }
-
-        job.ActivePrevious = null;
-        job.ActiveNext = null;
-        job.IsActiveTracked = false;
-    }
-
     private static void ThrowIfBuffersNotEmptyCore()
     {
         _defaultBuffer?.ThrowIfNotEmpty();
@@ -617,41 +447,7 @@ internal static class WorldState<TWorld>
         }
     }
 
-    private static void ThrowPendingFailures()
-    {
-        AggregateException? firstFailure = null;
-        List<Exception>? combinedFailures = null;
-        while (Volatile.Read(ref _failedJobs) is { } failure)
-        {
-            if (failure.ObservePendingFailure() is { } exception)
-            {
-                if (firstFailure is null)
-                {
-                    firstFailure = exception;
-                    continue;
-                }
-
-                if (combinedFailures is null)
-                {
-                    combinedFailures = new(firstFailure.InnerExceptions.Count + exception.InnerExceptions.Count);
-                    combinedFailures.AddRange(firstFailure.InnerExceptions);
-                }
-
-                combinedFailures.AddRange(exception.InnerExceptions);
-            }
-        }
-
-        if (combinedFailures is not null)
-        {
-            throw new AggregateException(combinedFailures);
-        }
-
-        if (firstFailure is not null)
-        {
-            throw firstFailure;
-        }
-    }
-
+    private static void ThrowPendingFailures() => _jobs!.ThrowPendingFailures();
     private sealed class ModuleRegistration
     {
         private readonly Action?[] _clearActions;

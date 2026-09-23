@@ -11,7 +11,6 @@ public sealed class EcsTestHost
     private static Thread? _ownerThread;
     private static Exception? _startupFailure;
     private static Exception? _shutdownFailure;
-    private static EcsLifetime? _lifetime;
     private static int _cleanupStarted;
 
     [AssemblyInitialize]
@@ -78,7 +77,7 @@ public sealed class EcsTestHost
     {
         try
         {
-            _lifetime = global::StarEcs.Ecs.Initialize();
+            global::StarEcs.Ecs.Initialize();
         }
         catch (Exception exception)
         {
@@ -101,7 +100,7 @@ public sealed class EcsTestHost
                 action();
             }
 
-            _lifetime!.Dispose();
+            global::StarEcs.Ecs.Dispose();
         }
         catch (Exception exception)
         {

@@ -164,6 +164,12 @@ public sealed class StorageLifetimeTests
     }
 
     [TestMethod]
+    public void EcsInitializationPinsTheSchedulerWithoutAWorld()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => EcsTestHost.RunOnOwner(() => { StarEcs.Scheduling.Scheduler.Dispose(); return 0; }));
+    }
+
+    [TestMethod]
     public void One_shot_disposal_stays_consumed_when_the_disposal_body_throws()
     {
         var disposal = new OneShotDisposal();
@@ -183,11 +189,9 @@ public sealed class StorageLifetimeTests
     }
 
     [TestMethod]
-    public void Lifetime_tokens_are_sealed_and_have_no_finalizers()
+    public void World_lifetime_token_is_sealed_and_has_no_finalizer()
     {
-        Assert.IsTrue(typeof(EcsLifetime).IsSealed);
         Assert.IsTrue(typeof(WorldLifetime<FirstIsolatedWorld>).IsSealed);
-        Assert.IsNull(typeof(EcsLifetime).GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
         Assert.IsNull(typeof(WorldLifetime<FirstIsolatedWorld>).GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
     }
 
