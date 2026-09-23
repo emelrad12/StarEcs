@@ -12,6 +12,7 @@ public sealed class StorageLifetimeTests
     private readonly struct DuplicateCreationWorld;
     private readonly struct SecondDisposeWorld;
     private readonly struct GuardWorld;
+    private readonly struct WrongThreadShutdownWorld;
     private readonly struct HistoryWorld;
     private readonly struct DirectRetirementWorld;
     private readonly struct BufferedRetirementWorld;
@@ -167,6 +168,13 @@ public sealed class StorageLifetimeTests
     public void EcsInitializationPinsTheSchedulerWithoutAWorld()
     {
         Assert.ThrowsExactly<InvalidOperationException>(() => EcsTestHost.RunOnOwner(() => { StarEcs.Scheduling.Scheduler.Dispose(); return 0; }));
+    }
+
+    [TestMethod]
+    public void WrongThreadEcsShutdownLeavesTheProgramActive()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(global::StarEcs.Ecs.Dispose);
+        using var world = global::StarEcs.Ecs.CreateWorld<WrongThreadShutdownWorld>();
     }
 
     [TestMethod]

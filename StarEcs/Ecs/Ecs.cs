@@ -93,6 +93,7 @@ internal static class ProgramState
     private static readonly Lock Sync = new();
     private static int _activeWorldCount;
     private static JobGroup? _guard;
+    private static int _ownerThreadId;
 
     internal static void Initialize()
     {
@@ -100,6 +101,7 @@ internal static class ProgramState
         {
             if (_guard is not null) throw new InvalidOperationException("StarEcs is already initialized.");
             _guard = Scheduler.CreateJobGroup();
+            _ownerThreadId = Environment.CurrentManagedThreadId;
         }
     }
 
@@ -132,7 +134,9 @@ internal static class ProgramState
         {
             if (_activeWorldCount != 0) throw new InvalidOperationException("All StarEcs worlds must be disposed before disposing StarEcs.");
             guard = _guard ?? throw new InvalidOperationException("StarEcs is not initialized.");
+            if (Environment.CurrentManagedThreadId != _ownerThreadId) throw new InvalidOperationException("StarEcs must be disposed on its initializing thread.");
             _guard = null;
+            _ownerThreadId = 0;
         }
 
         try { guard.CompleteAndClose(); }
