@@ -1,0 +1,158 @@
+using System.Collections.Concurrent;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace StarEcs.Tests.Updates;
+
+[TestClass]
+[DoNotParallelize]
+public sealed class ManagerBagTests
+{
+    private static readonly ConcurrentQueue<string> DisposalOrder = new();
+
+    [TestMethod]
+    public void Declared_dependencies_are_ready_and_each_manager_has_one_instance()
+    {
+        using var bag = ManagerBag.Create([typeof(DependentManager), typeof(RootManager), typeof(OtherManager)]);
+
+        Assert.AreSame(bag.Get<RootManager>(), bag.Get<DependentManager>().Root);
+        Assert.AreSame(bag.Get<RootManager>(), bag.Get<RootManager>());
+    }
+
+    [TestMethod]
+    public void Constructor_cannot_read_an_undeclared_manager_even_when_it_is_ready()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(UndeclaredLookupManager), typeof(RootManager), typeof(OtherManager)]));
+    }
+
+    [TestMethod]
+    public void Missing_dependency_is_rejected()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(MissingDependencyManager)]));
+    }
+
+    [TestMethod]
+    public void Dependency_cycle_is_rejected()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(CycleA), typeof(CycleB)]));
+    }
+
+    [TestMethod]
+    public void Duplicate_manager_types_are_rejected()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(OtherManager), typeof(OtherManager)]));
+    }
+
+    [TestMethod]
+    public void Unmarked_manager_type_is_rejected()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(NotAManager)]));
+    }
+
+    [TestMethod]
+    public void Manager_without_bag_constructor_is_rejected()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(NoBagConstructorManager)]));
+    }
+
+    [TestMethod]
+    public void Disposal_reverses_dependency_construction_order()
+    {
+        ClearDisposalOrder();
+        var bag = ManagerBag.Create([typeof(DisposableDependentManager), typeof(DisposableManager)]);
+        bag.Dispose();
+
+        CollectionAssert.AreEqual(new[] { "dependent", "root" }, DisposalOrder.ToArray());
+    }
+
+    [TestMethod]
+    public void Failed_constructor_disposes_completed_managers()
+    {
+        ClearDisposalOrder();
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(ThrowingConstructorManager), typeof(DisposableManager)]));
+        CollectionAssert.AreEqual(new[] { "root" }, DisposalOrder.ToArray());
+    }
+
+    private static void ClearDisposalOrder()
+    {
+        while (DisposalOrder.TryDequeue(out _)) { }
+    }
+
+    [IsManager]
+    private sealed class OtherManager
+    {
+        public OtherManager(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    [RequiresManager<OtherManager>]
+    private sealed class RootManager
+    {
+        public RootManager(ManagerBag managers) => managers.Get<OtherManager>();
+    }
+
+    [IsManager]
+    [RequiresManager<RootManager>]
+    private sealed class DependentManager
+    {
+        public RootManager Root { get; }
+
+        public DependentManager(ManagerBag managers) => Root = managers.Get<RootManager>();
+    }
+
+    [IsManager]
+    [RequiresManager<RootManager>]
+    private sealed class UndeclaredLookupManager
+    {
+        public UndeclaredLookupManager(ManagerBag managers) => managers.Get<OtherManager>();
+    }
+
+    private sealed class NotAManager;
+
+    [IsManager]
+    private sealed class NoBagConstructorManager;
+
+    [IsManager]
+    [RequiresManager<NotAManager>]
+    private sealed class MissingDependencyManager
+    {
+        public MissingDependencyManager(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    [RequiresManager<CycleB>]
+    private sealed class CycleA
+    {
+        public CycleA(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    [RequiresManager<CycleA>]
+    private sealed class CycleB
+    {
+        public CycleB(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    private sealed class DisposableManager : IDisposable
+    {
+        public DisposableManager(ManagerBag managers) { }
+
+        public void Dispose() => DisposalOrder.Enqueue("root");
+    }
+
+    [IsManager]
+    [RequiresManager<DisposableManager>]
+    private sealed class DisposableDependentManager : IDisposable
+    {
+        public DisposableDependentManager(ManagerBag managers) => managers.Get<DisposableManager>();
+
+        public void Dispose() => DisposalOrder.Enqueue("dependent");
+    }
+
+    [IsManager]
+    [RequiresManager<DisposableManager>]
+    private sealed class ThrowingConstructorManager
+    {
+        public ThrowingConstructorManager(ManagerBag managers) => throw new InvalidOperationException("construction failed");
+    }
+}
