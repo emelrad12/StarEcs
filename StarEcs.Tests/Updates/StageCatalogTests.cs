@@ -26,13 +26,22 @@ public sealed class StageCatalogTests
     [TestMethod]
     public void Relation_cycle_is_rejected_during_catalog_construction()
     {
-        Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(BaseStage), typeof(CycleA), typeof(CycleB)]));
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() =>
+            StageCatalog.Create([typeof(BaseStage), typeof(CycleA), typeof(CycleB)]));
+        StringAssert.Contains(failure.Message, nameof(CycleA));
+        StringAssert.Contains(failure.Message, nameof(CycleB));
     }
 
     [TestMethod]
     public void Stage_with_instance_data_is_rejected()
     {
         Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(StatefulStage)]));
+    }
+
+    [TestMethod]
+    public void Stage_with_inherited_instance_data_is_rejected()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(InheritedStateStage)]));
     }
 
     [IsStage] private sealed class BaseStage;
@@ -48,4 +57,6 @@ public sealed class StageCatalogTests
     [IsStageThatUpdatesAfter<CycleB>] private sealed class CycleA;
     [IsStageThatUpdatesAfter<CycleA>] private sealed class CycleB;
     [IsStage] private sealed class StatefulStage { public int Value = 1; }
+    private class StatefulParent { public int Value = 1; }
+    [IsStage] private sealed class InheritedStateStage : StatefulParent;
 }

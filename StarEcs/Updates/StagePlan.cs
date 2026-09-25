@@ -24,9 +24,12 @@ internal sealed class StageCatalog
             {
                 throw new InvalidOperationException($"{type} is not a unique concrete stage class.");
             }
-            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).Length != 0)
+            for (Type? current = type; current is not null && current != typeof(object); current = current.BaseType)
             {
-                throw new InvalidOperationException($"Stage {type} cannot contain instance data.");
+                if (current.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).Length != 0)
+                {
+                    throw new InvalidOperationException($"Stage {type} contains instance data on {current}.");
+                }
             }
 
             bool isBase = type.IsDefined(typeof(IsStageAttribute), false);
@@ -149,7 +152,12 @@ internal sealed class StageCatalog
             }
         }
 
-        if (visited != remaining.Length) throw new InvalidOperationException("Stage relations contain a cycle.");
+        if (visited != remaining.Length)
+        {
+            Type[] unresolved = Enumerable.Range(0, remaining.Length).Where(node => remaining[node] != 0)
+                .Select(node => stages[node / 3].Type).Distinct().ToArray();
+            throw new InvalidOperationException($"Stage relations contain a cycle. Unresolved stages: {string.Join(", ", unresolved.Select(type => type.ToString()))}.");
+        }
         return predecessors.Select(list => list.ToArray()).ToArray();
     }
 

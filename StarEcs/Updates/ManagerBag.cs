@@ -25,7 +25,8 @@ public sealed class ManagerBag : IDisposable
                 throw new InvalidOperationException($"{type} is not a concrete marked manager class.");
             }
 
-            ConstructorInfo? constructor = type.GetConstructor(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic, null, [typeof(ManagerBag)], null);
+            ConstructorInfo? constructor = type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .SingleOrDefault(candidate => candidate.GetParameters() is [{ ParameterType: var parameterType }] && parameterType == typeof(ManagerBag));
             if (constructor is null) throw new InvalidOperationException($"Manager {type} needs a constructor accepting ManagerBag.");
             if (!constructors.TryAdd(type, constructor)) throw new InvalidOperationException($"Manager {type} is registered more than once.");
         }

@@ -55,6 +55,12 @@ public sealed class ManagerBagTests
     }
 
     [TestMethod]
+    public void Constructor_accepting_object_does_not_count_as_bag_constructor()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(ObjectConstructorManager)]));
+    }
+
+    [TestMethod]
     public void Disposal_reverses_dependency_construction_order()
     {
         ClearDisposalOrder();
@@ -110,6 +116,12 @@ public sealed class ManagerBagTests
 
     [IsManager]
     private sealed class NoBagConstructorManager;
+
+    [IsManager]
+    private sealed class ObjectConstructorManager
+    {
+        public ObjectConstructorManager(object dependency) { }
+    }
 
     [IsManager]
     [RequiresManager<NotAManager>]
