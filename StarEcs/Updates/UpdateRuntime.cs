@@ -42,6 +42,18 @@ public sealed class UpdateRuntime : IDisposable
         foreach (Type manager in managers)
         {
             if (manager is null) throw new InvalidOperationException("A registered manager type is null.");
+            for (Type? baseType = manager.BaseType; baseType is not null && baseType != typeof(object); baseType = baseType.BaseType)
+            {
+                foreach (MethodInfo inherited in baseType.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (inherited.GetCustomAttributesData().Any(attribute => attribute.AttributeType.IsGenericType &&
+                        attribute.AttributeType.GetGenericTypeDefinition() == typeof(UpdatesInAttribute<>)))
+                    {
+                        throw new InvalidOperationException($"Manager {manager} inherits annotated update method {baseType}.{inherited.Name}.");
+                    }
+                }
+            }
+
             foreach (MethodInfo method in manager.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             {
                 Type[] targets = method.GetCustomAttributesData().Select(attribute => attribute.AttributeType)

@@ -133,6 +133,13 @@ public sealed class UpdateRuntimeTests
     }
 
     [TestMethod]
+    public void Inherited_update_method_is_rejected_at_startup()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(InheritedUpdateManager)], rules));
+    }
+
+    [TestMethod]
     public async Task Overlapping_tick_is_rejected()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
@@ -320,6 +327,17 @@ public sealed class UpdateRuntimeTests
     {
         public MissingStageManager(ManagerBag managers) { }
         [UpdatesIn<UnknownStage>] private void Update(UpdateContext context) { }
+    }
+
+    private class UpdateManagerBase
+    {
+        [UpdatesIn<BaseStage>] protected void Update(UpdateContext context) { }
+    }
+
+    [IsManager]
+    private sealed class InheritedUpdateManager : UpdateManagerBase
+    {
+        public InheritedUpdateManager(ManagerBag managers) { }
     }
 
     private sealed class UpdateGate(int count) : IDisposable
