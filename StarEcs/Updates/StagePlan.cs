@@ -24,6 +24,10 @@ internal sealed class StageCatalog
             {
                 throw new InvalidOperationException($"{type} is not a unique concrete stage class.");
             }
+            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).Length != 0)
+            {
+                throw new InvalidOperationException($"Stage {type} cannot contain instance data.");
+            }
 
             bool isBase = type.IsDefined(typeof(IsStageAttribute), false);
             var relations = new List<StageRelation>();

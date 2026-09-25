@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using StarEcs;
 using StarEcs.Scheduling;
 
@@ -10,7 +11,7 @@ internal static class Program
         Ecs.Initialize();
         try
         {
-            Console.WriteLine("StarEcs Phase 5 example");
+            Console.WriteLine("StarEcs example");
             Console.WriteLine("EntityWithOneComponent: SharedComponent");
             Console.WriteLine("EntityWithMultipleComponents: SharedComponent, ValueComponent, ManagedReferenceComponent");
 
@@ -64,6 +65,15 @@ internal static class Program
                 Console.WriteLine($"Explicit buffer entity defaults to: {bufferedEntity.Get<SharedComponent>().Value}");
                 buffer.Destroy(bufferedEntity);
                 buffer.Replay();
+            }
+
+            var updateRules = new UpdatesRules(typeof(ExampleBaseStage));
+            using (var updates = UpdateRuntime.Create(updateRules))
+            {
+                var context = new UpdateContext();
+                context.Set(new StageTrace());
+                updates.RunTickAsync(updateRules, context).GetAwaiter().GetResult();
+                Console.WriteLine($"Stage order: {string.Join(" -> ", context.Get<StageTrace>().Steps)}");
             }
 
             var squares = new int[4];
@@ -126,4 +136,50 @@ public sealed partial class InstanceExampleQueries
     {
         managed.Value = prefix + managed.Value;
     }
+}
+
+[IsStage]
+public sealed class ExampleBaseStage;
+
+[IsStageThatUpdatesBefore<ExampleBaseStage>]
+public sealed class ExampleBeforeStage;
+
+[IsStageThatUpdatesIn<ExampleBaseStage>]
+public sealed class ExampleInStage;
+
+[IsStageThatUpdatesAfter<ExampleBaseStage>]
+public sealed class ExampleAfterStage;
+
+public sealed class StageTrace
+{
+    public ConcurrentQueue<string> Steps { get; } = new();
+}
+
+[IsManager]
+public sealed class ExampleInputManager
+{
+    public ExampleInputManager(ManagerBag managers) { }
+
+    public string Label => "main";
+}
+
+[IsManager]
+[RequiresManager<ExampleInputManager>]
+public sealed class ExampleStageManager
+{
+    private readonly ExampleInputManager _input;
+
+    public ExampleStageManager(ManagerBag managers) => _input = managers.Get<ExampleInputManager>();
+
+    [UpdatesIn<ExampleBeforeStage>]
+    private void Before(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("before");
+
+    [UpdatesIn<ExampleBaseStage>]
+    private void Base(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue($"{_input.Label}:base");
+
+    [UpdatesIn<ExampleInStage>]
+    private void In(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("in");
+
+    [UpdatesIn<ExampleAfterStage>]
+    private void After(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("after");
 }

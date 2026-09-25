@@ -29,6 +29,12 @@ public sealed class StageCatalogTests
         Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(BaseStage), typeof(CycleA), typeof(CycleB)]));
     }
 
+    [TestMethod]
+    public void Stage_with_instance_data_is_rejected()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(StatefulStage)]));
+    }
+
     [IsStage] private sealed class BaseStage;
     [IsStageThatUpdatesBefore<BaseStage>] private sealed class BeforeStage;
     [IsStageThatUpdatesIn<BaseStage>] private sealed class InStage;
@@ -41,4 +47,5 @@ public sealed class StageCatalogTests
     private sealed class Join;
     [IsStageThatUpdatesAfter<CycleB>] private sealed class CycleA;
     [IsStageThatUpdatesAfter<CycleA>] private sealed class CycleB;
+    [IsStage] private sealed class StatefulStage { public int Value = 1; }
 }
