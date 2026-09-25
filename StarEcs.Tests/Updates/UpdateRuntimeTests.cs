@@ -1,0 +1,344 @@
+using System.Collections.Concurrent;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.UpdateFixtures;
+
+namespace StarEcs.Tests.Updates;
+
+[TestClass]
+public sealed class UpdateRuntimeTests
+{
+    [TestMethod]
+    public async Task Stage_phases_run_before_manager_in_and_after_in_order()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        using var runtime = UpdateRuntime.CreateFromTypes(
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseManager)], rules);
+        var context = new UpdateContext();
+        context.Set(new ConcurrentQueue<string>());
+
+        await runtime.RunTickAsync(rules, context);
+
+        CollectionAssert.AreEqual(new[] { "before", "base", "in", "after" }, context.Get<ConcurrentQueue<string>>().ToArray());
+    }
+
+    [TestMethod]
+    public async Task Methods_in_one_stage_run_concurrently()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], rules);
+        using var gate = new UpdateGate(2);
+        var context = new UpdateContext();
+        context.Set(gate);
+
+        Task tick = runtime.RunTickAsync(rules, context);
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        finally { gate.Release.Set(); }
+        await tick;
+    }
+
+    [TestMethod]
+    public async Task Independent_base_stages_run_concurrently()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage), typeof(OtherConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage), typeof(OtherConcurrentStage)], [typeof(IndependentStageManager)], rules);
+        using var gate = new UpdateGate(2);
+        var context = new UpdateContext();
+        context.Set(gate);
+
+        Task tick = runtime.RunTickAsync(rules, context);
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        finally { gate.Release.Set(); }
+        await tick;
+    }
+
+    [TestMethod]
+    public async Task After_descendant_of_before_stage_may_overlap_the_target()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        using var runtime = UpdateRuntime.CreateFromTypes(
+            [typeof(BaseStage), typeof(BeforeStage), typeof(AfterBeforeStage)], [typeof(OverlapManager)], rules);
+        using var gate = new UpdateGate(2);
+        var context = new UpdateContext();
+        context.Set(gate);
+
+        Task tick = runtime.RunTickAsync(rules, context);
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        finally { gate.Release.Set(); }
+        await tick;
+    }
+
+    [TestMethod]
+    public async Task Stage_with_two_relations_executes_once_after_both_bases()
+    {
+        var rules = new UpdatesRules(typeof(JoinBaseA), typeof(JoinBaseB));
+        using var runtime = UpdateRuntime.CreateFromTypes(
+            [typeof(JoinBaseA), typeof(JoinBaseB), typeof(JoinStage)], [typeof(JoinManager)], rules);
+        var context = new UpdateContext();
+        context.Set(new ConcurrentQueue<string>());
+
+        await runtime.RunTickAsync(rules, context);
+
+        CollectionAssert.AreEquivalent(new[] { "A", "B", "join" }, context.Get<ConcurrentQueue<string>>().ToArray());
+        Assert.AreEqual("join", context.Get<ConcurrentQueue<string>>().Last());
+    }
+
+    [TestMethod]
+    public void Profile_waiting_for_unrequested_base_is_rejected_at_startup()
+    {
+        var rules = new UpdatesRules(typeof(JoinBaseA));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes(
+            [typeof(JoinBaseA), typeof(JoinBaseB), typeof(JoinStage)], [typeof(JoinManager)], rules));
+    }
+
+    [TestMethod]
+    public void Related_stage_cannot_be_requested_as_a_base()
+    {
+        var rules = new UpdatesRules(typeof(BeforeStage));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(BeforeStage)], [], rules));
+    }
+
+    [TestMethod]
+    public void Missing_relation_target_is_rejected_at_startup()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(OrphanStage)], [], rules));
+    }
+
+    [TestMethod]
+    public void Relation_cycle_is_rejected_at_startup()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(CycleA), typeof(CycleB)], [], rules));
+    }
+
+    [TestMethod]
+    public void Duplicate_relation_is_rejected_at_startup()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(DuplicateRelationStage)], [], rules));
+    }
+
+    [TestMethod]
+    public void Invalid_update_signature_is_rejected_at_startup()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(InvalidSignatureManager)], rules));
+    }
+
+    [TestMethod]
+    public void Update_method_targeting_an_undeclared_stage_is_rejected_at_startup()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(MissingStageManager)], rules));
+    }
+
+    [TestMethod]
+    public async Task Overlapping_tick_is_rejected()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(BlockingManager)], rules);
+        using var gate = new UpdateGate(1);
+        var context = new UpdateContext();
+        context.Set(gate);
+
+        Task first = runtime.RunTickAsync(rules, context);
+        try
+        {
+            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10)));
+            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.RunTickAsync(rules, new UpdateContext()));
+        }
+        finally { gate.Release.Set(); }
+        await first;
+    }
+
+    [TestMethod]
+    public async Task Runtime_cannot_be_disposed_during_a_tick()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(BlockingManager)], rules);
+        using var gate = new UpdateGate(1);
+        var context = new UpdateContext();
+        context.Set(gate);
+
+        Task tick = runtime.RunTickAsync(rules, context);
+        try
+        {
+            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.ThrowsExactly<InvalidOperationException>(runtime.Dispose);
+        }
+        finally { gate.Release.Set(); }
+        await tick;
+        runtime.Dispose();
+    }
+
+    [TestMethod]
+    public async Task Failure_finishes_started_work_skips_in_stage_and_faults_future_ticks()
+    {
+        var rules = new UpdatesRules(typeof(FailureStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(FailureStage), typeof(FailureInStage)], [typeof(FailingManager)], rules);
+        using var gate = new UpdateGate(2);
+        var context = new UpdateContext();
+        context.Set(gate);
+
+        Task tick = runtime.RunTickAsync(rules, context);
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        finally { gate.Release.Set(); }
+
+        Exception? failure = null;
+        try { await tick; }
+        catch (Exception exception) { failure = exception; }
+        Assert.IsNotNull(failure);
+        Assert.AreEqual(1, gate.Finished);
+        Assert.AreEqual(0, gate.InStageCalls);
+        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.RunTickAsync(rules, new UpdateContext()));
+    }
+
+    [TestMethod]
+    public void Discovery_finds_stage_and_manager_in_another_loaded_assembly()
+    {
+        var declarations = UpdateRuntime.Discover([typeof(ModStage).Assembly]);
+        CollectionAssert.Contains(declarations.Stages, typeof(ModStage));
+        CollectionAssert.Contains(declarations.Managers, typeof(ModManager));
+    }
+
+    [TestMethod]
+    public async Task Manager_from_another_assembly_runs_in_its_stage()
+    {
+        var rules = new UpdatesRules(typeof(ModStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ModStage)], [typeof(ModManager)], rules);
+        var context = new UpdateContext();
+
+        await runtime.RunTickAsync(rules, context);
+
+        Assert.IsTrue(context.TryGet<ModMarker>(out _));
+    }
+
+    [IsStage] private sealed class BaseStage;
+    [IsStageThatUpdatesBefore<BaseStage>] private sealed class BeforeStage;
+    [IsStageThatUpdatesIn<BaseStage>] private sealed class InStage;
+    [IsStageThatUpdatesAfter<BaseStage>] private sealed class AfterStage;
+    [IsStageThatUpdatesAfter<BeforeStage>] private sealed class AfterBeforeStage;
+    [IsStage] private sealed class ConcurrentStage;
+    [IsStage] private sealed class OtherConcurrentStage;
+    [IsStage] private sealed class JoinBaseA;
+    [IsStage] private sealed class JoinBaseB;
+    [IsStageThatUpdatesAfter<JoinBaseA>]
+    [IsStageThatUpdatesAfter<JoinBaseB>]
+    private sealed class JoinStage;
+    [IsStageThatUpdatesAfter<UnknownStage>] private sealed class OrphanStage;
+    [IsStageThatUpdatesAfter<BaseStage>]
+    [IsStageThatUpdatesAfter<BaseStage>]
+    private sealed class DuplicateRelationStage;
+    private sealed class UnknownStage;
+    [IsStageThatUpdatesAfter<CycleB>] private sealed class CycleA;
+    [IsStageThatUpdatesAfter<CycleA>] private sealed class CycleB;
+    [IsStage] private sealed class FailureStage;
+    [IsStageThatUpdatesIn<FailureStage>] private sealed class FailureInStage;
+
+    [IsManager]
+    private sealed class PhaseManager
+    {
+        public PhaseManager(ManagerBag managers) { }
+        [UpdatesIn<BeforeStage>] private void Before(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("before");
+        [UpdatesIn<BaseStage>] private void Base(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("base");
+        [UpdatesIn<InStage>] private void In(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("in");
+        [UpdatesIn<AfterStage>] private void After(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("after");
+    }
+
+    [IsManager]
+    private sealed class ConcurrentMethodManager
+    {
+        public ConcurrentMethodManager(ManagerBag managers) { }
+        [UpdatesIn<ConcurrentStage>] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn<ConcurrentStage>] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+    }
+
+    [IsManager]
+    private sealed class IndependentStageManager
+    {
+        public IndependentStageManager(ManagerBag managers) { }
+        [UpdatesIn<ConcurrentStage>] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn<OtherConcurrentStage>] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+    }
+
+    [IsManager]
+    private sealed class OverlapManager
+    {
+        public OverlapManager(ManagerBag managers) { }
+        [UpdatesIn<BaseStage>] private void Base(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn<AfterBeforeStage>] private void Tail(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+    }
+
+    [IsManager]
+    private sealed class JoinManager
+    {
+        public JoinManager(ManagerBag managers) { }
+        [UpdatesIn<JoinBaseA>] private void A(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("A");
+        [UpdatesIn<JoinBaseB>] private void B(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("B");
+        [UpdatesIn<JoinStage>] private void Join(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("join");
+    }
+
+    [IsManager]
+    private sealed class BlockingManager
+    {
+        public BlockingManager(ManagerBag managers) { }
+        [UpdatesIn<ConcurrentStage>] private void Update(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+    }
+
+    [IsManager]
+    private sealed class FailingManager
+    {
+        public FailingManager(ManagerBag managers) { }
+        [UpdatesIn<FailureStage>]
+        private void Fail(UpdateContext context)
+        {
+            context.Get<UpdateGate>().EnterAndWait();
+            throw new InvalidOperationException("update failed");
+        }
+
+        [UpdatesIn<FailureStage>]
+        private void Finish(UpdateContext context)
+        {
+            var gate = context.Get<UpdateGate>();
+            gate.EnterAndWait();
+            Interlocked.Increment(ref gate.Finished);
+        }
+
+        [UpdatesIn<FailureInStage>]
+        private void In(UpdateContext context) => Interlocked.Increment(ref context.Get<UpdateGate>().InStageCalls);
+    }
+
+    [IsManager]
+    private sealed class InvalidSignatureManager
+    {
+        public InvalidSignatureManager(ManagerBag managers) { }
+        [UpdatesIn<BaseStage>] private int Update(UpdateContext context) => 0;
+    }
+
+    [IsManager]
+    private sealed class MissingStageManager
+    {
+        public MissingStageManager(ManagerBag managers) { }
+        [UpdatesIn<UnknownStage>] private void Update(UpdateContext context) { }
+    }
+
+    private sealed class UpdateGate(int count) : IDisposable
+    {
+        public CountdownEvent Entered { get; } = new(count);
+        public ManualResetEventSlim Release { get; } = new(false);
+        public int Finished;
+        public int InStageCalls;
+
+        public void EnterAndWait()
+        {
+            Entered.Signal();
+            Release.Wait();
+        }
+
+        public void Dispose()
+        {
+            Entered.Dispose();
+            Release.Dispose();
+        }
+    }
+}

@@ -89,17 +89,19 @@ public sealed class ManagerBag : IDisposable
         }
     }
 
-    public T Get<T>() where T : class
+    public T Get<T>() where T : class => (T)Get(typeof(T));
+
+    internal object Get(Type type)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(ManagerBag));
-        Type type = typeof(T);
+        ArgumentNullException.ThrowIfNull(type);
         if (_constructing is not null && !_dependencies[_constructing].Contains(type))
         {
             throw new InvalidOperationException($"Manager {_constructing} did not declare dependency {type}.");
         }
 
         if (!_instances.TryGetValue(type, out object? instance)) throw new InvalidOperationException($"Manager {type} is not constructed.");
-        return (T)instance;
+        return instance;
     }
 
     public void Dispose()
