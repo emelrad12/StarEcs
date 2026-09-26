@@ -1,6 +1,4 @@
-using System.Collections.Concurrent;
 using StarEcs;
-using StarEcs.Scheduling;
 
 namespace StarEcs.Example;
 
@@ -11,203 +9,141 @@ internal static class Program
         Ecs.Initialize();
         try
         {
-            Console.WriteLine("StarEcs example");
-            Console.WriteLine("EntityWithOneComponent: SharedComponent");
-            Console.WriteLine("EntityWithMultipleComponents: SharedComponent, ValueComponent, ManagedReferenceComponent");
+            using var world = Ecs.CreateWorld<SimulationWorld>();
+            var rules = new UpdatesRules(typeof(SimulationStage));
+            using var updates = UpdateRuntime.Create(rules);
 
-            using (var world = Ecs.CreateWorld())
+            for (var frame = 1; frame <= 4; frame++)
             {
-                Entity<EntityWithMultipleComponents> entity = Ecs.Spawn<EntityWithMultipleComponents>();
-                int[] entityVisits = [0];
-                entity.Get<SharedComponent>().Value = 42;
-                entity.Get<ValueComponent>().Value = 1.5f;
-                entity.Get<ManagedReferenceComponent>().Value = "managed data";
-
-                StaticExampleQueries.AddQuery(2).Complete();
-                StaticExampleQueries.CountEntityQuery(entityVisits).Complete();
-                new InstanceExampleQueries().PrefixQuery("main: ").Complete();
-
-                Console.WriteLine(
-                    $"MainWorld entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ValueComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}, visits {entityVisits[0]}");
-                Console.WriteLine($"Alive before destroy: {entity.IsAlive}");
-                Ecs.Destroy(entity);
-                Console.WriteLine($"Alive after destroy: {entity.IsAlive}");
-
-                Ecs.SpawnBuffered<EntityWithOneComponent>(out var pending);
-                Ecs.SpawnBuffered<EntityWithOneComponent>();
-                Ecs.Replay();
-                Entity<EntityWithOneComponent> bufferedEntity = pending.Resolve();
-                bufferedEntity.Get<SharedComponent>().Value = 9;
-                Console.WriteLine($"Default buffer entity: {bufferedEntity.Get<SharedComponent>().Value}");
-                Ecs.DestroyBuffered(bufferedEntity);
-                Ecs.Replay();
-                Console.WriteLine($"Default buffer entity alive after replayed destroy: {bufferedEntity.IsAlive}");
+                var context = new UpdateContext();
+                context.Set(new FrameInput(frame, 1));
+                updates.RunTickAsync(rules, context).GetAwaiter().GetResult();
             }
-
-            using (var world = Ecs.CreateWorld<ExampleWorld>())
-            {
-                Entity<ExampleWorld, EntityWithMultipleComponents> entity = Ecs.Spawn<ExampleWorld, EntityWithMultipleComponents>();
-                int[] entityVisits = [0];
-                entity.Get<SharedComponent>().Value = 7;
-                entity.Get<ValueComponent>().Value = 2;
-                entity.Get<ManagedReferenceComponent>().Value = "managed data";
-
-                StaticExampleQueries.AddQuery<ExampleWorld>(3).Complete();
-                StaticExampleQueries.CountEntityQuery<ExampleWorld>(entityVisits).Complete();
-                new InstanceExampleQueries().PrefixQuery<ExampleWorld>("typed: ").Complete();
-
-                Console.WriteLine($"Typed world entity: {entity.Get<SharedComponent>().Value}, {entity.Get<ManagedReferenceComponent>().Value}, visits {entityVisits[0]}");
-                using MutationBuffer<ExampleWorld> buffer = Ecs.CreateBuffer<ExampleWorld>();
-                buffer.Spawn<EntityWithOneComponent>(out var pending);
-                buffer.Destroy(entity);
-                buffer.Replay();
-                Entity<ExampleWorld, EntityWithOneComponent> bufferedEntity = pending.Resolve();
-                Console.WriteLine($"Explicit buffer entity defaults to: {bufferedEntity.Get<SharedComponent>().Value}");
-                buffer.Destroy(bufferedEntity);
-                buffer.Replay();
-            }
-
-            using (var world = Ecs.CreateWorld())
-            {
-                Entity<EntityWithMultipleComponents> entity = Ecs.Spawn<EntityWithMultipleComponents>();
-                entity.Get<SharedComponent>().Value = 10;
-                entity.Get<ValueComponent>().Value = 2;
-
-                var simulationRules = new UpdatesRules(typeof(ExampleBaseStage));
-                var reportRules = new UpdatesRules(typeof(ExampleReportStage));
-                using var updates = UpdateRuntime.Create(simulationRules, reportRules);
-                for (int tick = 1; tick <= 2; tick++)
-                {
-                    var context = new UpdateContext();
-                    context.Set(new StageTrace());
-                    context.Set(new UpdateMultiplier(tick));
-                    updates.RunTickAsync(simulationRules, context).GetAwaiter().GetResult();
-                    Console.WriteLine($"Simulation tick {tick}: {string.Join(" -> ", context.Get<StageTrace>().Steps)}; shared {entity.Get<SharedComponent>().Value}");
-                }
-
-                var reportContext = new UpdateContext();
-                reportContext.Set(new StageTrace());
-                updates.RunTickAsync(reportRules, reportContext).GetAwaiter().GetResult();
-                Console.WriteLine($"Report profile: {string.Join(" -> ", reportContext.Get<StageTrace>().Steps)}");
-            }
-
-            var squares = new int[4];
-            Scheduler.ParallelFor(0, squares.Length, index => squares[index] = index * index);
-            var sum = 0;
-            var loop = Scheduler.ParallelForEachAsync(squares, value => Interlocked.Add(ref sum, value));
-            loop.Complete();
-            Console.WriteLine($"Parallel sum: {sum}");
         }
         finally { Ecs.Dispose(); }
     }
 }
 
-public readonly struct ExampleWorld;
+public readonly struct SimulationWorld;
 
 [Archetype]
-public partial struct EntityWithOneComponent;
+public partial struct MovingEntity;
 
-[Archetype]
-public partial struct EntityWithMultipleComponents;
-
-[ComponentOf<EntityWithOneComponent>]
-[ComponentOf<EntityWithMultipleComponents>]
-public struct SharedComponent
+[ComponentOf<MovingEntity>]
+public struct Position
 {
     public int Value;
 }
 
-[ComponentOf<EntityWithMultipleComponents>]
-public struct ValueComponent
+[ComponentOf<MovingEntity>]
+public struct Velocity
 {
-    public float Value;
-}
-
-[ComponentOf<EntityWithMultipleComponents>]
-public struct ManagedReferenceComponent
-{
-    public string? Value;
-}
-
-public static partial class StaticExampleQueries
-{
-    [Query<EntityWithMultipleComponents>]
-    private static void Add(ref SharedComponent shared, in ValueComponent value, int multiplier)
-    {
-        shared.Value += (int)value.Value * multiplier;
-    }
-
-    [Query<EntityWithMultipleComponents>]
-    private static void CountEntity<TWorld>(Entity<TWorld, EntityWithMultipleComponents> _, int[] entityVisits)
-    {
-        Interlocked.Increment(ref entityVisits[0]);
-    }
-}
-
-public sealed partial class InstanceExampleQueries
-{
-    [Query<EntityWithMultipleComponents>]
-    private void Prefix(ref ManagedReferenceComponent managed, string prefix)
-    {
-        managed.Value = prefix + managed.Value;
-    }
+    public int Value;
 }
 
 [IsStage]
-public sealed class ExampleBaseStage;
+public sealed class SimulationStage;
 
-[IsStageThatUpdatesBefore<ExampleBaseStage>]
-public sealed class ExampleBeforeStage;
+[IsStageThatUpdatesBefore<SimulationStage>]
+public sealed class CreateStage;
 
-[IsStageThatUpdatesIn<ExampleBaseStage>]
-public sealed class ExampleInStage;
+[IsStageThatUpdatesIn<SimulationStage>]
+public sealed class MeasureStage;
 
-[IsStageThatUpdatesAfter<ExampleBaseStage>]
-public sealed class ExampleAfterStage;
+[IsStageThatUpdatesAfter<SimulationStage>]
+public sealed class FinishStage;
 
-[IsStage]
-public sealed class ExampleReportStage;
-
-public readonly record struct UpdateMultiplier(int Value);
-
-public sealed class StageTrace
-{
-    public ConcurrentQueue<string> Steps { get; } = new();
-}
+public readonly record struct FrameInput(int Number, int Step);
+public readonly record struct FrameSummary(int Count, int PositionSum);
 
 [IsManager]
-public sealed class ExampleInputManager
+public sealed class LifecycleManager : IDisposable
 {
-    public ExampleInputManager(ManagerBag managers) { }
+    private readonly MutationBuffer<SimulationWorld> _buffer;
+    private readonly List<Entity<SimulationWorld, MovingEntity>> _entities = new();
 
-    public string Label => "main";
-}
+    public LifecycleManager(ManagerBag _) => _buffer = Ecs.CreateBuffer<SimulationWorld>();
 
-[IsManager]
-[RequiresManager<ExampleInputManager>]
-public sealed class ExampleStageManager
-{
-    private readonly ExampleInputManager _input;
-    private int _simulationTicks;
+    public int CreatedCount { get; private set; }
 
-    public ExampleStageManager(ManagerBag managers) => _input = managers.Get<ExampleInputManager>();
-
-    [UpdatesIn<ExampleBeforeStage>]
-    private void Before(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("before");
-
-    [UpdatesIn<ExampleBaseStage>]
-    private void Base(UpdateContext context)
+    [UpdatesIn<CreateStage>]
+    private void Create(UpdateContext _)
     {
-        StaticExampleQueries.AddQuery(context.Get<UpdateMultiplier>().Value).Complete();
-        context.Get<StageTrace>().Steps.Enqueue($"{_input.Label}:base#{++_simulationTicks}");
+        _buffer.Spawn<MovingEntity>(out var pending);
+        _buffer.Replay();
+        var entity = pending.Resolve();
+        entity.Get<Position>().Value = 0;
+        entity.Get<Velocity>().Value = 1;
+        _entities.Add(entity);
+        CreatedCount++;
     }
 
-    [UpdatesIn<ExampleInStage>]
-    private void In(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("in");
+    public int RetireFinished()
+    {
+        var retired = 0;
+        for (var index = _entities.Count - 1; index >= 0; index--)
+        {
+            Entity<SimulationWorld, MovingEntity> entity = _entities[index];
+            if (entity.Get<Position>().Value < 3) continue;
+            _buffer.Destroy(entity);
+            _entities.RemoveAt(index);
+            retired++;
+        }
 
-    [UpdatesIn<ExampleAfterStage>]
-    private void After(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("after");
+        _buffer.Replay();
+        return retired;
+    }
 
-    [UpdatesIn<ExampleReportStage>]
-    private void Report(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue($"completed {_simulationTicks} simulation ticks");
+    public void Dispose() => _buffer.Dispose();
+}
+
+[IsManager]
+public sealed partial class MotionManager
+{
+    public MotionManager(ManagerBag _) { }
+
+    [UpdatesIn<SimulationStage>]
+    private void Advance(UpdateContext context) => AdvanceQuery<SimulationWorld>(context.Get<FrameInput>().Step).Complete();
+
+    [Query<MovingEntity>]
+    private void Advance<TWorld>(ref Position position, in Velocity velocity, int step) => position.Value += velocity.Value * step;
+}
+
+[IsManager]
+public sealed partial class SummaryManager
+{
+    public SummaryManager(ManagerBag _) { }
+
+    [UpdatesIn<MeasureStage>]
+    private void Measure(UpdateContext context)
+    {
+        var totals = new int[2];
+        MeasureQuery<SimulationWorld>(totals).Complete();
+        context.Set(new FrameSummary(totals[0], totals[1]));
+    }
+
+    [Query<MovingEntity>]
+    private void Measure<TWorld>(in Position position, int[] totals)
+    {
+        Interlocked.Increment(ref totals[0]);
+        Interlocked.Add(ref totals[1], position.Value);
+    }
+}
+
+[IsManager]
+[RequiresManager<LifecycleManager>]
+public sealed class ReportManager
+{
+    private readonly LifecycleManager _lifecycle;
+
+    public ReportManager(ManagerBag managers) => _lifecycle = managers.Get<LifecycleManager>();
+
+    [UpdatesIn<FinishStage>]
+    private void Report(UpdateContext context)
+    {
+        FrameInput input = context.Get<FrameInput>();
+        FrameSummary summary = context.Get<FrameSummary>();
+        int retired = _lifecycle.RetireFinished();
+        Console.WriteLine($"Frame {input.Number}: created {_lifecycle.CreatedCount}, measured {summary.Count}, position {summary.PositionSum}, retired {retired}");
+    }
 }
