@@ -67,13 +67,28 @@ internal static class Program
                 buffer.Replay();
             }
 
-            var updateRules = new UpdatesRules(typeof(ExampleBaseStage));
-            using (var updates = UpdateRuntime.Create(updateRules))
+            using (var world = Ecs.CreateWorld())
             {
-                var context = new UpdateContext();
-                context.Set(new StageTrace());
-                updates.RunTickAsync(updateRules, context).GetAwaiter().GetResult();
-                Console.WriteLine($"Stage order: {string.Join(" -> ", context.Get<StageTrace>().Steps)}");
+                Entity<EntityWithMultipleComponents> entity = Ecs.Spawn<EntityWithMultipleComponents>();
+                entity.Get<SharedComponent>().Value = 10;
+                entity.Get<ValueComponent>().Value = 2;
+
+                var simulationRules = new UpdatesRules(typeof(ExampleBaseStage));
+                var reportRules = new UpdatesRules(typeof(ExampleReportStage));
+                using var updates = UpdateRuntime.Create(simulationRules, reportRules);
+                for (int tick = 1; tick <= 2; tick++)
+                {
+                    var context = new UpdateContext();
+                    context.Set(new StageTrace());
+                    context.Set(new UpdateMultiplier(tick));
+                    updates.RunTickAsync(simulationRules, context).GetAwaiter().GetResult();
+                    Console.WriteLine($"Simulation tick {tick}: {string.Join(" -> ", context.Get<StageTrace>().Steps)}; shared {entity.Get<SharedComponent>().Value}");
+                }
+
+                var reportContext = new UpdateContext();
+                reportContext.Set(new StageTrace());
+                updates.RunTickAsync(reportRules, reportContext).GetAwaiter().GetResult();
+                Console.WriteLine($"Report profile: {string.Join(" -> ", reportContext.Get<StageTrace>().Steps)}");
             }
 
             var squares = new int[4];
@@ -150,6 +165,11 @@ public sealed class ExampleInStage;
 [IsStageThatUpdatesAfter<ExampleBaseStage>]
 public sealed class ExampleAfterStage;
 
+[IsStage]
+public sealed class ExampleReportStage;
+
+public readonly record struct UpdateMultiplier(int Value);
+
 public sealed class StageTrace
 {
     public ConcurrentQueue<string> Steps { get; } = new();
@@ -168,6 +188,7 @@ public sealed class ExampleInputManager
 public sealed class ExampleStageManager
 {
     private readonly ExampleInputManager _input;
+    private int _simulationTicks;
 
     public ExampleStageManager(ManagerBag managers) => _input = managers.Get<ExampleInputManager>();
 
@@ -175,11 +196,18 @@ public sealed class ExampleStageManager
     private void Before(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("before");
 
     [UpdatesIn<ExampleBaseStage>]
-    private void Base(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue($"{_input.Label}:base");
+    private void Base(UpdateContext context)
+    {
+        StaticExampleQueries.AddQuery(context.Get<UpdateMultiplier>().Value).Complete();
+        context.Get<StageTrace>().Steps.Enqueue($"{_input.Label}:base#{++_simulationTicks}");
+    }
 
     [UpdatesIn<ExampleInStage>]
     private void In(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("in");
 
     [UpdatesIn<ExampleAfterStage>]
     private void After(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue("after");
+
+    [UpdatesIn<ExampleReportStage>]
+    private void Report(UpdateContext context) => context.Get<StageTrace>().Steps.Enqueue($"completed {_simulationTicks} simulation ticks");
 }
