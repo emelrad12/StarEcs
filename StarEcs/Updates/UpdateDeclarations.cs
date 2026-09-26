@@ -2,15 +2,19 @@ using JetBrains.Annotations;
 
 namespace StarEcs;
 
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 public sealed class IsStageAttribute : Attribute;
 
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class IsStageThatUpdatesBeforeAttribute<TStage> : Attribute;
 
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class IsStageThatUpdatesInAttribute<TStage> : Attribute;
 
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class IsStageThatUpdatesAfterAttribute<TStage> : Attribute;
 

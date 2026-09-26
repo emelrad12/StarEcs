@@ -1,13 +1,17 @@
 using System.ComponentModel;
+using JetBrains.Annotations;
 
 namespace StarEcs;
 
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class, Inherited = false)]
 public sealed class ArchetypeAttribute : Attribute;
 
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
 public sealed class ComponentOfAttribute<TArchetype> : Attribute;
 
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class QueryAttribute<TArchetype> : Attribute;
 
