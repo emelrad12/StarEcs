@@ -13,7 +13,7 @@ public sealed class ManagerBag : IDisposable
 
     private ManagerBag() { }
 
-    internal static ManagerBag Create(IEnumerable<Type> managerTypes)
+    public static ManagerBag Create(IEnumerable<Type> managerTypes)
     {
         ArgumentNullException.ThrowIfNull(managerTypes);
         var types = managerTypes.ToArray();
