@@ -359,8 +359,10 @@ internal sealed partial class PhysicsSimulation(ResolvedSettings settings) : IDi
             DistanceProxy targetProxy = otherInfo.Shape!.GetProxy(other.Part);
             for (var part = 0; part < shape.PartCount; part++)
             {
+                // A part already touching at the start hits at fraction 0. Its contact resolves it, so clamping there would hold the body in place
+                // every step, even while it moves away.
                 TimeOfImpactResult result = TimeOfImpact.Compute(shape.GetProxy(part), sweep, targetProxy, still, impact, settings.LinearSlop);
-                if (result.State == TimeOfImpactState.Hit && result.Fraction < impact)
+                if (result.State == TimeOfImpactState.Hit && result.Fraction > 0 && result.Fraction < impact)
                 {
                     impact = result.Fraction;
                 }

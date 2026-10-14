@@ -136,6 +136,18 @@ public sealed partial class PhysicsWorldTest
         private readonly struct TeleportWorld;
         private readonly struct WallWorld;
         private readonly struct HeadOnWorld;
+        private readonly struct LeavingWorld;
+        private readonly struct PressingWorld;
+
+        /// <summary>A tenth-of-a-second step: at 10 units per second, a half-unit box crosses more than half its smallest extent and takes the continuous pass.</summary>
+        private const float CoarseStep = 0.1f;
+
+        /// <summary>A box whose right face starts 0.002 from the wall's left face at x = 1, inside the linear slop: the sweep reports a hit at fraction 0.</summary>
+        private static Entity<TWorld, TestShip> BoxTouchingWall<TWorld>(TestPhysics<TWorld> scope, float velocityX)
+        {
+            scope.Wall(new(2, 0), Shape2D.Polygon(TestOutlines.Box(1, 5)));
+            return scope.Ship(new(0.498f, 0), new(velocityX, 0), Shape2D.Polygon(TestOutlines.Box(0.5f, 0.5f)));
+        }
 
         [TestMethod]
         public void Step_TeleportedBody_IsNotSweptAcrossTheJump()
@@ -163,6 +175,30 @@ public sealed partial class PhysicsWorldTest
             {
                 scope.Run(1);
                 Assert.IsLessThan(10f, ship.Get<TestPose>().Value.Position.X, $"The body passed the wall at step {step}.");
+            }
+        }
+
+        [TestMethod]
+        public void Step_FastBodyLeavingAStaticWallItTouches_MovesItsWholeStep()
+        {
+            using TestPhysics<LeavingWorld> scope = new(TestPhysics<LeavingWorld>.NoDrag);
+            Entity<LeavingWorld, TestShip> ship = BoxTouchingWall(scope, velocityX: -10);
+
+            scope.Physics.Step(CoarseStep);
+
+            Assert.AreEqual(-0.502f, ship.Get<TestPose>().Value.Position.X, 1e-3f);
+        }
+
+        [TestMethod]
+        public void Step_FastBodyPressingIntoAStaticWallItTouches_IsStoppedByItsContact()
+        {
+            using TestPhysics<PressingWorld> scope = new(TestPhysics<PressingWorld>.NoDrag);
+            Entity<PressingWorld, TestShip> ship = BoxTouchingWall(scope, velocityX: 10);
+
+            for (var step = 0; step < 10; step++)
+            {
+                scope.Physics.Step(CoarseStep);
+                Assert.IsLessThan(0.55f, ship.Get<TestPose>().Value.Position.X, $"The body sank into the wall at step {step}.");
             }
         }
 
