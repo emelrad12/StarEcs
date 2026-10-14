@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\StarEcs\StarEcs.csproj" />
     <ProjectReference Include="..\StarEcs.Scheduling\StarEcs.Scheduling.csproj" />
+    <ProjectReference Include="..\StarEcs.Physics\StarEcs.Physics.csproj" />
     <ProjectReference Include="..\StarEcs.Generators\StarEcs.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

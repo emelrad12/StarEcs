@@ -1,4 +1,5 @@
 using StarEcs;
+using StarEcs.Physics;
 
 namespace StarEcs.Example;
 
@@ -143,7 +144,125 @@ public sealed class ReportManager
     {
         FrameInput input = context.Get<FrameInput>();
         FrameSummary summary = context.Get<FrameSummary>();
+        ContactSummary contacts = context.Get<ContactSummary>();
         int retired = _lifecycle.RetireFinished();
         Console.WriteLine($"Frame {input.Number}: created {_lifecycle.CreatedCount}, measured {summary.Count}, position {summary.PositionSum}, retired {retired}");
+        Console.WriteLine($"  physics: contacts begun {contacts.Begun}, body x {contacts.BodyX:0.00}, beam distance {contacts.BeamDistance:0.00}");
     }
+}
+
+[Archetype]
+public partial struct RigidEntity;
+
+[Archetype]
+public partial struct FixedEntity;
+
+[Archetype]
+public partial struct ProbeEntity;
+
+[ComponentOf<RigidEntity>]
+[ComponentOf<FixedEntity>]
+[ComponentOf<ProbeEntity>]
+public struct Pose : IPhysicsComponent<Pose, Transform2D>
+{
+    public Transform2D Value;
+
+    public static ref Transform2D Data(ref Pose component) => ref component.Value;
+}
+
+[ComponentOf<RigidEntity>]
+[ComponentOf<ProbeEntity>]
+public struct Motion : IPhysicsComponent<Motion, Velocity2D>
+{
+    public Velocity2D Value;
+
+    public static ref Velocity2D Data(ref Motion component) => ref component.Value;
+}
+
+[ComponentOf<RigidEntity>]
+public struct Mass : IPhysicsComponent<Mass, Body2D>
+{
+    public Body2D Value;
+
+    public static ref Body2D Data(ref Mass component) => ref component.Value;
+}
+
+[ComponentOf<RigidEntity>]
+[ComponentOf<FixedEntity>]
+public struct Collider : IPhysicsComponent<Collider, Collider2D>
+{
+    public Collider2D Value;
+
+    public static ref Collider2D Data(ref Collider component) => ref component.Value;
+}
+
+[ComponentOf<ProbeEntity>]
+public struct Probe : IPhysicsComponent<Probe, Caster2D>
+{
+    public Caster2D Value;
+
+    public static ref Caster2D Data(ref Probe component) => ref component.Value;
+}
+
+public readonly record struct ContactSummary(int Begun, float BodyX, float BeamDistance);
+
+/// <summary>A body drifts into a fixed barrier while a probe beam measures the barrier from the far side.</summary>
+[IsManager]
+public sealed class PhysicsManager : IDisposable
+{
+    private const float TimeStep = 1 / 60f;
+
+    private readonly PhysicsWorld<SimulationWorld> _physics = PhysicsWorld.Create<SimulationWorld>(new PhysicsSettings());
+    private readonly Entity<SimulationWorld, RigidEntity> _body;
+
+    public PhysicsManager(ManagerBag _)
+    {
+        _physics.AddDynamicBodies<RigidEntity, Pose, Motion, Mass, Collider>();
+        _physics.AddStaticBodies<FixedEntity, Pose, Collider>();
+        _physics.AddCasters<ProbeEntity, Pose, Motion, Probe>();
+
+        _body = Ecs.Spawn<SimulationWorld, RigidEntity>();
+        _body.Get<Pose>().Value.Position = new(-1, 0);
+        _body.Get<Motion>().Value.Linear = new(30, 0);
+        _body.Get<Mass>().Value = new() { Mass = 1, Inertia = 0.1f };
+        _body.Get<Collider>().Value.Shape = Shape2D.Circle(0.5f);
+
+        Entity<SimulationWorld, FixedEntity> barrier = Ecs.Spawn<SimulationWorld, FixedEntity>();
+        barrier.Get<Pose>().Value.Position = new(0.5f, 0);
+        barrier.Get<Collider>().Value.Shape = Shape2D.Polygon([new(0, -2), new(0.5f, -2), new(0.5f, 2), new(0, 2)]);
+
+        Entity<SimulationWorld, ProbeEntity> probe = Ecs.Spawn<SimulationWorld, ProbeEntity>();
+        probe.Get<Pose>().Value = new() { Position = new(5, 0), Rotation = MathF.PI };
+        probe.Get<Probe>().Value = new() { Mode = CasterMode.Beam, Length = 10 };
+    }
+
+    [UpdatesIn<SimulationStage>]
+    private void Step(UpdateContext context)
+    {
+        _physics.Step(TimeStep);
+        ContactCounter contacts = new();
+        _physics.DispatchContactBegins<RigidEntity, FixedEntity, ContactCounter>(contacts).Complete();
+        BeamReader beam = new();
+        _physics.DispatchCastHits<ProbeEntity, FixedEntity, BeamReader>(beam).Complete();
+        context.Set(new ContactSummary(contacts.Count, _body.Get<Pose>().Value.Position.X, beam.Distance));
+    }
+
+    public void Dispose() => _physics.Dispose();
+}
+
+public sealed class ContactCounter : IContactBeginHandler<SimulationWorld, RigidEntity, FixedEntity>
+{
+    private int _count;
+
+    public int Count => _count;
+
+    public void OnContactBegin(Entity<SimulationWorld, RigidEntity> a, Entity<SimulationWorld, FixedEntity> b, in ContactBeginEvent contact) =>
+        Interlocked.Increment(ref _count);
+}
+
+public sealed class BeamReader : ICastHitHandler<SimulationWorld, ProbeEntity, FixedEntity>
+{
+    public float Distance { get; private set; }
+
+    public void OnCastHit(Entity<SimulationWorld, ProbeEntity> caster, Entity<SimulationWorld, FixedEntity> target, in CastHitEvent hit) => Distance = hit.Distance;
 }
