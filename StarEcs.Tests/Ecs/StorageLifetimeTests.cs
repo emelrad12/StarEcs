@@ -203,20 +203,5 @@ public sealed class StorageLifetimeTests
         Assert.IsNull(typeof(WorldLifetime<FirstIsolatedWorld>).GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
     }
 
-    [TestMethod]
-    public void Default_world_shorthand_uses_main_world_storage()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld();
-        Entity<StorageArchetype> entity = global::StarEcs.Ecs.Spawn<StorageArchetype>();
-        ref var scalar = ref entity.Get<ScalarComponent>();
-        scalar.Value = 42;
-
-        Assert.IsTrue(entity.IsAlive);
-        Assert.AreEqual(42, scalar.Value);
-
-        global::StarEcs.Ecs.Destroy(entity);
-        Assert.IsFalse(entity.IsAlive);
-    }
-
     private sealed class TestFailureException : Exception;
 }

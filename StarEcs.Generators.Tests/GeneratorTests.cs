@@ -35,9 +35,10 @@ public sealed class GeneratorTests
     {
         var result = GeneratorTestHost.Run("""
             using StarEcs;
+            public readonly struct World : IWorld;
             public static class Access
             {
-                public static void SpawnVector() => Ecs.Spawn<MainWorld, System.Numerics.Vector2>();
+                public static void SpawnVector() => Ecs.Spawn<World, System.Numerics.Vector2>();
             }
             """);
 
@@ -67,7 +68,7 @@ public sealed class GeneratorTests
             [PartOf(typeof(EntityWithComponent))] public struct Position;
             public static class Access
             {
-                public static ref Position Get(ref Entity<EntityWithComponent> entity) => ref entity.Get<Position>();
+                public static ref Position Get<TWorld>(ref Entity<TWorld, EntityWithComponent> entity) where TWorld : struct, IWorld => ref entity.Get<Position>();
             }
             """);
 
@@ -85,7 +86,7 @@ public sealed class GeneratorTests
             [PartOf(typeof(Asteroid), typeof(Ship))] public struct Position;
             public static class Access
             {
-                public static ref Position Get(ref Entity<Ship> entity) => ref entity.Get<Position>();
+                public static ref Position Get<TWorld>(ref Entity<TWorld, Ship> entity) where TWorld : struct, IWorld => ref entity.Get<Position>();
             }
             """);
 
@@ -109,7 +110,7 @@ public sealed class GeneratorTests
             {{declarations}}
             public static class Access
             {
-                public static ref Position Get(ref Entity<Ship> entity) => ref entity.Get<Position>();
+                public static ref Position Get<TWorld>(ref Entity<TWorld, Ship> entity) where TWorld : struct, IWorld => ref entity.Get<Position>();
             }
             """);
 
@@ -133,7 +134,7 @@ public sealed class GeneratorTests
             [WithGroup(typeof(Library.Body))] public struct Ship : IArchetype;
             public static class Access
             {
-                public static ref Library.Position Get(ref Entity<Ship> entity) => ref entity.Get<Library.Position>();
+                public static ref Library.Position Get<TWorld>(ref Entity<TWorld, Ship> entity) where TWorld : struct, IWorld => ref entity.Get<Library.Position>();
             }
             """, library);
 
@@ -153,7 +154,7 @@ public sealed class GeneratorTests
             using StarEcs;
             public static class Access
             {
-                public static ref Mod.Fuel Get(ref Entity<Game.Ship> entity) => ref entity.Get<Mod.Fuel>();
+                public static ref Mod.Fuel Get<TWorld>(ref Entity<TWorld, Game.Ship> entity) where TWorld : struct, IWorld => ref entity.Get<Mod.Fuel>();
             }
             """, game, mod);
 
@@ -173,7 +174,7 @@ public sealed class GeneratorTests
             [WithGroup(typeof(A))] public struct Ship : IArchetype;
             public static class Access
             {
-                public static ref Position Get(ref Entity<Ship> entity) => ref entity.Get<Position>();
+                public static ref Position Get<TWorld>(ref Entity<TWorld, Ship> entity) where TWorld : struct, IWorld => ref entity.Get<Position>();
             }
             """);
 
@@ -190,7 +191,7 @@ public sealed class GeneratorTests
             public struct MissingComponent;
             public static class Access
             {
-                public static ref MissingComponent Get(ref Entity<EntityWithComponent> entity) => ref entity.Get<MissingComponent>();
+                public static ref MissingComponent Get<TWorld>(ref Entity<TWorld, EntityWithComponent> entity) where TWorld : struct, IWorld => ref entity.Get<MissingComponent>();
             }
             """);
 
@@ -206,7 +207,8 @@ public sealed class GeneratorTests
             public struct EntityWithComponent : IArchetype;
             public static class Access
             {
-                public static ref TComponent Get<TComponent>(ref Entity<EntityWithComponent> entity) where TComponent : struct => ref entity.Get<TComponent>();
+                public static ref TComponent Get<TWorld, TComponent>(ref Entity<TWorld, EntityWithComponent> entity) where TWorld : struct, IWorld where TComponent : struct =>
+                    ref entity.Get<TComponent>();
             }
             """);
 
@@ -228,7 +230,7 @@ public sealed class GeneratorTests
             public delegate ref T Getter<T>();
             public static class Access
             {
-                public static Getter<{{component}}> Bind<TComponent>(Entity<Ship> entity) where TComponent : struct => entity.Get<{{component}}>;
+                public static Getter<{{component}}> Bind<TWorld, TComponent>(Entity<TWorld, Ship> entity) where TWorld : struct, IWorld where TComponent : struct => entity.Get<{{component}}>;
             }
             """);
 
@@ -256,7 +258,7 @@ public sealed class GeneratorTests
             public struct MissingComponent;
             public static class Access
             {
-                public static {{component}}? Read(Entity<Ship>? entity) => entity?.Get<{{component}}>();
+                public static {{component}}? Read<TWorld>(Entity<TWorld, Ship>? entity) where TWorld : struct, IWorld => entity?.Get<{{component}}>();
             }
             """);
 

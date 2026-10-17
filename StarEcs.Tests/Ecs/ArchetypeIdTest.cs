@@ -57,7 +57,7 @@ public class ArchetypeIdTest
             using var world = global::StarEcs.Ecs.CreateWorld<IsAliveWorld>();
             object entity = DefaultEntity(typeof(IsAliveWorld));
 
-            AssertOutsideSchema(() => entity.GetType().GetProperty(nameof(Entity<StarEcs.MainWorld, Storage.StorageArchetype>.IsAlive))!.GetValue(entity));
+            AssertOutsideSchema(() => entity.GetType().GetProperty(nameof(Entity<IsAliveWorld, Storage.StorageArchetype>.IsAlive))!.GetValue(entity));
         }
 
         [TestMethod]

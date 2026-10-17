@@ -88,13 +88,13 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
             entityType = entityType.TypeArguments[0] as INamedTypeSymbol;
         }
 
-        if (entityType is null || entityType.ContainingNamespace.ToDisplayString() != "StarEcs" || entityType.Name != "Entity" || entityType.Arity is < 1 or > 2)
+        if (entityType is null || entityType.ContainingNamespace.ToDisplayString() != "StarEcs" || entityType.Name != "Entity" || entityType.Arity != 2)
         {
             return null;
         }
 
         var componentSyntax = name.TypeArgumentList.Arguments[0];
-        return new(entityType.TypeArguments[entityType.Arity - 1], context.SemanticModel.GetTypeInfo(componentSyntax).Type, componentSyntax.ToString(), componentSyntax.GetLocation());
+        return new(entityType.TypeArguments[1], context.SemanticModel.GetTypeInfo(componentSyntax).Type, componentSyntax.ToString(), componentSyntax.GetLocation());
     }
 
     /// <summary>The types named by a StarEcs attribute's <c>params Type[]</c> argument. A null list reads as one null entry.</summary>
@@ -170,7 +170,7 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
                 var validEntity = !hasEntity && parameter.RefKind == RefKind.None && method.Arity == 1 &&
                     SymbolEqualityComparer.Default.Equals(entity.TypeArguments[0], method.TypeParameters[0]) &&
                     (archetypes.Length == 1
-                        ? IsEntity(entity) && entity.Arity == 2 && SymbolEqualityComparer.Default.Equals(entity.TypeArguments[1], archetypes[0])
+                        ? IsEntity(entity) && SymbolEqualityComparer.Default.Equals(entity.TypeArguments[1], archetypes[0])
                         : IsAnyEntity(entity));
                 if (!validEntity)
                 {
@@ -425,7 +425,7 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
 
     private static bool IsWorldInterface(INamedTypeSymbol type) => type is { Name: "IWorld", Arity: 0, ContainingType: null } && type.ContainingNamespace.ToDisplayString() == "StarEcs";
 
-    private static bool IsEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 1 or 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+    private static bool IsEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
 
     private static bool IsAnyEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "AnyEntity", Arity: 1 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
 
@@ -716,9 +716,7 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
             EmitQueryTypeLists(source, indent, query, stateName);
         }
 
-        EmitDefaultQueryMethod(source, indent, staticKeyword, methodName, uniformDeclarations, uniformArguments);
-        source.AppendLine();
-        EmitTypedQueryMethodDeclaration(source, indent, staticKeyword, methodName, worldTypeName, uniformDeclarations);
+        EmitQueryMethodDeclaration(source, indent, staticKeyword, methodName, worldTypeName, uniformDeclarations);
         AppendLine(source, indent + 1, "where " + worldTypeName + " : struct, global::StarEcs.IWorld");
         AppendLine(source, indent, "{");
         indent++;
@@ -783,30 +781,7 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
         return preferredName;
     }
 
-    private static void EmitDefaultQueryMethod(StringBuilder source, int indent, string staticKeyword, string methodName, IReadOnlyList<string> declarations,
-        IReadOnlyList<string> arguments)
-    {
-        if (declarations.Count == 0)
-        {
-            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "() => " + methodName + "<global::StarEcs.MainWorld>();");
-            return;
-        }
-
-        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "(");
-        for (var index = 0; index < declarations.Count; index++)
-        {
-            AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ") =>" : ","));
-        }
-
-        AppendLine(source, indent + 1, methodName + "<global::StarEcs.MainWorld>(");
-        for (var index = 0; index < arguments.Count; index++)
-        {
-            AppendLine(source, indent + 2, arguments[index] + (index == arguments.Count - 1 ? ");" : ","));
-        }
-    }
-
-    private static void EmitTypedQueryMethodDeclaration(StringBuilder source, int indent, string staticKeyword, string methodName, string worldTypeName,
-        IReadOnlyList<string> declarations)
+    private static void EmitQueryMethodDeclaration(StringBuilder source, int indent, string staticKeyword, string methodName, string worldTypeName, IReadOnlyList<string> declarations)
     {
         if (declarations.Count == 0)
         {

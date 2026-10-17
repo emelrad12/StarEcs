@@ -95,21 +95,6 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     }
 }
 
-public readonly struct PendingEntity<TArchetype> where TArchetype : struct, IArchetype
-{
-    private readonly long _id;
-
-    internal PendingEntity(long id) => _id = id;
-
-    internal long Id => _id;
-
-    public Entity<TArchetype> Resolve()
-    {
-        var entity = WorldState<MainWorld>.ResolvePending(_id, ArchetypeId<TArchetype>.Get());
-        return new(entity.Slot, entity.Generation);
-    }
-}
-
 public readonly struct PendingEntity<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     private readonly long _id;

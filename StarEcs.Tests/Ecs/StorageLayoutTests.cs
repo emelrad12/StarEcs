@@ -21,7 +21,6 @@ public sealed class StorageLayoutTests
     public void Entity_handles_are_exactly_eight_bytes()
     {
         Assert.AreEqual(8, Unsafe.SizeOf<Entity<SizeWorld, StorageArchetype>>());
-        Assert.AreEqual(8, Unsafe.SizeOf<Entity<StorageArchetype>>());
     }
 
     [TestMethod]

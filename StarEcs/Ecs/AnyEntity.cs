@@ -81,46 +81,6 @@ public readonly struct AnyEntity<TWorld> : IEquatable<AnyEntity<TWorld>> where T
     }
 }
 
-/// <summary>An entity of any archetype in <see cref="MainWorld"/>, the shorthand for <see cref="AnyEntity{TWorld}"/>.</summary>
-public readonly struct AnyEntity : IEquatable<AnyEntity>
-{
-    private readonly AnyEntity<MainWorld> _entity;
-
-    internal AnyEntity(AnyEntity<MainWorld> entity) => _entity = entity;
-
-    /// <inheritdoc cref="AnyEntity{TWorld}.IsAlive"/>
-    public bool IsAlive => _entity.IsAlive;
-
-    /// <inheritdoc cref="AnyEntity{TWorld}.Has{TComponent}"/>
-    public bool Has<TComponent>() where TComponent : struct => _entity.Has<TComponent>();
-
-    /// <inheritdoc cref="AnyEntity{TWorld}.Get{TComponent}"/>
-    public ref TComponent Get<TComponent>() where TComponent : struct => ref _entity.Get<TComponent>();
-
-    /// <inheritdoc cref="AnyEntity{TWorld}.TryAs{TArchetype}"/>
-    public bool TryAs<TArchetype>(out Entity<TArchetype> entity) where TArchetype : struct, IArchetype
-    {
-        if (_entity.TryAs<TArchetype>(out var typed))
-        {
-            entity = new(typed.Slot, typed.Generation);
-            return true;
-        }
-
-        entity = default;
-        return false;
-    }
-
-    public bool Equals(AnyEntity other) => _entity.Equals(other._entity);
-
-    public override bool Equals(object? obj) => obj is AnyEntity other && Equals(other);
-
-    public override int GetHashCode() => _entity.GetHashCode();
-
-    public static bool operator ==(AnyEntity left, AnyEntity right) => left.Equals(right);
-
-    public static bool operator !=(AnyEntity left, AnyEntity right) => !left.Equals(right);
-}
-
 /// <summary>
 /// One component's arrays in one world, indexed by runtime archetype id (D29). An entry is the archetype's current array when the archetype has the
 /// component and null otherwise. Storage updates an entry wherever it publishes or clears that array, so <see cref="AnyEntity{TWorld}"/> needs no lookup.

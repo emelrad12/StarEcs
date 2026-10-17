@@ -185,25 +185,4 @@ public class AnyEntityTest
 
         private readonly struct EqualityWorld : IWorld;
     }
-
-    // MainWorld is shared with other test classes, so this one runs alone.
-    [TestClass]
-    [DoNotParallelize]
-    public class MainWorldShorthand
-    {
-        [TestMethod]
-        public void AnyEntity_MainWorldEntity_ForwardsToTheWorldHandle()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld();
-            var ship = global::StarEcs.Ecs.Spawn<GameShip>();
-            AnyEntity entity = ship;
-
-            entity.Get<GameHealth>().Value = 2;
-
-            Assert.AreEqual(2, ship.Get<GameHealth>().Value);
-            Assert.IsTrue(entity.Has<GameHealth>());
-            Assert.IsTrue(entity.TryAs<GameShip>(out var typed) && typed.IsAlive);
-            Assert.IsTrue(entity.IsAlive);
-        }
-    }
 }

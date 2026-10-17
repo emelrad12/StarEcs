@@ -19,11 +19,11 @@ public sealed class QueryGeneratorTests
     {
         var result = GeneratorTestHost.Run("""
             using StarEcs;
-            namespace Game { public partial struct Ship : IArchetype; }
+            namespace Game { public partial struct Ship : IArchetype; public readonly struct World : IWorld; }
             public static partial class Queries
             {
                 [Query(typeof(Game.Ship))] private static void Visit() { }
-                public static void Invoke() => VisitQuery().Complete();
+                public static void Invoke() => VisitQuery<Game.World>().Complete();
             }
             """);
 
@@ -140,7 +140,7 @@ public sealed class QueryGeneratorTests
             """);
 
         AssertNoCompilationErrors(result);
-        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
+        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
         StringAssert.Contains(result.GeneratedSource, schedule);
     }
 
@@ -219,7 +219,7 @@ public sealed class QueryGeneratorTests
             """);
 
         AssertNoCompilationErrors(result);
-        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
+        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
     }
 
     [TestMethod]
@@ -279,7 +279,7 @@ public sealed class QueryGeneratorTests
             """);
 
         AssertNoCompilationErrors(result);
-        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true);
+        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true);
     }
 
     [TestMethod]
@@ -360,17 +360,15 @@ public sealed class QueryGeneratorTests
 
                 public static void CompileCallForms(QuerySystem instance)
                 {
-                    _ = MoveQuery(1);
                     _ = MoveQuery<OtherWorld>(1);
-                    _ = instance.ObserveQuery(1);
                     _ = instance.ObserveQuery<OtherWorld>(1);
                 }
             }
             """);
 
         AssertNoCompilationErrors(result);
-        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
-        AssertQueryOverloads(result, "Game.QuerySystem", "ObserveQuery", isStatic: false, "int");
+        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
+        AssertQueryMethod(result, "Game.QuerySystem", "ObserveQuery", isStatic: false, "int");
     }
 
     [TestMethod]
@@ -389,7 +387,7 @@ public sealed class QueryGeneratorTests
             """);
 
         AssertNoCompilationErrors(result);
-        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "Game.ValueComponent");
+        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "Game.ValueComponent");
     }
 
     [TestMethod]
@@ -413,7 +411,6 @@ public sealed class QueryGeneratorTests
 
                 public static void CompileCallForms()
                 {
-                    _ = MoveQuery(1);
                     _ = MoveQuery<OtherWorld>(1);
                 }
             }
@@ -475,28 +472,22 @@ public sealed class QueryGeneratorTests
             """);
 
         AssertNoCompilationErrors(result);
-        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true);
+        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true);
         var type = result.Compilation.GetTypeByMetadataName("Game.QuerySystem");
         Assert.IsNotNull(type);
         Assert.IsEmpty(type.GetMembers().OfType<IMethodSymbol>().Where(static method => method.DeclaredAccessibility == Accessibility.Public && method.Name is "Schedule" or "Run"));
         Assert.IsEmpty(type.GetTypeMembers().Where(static nested => nested.DeclaredAccessibility == Accessibility.Public));
     }
 
-    private static void AssertQueryOverloads(GeneratorTestResult result, string typeName, string methodName, bool isStatic, params string[] parameterTypes)
+    private static void AssertQueryMethod(GeneratorTestResult result, string typeName, string methodName, bool isStatic, params string[] parameterTypes)
     {
         var type = result.Compilation.GetTypeByMetadataName(typeName);
         Assert.IsNotNull(type, $"Could not find {typeName}.");
         var methods = type.GetMembers(methodName).OfType<IMethodSymbol>().Where(static method => method.DeclaredAccessibility == Accessibility.Public).ToArray();
-        Assert.HasCount(2, methods, $"Expected default-world and typed-world {methodName} overloads.");
-
-        var defaultWorld = methods.SingleOrDefault(static method => method.Arity == 0);
-        var typedWorld = methods.SingleOrDefault(static method => method.Arity == 1);
-        Assert.IsNotNull(defaultWorld, $"{methodName} has no default-world overload.");
-        Assert.IsNotNull(typedWorld, $"{methodName} has no typed-world overload.");
-        Assert.AreEqual(isStatic, defaultWorld.IsStatic);
-        Assert.AreEqual(isStatic, typedWorld.IsStatic);
-        AssertParameters(defaultWorld, parameterTypes);
-        AssertParameters(typedWorld, parameterTypes);
+        Assert.HasCount(1, methods, $"Expected exactly one {methodName} method, generic over the world.");
+        Assert.AreEqual(1, methods[0].Arity, $"{methodName} must take the world as its only type argument.");
+        Assert.AreEqual(isStatic, methods[0].IsStatic);
+        AssertParameters(methods[0], parameterTypes);
     }
 
     private static void AssertParameters(IMethodSymbol method, IReadOnlyList<string> expectedTypes)
