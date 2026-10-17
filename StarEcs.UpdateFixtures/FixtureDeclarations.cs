@@ -10,6 +10,6 @@ public sealed class ModManager
 {
     public ModManager(ManagerBag managers) { }
 
-    [UpdatesIn<ModStage>]
+    [UpdatesIn(typeof(ModStage))]
     private void Update(UpdateContext context) => context.Set(new ModMarker());
 }

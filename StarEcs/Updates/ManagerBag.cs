@@ -35,13 +35,16 @@ public sealed class ManagerBag : IDisposable
         foreach (Type type in types)
         {
             var dependencies = new HashSet<Type>();
-            foreach (CustomAttributeData attribute in type.GetCustomAttributesData())
+            foreach (RequiresManagerAttribute attribute in type.GetCustomAttributes<RequiresManagerAttribute>(false))
             {
-                Type attributeType = attribute.AttributeType;
-                if (!attributeType.IsGenericType || attributeType.GetGenericTypeDefinition() != typeof(RequiresManagerAttribute<>)) continue;
-                Type dependency = attributeType.GenericTypeArguments[0];
-                if (!constructors.ContainsKey(dependency)) throw new InvalidOperationException($"Manager {type} requires missing manager {dependency}.");
-                if (!dependencies.Add(dependency)) throw new InvalidOperationException($"Manager {type} repeats dependency {dependency}.");
+                IReadOnlyList<Type>? declared = attribute.Managers;
+                if (declared is null || declared.Any(dependency => dependency is null)) throw new InvalidOperationException($"Manager {type} requires a null manager.");
+                if (declared.Count == 0) throw new InvalidOperationException($"Manager {type} has a RequiresManager that names no managers.");
+                foreach (Type dependency in declared)
+                {
+                    if (!constructors.ContainsKey(dependency)) throw new InvalidOperationException($"Manager {type} requires missing manager {dependency}.");
+                    if (!dependencies.Add(dependency)) throw new InvalidOperationException($"Manager {type} repeats dependency {dependency}.");
+                }
             }
 
             bag._dependencies.Add(type, dependencies);

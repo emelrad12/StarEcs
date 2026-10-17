@@ -33,6 +33,26 @@ public sealed class StageCatalogTests
     }
 
     [TestMethod]
+    public void Create_RelationNamingTwoStages_WaitsForBoth()
+    {
+        StageCatalog catalog = StageCatalog.Create([typeof(BaseA), typeof(BaseB), typeof(ListJoin)]);
+
+        Assert.ThrowsExactly<InvalidOperationException>(() => catalog.Compile(new UpdatesRules(typeof(BaseA))));
+        CollectionAssert.Contains(catalog.Compile(new UpdatesRules(typeof(BaseA), typeof(BaseB))).StageTypes.ToArray(), typeof(ListJoin));
+    }
+
+    [TestMethod]
+    [DataRow(typeof(EmptyRelationStage), DisplayName = "empty list")]
+    [DataRow(typeof(NullRelationListStage), DisplayName = "null list")]
+    [DataRow(typeof(NullRelationEntryStage), DisplayName = "null entry")]
+    [DataRow(typeof(RepeatedRelationEntryStage), DisplayName = "repeated entry")]
+    public void Create_InvalidRelationList_ThrowsNamingTheStage(Type stage)
+    {
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(BaseStage), stage]));
+        StringAssert.Contains(failure.Message, stage.Name);
+    }
+
+    [TestMethod]
     public void Stage_with_instance_data_is_rejected()
     {
         Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(StatefulStage)]));
@@ -45,17 +65,22 @@ public sealed class StageCatalogTests
     }
 
     [IsStage] private sealed class BaseStage;
-    [IsStageThatUpdatesBefore<BaseStage>] private sealed class BeforeStage;
-    [IsStageThatUpdatesIn<BaseStage>] private sealed class InStage;
-    [IsStageThatUpdatesAfter<BaseStage>] private sealed class AfterStage;
-    [IsStageThatUpdatesAfter<BeforeStage>] private sealed class AfterBeforeStage;
+    [IsStageThatUpdatesBefore(typeof(BaseStage))] private sealed class BeforeStage;
+    [IsStageThatUpdatesIn(typeof(BaseStage))] private sealed class InStage;
+    [IsStageThatUpdatesAfter(typeof(BaseStage))] private sealed class AfterStage;
+    [IsStageThatUpdatesAfter(typeof(BeforeStage))] private sealed class AfterBeforeStage;
     [IsStage] private sealed class BaseA;
     [IsStage] private sealed class BaseB;
-    [IsStageThatUpdatesAfter<BaseA>]
-    [IsStageThatUpdatesAfter<BaseB>]
+    [IsStageThatUpdatesAfter(typeof(BaseA))]
+    [IsStageThatUpdatesAfter(typeof(BaseB))]
     private sealed class Join;
-    [IsStageThatUpdatesAfter<CycleB>] private sealed class CycleA;
-    [IsStageThatUpdatesAfter<CycleA>] private sealed class CycleB;
+    [IsStageThatUpdatesAfter(typeof(BaseA), typeof(BaseB))] private sealed class ListJoin;
+    [IsStageThatUpdatesAfter] private sealed class EmptyRelationStage;
+    [IsStageThatUpdatesAfter(null!)] private sealed class NullRelationListStage;
+    [IsStageThatUpdatesAfter(typeof(BaseStage), null!)] private sealed class NullRelationEntryStage;
+    [IsStageThatUpdatesAfter(typeof(BaseStage), typeof(BaseStage))] private sealed class RepeatedRelationEntryStage;
+    [IsStageThatUpdatesAfter(typeof(CycleB))] private sealed class CycleA;
+    [IsStageThatUpdatesAfter(typeof(CycleA))] private sealed class CycleB;
     [IsStage] private sealed class StatefulStage { public int Value = 1; }
     private class StatefulParent { public int Value = 1; }
     [IsStage] private sealed class InheritedStateStage : StatefulParent;

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A mod for cross-assembly schema tests: a component and a group whose [PartOf] names the game fixture's archetypes. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\StarEcs\StarEcs.csproj" />
+    <ProjectReference Include="..\StarEcs.SchemaFixtures.Game\StarEcs.SchemaFixtures.Game.csproj" />
+  </ItemGroup>
+</Project>

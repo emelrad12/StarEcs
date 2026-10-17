@@ -1,0 +1,153 @@
+using System.Collections.Concurrent;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.SchemaFixtures.Game;
+using StarEcs.SchemaFixtures.Library;
+using StarEcs.SchemaFixtures.Mod;
+using StarEcs.Tests.Ecs.Storage;
+
+namespace StarEcs.Tests.Ecs;
+
+/// <summary>Cross-archetype queries over the listed fixtures: GameShip and GameWall share LibraryPosition and ModShield, and only GameShip has GameHealth.</summary>
+[TestClass]
+public partial class GeneratedQueryTest
+{
+    [TestClass]
+    public partial class ScheduleMatching
+    {
+        [TestMethod]
+        public void ScheduleMatching_ArgumentFreeQuery_RunsOverEveryArchetypeWithTheComponents()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<MatchWorld>();
+            SpawnArena<MatchWorld>();
+
+            var totals = new int[1];
+            SumPositionsQuery<MatchWorld>(totals).Complete();
+
+            Assert.AreEqual(1 + 2 + 10, totals[0]);
+        }
+
+        [TestMethod]
+        public void ScheduleMatching_Without_SkipsArchetypesWithTheExcludedComponent()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<WithoutWorld>();
+            SpawnArena<WithoutWorld>();
+
+            var totals = new int[1];
+            SumUnhealthyPositionsQuery<WithoutWorld>(totals).Complete();
+
+            Assert.AreEqual(10, totals[0]);
+        }
+
+        [TestMethod]
+        public void ScheduleMatching_AnyEntityParameter_IdentifiesEachEntityAcrossArchetypes()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<EntityWorld>();
+            SpawnArena<EntityWorld>();
+
+            var boxes = new ConcurrentBag<object>();
+            CollectQuery<EntityWorld>(boxes).Complete();
+            AnyEntity<EntityWorld>[] entities = [.. boxes.Cast<AnyEntity<EntityWorld>>()];
+
+            Assert.HasCount(3, entities);
+            Assert.AreEqual(2, entities.Count(entity => entity.TryAs<GameShip>(out _)));
+            Assert.AreEqual(1, entities.Count(entity => entity.TryAs<GameWall>(out _)));
+            Assert.IsTrue(entities.All(entity => entity.IsAlive && entity.Has<ModShield>()));
+        }
+
+        [TestMethod]
+        public void ScheduleMatching_NoMatchingArchetypeHasEntities_ReturnsTheCompletedHandle()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<EmptyWorld>();
+
+            var handle = SumPositionsQuery<EmptyWorld>(new int[1]);
+
+            Assert.IsTrue(handle.IsCompleted);
+        }
+
+        [TestMethod]
+        public void ScheduleMatching_WithoutNamingAComponentNoArchetypeHas_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<UnusedWithoutWorld>();
+
+            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => UnusedWithoutQuery<UnusedWithoutWorld>(new int[1]));
+            StringAssert.Contains(failure.Message, nameof(UnusedComponent));
+        }
+
+        [Query]
+        private static void SumPositions<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+
+        [Query, Without(typeof(GameHealth))]
+        private static void SumUnhealthyPositions<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+
+        [Query]
+        private static void Collect<TWorld>(AnyEntity<TWorld> entity, in ModShield shield, ConcurrentBag<object> entities) => entities.Add(entity);
+
+        [Query, Without(typeof(UnusedComponent))]
+        private static void UnusedWithout<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+
+        private readonly struct MatchWorld;
+
+        private readonly struct WithoutWorld;
+
+        private readonly struct EntityWorld;
+
+        private readonly struct EmptyWorld;
+
+        private readonly struct UnusedWithoutWorld;
+    }
+
+    [TestClass]
+    public partial class ScheduleNamed
+    {
+        [TestMethod]
+        public void ScheduleNamed_SeveralArchetypes_RunsOverExactlyThose()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<NamedWorld>();
+            SpawnArena<NamedWorld>();
+            global::StarEcs.Ecs.Spawn<NamedWorld, StorageArchetype>();
+
+            var totals = new int[1];
+            SumShieldsQuery<NamedWorld>(totals).Complete();
+
+            Assert.AreEqual(5 + 6 + 7, totals[0]);
+        }
+
+        [TestMethod]
+        public void ScheduleNamed_ArchetypeOutsideTheSchema_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<StrayWorld>();
+
+            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => SumStrayQuery<StrayWorld>(new int[1]));
+            StringAssert.Contains(failure.Message, nameof(LibraryStray));
+            StringAssert.Contains(failure.Message, "not in the StarEcs schema");
+        }
+
+        [Query(typeof(GameShip), typeof(GameWall))]
+        private static void SumShields<TWorld>(in ModShield shield, int[] totals) => Interlocked.Add(ref totals[0], shield.Strength);
+
+        [Query(typeof(GameShip), typeof(LibraryStray))]
+        private static void SumStray<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+
+        private readonly struct NamedWorld;
+
+        private readonly struct StrayWorld;
+    }
+
+    /// <summary>Two ships at x 1 and 2 with shields 5 and 6, and one wall at x 10 with shield 7.</summary>
+    private static void SpawnArena<TWorld>()
+    {
+        var first = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+        first.Get<LibraryPosition>().X = 1;
+        first.Get<ModShield>().Strength = 5;
+        var second = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+        second.Get<LibraryPosition>().X = 2;
+        second.Get<ModShield>().Strength = 6;
+        var wall = global::StarEcs.Ecs.Spawn<TWorld, GameWall>();
+        wall.Get<LibraryPosition>().X = 10;
+        wall.Get<ModShield>().Strength = 7;
+    }
+}
+
+/// <summary>A component that no archetype has, for a [Without] that names nothing in the schema.</summary>
+[Component]
+public struct UnusedComponent;

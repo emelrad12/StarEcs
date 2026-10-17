@@ -66,9 +66,9 @@ public sealed class UpdateContractTests
     {
         Type[] relationAttributes =
         [
-            typeof(IsStageThatUpdatesBeforeAttribute<>),
-            typeof(IsStageThatUpdatesInAttribute<>),
-            typeof(IsStageThatUpdatesAfterAttribute<>),
+            typeof(IsStageThatUpdatesBeforeAttribute),
+            typeof(IsStageThatUpdatesInAttribute),
+            typeof(IsStageThatUpdatesAfterAttribute),
         ];
 
         foreach (Type attributeType in relationAttributes)
@@ -79,7 +79,7 @@ public sealed class UpdateContractTests
             Assert.IsTrue(usage.AllowMultiple);
         }
 
-        var updatesInUsage = typeof(UpdatesInAttribute<>).GetCustomAttribute<AttributeUsageAttribute>();
+        var updatesInUsage = typeof(UpdatesInAttribute).GetCustomAttribute<AttributeUsageAttribute>();
         Assert.IsNotNull(updatesInUsage);
         Assert.AreEqual(AttributeTargets.Method, updatesInUsage.ValidOn);
         Assert.IsFalse(updatesInUsage.AllowMultiple);

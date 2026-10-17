@@ -77,7 +77,11 @@ public sealed class EcsTestHost
     {
         try
         {
-            global::StarEcs.Ecs.Initialize();
+            // The game and mod schema fixtures are listed; the library fixture is not, as a plain library need not be (D18).
+            global::StarEcs.Ecs.Initialize(new global::StarEcs.EcsSettings
+            {
+                Assemblies = [typeof(EcsTestHost).Assembly, typeof(global::StarEcs.SchemaFixtures.Game.GameShip).Assembly, typeof(global::StarEcs.SchemaFixtures.Mod.ModFuel).Assembly],
+            });
         }
         catch (Exception exception)
         {

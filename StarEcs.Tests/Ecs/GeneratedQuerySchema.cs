@@ -1,22 +1,21 @@
 namespace StarEcs.Tests.Ecs.GeneratedQuery;
 
-[Archetype]
-public partial struct EntityWithQueryComponents;
+public partial struct EntityWithQueryComponents : IArchetype;
 
-[ComponentOf<EntityWithQueryComponents>]
+[PartOf(typeof(EntityWithQueryComponents))]
 public struct FirstQueryComponent
 {
     public int Id;
     public int Value;
 }
 
-[ComponentOf<EntityWithQueryComponents>]
+[PartOf(typeof(EntityWithQueryComponents))]
 public struct SecondQueryComponent
 {
     public int Value;
 }
 
-[ComponentOf<EntityWithQueryComponents>]
+[PartOf(typeof(EntityWithQueryComponents))]
 public struct ManagedQueryComponent
 {
     public string? Text;
@@ -25,7 +24,7 @@ public struct ManagedQueryComponent
 
 public static partial class StaticQuerySystem
 {
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private static void Visit<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent first, in SecondQueryComponent second, int multiplier, int[] visits,
         int[] slots, uint[] generations)
     {
@@ -35,41 +34,41 @@ public static partial class StaticQuerySystem
         first.Value += second.Value * multiplier;
     }
 
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private static void HoldFirstRead<TWorld>(in FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
     {
         entered.Signal();
         release.Wait();
     }
 
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private static void HoldFirstWrite<TWorld>(ref FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
     {
         entered.Signal();
         release.Wait();
     }
 
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private static void HoldSecondWrite<TWorld>(ref SecondQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
     {
         entered.Signal();
         release.Wait();
     }
 
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private static void ReadManaged<TWorld>(ref FirstQueryComponent first, in ManagedQueryComponent managed)
     {
         first.Value = managed.Text!.Length + managed.Values!.Length;
     }
 
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private static void WriteManaged<TWorld>(ref ManagedQueryComponent managed, string suffix)
     {
         managed.Text += suffix;
         managed.Values![0]++;
     }
 
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private static void ThrowWhenIdMatches<TWorld>(in FirstQueryComponent first, int id)
     {
         if (first.Id == id)
@@ -84,7 +83,7 @@ public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualRe
 {
     public int Calls;
 
-    [Query<EntityWithQueryComponents>]
+    [Query(typeof(EntityWithQueryComponents))]
     private void Hold<TWorld>(ref FirstQueryComponent first)
     {
         entered.Signal();

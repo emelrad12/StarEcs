@@ -10,16 +10,19 @@ public sealed class QueryGeneratorTests
     private const string QueryTargetDiagnostic = "SECS007";
     private const string QueryParameterDiagnostic = "SECS008";
     private const string DuplicateQueryComponentDiagnostic = "SECS009";
+    private const string RepeatedAttributeTypeDiagnostic = "SECS011";
+    private const string GroupCycleDiagnostic = "SECS013";
+    private const string WithoutDiagnostic = "SECS014";
 
     [TestMethod]
     public void Global_namespace_query_compiles()
     {
         var result = GeneratorTestHost.Run("""
             using StarEcs;
-            namespace Game { [Archetype] public partial struct Ship; }
+            namespace Game { public partial struct Ship : IArchetype; }
             public static partial class Queries
             {
-                [Query<Game.Ship>] private static void Visit() { }
+                [Query(typeof(Game.Ship))] private static void Visit() { }
                 public static void Invoke() => VisitQuery().Complete();
             }
             """);
@@ -28,15 +31,15 @@ public sealed class QueryGeneratorTests
     }
 
     [TestMethod]
-    [DataRow("[Query<EntityWithComponents>] private static int Process<TWorld>() => 0;", DisplayName = "non-void")]
-    [DataRow("[Query<EntityWithComponents>] private static async void Process<TWorld>() { await System.Threading.Tasks.Task.Yield(); }", DisplayName = "async")]
-    [DataRow("[Query<EntityWithComponents>] private static System.Collections.Generic.IEnumerable<int> Process<TWorld>() { yield return 1; }", DisplayName = "iterator")]
+    [DataRow("[Query(typeof(EntityWithComponents))] private static int Process<TWorld>() => 0;", DisplayName = "non-void")]
+    [DataRow("[Query(typeof(EntityWithComponents))] private static async void Process<TWorld>() { await System.Threading.Tasks.Task.Yield(); }", DisplayName = "async")]
+    [DataRow("[Query(typeof(EntityWithComponents))] private static System.Collections.Generic.IEnumerable<int> Process<TWorld>() { yield return 1; }", DisplayName = "iterator")]
     public void Query_callback_must_be_synchronous_void(string callback)
     {
         var result = GeneratorTestHost.Run($$"""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
+            public partial struct EntityWithComponents : IArchetype;
             public partial class QuerySystem
             {
                 {{callback}}
@@ -47,15 +50,15 @@ public sealed class QueryGeneratorTests
     }
 
     [TestMethod]
-    [DataRow("public class QuerySystem { [Query<EntityWithComponents>] private static void Process<TWorld>() { } }", DisplayName = "non-partial type")]
-    [DataRow("public class Outer { public partial class QuerySystem { [Query<EntityWithComponents>] private static void Process<TWorld>() { } } }", DisplayName = "non-partial outer type")]
-    [DataRow("public partial class QuerySystem<T> { [Query<EntityWithComponents>] private static void Process<TWorld>() { } }", DisplayName = "generic type")]
+    [DataRow("public class QuerySystem { [Query(typeof(EntityWithComponents))] private static void Process<TWorld>() { } }", DisplayName = "non-partial type")]
+    [DataRow("public class Outer { public partial class QuerySystem { [Query(typeof(EntityWithComponents))] private static void Process<TWorld>() { } } }", DisplayName = "non-partial outer type")]
+    [DataRow("public partial class QuerySystem<T> { [Query(typeof(EntityWithComponents))] private static void Process<TWorld>() { } }", DisplayName = "generic type")]
     public void Query_containing_types_must_be_partial_and_non_generic(string declaration)
     {
         var result = GeneratorTestHost.Run($$"""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
+            public partial struct EntityWithComponents : IArchetype;
             {{declaration}}
             """);
 
@@ -71,12 +74,106 @@ public sealed class QueryGeneratorTests
             public struct NotAnArchetype;
             public partial class QuerySystem
             {
-                [Query<NotAnArchetype>]
+                [Query(typeof(NotAnArchetype))]
                 private static void Process<TWorld>() { }
             }
             """);
 
         AssertHasDiagnostic(result, QueryTargetDiagnostic);
+    }
+
+    [TestMethod]
+    [DataRow("[Query(null)]", DisplayName = "null list")]
+    [DataRow("[Query((System.Type)null)]", DisplayName = "null entry")]
+    public void Query_NullArchetype_ReportsTargetDiagnostic(string attribute)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            public partial class QuerySystem
+            {
+                {{attribute}}
+                private static void Process<TWorld>() { }
+            }
+            """);
+
+        AssertHasDiagnostic(result, QueryTargetDiagnostic);
+    }
+
+    [TestMethod]
+    public void Query_RepeatedArchetype_ReportsRepeatedAttributeType()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            public struct Ship : IArchetype;
+            public partial class QuerySystem
+            {
+                [Query(typeof(Ship), typeof(Ship))]
+                private static void Process<TWorld>() { }
+            }
+            """);
+
+        AssertHasDiagnostic(result, RepeatedAttributeTypeDiagnostic);
+    }
+
+    [TestMethod]
+    [DataRow("[Query]", "ScheduleMatching", DisplayName = "argument-free")]
+    [DataRow("[Query, Without(typeof(Static))]", "ScheduleMatching", DisplayName = "argument-free with [Without]")]
+    [DataRow("[Query(typeof(Ship), typeof(Wall))]", "ScheduleNamed", DisplayName = "several archetypes")]
+    public void Query_CrossArchetype_GeneratesAQueryWithAnAnyEntity(string attribute, string schedule)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            [Component] public struct Position;
+            [Component] public struct Static;
+            [WithComponent(typeof(Position))] public struct Ship : IArchetype;
+            [WithComponent(typeof(Position), typeof(Static))] public struct Wall : IArchetype;
+            public static partial class QuerySystem
+            {
+                {{attribute}}
+                private static void Move<TWorld>(AnyEntity<TWorld> entity, ref Position position, int step) { }
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
+        StringAssert.Contains(result.GeneratedSource, schedule);
+    }
+
+    [TestMethod]
+    [DataRow("[Query]", "private static void Move<TWorld>(int step) { }", QueryDeclarationDiagnostic, DisplayName = "argument-free without components")]
+    [DataRow("[Query(typeof(Ship), typeof(Station))]", "private static void Move<TWorld>(ref Position position) { }", QueryParameterDiagnostic,
+        DisplayName = "named archetype lacking a component")]
+    [DataRow("[Query]", "private static void Move<TWorld>(Entity<TWorld, Ship> entity, ref Position position) { }", QueryParameterDiagnostic,
+        DisplayName = "typed entity without exactly one archetype")]
+    [DataRow("[Query(typeof(Ship))]", "private static void Move<TWorld>(AnyEntity<TWorld> entity, ref Position position) { }", QueryParameterDiagnostic,
+        DisplayName = "AnyEntity for exactly one archetype")]
+    [DataRow("[Query(typeof(Ship)), Without(typeof(Fuel))]", "private static void Move<TWorld>(ref Position position) { }", WithoutDiagnostic,
+        DisplayName = "[Without] on a named query")]
+    [DataRow("[Query, Without(typeof(Fuel)), Without(typeof(Fuel))]", "private static void Move<TWorld>(ref Position position) { }", RepeatedAttributeTypeDiagnostic,
+        DisplayName = "repeated [Without] type")]
+    [DataRow("[Query, Without(typeof(Position))]", "private static void Move<TWorld>(ref Position position) { }", WithoutDiagnostic, DisplayName = "[Without] a queried component")]
+    [DataRow("[Query, Without(typeof(string))]", "private static void Move<TWorld>(ref Position position) { }", WithoutDiagnostic, DisplayName = "[Without] a class")]
+    [DataRow("[Query, Without]", "private static void Move<TWorld>(ref Position position) { }", WithoutDiagnostic, DisplayName = "empty [Without]")]
+    public void Query_InvalidCrossArchetypeDeclaration_ReportsIt(string attribute, string callback, string diagnostic)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            [Component] public struct Position;
+            [Component] public struct Fuel;
+            [WithComponent(typeof(Position))] public struct Ship : IArchetype;
+            [WithComponent(typeof(Fuel))] public struct Station : IArchetype;
+            public static partial class QuerySystem
+            {
+                {{attribute}}
+                {{callback}}
+            }
+            """);
+
+        AssertHasDiagnostic(result, diagnostic);
     }
 
     [TestMethod]
@@ -87,11 +184,11 @@ public sealed class QueryGeneratorTests
         var result = GeneratorTestHost.Run($$"""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
+            public partial struct EntityWithComponents : IArchetype;
             public struct MissingComponent;
             public partial class QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private static void Process<TWorld>({{modifier}} MissingComponent component) { }
             }
             """);
@@ -100,16 +197,56 @@ public sealed class QueryGeneratorTests
     }
 
     [TestMethod]
+    public void Query_ComponentFromAGroup_GeneratesTheQuery()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            [Component] public struct Position;
+            [ComponentGroup, WithComponent(typeof(Position))] public struct Body;
+            [WithGroup(typeof(Body))] public struct Ship : IArchetype;
+            public static partial class QuerySystem
+            {
+                [Query(typeof(Ship))]
+                private static void Move<TWorld>(ref Position position) { }
+            }
+            """);
+
+        AssertNoCompilationErrors(result);
+        AssertQueryOverloads(result, "Game.QuerySystem", "MoveQuery", isStatic: true);
+    }
+
+    [TestMethod]
+    public void Query_ArchetypeWhoseGroupsFormACycle_ReportsGroupCycle()
+    {
+        var result = GeneratorTestHost.Run("""
+            using StarEcs;
+            namespace Game;
+            [Component] public struct Position;
+            [ComponentGroup, WithGroup(typeof(B)), WithComponent(typeof(Position))] public struct A;
+            [ComponentGroup, WithGroup(typeof(A))] public struct B;
+            [WithGroup(typeof(A))] public struct Ship : IArchetype;
+            public static partial class QuerySystem
+            {
+                [Query(typeof(Ship))]
+                private static void Move<TWorld>(ref Position position) { }
+            }
+            """);
+
+        AssertHasDiagnostic(result, GroupCycleDiagnostic);
+    }
+
+    [TestMethod]
     public void Entity_parameter_must_name_the_query_archetype()
     {
         var result = GeneratorTestHost.Run("""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct FirstArchetype;
-            [Archetype] public partial struct SecondArchetype;
+            public partial struct FirstArchetype : IArchetype;
+            public partial struct SecondArchetype : IArchetype;
             public partial class QuerySystem
             {
-                [Query<FirstArchetype>]
+                [Query(typeof(FirstArchetype))]
                 private static void Process<TWorld>(Entity<TWorld, SecondArchetype> entity) { }
             }
             """);
@@ -126,11 +263,11 @@ public sealed class QueryGeneratorTests
         var result = GeneratorTestHost.Run($$"""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
-            [ComponentOf<EntityWithComponents>] public struct ValueComponent;
+            public partial struct EntityWithComponents : IArchetype;
+            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private static void Process<TWorld>({{parameters}}) { }
             }
             """);
@@ -145,14 +282,14 @@ public sealed class QueryGeneratorTests
             using StarEcs;
             namespace Game;
             public readonly struct OtherWorld;
-            [Archetype] public partial struct EntityWithComponents;
-            [ComponentOf<EntityWithComponents>] public struct ValueComponent;
+            public partial struct EntityWithComponents : IArchetype;
+            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private static void Move<TWorld>(ref ValueComponent value, int amount) { }
 
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private void Observe<TWorld>(in ValueComponent value, int amount) { }
 
                 public static void CompileCallForms(QuerySystem instance)
@@ -176,11 +313,11 @@ public sealed class QueryGeneratorTests
         var result = GeneratorTestHost.Run("""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
-            [ComponentOf<EntityWithComponents>] public struct ValueComponent;
+            public partial struct EntityWithComponents : IArchetype;
+            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private static void Move<TWorld>(ref ValueComponent value, ValueComponent uniform) { }
             }
             """);
@@ -202,10 +339,10 @@ public sealed class QueryGeneratorTests
             using StarEcs;
             namespace Game;
             public readonly struct OtherWorld;
-            [Archetype] public partial struct EntityWithComponents;
+            public partial struct EntityWithComponents : IArchetype;
             public static partial class QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private static void Move(int {{uniformName}}) { }
 
                 public static void CompileCallForms()
@@ -227,10 +364,10 @@ public sealed class QueryGeneratorTests
         var result = GeneratorTestHost.Run($$"""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
+            public partial struct EntityWithComponents : IArchetype;
             public static partial class QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 {{callback}}
             }
             """);
@@ -245,10 +382,10 @@ public sealed class QueryGeneratorTests
         var result = GeneratorTestHost.Run("""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
+            public partial struct EntityWithComponents : IArchetype;
             public partial struct QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private void Move<TWorld>() { }
             }
             """);
@@ -262,11 +399,11 @@ public sealed class QueryGeneratorTests
         var result = GeneratorTestHost.Run("""
             using StarEcs;
             namespace Game;
-            [Archetype] public partial struct EntityWithComponents;
-            [ComponentOf<EntityWithComponents>] public struct ValueComponent;
+            public partial struct EntityWithComponents : IArchetype;
+            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
-                [Query<EntityWithComponents>]
+                [Query(typeof(EntityWithComponents))]
                 private static void Move<TWorld>(ref ValueComponent value) { }
             }
             """);

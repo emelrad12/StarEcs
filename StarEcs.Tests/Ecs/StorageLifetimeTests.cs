@@ -147,7 +147,7 @@ public sealed class StorageLifetimeTests
     [TestMethod]
     public void Duplicate_program_initialization_throws()
     {
-        Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Initialize());
+        Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Initialize(new global::StarEcs.EcsSettings { Assemblies = [] }));
     }
 
     [TestMethod]

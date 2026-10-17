@@ -1,5 +1,4 @@
 using StarEcs;
-using StarEcs.Physics.Legacy;
 
 namespace StarEcs.Example;
 
@@ -7,7 +6,7 @@ internal static class Program
 {
     private static void Main()
     {
-        Ecs.Initialize();
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(Program).Assembly] });
         try
         {
             using var world = Ecs.CreateWorld<SimulationWorld>();
@@ -27,35 +26,46 @@ internal static class Program
 
 public readonly struct SimulationWorld;
 
-[Archetype]
-public partial struct MovingEntity;
-
-[ComponentOf<MovingEntity>]
+[Component]
 public struct Position
 {
     public int Value;
 }
 
-[ComponentOf<MovingEntity>]
+[Component]
 public struct Velocity
 {
     public int Value;
 }
 
+/// <summary>A marker: anchored entities have a velocity but do not move.</summary>
+[Component]
+public struct Anchored;
+
+/// <summary>A compile-time bundle that both archetypes use; it expands into its components and does not exist at runtime.</summary>
+[ComponentGroup, WithComponent(typeof(Position), typeof(Velocity))]
+public struct Motion;
+
+[WithGroup(typeof(Motion))]
+public struct MovingEntity : IArchetype;
+
+[WithGroup(typeof(Motion)), WithComponent(typeof(Anchored))]
+public struct BeaconEntity : IArchetype;
+
 [IsStage]
 public sealed class SimulationStage;
 
-[IsStageThatUpdatesBefore<SimulationStage>]
+[IsStageThatUpdatesBefore(typeof(SimulationStage))]
 public sealed class CreateStage;
 
-[IsStageThatUpdatesIn<SimulationStage>]
+[IsStageThatUpdatesIn(typeof(SimulationStage))]
 public sealed class MeasureStage;
 
-[IsStageThatUpdatesAfter<SimulationStage>]
+[IsStageThatUpdatesAfter(typeof(SimulationStage))]
 public sealed class FinishStage;
 
 public readonly record struct FrameInput(int Number, int Step);
-public readonly record struct FrameSummary(int Count, int PositionSum);
+public readonly record struct FrameSummary(int Count, int AnchoredCount, int PositionSum);
 
 [IsManager]
 public sealed class LifecycleManager : IDisposable
@@ -63,11 +73,15 @@ public sealed class LifecycleManager : IDisposable
     private readonly MutationBuffer<SimulationWorld> _buffer;
     private readonly List<Entity<SimulationWorld, MovingEntity>> _entities = new();
 
-    public LifecycleManager(ManagerBag _) => _buffer = Ecs.CreateBuffer<SimulationWorld>();
+    public LifecycleManager(ManagerBag _)
+    {
+        _buffer = Ecs.CreateBuffer<SimulationWorld>();
+        Ecs.Spawn<SimulationWorld, BeaconEntity>().Get<Velocity>().Value = 1;
+    }
 
     public int CreatedCount { get; private set; }
 
-    [UpdatesIn<CreateStage>]
+    [UpdatesIn(typeof(CreateStage))]
     private void Create(UpdateContext _)
     {
         _buffer.Spawn<MovingEntity>(out var pending);
@@ -103,10 +117,11 @@ public sealed partial class MotionManager
 {
     public MotionManager(ManagerBag _) { }
 
-    [UpdatesIn<SimulationStage>]
+    [UpdatesIn(typeof(SimulationStage))]
     private void Advance(UpdateContext context) => AdvanceQuery<SimulationWorld>(context.Get<FrameInput>().Step).Complete();
 
-    [Query<MovingEntity>]
+    /// <summary>Runs over every archetype with a position and a velocity, except anchored ones.</summary>
+    [Query, Without(typeof(Anchored))]
     private void Advance<TWorld>(ref Position position, in Velocity velocity, int step) => position.Value += velocity.Value * step;
 }
 
@@ -115,154 +130,39 @@ public sealed partial class SummaryManager
 {
     public SummaryManager(ManagerBag _) { }
 
-    [UpdatesIn<MeasureStage>]
+    [UpdatesIn(typeof(MeasureStage))]
     private void Measure(UpdateContext context)
     {
-        var totals = new int[2];
+        var totals = new int[3];
         MeasureQuery<SimulationWorld>(totals).Complete();
-        context.Set(new FrameSummary(totals[0], totals[1]));
+        context.Set(new FrameSummary(totals[0], totals[1], totals[2]));
     }
 
-    [Query<MovingEntity>]
-    private void Measure<TWorld>(in Position position, int[] totals)
+    /// <summary>Measures every entity with a position, whatever its archetype, and asks the entity itself whether it is anchored.</summary>
+    [Query]
+    private void Measure<TWorld>(AnyEntity<TWorld> entity, in Position position, int[] totals)
     {
         Interlocked.Increment(ref totals[0]);
-        Interlocked.Add(ref totals[1], position.Value);
+        if (entity.Has<Anchored>()) Interlocked.Increment(ref totals[1]);
+        Interlocked.Add(ref totals[2], position.Value);
     }
 }
 
 [IsManager]
-[RequiresManager<LifecycleManager>]
+[RequiresManager(typeof(LifecycleManager))]
 public sealed class ReportManager
 {
     private readonly LifecycleManager _lifecycle;
 
     public ReportManager(ManagerBag managers) => _lifecycle = managers.Get<LifecycleManager>();
 
-    [UpdatesIn<FinishStage>]
+    [UpdatesIn(typeof(FinishStage))]
     private void Report(UpdateContext context)
     {
         FrameInput input = context.Get<FrameInput>();
         FrameSummary summary = context.Get<FrameSummary>();
-        ContactSummary contacts = context.Get<ContactSummary>();
         int retired = _lifecycle.RetireFinished();
-        Console.WriteLine($"Frame {input.Number}: created {_lifecycle.CreatedCount}, measured {summary.Count}, position {summary.PositionSum}, retired {retired}");
-        Console.WriteLine($"  physics: contacts begun {contacts.Begun}, body x {contacts.BodyX:0.00}, beam distance {contacts.BeamDistance:0.00}");
+        Console.WriteLine(
+            $"Frame {input.Number}: created {_lifecycle.CreatedCount}, measured {summary.Count} ({summary.AnchoredCount} anchored), position {summary.PositionSum}, retired {retired}");
     }
-}
-
-[Archetype]
-public partial struct RigidEntity;
-
-[Archetype]
-public partial struct FixedEntity;
-
-[Archetype]
-public partial struct ProbeEntity;
-
-[ComponentOf<RigidEntity>]
-[ComponentOf<FixedEntity>]
-[ComponentOf<ProbeEntity>]
-public struct Pose : IPhysicsComponent<Pose, Transform2D>
-{
-    public Transform2D Value;
-
-    public static ref Transform2D Data(ref Pose component) => ref component.Value;
-}
-
-[ComponentOf<RigidEntity>]
-[ComponentOf<ProbeEntity>]
-public struct Motion : IPhysicsComponent<Motion, Velocity2D>
-{
-    public Velocity2D Value;
-
-    public static ref Velocity2D Data(ref Motion component) => ref component.Value;
-}
-
-[ComponentOf<RigidEntity>]
-public struct Mass : IPhysicsComponent<Mass, Body2D>
-{
-    public Body2D Value;
-
-    public static ref Body2D Data(ref Mass component) => ref component.Value;
-}
-
-[ComponentOf<RigidEntity>]
-[ComponentOf<FixedEntity>]
-public struct Collider : IPhysicsComponent<Collider, Collider2D>
-{
-    public Collider2D Value;
-
-    public static ref Collider2D Data(ref Collider component) => ref component.Value;
-}
-
-[ComponentOf<ProbeEntity>]
-public struct Probe : IPhysicsComponent<Probe, Caster2D>
-{
-    public Caster2D Value;
-
-    public static ref Caster2D Data(ref Probe component) => ref component.Value;
-}
-
-public readonly record struct ContactSummary(int Begun, float BodyX, float BeamDistance);
-
-/// <summary>A body drifts into a fixed barrier while a probe beam measures the barrier from the far side.</summary>
-[IsManager]
-public sealed class PhysicsManager : IDisposable
-{
-    private const float TimeStep = 1 / 60f;
-
-    private readonly PhysicsWorld<SimulationWorld> _physics = PhysicsWorld.Create<SimulationWorld>(new PhysicsSettings());
-    private readonly Entity<SimulationWorld, RigidEntity> _body;
-
-    public PhysicsManager(ManagerBag _)
-    {
-        _physics.AddDynamicBodies<RigidEntity, Pose, Motion, Mass, Collider>();
-        _physics.AddStaticBodies<FixedEntity, Pose, Collider>();
-        _physics.AddCasters<ProbeEntity, Pose, Motion, Probe>();
-
-        _body = Ecs.Spawn<SimulationWorld, RigidEntity>();
-        _body.Get<Pose>().Value.Position = new(-1, 0);
-        _body.Get<Motion>().Value.Linear = new(30, 0);
-        _body.Get<Mass>().Value = new() { Mass = 1, Inertia = 0.1f };
-        _body.Get<Collider>().Value.Shape = Shape2D.Circle(0.5f);
-
-        Entity<SimulationWorld, FixedEntity> barrier = Ecs.Spawn<SimulationWorld, FixedEntity>();
-        barrier.Get<Pose>().Value.Position = new(0.5f, 0);
-        barrier.Get<Collider>().Value.Shape = Shape2D.Polygon([new(0, -2), new(0.5f, -2), new(0.5f, 2), new(0, 2)]);
-
-        Entity<SimulationWorld, ProbeEntity> probe = Ecs.Spawn<SimulationWorld, ProbeEntity>();
-        probe.Get<Pose>().Value = new() { Position = new(5, 0), Rotation = MathF.PI };
-        probe.Get<Probe>().Value = new() { Mode = CasterMode.Beam, Length = 10 };
-    }
-
-    [UpdatesIn<SimulationStage>]
-    private void Step(UpdateContext context)
-    {
-        _physics.Step(TimeStep);
-        ContactCounter contacts = new();
-        _physics.DispatchContactBegins<RigidEntity, FixedEntity, ContactCounter>(contacts).Complete();
-        BeamReader beam = new();
-        _physics.DispatchCastHits<ProbeEntity, FixedEntity, BeamReader>(beam).Complete();
-        context.Set(new ContactSummary(contacts.Count, _body.Get<Pose>().Value.Position.X, beam.Distance));
-    }
-
-    public void Dispose() => _physics.Dispose();
-}
-
-public sealed class ContactCounter : IContactBeginHandler<SimulationWorld, RigidEntity, FixedEntity>
-{
-    private int _count;
-
-    public int Count => _count;
-
-    public void OnContactBegin(Entity<SimulationWorld, RigidEntity> a, Entity<SimulationWorld, FixedEntity> b, in ContactBeginEvent contact) =>
-        Interlocked.Increment(ref _count);
-}
-
-public sealed class BeamReader : ICastHitHandler<SimulationWorld, ProbeEntity, FixedEntity>
-{
-    public float Distance { get; private set; }
-
-    public void OnCastHit(Entity<SimulationWorld, ProbeEntity> caster, Entity<SimulationWorld, FixedEntity> target, in CastHitEvent hit) => Distance = hit.Distance;
 }

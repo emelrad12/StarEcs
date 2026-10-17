@@ -9,6 +9,8 @@
     <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Compiles schema declarations in memory, so runtime schema tests see only the declarations each one needs. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.0.2" />
     <PackageReference Include="MSTest.TestFramework" Version="4.0.2" />
@@ -16,6 +18,8 @@
   <ItemGroup>
     <ProjectReference Include="..\StarEcs\StarEcs.csproj" />
     <ProjectReference Include="..\StarEcs.UpdateFixtures\StarEcs.UpdateFixtures.csproj" />
+    <ProjectReference Include="..\StarEcs.SchemaFixtures.Game\StarEcs.SchemaFixtures.Game.csproj" />
+    <ProjectReference Include="..\StarEcs.SchemaFixtures.Mod\StarEcs.SchemaFixtures.Mod.csproj" />
     <ProjectReference Include="..\StarEcs.Generators\StarEcs.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

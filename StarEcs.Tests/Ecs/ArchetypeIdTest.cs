@@ -1,0 +1,103 @@
+using System.Reflection;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace StarEcs.Tests.Ecs;
+
+/// <summary>
+/// An archetype outside the schema satisfies the <see cref="IArchetype"/> constraint, but no world has storage for it, so every operation that resolves its
+/// runtime id throws (D30). The archetype comes from an assembly the test host does not list, so the generic APIs are reached by reflection.
+/// </summary>
+[TestClass]
+public class ArchetypeIdTest
+{
+    private static readonly Type Stray = SchemaAssemblies.Load("public struct Stray : IArchetype;")[0].GetType("Stray", throwOnError: true)!;
+
+    [TestClass]
+    public class Get
+    {
+        [TestMethod]
+        public void Get_ArchetypeInTheSchema_ReturnsItsRuntimeId() =>
+            Assert.AreEqual(ProgramState.Schema.GetId(typeof(Storage.StorageArchetype)), ArchetypeId<Storage.StorageArchetype>.Get());
+
+        [TestMethod]
+        public void Spawn_ArchetypeOutsideTheSchema_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<SpawnWorld>();
+
+            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.Spawn), [typeof(SpawnWorld), Stray]));
+        }
+
+        [TestMethod]
+        public void Destroy_ArchetypeOutsideTheSchema_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<DestroyWorld>();
+
+            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.Destroy), [typeof(DestroyWorld), Stray], DefaultEntity(typeof(DestroyWorld))));
+        }
+
+        [TestMethod]
+        public void SpawnBuffered_ArchetypeOutsideTheSchema_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<SpawnBufferedWorld>();
+
+            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.SpawnBuffered), [typeof(SpawnBufferedWorld), Stray]));
+        }
+
+        [TestMethod]
+        public void DestroyBuffered_ArchetypeOutsideTheSchema_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<DestroyBufferedWorld>();
+
+            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.DestroyBuffered), [typeof(DestroyBufferedWorld), Stray], DefaultEntity(typeof(DestroyBufferedWorld))));
+        }
+
+        [TestMethod]
+        public void IsAlive_ArchetypeOutsideTheSchema_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<IsAliveWorld>();
+            object entity = DefaultEntity(typeof(IsAliveWorld));
+
+            AssertOutsideSchema(() => entity.GetType().GetProperty(nameof(Entity<StarEcs.MainWorld, Storage.StorageArchetype>.IsAlive))!.GetValue(entity));
+        }
+
+        [TestMethod]
+        public void ValidateWorld_ArchetypeOutsideTheSchema_ThrowsNamingIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<QueryWorld>();
+            MethodInfo validate = typeof(global::StarEcs.GeneratedQuery).GetMethod(nameof(global::StarEcs.GeneratedQuery.ValidateWorld))!.MakeGenericMethod(typeof(QueryWorld), Stray);
+
+            AssertOutsideSchema(() => validate.Invoke(null, null));
+        }
+
+        private readonly struct SpawnWorld;
+
+        private readonly struct DestroyWorld;
+
+        private readonly struct SpawnBufferedWorld;
+
+        private readonly struct DestroyBufferedWorld;
+
+        private readonly struct IsAliveWorld;
+
+        private readonly struct QueryWorld;
+    }
+
+    private static object DefaultEntity(Type world) => Activator.CreateInstance(typeof(Entity<,>).MakeGenericType(world, Stray))!;
+
+    /// <summary>Invokes the two-type-argument overload of the named <see cref="global::StarEcs.Ecs"/> method that takes <paramref name="arguments"/>.</summary>
+    private static void InvokeEcs(string name, Type[] typeArguments, params object[] arguments)
+    {
+        MethodInfo method = typeof(global::StarEcs.Ecs).GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .Single(candidate => candidate.Name == name && candidate.GetGenericArguments().Length == 2 && candidate.GetParameters().Length == arguments.Length &&
+                candidate.GetParameters().All(parameter => !parameter.IsOut));
+        method.MakeGenericMethod(typeArguments).Invoke(null, arguments);
+    }
+
+    private static void AssertOutsideSchema(Action operation)
+    {
+        var failure = Assert.ThrowsExactly<TargetInvocationException>(operation);
+        Assert.IsInstanceOfType<InvalidOperationException>(failure.InnerException);
+        StringAssert.Contains(failure.InnerException!.Message, "Stray");
+        StringAssert.Contains(failure.InnerException.Message, "not in the StarEcs schema");
+    }
+}

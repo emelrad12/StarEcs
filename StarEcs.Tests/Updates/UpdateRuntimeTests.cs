@@ -133,6 +133,15 @@ public sealed class UpdateRuntimeTests
     }
 
     [TestMethod]
+    public void CreateFromTypes_UpdatesInNullStage_ThrowsNamingTheMethod()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() =>
+            UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(NullStageManager)], rules));
+        StringAssert.Contains(failure.Message, nameof(NullStageManager));
+    }
+
+    [TestMethod]
     public void Inherited_update_method_is_rejected_at_startup()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
@@ -221,89 +230,89 @@ public sealed class UpdateRuntimeTests
     }
 
     [IsStage] private sealed class BaseStage;
-    [IsStageThatUpdatesBefore<BaseStage>] private sealed class BeforeStage;
-    [IsStageThatUpdatesIn<BaseStage>] private sealed class InStage;
-    [IsStageThatUpdatesAfter<BaseStage>] private sealed class AfterStage;
-    [IsStageThatUpdatesAfter<BeforeStage>] private sealed class AfterBeforeStage;
+    [IsStageThatUpdatesBefore(typeof(BaseStage))] private sealed class BeforeStage;
+    [IsStageThatUpdatesIn(typeof(BaseStage))] private sealed class InStage;
+    [IsStageThatUpdatesAfter(typeof(BaseStage))] private sealed class AfterStage;
+    [IsStageThatUpdatesAfter(typeof(BeforeStage))] private sealed class AfterBeforeStage;
     [IsStage] private sealed class ConcurrentStage;
     [IsStage] private sealed class OtherConcurrentStage;
     [IsStage] private sealed class JoinBaseA;
     [IsStage] private sealed class JoinBaseB;
-    [IsStageThatUpdatesAfter<JoinBaseA>]
-    [IsStageThatUpdatesAfter<JoinBaseB>]
+    [IsStageThatUpdatesAfter(typeof(JoinBaseA))]
+    [IsStageThatUpdatesAfter(typeof(JoinBaseB))]
     private sealed class JoinStage;
-    [IsStageThatUpdatesAfter<UnknownStage>] private sealed class OrphanStage;
-    [IsStageThatUpdatesAfter<BaseStage>]
-    [IsStageThatUpdatesAfter<BaseStage>]
+    [IsStageThatUpdatesAfter(typeof(UnknownStage))] private sealed class OrphanStage;
+    [IsStageThatUpdatesAfter(typeof(BaseStage))]
+    [IsStageThatUpdatesAfter(typeof(BaseStage))]
     private sealed class DuplicateRelationStage;
     private sealed class UnknownStage;
-    [IsStageThatUpdatesAfter<CycleB>] private sealed class CycleA;
-    [IsStageThatUpdatesAfter<CycleA>] private sealed class CycleB;
+    [IsStageThatUpdatesAfter(typeof(CycleB))] private sealed class CycleA;
+    [IsStageThatUpdatesAfter(typeof(CycleA))] private sealed class CycleB;
     [IsStage] private sealed class FailureStage;
-    [IsStageThatUpdatesIn<FailureStage>] private sealed class FailureInStage;
+    [IsStageThatUpdatesIn(typeof(FailureStage))] private sealed class FailureInStage;
 
     [IsManager]
     private sealed class PhaseManager
     {
         public PhaseManager(ManagerBag managers) { }
-        [UpdatesIn<BeforeStage>] private void Before(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("before");
-        [UpdatesIn<BaseStage>] private void Base(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("base");
-        [UpdatesIn<InStage>] private void In(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("in");
-        [UpdatesIn<AfterStage>] private void After(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("after");
+        [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("before");
+        [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("base");
+        [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("in");
+        [UpdatesIn(typeof(AfterStage))] private void After(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("after");
     }
 
     [IsManager]
     private sealed class ConcurrentMethodManager
     {
         public ConcurrentMethodManager(ManagerBag managers) { }
-        [UpdatesIn<ConcurrentStage>] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
-        [UpdatesIn<ConcurrentStage>] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
     [IsManager]
     private sealed class IndependentStageManager
     {
         public IndependentStageManager(ManagerBag managers) { }
-        [UpdatesIn<ConcurrentStage>] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
-        [UpdatesIn<OtherConcurrentStage>] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn(typeof(OtherConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
     [IsManager]
     private sealed class OverlapManager
     {
         public OverlapManager(ManagerBag managers) { }
-        [UpdatesIn<BaseStage>] private void Base(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
-        [UpdatesIn<AfterBeforeStage>] private void Tail(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn(typeof(AfterBeforeStage))] private void Tail(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
     [IsManager]
     private sealed class JoinManager
     {
         public JoinManager(ManagerBag managers) { }
-        [UpdatesIn<JoinBaseA>] private void A(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("A");
-        [UpdatesIn<JoinBaseB>] private void B(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("B");
-        [UpdatesIn<JoinStage>] private void Join(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("join");
+        [UpdatesIn(typeof(JoinBaseA))] private void A(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("A");
+        [UpdatesIn(typeof(JoinBaseB))] private void B(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("B");
+        [UpdatesIn(typeof(JoinStage))] private void Join(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("join");
     }
 
     [IsManager]
     private sealed class BlockingManager
     {
         public BlockingManager(ManagerBag managers) { }
-        [UpdatesIn<ConcurrentStage>] private void Update(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+        [UpdatesIn(typeof(ConcurrentStage))] private void Update(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
     [IsManager]
     private sealed class FailingManager
     {
         public FailingManager(ManagerBag managers) { }
-        [UpdatesIn<FailureStage>]
+        [UpdatesIn(typeof(FailureStage))]
         private void Fail(UpdateContext context)
         {
             context.Get<UpdateGate>().EnterAndWait();
             throw new InvalidOperationException("update failed");
         }
 
-        [UpdatesIn<FailureStage>]
+        [UpdatesIn(typeof(FailureStage))]
         private void Finish(UpdateContext context)
         {
             var gate = context.Get<UpdateGate>();
@@ -311,7 +320,7 @@ public sealed class UpdateRuntimeTests
             Interlocked.Increment(ref gate.Finished);
         }
 
-        [UpdatesIn<FailureInStage>]
+        [UpdatesIn(typeof(FailureInStage))]
         private void In(UpdateContext context) => Interlocked.Increment(ref context.Get<UpdateGate>().InStageCalls);
     }
 
@@ -319,19 +328,26 @@ public sealed class UpdateRuntimeTests
     private sealed class InvalidSignatureManager
     {
         public InvalidSignatureManager(ManagerBag managers) { }
-        [UpdatesIn<BaseStage>] private int Update(UpdateContext context) => 0;
+        [UpdatesIn(typeof(BaseStage))] private int Update(UpdateContext context) => 0;
     }
 
     [IsManager]
     private sealed class MissingStageManager
     {
         public MissingStageManager(ManagerBag managers) { }
-        [UpdatesIn<UnknownStage>] private void Update(UpdateContext context) { }
+        [UpdatesIn(typeof(UnknownStage))] private void Update(UpdateContext context) { }
+    }
+
+    [IsManager]
+    private sealed class NullStageManager
+    {
+        public NullStageManager(ManagerBag managers) { }
+        [UpdatesIn(null!)] private void Update(UpdateContext context) { }
     }
 
     private class UpdateManagerBase
     {
-        [UpdatesIn<BaseStage>] protected void Update(UpdateContext context) { }
+        [UpdatesIn(typeof(BaseStage))] protected void Update(UpdateContext context) { }
     }
 
     [IsManager]

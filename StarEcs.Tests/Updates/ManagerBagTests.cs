@@ -31,6 +31,26 @@ public sealed class ManagerBagTests
     }
 
     [TestMethod]
+    public void Create_RequiresManagerNamingTwo_ProvidesBoth()
+    {
+        using var bag = ManagerBag.Create([typeof(ListDependentManager), typeof(RootManager), typeof(OtherManager)]);
+
+        Assert.AreSame(bag.Get<RootManager>(), bag.Get<ListDependentManager>().Root);
+        Assert.AreSame(bag.Get<OtherManager>(), bag.Get<ListDependentManager>().Other);
+    }
+
+    [TestMethod]
+    [DataRow(typeof(EmptyDependencyManager), DisplayName = "empty list")]
+    [DataRow(typeof(NullDependencyListManager), DisplayName = "null list")]
+    [DataRow(typeof(NullDependencyEntryManager), DisplayName = "null entry")]
+    [DataRow(typeof(RepeatedDependencyEntryManager), DisplayName = "repeated entry")]
+    public void Create_InvalidDependencyList_ThrowsNamingTheManager(Type manager)
+    {
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([manager, typeof(OtherManager)]));
+        StringAssert.Contains(failure.Message, manager.Name);
+    }
+
+    [TestMethod]
     public void Dependency_cycle_is_rejected()
     {
         Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(CycleA), typeof(CycleB)]));
@@ -90,14 +110,14 @@ public sealed class ManagerBagTests
     }
 
     [IsManager]
-    [RequiresManager<OtherManager>]
+    [RequiresManager(typeof(OtherManager))]
     private sealed class RootManager
     {
         public RootManager(ManagerBag managers) => managers.Get<OtherManager>();
     }
 
     [IsManager]
-    [RequiresManager<RootManager>]
+    [RequiresManager(typeof(RootManager))]
     private sealed class DependentManager
     {
         public RootManager Root { get; }
@@ -106,7 +126,50 @@ public sealed class ManagerBagTests
     }
 
     [IsManager]
-    [RequiresManager<RootManager>]
+    [RequiresManager(typeof(RootManager), typeof(OtherManager))]
+    private sealed class ListDependentManager
+    {
+        public RootManager Root { get; }
+
+        public OtherManager Other { get; }
+
+        public ListDependentManager(ManagerBag managers)
+        {
+            Root = managers.Get<RootManager>();
+            Other = managers.Get<OtherManager>();
+        }
+    }
+
+    [IsManager]
+    [RequiresManager]
+    private sealed class EmptyDependencyManager
+    {
+        public EmptyDependencyManager(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    [RequiresManager(null!)]
+    private sealed class NullDependencyListManager
+    {
+        public NullDependencyListManager(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    [RequiresManager(typeof(OtherManager), null!)]
+    private sealed class NullDependencyEntryManager
+    {
+        public NullDependencyEntryManager(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    [RequiresManager(typeof(OtherManager), typeof(OtherManager))]
+    private sealed class RepeatedDependencyEntryManager
+    {
+        public RepeatedDependencyEntryManager(ManagerBag managers) { }
+    }
+
+    [IsManager]
+    [RequiresManager(typeof(RootManager))]
     private sealed class UndeclaredLookupManager
     {
         public UndeclaredLookupManager(ManagerBag managers) => managers.Get<OtherManager>();
@@ -124,21 +187,21 @@ public sealed class ManagerBagTests
     }
 
     [IsManager]
-    [RequiresManager<NotAManager>]
+    [RequiresManager(typeof(NotAManager))]
     private sealed class MissingDependencyManager
     {
         public MissingDependencyManager(ManagerBag managers) { }
     }
 
     [IsManager]
-    [RequiresManager<CycleB>]
+    [RequiresManager(typeof(CycleB))]
     private sealed class CycleA
     {
         public CycleA(ManagerBag managers) { }
     }
 
     [IsManager]
-    [RequiresManager<CycleA>]
+    [RequiresManager(typeof(CycleA))]
     private sealed class CycleB
     {
         public CycleB(ManagerBag managers) { }
@@ -153,7 +216,7 @@ public sealed class ManagerBagTests
     }
 
     [IsManager]
-    [RequiresManager<DisposableManager>]
+    [RequiresManager(typeof(DisposableManager))]
     private sealed class DisposableDependentManager : IDisposable
     {
         public DisposableDependentManager(ManagerBag managers) => managers.Get<DisposableManager>();
@@ -162,7 +225,7 @@ public sealed class ManagerBagTests
     }
 
     [IsManager]
-    [RequiresManager<DisposableManager>]
+    [RequiresManager(typeof(DisposableManager))]
     private sealed class ThrowingConstructorManager
     {
         public ThrowingConstructorManager(ManagerBag managers) => throw new InvalidOperationException("construction failed");

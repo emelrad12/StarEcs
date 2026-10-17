@@ -94,7 +94,7 @@ public class EcsJobBenchmarks
     private void Setup<TWorld>(int count)
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        Ecs.Initialize(SchedulerMode.Features());
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, SchedulerMode.Features());
         SchedulerMode.Validate(StarEcs.Scheduling.Scheduler.Engine);
         _world = Ecs.CreateWorld<TWorld>();
         EcsJobWorkload.Populate<TWorld>(count);
@@ -202,7 +202,7 @@ internal static class JobStartBenchmarkValidation
 
     private static ulong RunEcs<TWorld>(BenchmarkSchedulerMode mode, int count)
     {
-        Ecs.Initialize(mode.Features());
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, mode.Features());
         try
         {
             mode.Validate(StarEcs.Scheduling.Scheduler.Engine);
@@ -222,16 +222,15 @@ public readonly struct SimpleJobWorld1_000;
 public readonly struct SimpleJobWorld10_000;
 public readonly struct SimpleJobWorld100_000;
 
-[Archetype]
-public partial struct SimpleJobEntity;
+public partial struct SimpleJobEntity : IArchetype;
 
-[ComponentOf<SimpleJobEntity>]
+[PartOf(typeof(SimpleJobEntity))]
 public struct SimpleJobInput
 {
     public uint Value;
 }
 
-[ComponentOf<SimpleJobEntity>]
+[PartOf(typeof(SimpleJobEntity))]
 public struct SimpleJobOutput
 {
     public uint Value;
@@ -239,6 +238,6 @@ public struct SimpleJobOutput
 
 public static partial class SimpleJobQueries
 {
-    [Query<SimpleJobEntity>]
+    [Query(typeof(SimpleJobEntity))]
     private static void Transform(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = input.Value + 1;
 }

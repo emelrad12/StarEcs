@@ -1,0 +1,292 @@
+using System.Reflection;
+
+namespace StarEcs;
+
+/// <summary>
+/// The program's closed schema: every archetype in the assemblies listed in <see cref="EcsSettings.Assemblies"/>, with its complete component set.
+/// <see cref="Build"/> validates every rule the runtime relies on and reports all problems in one exception.
+/// </summary>
+internal sealed class RuntimeSchema
+{
+    private readonly Dictionary<Type, ArchetypeDescriptor> _byType;
+
+    private RuntimeSchema(ArchetypeDescriptor[] archetypes)
+    {
+        Archetypes = archetypes;
+        _byType = archetypes.ToDictionary(archetype => archetype.Type);
+    }
+
+    /// <summary>The archetypes, indexed by runtime id: the ordinal order of their full names.</summary>
+    internal IReadOnlyList<ArchetypeDescriptor> Archetypes { get; }
+
+    /// <summary>The archetype's runtime id, or -1 when it is not in the schema.</summary>
+    internal int GetId(Type archetype) => _byType.TryGetValue(archetype, out ArchetypeDescriptor? descriptor) ? descriptor.Id : -1;
+
+    /// <summary>
+    /// Builds the schema from the listed assemblies. An archetype's components come from its own <see cref="WithComponentAttribute"/> and
+    /// <see cref="WithGroupAttribute"/> declarations, with groups expanded, and from every listed component or group whose <see cref="PartOfAttribute"/>
+    /// names it. Groups and components that listed declarations reach in unlisted assemblies are read and validated too.
+    /// </summary>
+    internal static RuntimeSchema Build(IReadOnlyList<Assembly> assemblies) => new Builder(assemblies).Build();
+
+    private sealed class Builder(IReadOnlyList<Assembly> assemblies)
+    {
+        private readonly List<string> _problems = [];
+        private readonly HashSet<string> _reportedCycles = [];
+        private readonly Dictionary<Type, bool> _validComponents = [];
+        private readonly Dictionary<Type, List<Contribution>?> _groupContents = [];
+        private readonly List<Type> _groupPath = [];
+
+        internal RuntimeSchema Build()
+        {
+            var archetypes = new List<Type>();
+            foreach (Type candidate in TypeHelper.GetAllTypesAssignableToIn<IArchetype>(assemblies))
+            {
+                string? violation = GetRoleViolation(candidate) ?? GetStructViolation(candidate);
+                if (violation is null) archetypes.Add(candidate);
+                else Report($"Archetype {candidate} is invalid: {violation}.");
+            }
+
+            var archetypeSet = archetypes.ToHashSet();
+            var contributions = archetypes.ToDictionary(archetype => archetype, archetype => ExpandDeclaration(archetype, "its own declaration"));
+            foreach (Type declared in GetDeclaredTypes().Where(type => !typeof(IArchetype).IsAssignableFrom(type)))
+            {
+                if (GetRoleViolation(declared) is { } roleViolation)
+                {
+                    Report($"Type {declared} is invalid: {roleViolation}.");
+                    continue;
+                }
+
+                bool isGroup = declared.IsDefined(typeof(ComponentGroupAttribute), false);
+                List<Contribution>? contents = isGroup ? ExpandGroup(declared) : IsValidComponent(declared) ? [new(declared, "its own declaration")] : null;
+
+                // The [PartOf] list is checked even for an invalid type, so every problem is reported together; only a valid type contributes.
+                foreach (Type target in ReadTypes(declared, declared.GetCustomAttributes<PartOfAttribute>(false).Select(attribute => attribute.Archetypes), "PartOf", "archetype"))
+                {
+                    if (!archetypeSet.Contains(target))
+                    {
+                        Report($"{Describe(declared)} {declared} is part of {target}, which is not an archetype in the schema.");
+                        continue;
+                    }
+
+                    string path = isGroup ? $"group {declared}'s [PartOf]" : "its [PartOf]";
+                    if (contents is not null) contributions[target].AddRange(contents.Select(contribution => contribution with { Path = Via(path, contribution.Path) }));
+                }
+            }
+
+            foreach (var (archetype, reached) in contributions)
+            {
+                foreach (IGrouping<Type, Contribution> repeat in reached.GroupBy(contribution => contribution.Component).Where(group => group.Count() > 1))
+                {
+                    Report($"Component {repeat.Key} reaches archetype {archetype} more than once: {string.Join("; ", repeat.Select(contribution => contribution.Path))}.");
+                }
+            }
+
+            AddNameClashes("archetypes", archetypes);
+            AddNameClashes("components", _validComponents.Where(entry => entry.Value).Select(entry => entry.Key));
+            if (_problems.Count != 0) throw new InvalidOperationException("The StarEcs schema is invalid:" + string.Concat(_problems.Select(problem => Environment.NewLine + "- " + problem)));
+
+            Type[] ordered = [.. archetypes.OrderBy(archetype => archetype.FullName, StringComparer.Ordinal)];
+            var descriptors = new ArchetypeDescriptor[ordered.Length];
+            for (var id = 0; id < ordered.Length; id++)
+            {
+                Type[] components = [.. contributions[ordered[id]].Select(contribution => contribution.Component).Distinct().OrderBy(component => component.FullName, StringComparer.Ordinal)];
+                descriptors[id] = new(id, ordered[id], components);
+            }
+
+            return new RuntimeSchema(descriptors);
+        }
+
+        /// <summary>Every non-archetype type in the listed assemblies that carries a schema attribute, so each is checked even when nothing uses it.</summary>
+        private IEnumerable<Type> GetDeclaredTypes() =>
+            TypeHelper.GetAllTypesWithAttributeIn<PartOfAttribute>(assemblies)
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<ComponentAttribute>(assemblies))
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<ComponentGroupAttribute>(assemblies))
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithComponentAttribute>(assemblies))
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithGroupAttribute>(assemblies))
+                .Distinct();
+
+        /// <summary>The components an archetype or group declares with <see cref="WithComponentAttribute"/> and <see cref="WithGroupAttribute"/>, groups expanded.</summary>
+        private List<Contribution> ExpandDeclaration(Type owner, string ownerPath)
+        {
+            var contents = new List<Contribution>();
+            foreach (Type component in ReadTypes(owner, owner.GetCustomAttributes<WithComponentAttribute>(false).Select(attribute => attribute.Components), "WithComponent", "component"))
+            {
+                if (!component.IsDefined(typeof(ComponentAttribute), false) && !component.IsDefined(typeof(PartOfAttribute), false))
+                {
+                    Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is not marked [Component] or [PartOf].");
+                }
+                else if (IsValidComponent(component))
+                {
+                    contents.Add(new(component, ownerPath));
+                }
+            }
+
+            foreach (Type group in ReadTypes(owner, owner.GetCustomAttributes<WithGroupAttribute>(false).Select(attribute => attribute.Groups), "WithGroup", "group"))
+            {
+                if (!group.IsDefined(typeof(ComponentGroupAttribute), false))
+                {
+                    Report($"{Describe(owner)} {owner}'s [WithGroup] names {group}, which is not marked [ComponentGroup].");
+                    continue;
+                }
+
+                if (ExpandGroup(group) is { } groupContents)
+                {
+                    contents.AddRange(groupContents.Select(contribution => contribution with { Path = Via($"group {group}", contribution.Path) }));
+                }
+            }
+
+            return contents;
+        }
+
+        /// <summary>A group's expanded components, or null when the group is invalid or part of a cycle. Each group is expanded and reported once.</summary>
+        private List<Contribution>? ExpandGroup(Type group)
+        {
+            int cycleStart = _groupPath.IndexOf(group);
+            if (cycleStart >= 0)
+            {
+                string cycle = string.Join(" -> ", _groupPath.Skip(cycleStart).Append(group));
+                if (_reportedCycles.Add(cycle)) Report($"Component groups form a cycle: {cycle}.");
+                return null;
+            }
+
+            if (_groupContents.TryGetValue(group, out List<Contribution>? cached)) return cached;
+            string? violation = GetRoleViolation(group) ?? GetStructViolation(group);
+            if (violation is null && !group.IsDefined(typeof(WithComponentAttribute), false) && !group.IsDefined(typeof(WithGroupAttribute), false))
+            {
+                violation = "it names no components or groups";
+            }
+
+            if (violation is not null)
+            {
+                Report($"Group {group} is invalid: {violation}.");
+                _groupContents[group] = null;
+                return null;
+            }
+
+            _groupPath.Add(group);
+            List<Contribution> contents = ExpandDeclaration(group, "its own declaration");
+            _groupPath.RemoveAt(_groupPath.Count - 1);
+            _groupContents[group] = contents;
+            return contents;
+        }
+
+        private bool IsValidComponent(Type component)
+        {
+            if (_validComponents.TryGetValue(component, out bool valid)) return valid;
+            string? violation = GetRoleViolation(component) ?? GetStructViolation(component);
+            if (violation is not null) Report($"Component {component} is invalid: {violation}.");
+            _validComponents[component] = violation is null;
+            return violation is null;
+        }
+
+        /// <summary>The non-null types an attribute kind names on <paramref name="owner"/>, reporting null and empty lists.</summary>
+        private IEnumerable<Type> ReadTypes(Type owner, IEnumerable<IReadOnlyList<Type>?> lists, string attribute, string kind)
+        {
+            foreach (IReadOnlyList<Type>? list in lists)
+            {
+                if (list is null || list.Any(type => type is null))
+                {
+                    Report($"{Describe(owner)} {owner} has a [{attribute}] that names a null {kind}.");
+                    continue;
+                }
+
+                if (list.Count == 0) Report($"{Describe(owner)} {owner} has a [{attribute}] that names no {kind}s.");
+                foreach (Type type in list) yield return type;
+            }
+        }
+
+        private void AddNameClashes(string kind, IEnumerable<Type> types)
+        {
+            foreach (IGrouping<string?, Type> clash in types.GroupBy(type => type.FullName, StringComparer.Ordinal).Where(group => group.Count() > 1))
+            {
+                Report($"Several {kind} share the full name {clash.Key}: {string.Join(", ", clash.Select(type => type.AssemblyQualifiedName))}.");
+            }
+        }
+
+        private void Report(string problem) => _problems.Add(problem);
+    }
+
+    private readonly record struct Contribution(Type Component, string Path);
+
+    /// <summary>A path through a group: the group alone when the component is its own, otherwise the group followed by the inner path.</summary>
+    private static string Via(string outer, string inner) => inner == "its own declaration" ? outer : outer + " via " + inner;
+
+    private static string Describe(Type type) =>
+        typeof(IArchetype).IsAssignableFrom(type) ? "Archetype" : type.IsDefined(typeof(ComponentGroupAttribute), false) ? "Group" : "Component";
+
+    /// <summary>The A4 roles: a type is an archetype, a component or a group. Only archetypes and groups declare contents, and only components and groups use [PartOf].</summary>
+    private static string? GetRoleViolation(Type type)
+    {
+        bool isArchetype = typeof(IArchetype).IsAssignableFrom(type);
+        bool isGroup = type.IsDefined(typeof(ComponentGroupAttribute), false);
+        bool isMarked = type.IsDefined(typeof(ComponentAttribute), false);
+        bool hasPartOf = type.IsDefined(typeof(PartOfAttribute), false);
+        bool declaresContents = type.IsDefined(typeof(WithComponentAttribute), false) || type.IsDefined(typeof(WithGroupAttribute), false);
+        if ((isArchetype ? 1 : 0) + (isGroup ? 1 : 0) + (isMarked || (hasPartOf && !isGroup) ? 1 : 0) > 1) return "a type plays one schema role: archetype, component or group";
+        if (isArchetype && hasPartOf) return "an archetype cannot carry [PartOf]";
+        if (isMarked && hasPartOf) return "[Component] is redundant with [PartOf], which already marks the component";
+        if (declaresContents && !isArchetype && !isGroup) return "only archetypes and groups may use [WithComponent] and [WithGroup]";
+        return null;
+    }
+
+    private static string? GetStructViolation(Type type)
+    {
+        if (!type.IsValueType || type.IsEnum) return "it must be a struct";
+        if (type.IsGenericType) return "it and its containing types must be non-generic";
+        if (type.IsByRefLike) return "it must not be a ref struct";
+        for (Type? current = type; current is not null; current = current.DeclaringType)
+        {
+            if (current.IsNestedPrivate || current.IsNestedFamily || current.IsNestedFamANDAssem) return "it and its containing types must not be private, protected or private protected";
+            if (current.Name.Contains('<')) return "it and its containing types must not be file-local";
+        }
+
+        return null;
+    }
+}
+
+/// <summary>An archetype with its runtime id and its complete component set in metadata-name order.</summary>
+internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components)
+{
+    internal int Id { get; } = id;
+
+    internal Type Type { get; } = type;
+
+    internal IReadOnlyList<Type> Components { get; } = components;
+
+    /// <summary>Creates this archetype's storage for <typeparamref name="TWorld"/>, closing its generic storage types once by reflection.</summary>
+    internal ArchetypeStorage<TWorld> CreateStorage<TWorld>(int archetypeCount)
+    {
+        var storages = new ComponentStorage<TWorld>[Components.Count];
+        for (var index = 0; index < storages.Length; index++)
+        {
+            storages[index] = (ComponentStorage<TWorld>)Activator.CreateInstance(typeof(ComponentStorage<,,>).MakeGenericType(typeof(TWorld), Type, Components[index]), Id, archetypeCount)!;
+        }
+
+        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages)!;
+    }
+}
+
+/// <summary>An archetype's runtime id in the current program's schema, cached per closed type and refreshed when the program's schema changes.</summary>
+internal static class ArchetypeId<TArchetype> where TArchetype : struct, IArchetype
+{
+    private static Cache? _cache;
+
+    /// <summary>The archetype's runtime id. An archetype outside the schema throws, because no world has storage for it.</summary>
+    internal static int Get()
+    {
+        RuntimeSchema schema = ProgramState.Schema;
+        Cache? cache = Volatile.Read(ref _cache);
+        if (cache is null || !ReferenceEquals(cache.Schema, schema))
+        {
+            cache = new Cache(schema, schema.GetId(typeof(TArchetype)));
+            Volatile.Write(ref _cache, cache);
+        }
+
+        return cache.Id >= 0
+            ? cache.Id
+            : throw new InvalidOperationException($"Archetype {typeof(TArchetype)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.");
+    }
+
+    private sealed record Cache(RuntimeSchema Schema, int Id);
+}

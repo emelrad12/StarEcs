@@ -1,3 +1,4 @@
+using System.Reflection;
 using StarEcs.Scheduling;
 
 namespace StarEcs;
@@ -19,12 +20,14 @@ public sealed class WorldLifetime<TWorld> : IDisposable
 
 public static class Ecs
 {
-    public static void Initialize() => Initialize(SchedulerThreadingMode.MultiThreaded);
+    public static void Initialize(EcsSettings settings) => Initialize(settings, SchedulerThreadingMode.MultiThreaded);
 
-    internal static void Initialize(SchedulerThreadingMode mode)
+    internal static void Initialize(EcsSettings settings, SchedulerThreadingMode mode)
     {
+        ArgumentNullException.ThrowIfNull(settings);
+        Assembly[] assemblies = settings.ReadAssemblies();
         Scheduler.Initialize(mode);
-        try { ProgramState.Initialize(); }
+        try { ProgramState.Initialize(assemblies); }
         catch { Scheduler.Dispose(); throw; }
     }
 
@@ -47,44 +50,44 @@ public static class Ecs
         return buffer;
     }
 
-    public static void SpawnBuffered<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static void SpawnBuffered<TArchetype>() where TArchetype : struct, IArchetype =>
         WorldState<MainWorld>.GetDefaultBuffer().Spawn<TArchetype>();
 
-    public static void SpawnBuffered<TArchetype>(out PendingEntity<TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype>
+    public static void SpawnBuffered<TArchetype>(out PendingEntity<TArchetype> pending) where TArchetype : struct, IArchetype
     {
         WorldState<MainWorld>.GetDefaultBuffer().Spawn<TArchetype>(out var typedPending);
         pending = new(typedPending.Id);
     }
 
-    public static void SpawnBuffered<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static void SpawnBuffered<TWorld, TArchetype>() where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Spawn<TArchetype>();
 
-    public static void SpawnBuffered<TWorld, TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static void SpawnBuffered<TWorld, TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Spawn<TArchetype>(out pending);
 
-    public static void DestroyBuffered<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static void DestroyBuffered<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetype =>
         WorldState<MainWorld>.GetDefaultBuffer().Destroy(new Entity<MainWorld, TArchetype>(entity.Slot, entity.Generation));
 
-    public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Destroy(entity);
 
     public static void Replay() => Replay<MainWorld>();
 
     public static void Replay<TWorld>() => WorldState<TWorld>.GetDefaultBuffer().Replay();
 
-    public static Entity<TArchetype> Spawn<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype>
+    public static Entity<TArchetype> Spawn<TArchetype>() where TArchetype : struct, IArchetype
     {
         var entity = DirectStorage<MainWorld, TArchetype>.Spawn();
         return new(entity.Slot, entity.Generation);
     }
 
-    public static Entity<TWorld, TArchetype> Spawn<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static Entity<TWorld, TArchetype> Spawn<TWorld, TArchetype>() where TArchetype : struct, IArchetype =>
         DirectStorage<TWorld, TArchetype>.Spawn();
 
-    public static void Destroy<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static void Destroy<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetype =>
         DirectStorage<MainWorld, TArchetype>.Destroy(new(entity.Slot, entity.Generation));
 
-    public static void Destroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
+    public static void Destroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype =>
         DirectStorage<TWorld, TArchetype>.Destroy(entity);
 }
 
@@ -94,14 +97,34 @@ internal static class ProgramState
     private static int _activeWorldCount;
     private static JobGroup? _guard;
     private static int _ownerThreadId;
+    private static Assembly[]? _assemblies;
+    private static RuntimeSchema? _schema;
 
-    internal static void Initialize()
+    /// <summary>The program's schema, read without locking on structural paths. Reading it while StarEcs is not initialized throws.</summary>
+    internal static RuntimeSchema Schema => Volatile.Read(ref _schema) ?? throw new InvalidOperationException("StarEcs is not initialized.");
+
+    /// <summary>The assemblies listed in the program's <see cref="EcsSettings"/>. Reading them while StarEcs is not initialized throws.</summary>
+    internal static IReadOnlyList<Assembly> Assemblies
+    {
+        get
+        {
+            lock (Sync)
+            {
+                return _assemblies ?? throw new InvalidOperationException("StarEcs is not initialized.");
+            }
+        }
+    }
+
+    internal static void Initialize(Assembly[] assemblies)
     {
         lock (Sync)
         {
             if (_guard is not null) throw new InvalidOperationException("StarEcs is already initialized.");
+            RuntimeSchema schema = RuntimeSchema.Build(assemblies);
             _guard = Scheduler.CreateJobGroup();
             _ownerThreadId = Environment.CurrentManagedThreadId;
+            _assemblies = assemblies;
+            Volatile.Write(ref _schema, schema);
         }
     }
 
@@ -137,6 +160,8 @@ internal static class ProgramState
             if (Environment.CurrentManagedThreadId != _ownerThreadId) throw new InvalidOperationException("StarEcs must be disposed on its initializing thread.");
             _guard = null;
             _ownerThreadId = 0;
+            _assemblies = null;
+            Volatile.Write(ref _schema, null);
         }
 
         try { guard.CompleteAndClose(); }
@@ -151,7 +176,7 @@ internal static class WorldState<TWorld>
     private static bool _disposing;
     private static MutationBuffer<TWorld>? _defaultBuffer;
     private static HashSet<MutationBuffer<TWorld>>? _explicitBuffers;
-    private static List<ModuleRegistration>? _modules;
+    private static ArchetypeStorage<TWorld>[]? _archetypes;
     private static long _nextPendingId;
     private static Dictionary<long, PendingResult>? _pendingResults;
     private static int _pendingReservations;
@@ -192,11 +217,17 @@ internal static class WorldState<TWorld>
             }
 
             ProgramState.WorldCreated();
+            try
+            {
+                IReadOnlyList<ArchetypeDescriptor> archetypes = ProgramState.Schema.Archetypes;
+                _archetypes = [.. archetypes.Select(archetype => archetype.CreateStorage<TWorld>(archetypes.Count))];
+            }
+            catch { ProgramState.WorldDisposed(); throw; }
+
             _jobs = Scheduler.CreateJobGroup();
             _defaultBuffer = null;
             _disposing = false;
             _explicitBuffers = null;
-            _modules = null;
             _pendingResults = null;
             _pendingReservations = 0;
             _version = unchecked(_version + 1);
@@ -227,14 +258,11 @@ internal static class WorldState<TWorld>
         {
             _disposing = true;
             foreach (var buffer in GetBuffersCore()) buffer.InvalidateForWorldDisposal();
-            if (_modules is not null)
-            {
-                foreach (var module in _modules) module.ClearAll();
-            }
+            foreach (var archetype in _archetypes!) archetype.Clear();
 
             _defaultBuffer = null;
             _explicitBuffers = null;
-            _modules = null;
+            _archetypes = null;
             _pendingResults = null;
             _pendingReservations = 0;
             _jobs = null;
@@ -245,32 +273,16 @@ internal static class WorldState<TWorld>
 
         if (failure is not null) throw failure;
     }
-    internal static void RegisterStorage(SchemaModule module, int localId, Action clear)
+
+    /// <summary>The archetype's storage in this world, which every world has for every schema archetype. An archetype outside the schema throws.</summary>
+    internal static ArchetypeStorage<TWorld, TArchetype> GetStorage<TArchetype>() where TArchetype : struct, IArchetype =>
+        (ArchetypeStorage<TWorld, TArchetype>)_archetypes![ArchetypeId<TArchetype>.Get()];
+
+    /// <summary>The storage of the archetype with this runtime id, for buffered replay.</summary>
+    internal static ArchetypeStorage<TWorld> GetStorage(int archetypeId)
     {
-        ThrowIfInactive();
-        lock (Sync)
-        {
-            ThrowIfUnavailable();
-            _modules ??= [];
-
-            ModuleRegistration? registration = null;
-            foreach (var candidate in _modules)
-            {
-                if (ReferenceEquals(candidate.Module, module))
-                {
-                    registration = candidate;
-                    break;
-                }
-            }
-
-            if (registration is null)
-            {
-                registration = new(module);
-                _modules.Add(registration);
-            }
-
-            registration.Register(localId, clear);
-        }
+        ThrowIfUnavailable();
+        return _archetypes![archetypeId];
     }
 
     internal static MutationBuffer<TWorld> GetDefaultBuffer()
@@ -304,26 +316,6 @@ internal static class WorldState<TWorld>
         lock (Sync)
         {
             _explicitBuffers?.Remove(buffer);
-        }
-    }
-
-    internal static SchemaModule GetModule(int moduleId)
-    {
-        lock (Sync)
-        {
-            ThrowIfUnavailable();
-            if (_modules is not null)
-            {
-                foreach (var registration in _modules)
-                {
-                    if (registration.Module.Id == moduleId)
-                    {
-                        return registration.Module;
-                    }
-                }
-            }
-
-            throw new InvalidOperationException($"Schema module {moduleId} is not registered with world {typeof(TWorld)}.");
         }
     }
 
@@ -387,13 +379,13 @@ internal static class WorldState<TWorld>
         }
     }
 
-    internal static PendingResult ResolvePending(long pendingId, ulong archetypeKey)
+    internal static PendingResult ResolvePending(long pendingId, int archetypeId)
     {
         ThrowIfInactive();
         lock (Sync)
         {
             ThrowIfUnavailable();
-            if (pendingId == 0 || _pendingResults is null || !_pendingResults.Remove(pendingId, out var result) || result.ArchetypeKey != archetypeKey)
+            if (pendingId == 0 || _pendingResults is null || !_pendingResults.Remove(pendingId, out var result) || result.ArchetypeId != archetypeId)
             {
                 throw new InvalidOperationException("The pending entity has not completed or was already resolved.");
             }
@@ -452,28 +444,6 @@ internal static class WorldState<TWorld>
     }
 
     private static void ThrowPendingFailures() => _jobs!.ThrowPendingFailures();
-    private sealed class ModuleRegistration
-    {
-        private readonly Action?[] _clearActions;
-
-        internal ModuleRegistration(SchemaModule module)
-        {
-            Module = module;
-            _clearActions = new Action[module.ArchetypeCount];
-        }
-
-        internal SchemaModule Module { get; }
-
-        internal void Register(int localId, Action clear) => _clearActions[localId] = clear;
-
-        internal void ClearAll()
-        {
-            foreach (var clear in _clearActions)
-            {
-                clear?.Invoke();
-            }
-        }
-    }
 }
 
 internal sealed class OneShotDisposal

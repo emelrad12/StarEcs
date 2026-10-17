@@ -17,7 +17,7 @@ public class EcsCoreBenchmarks
     public void Setup()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        Ecs.Initialize(SchedulerMode.Features());
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, SchedulerMode.Features());
         SchedulerMode.Validate(StarEcs.Scheduling.Scheduler.Engine);
         CreateWorld<GeneratedDenseWorld>();
         CreateWorld<GeneratedSparseWorld>();
@@ -173,7 +173,7 @@ public class EcsMutationBenchmarks
     public void Setup()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        Ecs.Initialize(BenchmarkSchedulerMode.SingleThreaded.Features());
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, BenchmarkSchedulerMode.SingleThreaded.Features());
         BenchmarkSchedulerMode.SingleThreaded.Validate(StarEcs.Scheduling.Scheduler.Engine);
         _worlds.Add(Ecs.CreateWorld<DirectMutationWorld>());
         _worlds.Add(Ecs.CreateWorld<BufferedMutationWorld>());
@@ -239,26 +239,24 @@ public readonly struct ManagedReferenceWorld;
 public readonly struct DirectMutationWorld;
 public readonly struct BufferedMutationWorld;
 
-[Archetype]
-public partial struct EntityWithNumericComponents;
+public partial struct EntityWithNumericComponents : IArchetype;
 
-[Archetype]
-public partial struct EntityWithManagedReference;
+public partial struct EntityWithManagedReference : IArchetype;
 
-[ComponentOf<EntityWithNumericComponents>]
-[ComponentOf<EntityWithManagedReference>]
+[PartOf(typeof(EntityWithNumericComponents))]
+[PartOf(typeof(EntityWithManagedReference))]
 public struct AccumulatedComponent
 {
     public long Value;
 }
 
-[ComponentOf<EntityWithNumericComponents>]
+[PartOf(typeof(EntityWithNumericComponents))]
 public struct AddedComponent
 {
     public long Value;
 }
 
-[ComponentOf<EntityWithManagedReference>]
+[PartOf(typeof(EntityWithManagedReference))]
 public struct ManagedReferenceComponent
 {
     public string? Value;
@@ -266,9 +264,9 @@ public struct ManagedReferenceComponent
 
 public static partial class CoreBenchmarkQueries
 {
-    [Query<EntityWithNumericComponents>]
+    [Query(typeof(EntityWithNumericComponents))]
     private static void Add(ref AccumulatedComponent accumulated, in AddedComponent added) => accumulated.Value += added.Value;
 
-    [Query<EntityWithManagedReference>]
+    [Query(typeof(EntityWithManagedReference))]
     private static void MeasureManaged(ref AccumulatedComponent accumulated, in ManagedReferenceComponent managed) => accumulated.Value += managed.Value!.Length;
 }

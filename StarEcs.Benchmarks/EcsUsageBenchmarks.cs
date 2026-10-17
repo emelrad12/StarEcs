@@ -20,7 +20,7 @@ public class EcsUsageBenchmarks
     public void Setup()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
-        Ecs.Initialize(SchedulerMode.Features());
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, SchedulerMode.Features());
         SchedulerMode.Validate(StarEcs.Scheduling.Scheduler.Engine);
         _scenario = new();
     }
@@ -99,7 +99,7 @@ internal sealed class EcsUsageScenario : IDisposable
 
     internal static EcsUsageValidationResult RunValidation(BenchmarkSchedulerMode mode)
     {
-        Ecs.Initialize(mode.Features());
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, mode.Features());
         try
         {
             mode.Validate(StarEcs.Scheduling.Scheduler.Engine);
@@ -170,28 +170,27 @@ internal sealed class EcsUsageScenario : IDisposable
 
 internal readonly struct UsageWorld;
 
-[Archetype]
-public partial struct BenchmarkEntity;
+public partial struct BenchmarkEntity : IArchetype;
 
-[ComponentOf<BenchmarkEntity>]
+[PartOf(typeof(BenchmarkEntity))]
 public struct SeedComponent
 {
     public uint Value;
 }
 
-[ComponentOf<BenchmarkEntity>]
+[PartOf(typeof(BenchmarkEntity))]
 public struct FixedResultComponent
 {
     public uint Value;
 }
 
-[ComponentOf<BenchmarkEntity>]
+[PartOf(typeof(BenchmarkEntity))]
 public struct UnevenResultComponent
 {
     public uint Value;
 }
 
-[ComponentOf<BenchmarkEntity>]
+[PartOf(typeof(BenchmarkEntity))]
 public struct CombinedResultComponent
 {
     public uint Value;
@@ -205,16 +204,16 @@ public partial class GenericBenchmarkSystem
 
     internal void Reset() => _helper.Reset();
 
-    [Query<BenchmarkEntity>]
+    [Query(typeof(BenchmarkEntity))]
     private static void FixedLoad(in SeedComponent seed, ref FixedResultComponent result) => BenchmarkHelper.FixedLoad(seed.Value, ref result.Value);
 
-    [Query<BenchmarkEntity>]
+    [Query(typeof(BenchmarkEntity))]
     private static void UnevenLoad(in SeedComponent seed, ref UnevenResultComponent result) => BenchmarkHelper.UnevenLoad(seed.Value, ref result.Value);
 
-    [Query<BenchmarkEntity>]
+    [Query(typeof(BenchmarkEntity))]
     private static void Combine(in FixedResultComponent first, in UnevenResultComponent second, ref CombinedResultComponent result) =>
         BenchmarkHelper.Combine(first.Value, second.Value, ref result.Value);
 
-    [Query<BenchmarkEntity>]
+    [Query(typeof(BenchmarkEntity))]
     private void InterlockedFighting(in CombinedResultComponent result) => _helper.InterlockedFighting(result.Value);
 }

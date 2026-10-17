@@ -35,19 +35,24 @@ internal sealed class StageCatalog
             bool isBase = type.IsDefined(typeof(IsStageAttribute), false);
             var relations = new List<StageRelation>();
             var relationSet = new HashSet<StageRelation>();
-            foreach (CustomAttributeData attribute in type.GetCustomAttributesData())
+            foreach (Attribute attribute in type.GetCustomAttributes(false))
             {
-                Type attributeType = attribute.AttributeType;
-                if (!attributeType.IsGenericType) continue;
-                Type definition = attributeType.GetGenericTypeDefinition();
-                StageRelationKind? kind = definition == typeof(IsStageThatUpdatesBeforeAttribute<>) ? StageRelationKind.Before
-                    : definition == typeof(IsStageThatUpdatesInAttribute<>) ? StageRelationKind.In
-                    : definition == typeof(IsStageThatUpdatesAfterAttribute<>) ? StageRelationKind.After
-                    : null;
-                if (kind is null) continue;
-                var relation = new StageRelation(kind.Value, attributeType.GenericTypeArguments[0]);
-                if (!relationSet.Add(relation)) throw new InvalidOperationException($"Stage {type} repeats {kind} relation to {relation.Target}.");
-                relations.Add(relation);
+                (StageRelationKind Kind, IReadOnlyList<Type>? Targets)? declared = attribute switch
+                {
+                    IsStageThatUpdatesBeforeAttribute before => (StageRelationKind.Before, before.Stages),
+                    IsStageThatUpdatesInAttribute inside => (StageRelationKind.In, inside.Stages),
+                    IsStageThatUpdatesAfterAttribute after => (StageRelationKind.After, after.Stages),
+                    _ => null,
+                };
+                if (declared is not var (kind, targets)) continue;
+                if (targets is null || targets.Any(target => target is null)) throw new InvalidOperationException($"Stage {type} has a {kind} relation to a null stage.");
+                if (targets.Count == 0) throw new InvalidOperationException($"Stage {type} has a {kind} relation that names no stages.");
+                foreach (Type target in targets)
+                {
+                    var relation = new StageRelation(kind, target);
+                    if (!relationSet.Add(relation)) throw new InvalidOperationException($"Stage {type} repeats {kind} relation to {relation.Target}.");
+                    relations.Add(relation);
+                }
             }
 
             if (isBase == (relations.Count != 0)) throw new InvalidOperationException($"Stage {type} must be either a base stage or a related stage.");

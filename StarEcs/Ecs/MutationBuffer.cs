@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.ComponentModel;
 
 namespace StarEcs;
 
@@ -19,29 +18,27 @@ public sealed class MutationBuffer<TWorld> : IDisposable
 
     internal int Count => _commands.Count;
 
-    public void Spawn<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype>
+    public void Spawn<TArchetype>() where TArchetype : struct, IArchetype
     {
         ThrowIfDisposed();
         WorldState<TWorld>.ThrowIfInactive();
-        StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
-        _commands.Enqueue(MutationCommand.ForSpawn<TArchetype>(0));
+        _commands.Enqueue(MutationCommand.ForSpawn(ArchetypeId<TArchetype>.Get(), 0));
     }
 
-    public void Spawn<TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetypeSchema<TArchetype>
+    public void Spawn<TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetype
     {
         ThrowIfDisposed();
         WorldState<TWorld>.ThrowIfInactive();
-        StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
+        var archetypeId = ArchetypeId<TArchetype>.Get();
         var pendingId = WorldState<TWorld>.AllocatePendingId();
-        _commands.Enqueue(MutationCommand.ForSpawn<TArchetype>(pendingId));
+        _commands.Enqueue(MutationCommand.ForSpawn(archetypeId, pendingId));
         pending = new(pendingId);
     }
 
-    public void Destroy<TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype>
+    public void Destroy<TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype
     {
         ThrowIfDisposed();
         WorldState<TWorld>.ThrowIfInactive();
-        StorageRegistration<TWorld, TArchetype>.EnsureRegistered();
         _commands.Enqueue(MutationCommand.ForDestroy(entity));
     }
 
@@ -98,7 +95,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable
     }
 }
 
-public readonly struct PendingEntity<TArchetype> where TArchetype : struct, IArchetypeSchema<TArchetype>
+public readonly struct PendingEntity<TArchetype> where TArchetype : struct, IArchetype
 {
     private readonly long _id;
 
@@ -108,12 +105,12 @@ public readonly struct PendingEntity<TArchetype> where TArchetype : struct, IArc
 
     public Entity<TArchetype> Resolve()
     {
-        var entity = WorldState<MainWorld>.ResolvePending(_id, MutationCommand.GetArchetypeKey<TArchetype>());
+        var entity = WorldState<MainWorld>.ResolvePending(_id, ArchetypeId<TArchetype>.Get());
         return new(entity.Slot, entity.Generation);
     }
 }
 
-public readonly struct PendingEntity<TWorld, TArchetype> where TArchetype : struct, IArchetypeSchema<TArchetype>
+public readonly struct PendingEntity<TWorld, TArchetype> where TArchetype : struct, IArchetype
 {
     private readonly long _id;
 
@@ -123,7 +120,7 @@ public readonly struct PendingEntity<TWorld, TArchetype> where TArchetype : stru
 
     public Entity<TWorld, TArchetype> Resolve()
     {
-        var entity = WorldState<TWorld>.ResolvePending(_id, MutationCommand.GetArchetypeKey<TArchetype>());
+        var entity = WorldState<TWorld>.ResolvePending(_id, ArchetypeId<TArchetype>.Get());
         return new(entity.Slot, entity.Generation);
     }
 }
@@ -137,103 +134,24 @@ internal enum MutationOperation : byte
 internal readonly struct MutationCommand
 {
     internal readonly MutationOperation Operation;
-    internal readonly ulong ArchetypeKey;
+    internal readonly int ArchetypeId;
     internal readonly int Slot;
     internal readonly uint Generation;
     internal readonly long PendingId;
 
-    internal MutationCommand(MutationOperation operation, ulong archetypeKey, int slot, uint generation, long pendingId)
+    internal MutationCommand(MutationOperation operation, int archetypeId, int slot, uint generation, long pendingId)
     {
         Operation = operation;
-        ArchetypeKey = archetypeKey;
+        ArchetypeId = archetypeId;
         Slot = slot;
         Generation = generation;
         PendingId = pendingId;
     }
 
-    internal static MutationCommand ForSpawn<TArchetype>(long pendingId) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        new(MutationOperation.Spawn, GetArchetypeKey<TArchetype>(), 0, 0, pendingId);
+    internal static MutationCommand ForSpawn(int archetypeId, long pendingId) => new(MutationOperation.Spawn, archetypeId, 0, 0, pendingId);
 
-    internal static MutationCommand ForDestroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        new(MutationOperation.Destroy, GetArchetypeKey<TArchetype>(), entity.Slot, entity.Generation, 0);
-
-    internal static ulong GetArchetypeKey<TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        ((ulong)(uint)TArchetype.Module.Id << 32) | (uint)TArchetype.LocalId;
-}
-
-[EditorBrowsable(EditorBrowsableState.Never)]
-public readonly record struct GeneratedEntity(int Slot, uint Generation);
-
-[EditorBrowsable(EditorBrowsableState.Never)]
-public readonly record struct ArchetypeMutationState(int UsedLength, int FreeSlotCount);
-
-[EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class PreparedArchetypeStorage
-{
-    private readonly object?[]? _components;
-
-    internal PreparedArchetypeStorage(uint[]? generations, FreeSlot[]? freeSlots, int capacity, int componentCount)
-    {
-        Generations = generations;
-        FreeSlots = freeSlots;
-        Capacity = capacity;
-        _components = generations is null ? null : new object?[componentCount];
-    }
-
-    public bool CapacityChanged => Generations is not null;
-
-    public int Capacity { get; }
-
-    internal uint[]? Generations { get; }
-
-    internal FreeSlot[]? FreeSlots { get; }
-
-    public void SetComponent<TComponent>(int index, TComponent[] values) where TComponent : struct => _components![index] = values;
-
-    public TComponent[] GetComponent<TComponent>(int index) where TComponent : struct => (TComponent[])_components![index]!;
-}
-
-[EditorBrowsable(EditorBrowsableState.Never)]
-public static class GeneratedMutation
-{
-    public static ArchetypeMutationState GetState<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        new(ArchetypeState<TWorld, TArchetype>.UsedLength, ArchetypeState<TWorld, TArchetype>.FreeSlotCount);
-
-    public static bool IsAlive<TWorld, TArchetype>(int slot, uint generation) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        StorageMutation<TWorld, TArchetype>.IsAlive(slot, generation);
-
-    public static PreparedArchetypeStorage Prepare<TWorld, TArchetype>(int requiredCapacity, int requiredFreeSlotCapacity, int componentCount)
-        where TArchetype : struct, IArchetypeSchema<TArchetype>
-    {
-        var capacity = GeneratedStorage.GetGrowthCapacity<TWorld, TArchetype>(requiredCapacity);
-        var generations = capacity == 0 ? null : GeneratedStorage.CopyGenerations<TWorld, TArchetype>(capacity);
-        var freeSlots = requiredFreeSlotCapacity <= ArchetypeState<TWorld, TArchetype>.FreeSlots.Length
-            ? null
-            : GeneratedStorage.CopyFreeSlots<TWorld, TArchetype>(Math.Max(16, requiredFreeSlotCapacity));
-        return new(generations, freeSlots, capacity, componentCount);
-    }
-
-    public static void Publish<TWorld, TArchetype>(PreparedArchetypeStorage prepared) where TArchetype : struct, IArchetypeSchema<TArchetype>
-    {
-        if (prepared.Generations is not null)
-        {
-            GeneratedStorage.PublishGenerations<TWorld, TArchetype>(prepared.Generations);
-        }
-
-        if (prepared.FreeSlots is not null)
-        {
-            ArchetypeState<TWorld, TArchetype>.FreeSlots = prepared.FreeSlots;
-        }
-    }
-
-    public static GeneratedEntity Spawn<TWorld, TArchetype>() where TArchetype : struct, IArchetypeSchema<TArchetype>
-    {
-        var entity = StorageMutation<TWorld, TArchetype>.SpawnPrepared();
-        return new(entity.Slot, entity.Generation);
-    }
-
-    public static void Destroy<TWorld, TArchetype>(int slot, uint generation) where TArchetype : struct, IArchetypeSchema<TArchetype> =>
-        StorageMutation<TWorld, TArchetype>.DestroyPrepared(slot, generation);
+    internal static MutationCommand ForDestroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype =>
+        new(MutationOperation.Destroy, ArchetypeId<TArchetype>.Get(), entity.Slot, entity.Generation, 0);
 }
 
 internal static class MutationReplay
@@ -246,10 +164,10 @@ internal static class MutationReplay
         }
 
         var plans = CreatePlans<TWorld>(commands);
-        ValidateAndPlan<TWorld>(commands, plans);
+        ValidateAndPlan(commands, plans);
         foreach (var plan in plans.Values)
         {
-            plan.Prepared = plan.Module.Prepare<TWorld>(plan.LocalId, plan.RequiredCapacity, plan.RequiredFreeSlotCapacity);
+            plan.Prepared = plan.Storage.Prepare(plan.RequiredCapacity, plan.RequiredFreeSlotCapacity);
         }
 
         var trackedCount = CountTrackedSpawns(commands);
@@ -259,10 +177,10 @@ internal static class MutationReplay
         {
             foreach (var plan in plans.Values)
             {
-                plan.Module.Publish<TWorld>(plan.LocalId, plan.Prepared!);
+                plan.Storage.Publish(plan.Prepared!);
             }
 
-            Apply<TWorld>(commands, plans, pendingPublications);
+            Apply(commands, plans, pendingPublications);
             WorldState<TWorld>.PublishPending(pendingPublications);
         }
         finally
@@ -271,41 +189,36 @@ internal static class MutationReplay
         }
     }
 
-    private static Dictionary<ulong, ReplayPlan> CreatePlans<TWorld>(ReadOnlySpan<MutationCommand> commands)
+    private static Dictionary<int, ReplayPlan<TWorld>> CreatePlans<TWorld>(ReadOnlySpan<MutationCommand> commands)
     {
-        var plans = new Dictionary<ulong, ReplayPlan>();
+        var plans = new Dictionary<int, ReplayPlan<TWorld>>();
         foreach (var command in commands)
         {
-            if (plans.ContainsKey(command.ArchetypeKey))
+            if (!plans.ContainsKey(command.ArchetypeId))
             {
-                continue;
+                plans.Add(command.ArchetypeId, new(WorldState<TWorld>.GetStorage(command.ArchetypeId)));
             }
-
-            var moduleId = (int)(command.ArchetypeKey >> 32);
-            var localId = (int)(uint)command.ArchetypeKey;
-            plans.Add(command.ArchetypeKey, new(localId, WorldState<TWorld>.GetModule(moduleId)));
         }
 
         return plans;
     }
 
-    private static void ValidateAndPlan<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<ulong, ReplayPlan> plans)
+    private static void ValidateAndPlan<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<int, ReplayPlan<TWorld>> plans)
     {
         foreach (var plan in plans.Values)
         {
-            var state = plan.Module.GetMutationState<TWorld>(plan.LocalId);
-            plan.RequiredCapacity = state.UsedLength;
-            plan.AvailableFreeSlots = state.FreeSlotCount;
-            plan.RequiredFreeSlotCapacity = state.FreeSlotCount;
+            plan.RequiredCapacity = plan.Storage.UsedLength;
+            plan.AvailableFreeSlots = plan.Storage.FreeSlotCount;
+            plan.RequiredFreeSlotCapacity = plan.Storage.FreeSlotCount;
         }
 
-        var destroys = new HashSet<(ulong ArchetypeKey, int Slot, uint Generation)>();
+        var destroys = new HashSet<(int ArchetypeId, int Slot, uint Generation)>();
         foreach (var command in commands)
         {
-            var plan = plans[command.ArchetypeKey];
+            var plan = plans[command.ArchetypeId];
             if (command.Operation == MutationOperation.Destroy)
             {
-                if (!destroys.Add((command.ArchetypeKey, command.Slot, command.Generation)) || !plan.Module.IsAlive<TWorld>(plan.LocalId, command.Slot, command.Generation))
+                if (!destroys.Add((command.ArchetypeId, command.Slot, command.Generation)) || !plan.Storage.IsAlive(command.Slot, command.Generation))
                 {
                     throw new InvalidEntityException();
                 }
@@ -341,41 +254,33 @@ internal static class MutationReplay
         return count;
     }
 
-    private static void Apply<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<ulong, ReplayPlan> plans, Span<PendingPublication> pendingPublications)
+    private static void Apply<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<int, ReplayPlan<TWorld>> plans, Span<PendingPublication> pendingPublications)
     {
         var publicationIndex = 0;
         foreach (var command in commands)
         {
-            var plan = plans[command.ArchetypeKey];
+            var plan = plans[command.ArchetypeId];
             if (command.Operation == MutationOperation.Destroy)
             {
-                plan.Module.Destroy<TWorld>(plan.LocalId, command.Slot, command.Generation);
+                plan.Storage.DestroyPrepared(command.Slot, command.Generation);
                 continue;
             }
 
-            var entity = plan.Module.Spawn<TWorld>(plan.LocalId);
+            var (slot, generation) = plan.Storage.SpawnPrepared();
             if (command.PendingId != 0)
             {
-                pendingPublications[publicationIndex++] = new(command.PendingId, new(command.ArchetypeKey, entity.Slot, entity.Generation));
+                pendingPublications[publicationIndex++] = new(command.PendingId, new(command.ArchetypeId, slot, generation));
             }
         }
     }
 
-    private sealed class ReplayPlan
+    private sealed class ReplayPlan<TWorld>(ArchetypeStorage<TWorld> storage)
     {
-        internal ReplayPlan(int localId, SchemaModule module)
-        {
-            LocalId = localId;
-            Module = module;
-        }
-
         internal int AvailableFreeSlots { get; set; }
 
-        internal int LocalId { get; }
+        internal ArchetypeStorage<TWorld> Storage { get; } = storage;
 
-        internal SchemaModule Module { get; }
-
-        internal PreparedArchetypeStorage? Prepared { get; set; }
+        internal PreparedStorage? Prepared { get; set; }
 
         internal int RequiredCapacity { get; set; }
 
@@ -383,6 +288,6 @@ internal static class MutationReplay
     }
 }
 
-internal readonly record struct PendingResult(ulong ArchetypeKey, int Slot, uint Generation);
+internal readonly record struct PendingResult(int ArchetypeId, int Slot, uint Generation);
 
 internal readonly record struct PendingPublication(long PendingId, PendingResult Result);

@@ -46,7 +46,7 @@ public sealed class GlobalTestInitializer
     {
         try
         {
-            Ecs.Initialize();
+            Ecs.Initialize(new EcsSettings { Assemblies = [typeof(GlobalTestInitializer).Assembly] });
         }
         catch (Exception exception)
         {

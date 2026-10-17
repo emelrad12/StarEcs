@@ -16,9 +16,10 @@ public sealed class UpdateRuntime : IDisposable
 
     public ManagerBag Managers { get; }
 
+    /// <summary>Discovers stages and managers in the assemblies listed in <see cref="EcsSettings.Assemblies"/>, so StarEcs must be initialized.</summary>
     public static UpdateRuntime Create(params UpdatesRules[] profiles)
     {
-        var declarations = Discover(AppDomain.CurrentDomain.GetAssemblies());
+        var declarations = Discover(ProgramState.Assemblies);
         return CreateFromTypes(declarations.Stages, declarations.Managers, profiles);
     }
 
@@ -46,8 +47,7 @@ public sealed class UpdateRuntime : IDisposable
             {
                 foreach (MethodInfo inherited in baseType.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
                 {
-                    if (inherited.GetCustomAttributesData().Any(attribute => attribute.AttributeType.IsGenericType &&
-                        attribute.AttributeType.GetGenericTypeDefinition() == typeof(UpdatesInAttribute<>)))
+                    if (inherited.IsDefined(typeof(UpdatesInAttribute), false))
                     {
                         throw new InvalidOperationException($"Manager {manager} inherits annotated update method {baseType}.{inherited.Name}.");
                     }
@@ -56,19 +56,19 @@ public sealed class UpdateRuntime : IDisposable
 
             foreach (MethodInfo method in manager.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
             {
-                Type[] targets = method.GetCustomAttributesData().Select(attribute => attribute.AttributeType)
-                    .Where(attribute => attribute.IsGenericType && attribute.GetGenericTypeDefinition() == typeof(UpdatesInAttribute<>))
-                    .Select(attribute => attribute.GenericTypeArguments[0]).ToArray();
-                if (targets.Length == 0) continue;
-                if (targets.Length != 1 || method.IsStatic || method.ContainsGenericParameters || method.ReturnType != typeof(void) ||
+                UpdatesInAttribute? updatesIn = method.GetCustomAttribute<UpdatesInAttribute>(false);
+                if (updatesIn is null) continue;
+                if (method.IsStatic || method.ContainsGenericParameters || method.ReturnType != typeof(void) ||
                     method.IsDefined(typeof(System.Runtime.CompilerServices.AsyncStateMachineAttribute), false) ||
                     method.GetParameters() is not [{ ParameterType: var parameterType }] || parameterType != typeof(UpdateContext))
                 {
                     throw new InvalidOperationException($"Update method {manager}.{method.Name} must be an instance void method taking one UpdateContext.");
                 }
 
-                if (!knownStages.Contains(targets[0])) throw new InvalidOperationException($"Update method {manager}.{method.Name} targets missing stage {targets[0]}.");
-                methods.Add((manager, method, targets[0]));
+                Type? stage = updatesIn.Stage;
+                if (stage is null) throw new InvalidOperationException($"Update method {manager}.{method.Name} targets a null stage.");
+                if (!knownStages.Contains(stage)) throw new InvalidOperationException($"Update method {manager}.{method.Name} targets missing stage {stage}.");
+                methods.Add((manager, method, stage));
             }
         }
 
@@ -99,32 +99,18 @@ public sealed class UpdateRuntime : IDisposable
         }
     }
 
-    internal static (Type[] Stages, Type[] Managers) Discover(IEnumerable<Assembly> assemblies)
+    /// <summary>Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/>.</summary>
+    internal static (Type[] Stages, Type[] Managers) Discover(IReadOnlyList<Assembly> assemblies)
     {
-        ArgumentNullException.ThrowIfNull(assemblies);
-        var stages = new List<Type>();
-        var managers = new List<Type>();
-        foreach (Assembly assembly in assemblies)
-        {
-            Type[] types;
-            try { types = assembly.GetTypes(); }
-            catch (ReflectionTypeLoadException exception) { throw new InvalidOperationException($"Cannot inspect assembly {assembly.FullName}.", exception); }
-            foreach (Type type in types)
-            {
-                if (type.IsDefined(typeof(IsManagerAttribute), false)) managers.Add(type);
-                if (type.IsDefined(typeof(IsStageAttribute), false) || type.GetCustomAttributesData().Any(attribute => IsStageRelation(attribute.AttributeType))) stages.Add(type);
-            }
-        }
-
-        return (stages.ToArray(), managers.ToArray());
-    }
-
-    private static bool IsStageRelation(Type attributeType)
-    {
-        if (!attributeType.IsGenericType) return false;
-        Type definition = attributeType.GetGenericTypeDefinition();
-        return definition == typeof(IsStageThatUpdatesBeforeAttribute<>) || definition == typeof(IsStageThatUpdatesInAttribute<>) ||
-            definition == typeof(IsStageThatUpdatesAfterAttribute<>);
+        Type[] stages =
+        [
+            .. TypeHelper.GetAllTypesWithAttributeIn<IsStageAttribute>(assemblies)
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<IsStageThatUpdatesBeforeAttribute>(assemblies))
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<IsStageThatUpdatesInAttribute>(assemblies))
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<IsStageThatUpdatesAfterAttribute>(assemblies))
+                .Distinct(),
+        ];
+        return (stages, [.. TypeHelper.GetAllTypesWithAttributeIn<IsManagerAttribute>(assemblies)]);
     }
 
     public Task RunTickAsync(UpdatesRules rules, UpdateContext context)

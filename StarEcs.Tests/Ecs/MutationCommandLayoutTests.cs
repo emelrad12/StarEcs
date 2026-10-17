@@ -23,7 +23,7 @@ public sealed class MutationBufferCommandLayoutTests
             new[]
             {
                 (nameof(MutationCommand.Operation), typeof(MutationOperation)),
-                (nameof(MutationCommand.ArchetypeKey), typeof(ulong)),
+                (nameof(MutationCommand.ArchetypeId), typeof(int)),
                 (nameof(MutationCommand.Slot), typeof(int)),
                 (nameof(MutationCommand.Generation), typeof(uint)),
                 (nameof(MutationCommand.PendingId), typeof(long)),

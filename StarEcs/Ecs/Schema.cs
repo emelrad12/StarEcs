@@ -1,61 +1,60 @@
-using System.ComponentModel;
 using JetBrains.Annotations;
 
 namespace StarEcs;
 
-[MeansImplicitUse(ImplicitUseKindFlags.Access)]
-[AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class, Inherited = false)]
-public sealed class ArchetypeAttribute : Attribute;
+/// <summary>Marks a struct as an archetype. Every archetype implements this empty interface.</summary>
+[UsedImplicitly(ImplicitUseKindFlags.Access, ImplicitUseTargetFlags.WithInheritors)]
+public interface IArchetype;
 
+/// <summary>Marks a struct as a component that archetypes and groups may name in <see cref="WithComponentAttribute"/>.</summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
-[AttributeUsage(AttributeTargets.Struct | AttributeTargets.Class, AllowMultiple = true, Inherited = false)]
-public sealed class ComponentOfAttribute<TArchetype> : Attribute;
+[AttributeUsage(AttributeTargets.Struct, Inherited = false)]
+public sealed class ComponentAttribute : Attribute;
 
+/// <summary>
+/// Marks a struct as a component group: a compile-time bundle of components and nested groups. A group only expands into its components where an
+/// archetype uses it; the runtime schema never contains groups, and nothing queries by group.
+/// </summary>
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
+[AttributeUsage(AttributeTargets.Struct, Inherited = false)]
+public sealed class ComponentGroupAttribute : Attribute;
+
+/// <summary>Adds the named components to the archetype or group. Each must be marked <see cref="ComponentAttribute"/> or carry a <see cref="PartOfAttribute"/>.</summary>
+[AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+public sealed class WithComponentAttribute(params Type[] components) : Attribute
+{
+    public IReadOnlyList<Type> Components { get; } = components;
+}
+
+/// <summary>Adds the components of the named <see cref="ComponentGroupAttribute"/> groups to the archetype or group.</summary>
+[AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+public sealed class WithGroupAttribute(params Type[] groups) : Attribute
+{
+    public IReadOnlyList<Type> Groups { get; } = groups;
+}
+
+/// <summary>Adds the component to each named archetype.</summary>
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
+[AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+public sealed class PartOfAttribute(params Type[] archetypes) : Attribute
+{
+    public IReadOnlyList<Type> Archetypes { get; } = archetypes;
+}
+
+/// <summary>
+/// Generates a query. Without arguments it runs over every archetype that has all of the queried components, however they arrived. With archetypes named, it
+/// runs over exactly those archetypes. Either form returns one job handle.
+/// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
-public sealed class QueryAttribute<TArchetype> : Attribute;
-
-[EditorBrowsable(EditorBrowsableState.Never)]
-public interface IArchetypeSchema<TArchetype> where TArchetype : struct, IArchetypeSchema<TArchetype>
+public sealed class QueryAttribute(params Type[] archetypes) : Attribute
 {
-    static abstract int LocalId { get; }
-
-    static abstract int ComponentCount { get; }
-
-    static abstract SchemaModule Module { get; }
-
-    static abstract void EnsureCapacity<TWorld>(int requiredCapacity);
-
-    static abstract void ResetSlot<TWorld>(int slot);
-
-    static abstract void Clear<TWorld>();
+    public IReadOnlyList<Type> Archetypes { get; } = archetypes;
 }
 
-[EditorBrowsable(EditorBrowsableState.Never)]
-public interface IArchetypeComponent<TComponent>
+/// <summary>Excludes archetypes that have any of the named components from an argument-free <see cref="QueryAttribute"/>.</summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
+public sealed class WithoutAttribute(params Type[] components) : Attribute
 {
-}
-
-[EditorBrowsable(EditorBrowsableState.Never)]
-public abstract class SchemaModule
-{
-    private static int _nextId;
-
-    protected SchemaModule() => Id = Interlocked.Increment(ref _nextId);
-
-    internal int Id { get; }
-
-    public abstract int ArchetypeCount { get; }
-
-    public abstract ArchetypeMutationState GetMutationState<TWorld>(int localId);
-
-    public abstract bool IsAlive<TWorld>(int localId, int slot, uint generation);
-
-    public abstract PreparedArchetypeStorage Prepare<TWorld>(int localId, int requiredCapacity, int requiredFreeSlotCapacity);
-
-    public abstract void Publish<TWorld>(int localId, PreparedArchetypeStorage prepared);
-
-    public abstract GeneratedEntity Spawn<TWorld>(int localId);
-
-    public abstract void Destroy<TWorld>(int localId, int slot, uint generation);
+    public IReadOnlyList<Type> Components { get; } = components;
 }
