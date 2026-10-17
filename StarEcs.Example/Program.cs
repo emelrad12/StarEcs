@@ -1,5 +1,5 @@
 using StarEcs;
-using StarEcs.Physics;
+using StarEcs.Physics.Legacy;
 
 namespace StarEcs.Example;
 
