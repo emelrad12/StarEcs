@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 
 namespace StarEcs;
 
-internal static class ComponentArray<TWorld, TArchetype, TComponent> where TArchetype : struct, IArchetype where TComponent : struct
+internal static class ComponentArray<TWorld, TArchetype, TComponent> where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
 {
     internal static TComponent[] Items = Array.Empty<TComponent>();
 
@@ -12,7 +12,7 @@ internal static class ComponentArray<TWorld, TArchetype, TComponent> where TArch
     internal static ref TComponent GetUnchecked(int slot) => ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Items), slot);
 }
 
-internal static class ArchetypeState<TWorld, TArchetype> where TArchetype : struct, IArchetype
+internal static class ArchetypeState<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     internal static int ActiveCount;
     internal static FreeSlot[] FreeSlots = Array.Empty<FreeSlot>();
@@ -26,7 +26,7 @@ internal static class ArchetypeState<TWorld, TArchetype> where TArchetype : stru
 internal readonly record struct FreeSlot(int Slot, uint NextGeneration);
 
 /// <summary>One component's array for one archetype in one world. Its archetype's storage calls it for every structural change.</summary>
-internal abstract class ComponentStorage<TWorld>
+internal abstract class ComponentStorage<TWorld> where TWorld : struct, IWorld
 {
     internal abstract Array Copy(int capacity);
 
@@ -38,7 +38,7 @@ internal abstract class ComponentStorage<TWorld>
 }
 
 /// <summary>Also keeps the component's per-world <see cref="ComponentTable{TWorld, TComponent}"/> entry for its archetype in step with the array (D29).</summary>
-internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : ComponentStorage<TWorld> where TArchetype : struct, IArchetype where TComponent : struct
+internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : ComponentStorage<TWorld> where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
 {
     private readonly int _archetypeId;
 
@@ -81,7 +81,7 @@ internal sealed class PreparedStorage(uint[]? generations, FreeSlot[]? freeSlots
 /// One archetype's storage in one world, built from the runtime schema when the world is created. Structural operations go through it; queries and bare
 /// component access read the closed static arrays directly.
 /// </summary>
-internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components)
+internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components) where TWorld : struct, IWorld
 {
     internal int Id { get; } = id;
 
@@ -110,6 +110,7 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
 }
 
 internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStorage<TWorld>[] components) : ArchetypeStorage<TWorld>(id, components)
+    where TWorld : struct, IWorld
     where TArchetype : struct, IArchetype
 {
     internal override int ActiveCount => ArchetypeState<TWorld, TArchetype>.ActiveCount;
@@ -357,7 +358,7 @@ internal static class StorageArrays
     }
 }
 
-internal static class DirectStorage<TWorld, TArchetype> where TArchetype : struct, IArchetype
+internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     internal static Entity<TWorld, TArchetype> Spawn()
     {

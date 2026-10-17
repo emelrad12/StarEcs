@@ -65,9 +65,9 @@ public class EcsCoreBenchmarks
         Ecs.Dispose();
     }
 
-    private void CreateWorld<TWorld>() => _worlds.Add(Ecs.CreateWorld<TWorld>());
+    private void CreateWorld<TWorld>() where TWorld : struct, IWorld => _worlds.Add(Ecs.CreateWorld<TWorld>());
 
-    private static void PopulateDense<TWorld>()
+    private static void PopulateDense<TWorld>() where TWorld : struct, IWorld
     {
         for (var index = 0; index < EntityCount; index++)
         {
@@ -77,7 +77,7 @@ public class EcsCoreBenchmarks
         }
     }
 
-    private static void PopulateSparse<TWorld>()
+    private static void PopulateSparse<TWorld>() where TWorld : struct, IWorld
     {
         var entities = new Entity<TWorld, EntityWithNumericComponents>[EntityCount];
         for (var index = 0; index < entities.Length; index++)
@@ -94,7 +94,7 @@ public class EcsCoreBenchmarks
         }
     }
 
-    private static void PopulateManaged<TWorld>()
+    private static void PopulateManaged<TWorld>() where TWorld : struct, IWorld
     {
         for (var index = 0; index < EntityCount; index++)
         {
@@ -103,7 +103,7 @@ public class EcsCoreBenchmarks
         }
     }
 
-    private static long Checksum<TWorld>()
+    private static long Checksum<TWorld>() where TWorld : struct, IWorld
     {
         var generations = GeneratedQuery.GetGenerations<TWorld, EntityWithNumericComponents>();
         var values = GeneratedQuery.GetComponents<TWorld, EntityWithNumericComponents, AccumulatedComponent>();
@@ -233,11 +233,11 @@ public class EcsMutationBenchmarks
     }
 }
 
-public readonly struct GeneratedDenseWorld;
-public readonly struct GeneratedSparseWorld;
-public readonly struct ManagedReferenceWorld;
-public readonly struct DirectMutationWorld;
-public readonly struct BufferedMutationWorld;
+public readonly struct GeneratedDenseWorld : IWorld;
+public readonly struct GeneratedSparseWorld : IWorld;
+public readonly struct ManagedReferenceWorld : IWorld;
+public readonly struct DirectMutationWorld : IWorld;
+public readonly struct BufferedMutationWorld : IWorld;
 
 public partial struct EntityWithNumericComponents : IArchetype;
 

@@ -6,16 +6,16 @@ namespace StarEcs.Tests.Ecs.Storage;
 [TestClass]
 public sealed class StorageLayoutTests
 {
-    private readonly struct SizeWorld;
-    private readonly struct InitialWorld;
-    private readonly struct GrowthWorld;
-    private readonly struct GenerationWorld;
-    private readonly struct ResetWorld;
-    private readonly struct ReuseWorld;
-    private readonly struct StaleWorld;
-    private readonly struct InvalidWorld;
-    private readonly struct WrapWorld;
-    private readonly struct CountWorld;
+    private readonly struct SizeWorld : IWorld;
+    private readonly struct InitialWorld : IWorld;
+    private readonly struct GrowthWorld : IWorld;
+    private readonly struct GenerationWorld : IWorld;
+    private readonly struct ResetWorld : IWorld;
+    private readonly struct ReuseWorld : IWorld;
+    private readonly struct StaleWorld : IWorld;
+    private readonly struct InvalidWorld : IWorld;
+    private readonly struct WrapWorld : IWorld;
+    private readonly struct CountWorld : IWorld;
 
     [TestMethod]
     public void Entity_handles_are_exactly_eight_bytes()
@@ -170,7 +170,7 @@ public sealed class StorageLayoutTests
         Assert.AreEqual(2, ArchetypeState<CountWorld, StorageArchetype>.UsedLength);
     }
 
-    private static void AssertStorageCapacity<TWorld>(int expected)
+    private static void AssertStorageCapacity<TWorld>(int expected) where TWorld : struct, IWorld
     {
         Assert.HasCount(expected, ArchetypeState<TWorld, StorageArchetype>.Generations);
         Assert.HasCount(expected, ComponentArray<TWorld, StorageArchetype, ScalarComponent>.Items);

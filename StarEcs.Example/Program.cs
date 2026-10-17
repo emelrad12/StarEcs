@@ -24,7 +24,7 @@ internal static class Program
     }
 }
 
-public readonly struct SimulationWorld;
+public readonly struct SimulationWorld : IWorld;
 
 [Component]
 public struct Position
@@ -122,7 +122,7 @@ public sealed partial class MotionManager
 
     /// <summary>Runs over every archetype with a position and a velocity, except anchored ones.</summary>
     [Query, Without(typeof(Anchored))]
-    private void Advance<TWorld>(ref Position position, in Velocity velocity, int step) => position.Value += velocity.Value * step;
+    private void Advance<TWorld>(ref Position position, in Velocity velocity, int step) where TWorld : struct, IWorld => position.Value += velocity.Value * step;
 }
 
 [IsManager]
@@ -140,7 +140,7 @@ public sealed partial class SummaryManager
 
     /// <summary>Measures every entity with a position, whatever its archetype, and asks the entity itself whether it is anchored.</summary>
     [Query]
-    private void Measure<TWorld>(AnyEntity<TWorld> entity, in Position position, int[] totals)
+    private void Measure<TWorld>(AnyEntity<TWorld> entity, in Position position, int[] totals) where TWorld : struct, IWorld
     {
         Interlocked.Increment(ref totals[0]);
         if (entity.Has<Anchored>()) Interlocked.Increment(ref totals[1]);

@@ -91,7 +91,7 @@ public class EcsJobBenchmarks
         Ecs.Dispose();
     }
 
-    private void Setup<TWorld>(int count)
+    private void Setup<TWorld>(int count) where TWorld : struct, IWorld
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
         Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, SchedulerMode.Features());
@@ -151,7 +151,7 @@ internal sealed class HandwrittenJobScenario
 
 internal static class EcsJobWorkload
 {
-    internal static void Populate<TWorld>(int count)
+    internal static void Populate<TWorld>(int count) where TWorld : struct, IWorld
     {
         for (var index = 0; index < count; index++)
         {
@@ -160,14 +160,14 @@ internal static class EcsJobWorkload
         }
     }
 
-    internal static uint Run<TWorld>(int count)
+    internal static uint Run<TWorld>(int count) where TWorld : struct, IWorld
     {
         SimpleJobQueries.TransformQuery<TWorld>().Complete();
         var output = GeneratedQuery.GetComponents<TWorld, SimpleJobEntity, SimpleJobOutput>();
         return output[0].Value + output[count - 1].Value;
     }
 
-    internal static ulong Checksum<TWorld>(int count)
+    internal static ulong Checksum<TWorld>(int count) where TWorld : struct, IWorld
     {
         var output = GeneratedQuery.GetComponents<TWorld, SimpleJobEntity, SimpleJobOutput>();
         ulong checksum = 0;
@@ -200,7 +200,7 @@ internal static class JobStartBenchmarkValidation
         _ => throw new ArgumentOutOfRangeException(nameof(count), count, null),
     };
 
-    private static ulong RunEcs<TWorld>(BenchmarkSchedulerMode mode, int count)
+    private static ulong RunEcs<TWorld>(BenchmarkSchedulerMode mode, int count) where TWorld : struct, IWorld
     {
         Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, mode.Features());
         try
@@ -215,12 +215,12 @@ internal static class JobStartBenchmarkValidation
     }
 }
 
-public readonly struct SimpleJobWorld1;
-public readonly struct SimpleJobWorld10;
-public readonly struct SimpleJobWorld100;
-public readonly struct SimpleJobWorld1_000;
-public readonly struct SimpleJobWorld10_000;
-public readonly struct SimpleJobWorld100_000;
+public readonly struct SimpleJobWorld1 : IWorld;
+public readonly struct SimpleJobWorld10 : IWorld;
+public readonly struct SimpleJobWorld100 : IWorld;
+public readonly struct SimpleJobWorld1_000 : IWorld;
+public readonly struct SimpleJobWorld10_000 : IWorld;
+public readonly struct SimpleJobWorld100_000 : IWorld;
 
 public partial struct SimpleJobEntity : IArchetype;
 

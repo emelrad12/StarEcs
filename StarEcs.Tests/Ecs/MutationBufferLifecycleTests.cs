@@ -5,12 +5,12 @@ namespace StarEcs.Tests.Ecs.Storage;
 [TestClass]
 public sealed class MutationBufferLifecycleTests
 {
-    private readonly struct EmptyDisposeWorld;
-    private readonly struct PreflightWorld;
-    private readonly struct ResultCleanupWorld;
-    private readonly struct FailedDisposeWorld;
-    private readonly struct RecreatedWorld;
-    private readonly struct InvalidationWorld;
+    private readonly struct EmptyDisposeWorld : IWorld;
+    private readonly struct PreflightWorld : IWorld;
+    private readonly struct ResultCleanupWorld : IWorld;
+    private readonly struct FailedDisposeWorld : IWorld;
+    private readonly struct RecreatedWorld : IWorld;
+    private readonly struct InvalidationWorld : IWorld;
 
     [TestMethod]
     public void Empty_explicit_buffer_disposes_unregisters_and_is_one_shot()

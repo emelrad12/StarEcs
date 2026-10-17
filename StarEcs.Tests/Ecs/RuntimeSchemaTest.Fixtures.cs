@@ -60,7 +60,7 @@ public partial class RuntimeSchemaTest
         }
 
         [Query(typeof(GameShip))]
-        private static void Sum<TWorld>(in LibraryPosition position, in ModShield shield, int[] totals)
+        private static void Sum<TWorld>(in LibraryPosition position, in ModShield shield, int[] totals) where TWorld : struct, IWorld
         {
             Interlocked.Add(ref totals[0], position.X);
             Interlocked.Add(ref totals[1], shield.Strength);
@@ -68,8 +68,8 @@ public partial class RuntimeSchemaTest
 
         private static Type[] ComponentsOf(Type archetype) => [.. ProgramState.Schema.Archetypes.Single(descriptor => descriptor.Type == archetype).Components];
 
-        private readonly struct SpawnWorld;
+        private readonly struct SpawnWorld : IWorld;
 
-        private readonly struct QueryWorld;
+        private readonly struct QueryWorld : IWorld;
     }
 }

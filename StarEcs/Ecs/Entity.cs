@@ -26,7 +26,7 @@ public readonly struct Entity<TArchetype> where TArchetype : struct, IArchetype
     public static implicit operator AnyEntity(Entity<TArchetype> entity) => new(new AnyEntity<MainWorld>(ArchetypeId<TArchetype>.Get(), entity._slot, entity._generation));
 }
 
-public readonly struct Entity<TWorld, TArchetype> where TArchetype : struct, IArchetype
+public readonly struct Entity<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     private readonly int _slot;
     private readonly uint _generation;
@@ -50,7 +50,7 @@ public readonly struct Entity<TWorld, TArchetype> where TArchetype : struct, IAr
     public static implicit operator AnyEntity<TWorld>(Entity<TWorld, TArchetype> entity) => new(ArchetypeId<TArchetype>.Get(), entity._slot, entity._generation);
 }
 
-internal static class EntityStorage<TWorld, TArchetype> where TArchetype : struct, IArchetype
+internal static class EntityStorage<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     internal static bool IsAlive(int slot, uint generation)
     {

@@ -168,7 +168,7 @@ internal sealed class EcsUsageScenario : IDisposable
     private static ulong AddHash(ulong hash, ulong value) => (hash ^ value) * 1_099_511_628_211UL;
 }
 
-internal readonly struct UsageWorld;
+internal readonly struct UsageWorld : IWorld;
 
 public partial struct BenchmarkEntity : IArchetype;
 

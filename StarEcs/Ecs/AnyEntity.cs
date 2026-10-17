@@ -4,7 +4,7 @@ namespace StarEcs;
 /// An entity of any archetype, for code that works across archetypes it does not know (D12). It carries the archetype's runtime id with the slot and
 /// generation. Component access is checked at runtime against the archetype's components; like typed access, it does not check liveness.
 /// </summary>
-public readonly struct AnyEntity<TWorld> : IEquatable<AnyEntity<TWorld>>
+public readonly struct AnyEntity<TWorld> : IEquatable<AnyEntity<TWorld>> where TWorld : struct, IWorld
 {
     private readonly int _archetypeId;
     private readonly int _slot;
@@ -125,7 +125,7 @@ public readonly struct AnyEntity : IEquatable<AnyEntity>
 /// One component's arrays in one world, indexed by runtime archetype id (D29). An entry is the archetype's current array when the archetype has the
 /// component and null otherwise. Storage updates an entry wherever it publishes or clears that array, so <see cref="AnyEntity{TWorld}"/> needs no lookup.
 /// </summary>
-internal static class ComponentTable<TWorld, TComponent> where TComponent : struct
+internal static class ComponentTable<TWorld, TComponent> where TWorld : struct, IWorld where TComponent : struct
 {
     private static TComponent[]?[] _arrays = [];
 

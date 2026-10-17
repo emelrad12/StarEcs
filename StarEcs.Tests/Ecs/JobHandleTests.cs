@@ -8,32 +8,32 @@ namespace StarEcs.Tests.Ecs.Jobs;
 [TestClass]
 public sealed class JobHandleTests
 {
-    private readonly struct ImmediateWorld;
-    private readonly struct MultipleRangeWorld;
-    private readonly struct LastRangeWorld;
-    private readonly struct HelpingWorld;
-    private readonly struct RetainedFailureWorld;
-    private readonly struct ConsumedWorld;
-    private readonly struct ConcurrentCompletionWorld;
-    private readonly struct AbandonedWorld;
-    private readonly struct FailingDisposeWorld;
-    private readonly struct DrainRaceWorld;
-    private readonly struct InactiveWorld;
-    private readonly struct FailureRetentionWorld;
-    private readonly struct GenerationWorld;
-    private readonly struct RangeFailureWorld;
-    private readonly struct AggregateFailureWorld;
-    private readonly struct ObservedFailureWorld;
-    private readonly struct PendingFailureWorld;
-    private readonly struct DisposalWaitWorld;
-    private readonly struct DisposalFailureWorld;
-    private readonly struct MultipleDisposalFailureWorld;
-    private readonly struct OtherDisposalWorld;
-    private readonly struct OwnerPublicationWorld;
-    private readonly struct NonOwnerPublicationWorld;
-    private readonly struct BufferFailureWorld;
-    private readonly struct ReceiptFailureWorld;
-    private readonly struct DisposalAccessWorld;
+    private readonly struct ImmediateWorld : IWorld;
+    private readonly struct MultipleRangeWorld : IWorld;
+    private readonly struct LastRangeWorld : IWorld;
+    private readonly struct HelpingWorld : IWorld;
+    private readonly struct RetainedFailureWorld : IWorld;
+    private readonly struct ConsumedWorld : IWorld;
+    private readonly struct ConcurrentCompletionWorld : IWorld;
+    private readonly struct AbandonedWorld : IWorld;
+    private readonly struct FailingDisposeWorld : IWorld;
+    private readonly struct DrainRaceWorld : IWorld;
+    private readonly struct InactiveWorld : IWorld;
+    private readonly struct FailureRetentionWorld : IWorld;
+    private readonly struct GenerationWorld : IWorld;
+    private readonly struct RangeFailureWorld : IWorld;
+    private readonly struct AggregateFailureWorld : IWorld;
+    private readonly struct ObservedFailureWorld : IWorld;
+    private readonly struct PendingFailureWorld : IWorld;
+    private readonly struct DisposalWaitWorld : IWorld;
+    private readonly struct DisposalFailureWorld : IWorld;
+    private readonly struct MultipleDisposalFailureWorld : IWorld;
+    private readonly struct OtherDisposalWorld : IWorld;
+    private readonly struct OwnerPublicationWorld : IWorld;
+    private readonly struct NonOwnerPublicationWorld : IWorld;
+    private readonly struct BufferFailureWorld : IWorld;
+    private readonly struct ReceiptFailureWorld : IWorld;
+    private readonly struct DisposalAccessWorld : IWorld;
 
     [TestMethod]
     public void Job_handles_do_not_contain_managed_references()
@@ -682,10 +682,10 @@ public sealed class JobHandleTests
         return weak;
     }
 
-    private static JobHandle Schedule<TWorld>(CallbackJob<TWorld> job, int start, int end) =>
+    private static JobHandle Schedule<TWorld>(CallbackJob<TWorld> job, int start, int end) where TWorld : struct, IWorld =>
         Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, start, end);
 
-    private readonly struct CallbackJob<TWorld> : IRangeJob
+    private readonly struct CallbackJob<TWorld> : IRangeJob where TWorld : struct, IWorld
     {
         private readonly Action<int, int> _callback;
 

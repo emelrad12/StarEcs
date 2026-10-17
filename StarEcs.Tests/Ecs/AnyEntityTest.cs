@@ -53,11 +53,11 @@ public class AnyEntityTest
             StringAssert.Contains(failure.Message, nameof(GameHealth));
         }
 
-        private readonly struct GetWorld;
+        private readonly struct GetWorld : IWorld;
 
-        private readonly struct GrowthWorld;
+        private readonly struct GrowthWorld : IWorld;
 
-        private readonly struct LackingWorld;
+        private readonly struct LackingWorld : IWorld;
     }
 
     [TestClass]
@@ -90,11 +90,11 @@ public class AnyEntityTest
             Assert.IsFalse(entity.Has<Vector2>());
         }
 
-        private readonly struct HasWorld;
+        private readonly struct HasWorld : IWorld;
 
-        private readonly struct LacksWorld;
+        private readonly struct LacksWorld : IWorld;
 
-        private readonly struct NoComponentWorld;
+        private readonly struct NoComponentWorld : IWorld;
     }
 
     [TestClass]
@@ -123,9 +123,9 @@ public class AnyEntityTest
             StringAssert.Contains(failure.Message, nameof(LibraryStray));
         }
 
-        private readonly struct TryAsWorld;
+        private readonly struct TryAsWorld : IWorld;
 
-        private readonly struct StrayWorld;
+        private readonly struct StrayWorld : IWorld;
     }
 
     [TestClass]
@@ -144,7 +144,7 @@ public class AnyEntityTest
             Assert.ThrowsExactly<InvalidOperationException>(() => entity.TryAs<GameShip>(out _));
         }
 
-        private readonly struct DefaultWorld;
+        private readonly struct DefaultWorld : IWorld;
     }
 
     [TestClass]
@@ -162,7 +162,7 @@ public class AnyEntityTest
             Assert.IsFalse(entity.IsAlive);
         }
 
-        private readonly struct AliveWorld;
+        private readonly struct AliveWorld : IWorld;
     }
 
     [TestClass]
@@ -183,7 +183,7 @@ public class AnyEntityTest
             Assert.IsTrue(first != other);
         }
 
-        private readonly struct EqualityWorld;
+        private readonly struct EqualityWorld : IWorld;
     }
 
     // MainWorld is shared with other test classes, so this one runs alone.

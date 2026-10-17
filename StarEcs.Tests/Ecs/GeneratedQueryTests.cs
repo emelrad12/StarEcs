@@ -5,16 +5,16 @@ namespace StarEcs.Tests.Ecs.GeneratedQuery;
 [TestClass]
 public sealed class GeneratedQueryTests
 {
-    private readonly struct DenseWorld;
-    private readonly struct SparseWorld;
-    private readonly struct ReaderWorld;
-    private readonly struct OverlappingQueryWorld;
-    private readonly struct DisjointWriterWorld;
-    private readonly struct CallerMutationWorld;
-    private readonly struct EmptyWorld;
-    private readonly struct ManagedWorld;
-    private readonly struct InstanceWorld;
-    private readonly struct FailureWorld;
+    private readonly struct DenseWorld : IWorld;
+    private readonly struct SparseWorld : IWorld;
+    private readonly struct ReaderWorld : IWorld;
+    private readonly struct OverlappingQueryWorld : IWorld;
+    private readonly struct DisjointWriterWorld : IWorld;
+    private readonly struct CallerMutationWorld : IWorld;
+    private readonly struct EmptyWorld : IWorld;
+    private readonly struct ManagedWorld : IWorld;
+    private readonly struct InstanceWorld : IWorld;
+    private readonly struct FailureWorld : IWorld;
 
     [TestMethod]
     public void Dense_query_processes_each_live_entity_once_with_the_correct_handle()

@@ -369,9 +369,9 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
             return "it must return void";
         }
 
-        if (method.Arity > 1 || method.Arity == 1 && HasConstraints(method.TypeParameters[0]))
+        if (method.Arity > 1 || method.Arity == 1 && !IsWorldConstrained(method.TypeParameters[0]))
         {
-            return "it may declare only one unconstrained world type parameter";
+            return "it may declare only one world type parameter, constrained exactly to struct, IWorld";
         }
 
         if (method.ContainingType is null || method.ContainingType.TypeKind is not (TypeKind.Class or TypeKind.Struct) || IsInGenericType(method.ContainingType))
@@ -395,8 +395,9 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
         return null;
     }
 
-    private static bool HasConstraints(ITypeParameterSymbol parameter) => parameter.HasConstructorConstraint || parameter.HasNotNullConstraint ||
-        parameter.HasReferenceTypeConstraint || parameter.HasUnmanagedTypeConstraint || parameter.HasValueTypeConstraint || parameter.ConstraintTypes.Length != 0;
+    private static bool IsWorldConstrained(ITypeParameterSymbol parameter) => parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint &&
+        !parameter.HasConstructorConstraint && !parameter.HasNotNullConstraint && !parameter.HasReferenceTypeConstraint && !parameter.AllowsRefLikeType &&
+        parameter.ConstraintTypes.Length == 1 && parameter.ConstraintTypes[0] is INamedTypeSymbol constraint && IsWorldInterface(constraint);
 
     private static bool ContainsYield(IMethodSymbol method) => method.DeclaringSyntaxReferences.Any(static reference =>
         reference.GetSyntax() is MethodDeclarationSyntax declaration && declaration.DescendantNodes(static node => node is not AnonymousFunctionExpressionSyntax and not LocalFunctionStatementSyntax)
@@ -421,6 +422,8 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
 
     private static bool IsArchetypeInterface(INamedTypeSymbol type) => type is { Name: "IArchetype", Arity: 0, ContainingType: null } &&
         type.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    private static bool IsWorldInterface(INamedTypeSymbol type) => type is { Name: "IWorld", Arity: 0, ContainingType: null } && type.ContainingNamespace.ToDisplayString() == "StarEcs";
 
     private static bool IsEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 1 or 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
 
@@ -566,7 +569,7 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
         var components = query.Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write).ToArray();
 
         var jobInterface = query.HasSingleArchetype ? "global::StarEcs.Scheduling.IRangeJob" : "global::StarEcs.IArchetypeRangeJob";
-        AppendLine(source, indent, "private readonly struct " + stateName + "<TWorld> : " + jobInterface);
+        AppendLine(source, indent, "private readonly struct " + stateName + "<TWorld> : " + jobInterface + " where TWorld : struct, global::StarEcs.IWorld");
         AppendLine(source, indent, "{");
         indent++;
         if (!query.Method.IsStatic)
@@ -716,6 +719,7 @@ public sealed partial class EcsGenerator : IIncrementalGenerator
         EmitDefaultQueryMethod(source, indent, staticKeyword, methodName, uniformDeclarations, uniformArguments);
         source.AppendLine();
         EmitTypedQueryMethodDeclaration(source, indent, staticKeyword, methodName, worldTypeName, uniformDeclarations);
+        AppendLine(source, indent + 1, "where " + worldTypeName + " : struct, global::StarEcs.IWorld");
         AppendLine(source, indent, "{");
         indent++;
         var state = stateName + "<" + worldTypeName + ">";

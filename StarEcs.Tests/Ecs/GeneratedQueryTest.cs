@@ -74,26 +74,26 @@ public partial class GeneratedQueryTest
         }
 
         [Query]
-        private static void SumPositions<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+        private static void SumPositions<TWorld>(in LibraryPosition position, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], position.X);
 
         [Query, Without(typeof(GameHealth))]
-        private static void SumUnhealthyPositions<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+        private static void SumUnhealthyPositions<TWorld>(in LibraryPosition position, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], position.X);
 
         [Query]
-        private static void Collect<TWorld>(AnyEntity<TWorld> entity, in ModShield shield, ConcurrentBag<object> entities) => entities.Add(entity);
+        private static void Collect<TWorld>(AnyEntity<TWorld> entity, in ModShield shield, ConcurrentBag<object> entities) where TWorld : struct, IWorld => entities.Add(entity);
 
         [Query, Without(typeof(UnusedComponent))]
-        private static void UnusedWithout<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+        private static void UnusedWithout<TWorld>(in LibraryPosition position, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], position.X);
 
-        private readonly struct MatchWorld;
+        private readonly struct MatchWorld : IWorld;
 
-        private readonly struct WithoutWorld;
+        private readonly struct WithoutWorld : IWorld;
 
-        private readonly struct EntityWorld;
+        private readonly struct EntityWorld : IWorld;
 
-        private readonly struct EmptyWorld;
+        private readonly struct EmptyWorld : IWorld;
 
-        private readonly struct UnusedWithoutWorld;
+        private readonly struct UnusedWithoutWorld : IWorld;
     }
 
     [TestClass]
@@ -123,18 +123,18 @@ public partial class GeneratedQueryTest
         }
 
         [Query(typeof(GameShip), typeof(GameWall))]
-        private static void SumShields<TWorld>(in ModShield shield, int[] totals) => Interlocked.Add(ref totals[0], shield.Strength);
+        private static void SumShields<TWorld>(in ModShield shield, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], shield.Strength);
 
         [Query(typeof(GameShip), typeof(LibraryStray))]
-        private static void SumStray<TWorld>(in LibraryPosition position, int[] totals) => Interlocked.Add(ref totals[0], position.X);
+        private static void SumStray<TWorld>(in LibraryPosition position, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], position.X);
 
-        private readonly struct NamedWorld;
+        private readonly struct NamedWorld : IWorld;
 
-        private readonly struct StrayWorld;
+        private readonly struct StrayWorld : IWorld;
     }
 
     /// <summary>Two ships at x 1 and 2 with shields 5 and 6, and one wall at x 10 with shield 7.</summary>
-    private static void SpawnArena<TWorld>()
+    private static void SpawnArena<TWorld>() where TWorld : struct, IWorld
     {
         var first = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
         first.Get<LibraryPosition>().X = 1;

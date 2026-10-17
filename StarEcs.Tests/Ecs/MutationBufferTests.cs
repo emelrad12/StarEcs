@@ -7,14 +7,14 @@ namespace StarEcs.Tests.Ecs.Storage;
 [TestClass]
 public sealed class MutationBufferTests
 {
-    private readonly struct ConcurrentWorld;
-    private readonly struct DefaultBufferFastPathWorld;
-    private readonly struct ConcurrentExplicitWorld;
-    private readonly struct FifoWorld;
-    private readonly struct MultiArchetypeWorld;
-    private readonly struct ValidationWorld;
-    private readonly struct CapacityWorld;
-    private readonly struct ReuseWorld;
+    private readonly struct ConcurrentWorld : IWorld;
+    private readonly struct DefaultBufferFastPathWorld : IWorld;
+    private readonly struct ConcurrentExplicitWorld : IWorld;
+    private readonly struct FifoWorld : IWorld;
+    private readonly struct MultiArchetypeWorld : IWorld;
+    private readonly struct ValidationWorld : IWorld;
+    private readonly struct CapacityWorld : IWorld;
+    private readonly struct ReuseWorld : IWorld;
 
     [TestMethod]
     public void Default_buffer_accepts_concurrent_independent_producers()

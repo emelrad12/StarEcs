@@ -69,17 +69,17 @@ public class ArchetypeIdTest
             AssertOutsideSchema(() => validate.Invoke(null, null));
         }
 
-        private readonly struct SpawnWorld;
+        private readonly struct SpawnWorld : IWorld;
 
-        private readonly struct DestroyWorld;
+        private readonly struct DestroyWorld : IWorld;
 
-        private readonly struct SpawnBufferedWorld;
+        private readonly struct SpawnBufferedWorld : IWorld;
 
-        private readonly struct DestroyBufferedWorld;
+        private readonly struct DestroyBufferedWorld : IWorld;
 
-        private readonly struct IsAliveWorld;
+        private readonly struct IsAliveWorld : IWorld;
 
-        private readonly struct QueryWorld;
+        private readonly struct QueryWorld : IWorld;
     }
 
     private static object DefaultEntity(Type world) => Activator.CreateInstance(typeof(Entity<,>).MakeGenericType(world, Stray))!;

@@ -6,8 +6,8 @@ namespace StarEcs.Tests.Ecs.Storage;
 [TestClass]
 public sealed class MutationBufferReceiptTests
 {
-    private readonly struct ReceiptWorld;
-    private readonly struct UntrackedWorld;
+    private readonly struct ReceiptWorld : IWorld;
+    private readonly struct UntrackedWorld : IWorld;
 
     [TestMethod]
     public void Tracked_spawn_resolves_exactly_once_across_copied_receipts()

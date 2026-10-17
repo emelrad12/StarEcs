@@ -26,7 +26,7 @@ public static partial class StaticQuerySystem
 {
     [Query(typeof(EntityWithQueryComponents))]
     private static void Visit<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent first, in SecondQueryComponent second, int multiplier, int[] visits,
-        int[] slots, uint[] generations)
+        int[] slots, uint[] generations) where TWorld : struct, IWorld
     {
         Interlocked.Increment(ref visits[first.Id]);
         slots[first.Id] = entity.Slot;
@@ -35,41 +35,41 @@ public static partial class StaticQuerySystem
     }
 
     [Query(typeof(EntityWithQueryComponents))]
-    private static void HoldFirstRead<TWorld>(in FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
+    private static void HoldFirstRead<TWorld>(in FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release) where TWorld : struct, IWorld
     {
         entered.Signal();
         release.Wait();
     }
 
     [Query(typeof(EntityWithQueryComponents))]
-    private static void HoldFirstWrite<TWorld>(ref FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
+    private static void HoldFirstWrite<TWorld>(ref FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release) where TWorld : struct, IWorld
     {
         entered.Signal();
         release.Wait();
     }
 
     [Query(typeof(EntityWithQueryComponents))]
-    private static void HoldSecondWrite<TWorld>(ref SecondQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
+    private static void HoldSecondWrite<TWorld>(ref SecondQueryComponent _, CountdownEvent entered, ManualResetEventSlim release) where TWorld : struct, IWorld
     {
         entered.Signal();
         release.Wait();
     }
 
     [Query(typeof(EntityWithQueryComponents))]
-    private static void ReadManaged<TWorld>(ref FirstQueryComponent first, in ManagedQueryComponent managed)
+    private static void ReadManaged<TWorld>(ref FirstQueryComponent first, in ManagedQueryComponent managed) where TWorld : struct, IWorld
     {
         first.Value = managed.Text!.Length + managed.Values!.Length;
     }
 
     [Query(typeof(EntityWithQueryComponents))]
-    private static void WriteManaged<TWorld>(ref ManagedQueryComponent managed, string suffix)
+    private static void WriteManaged<TWorld>(ref ManagedQueryComponent managed, string suffix) where TWorld : struct, IWorld
     {
         managed.Text += suffix;
         managed.Values![0]++;
     }
 
     [Query(typeof(EntityWithQueryComponents))]
-    private static void ThrowWhenIdMatches<TWorld>(in FirstQueryComponent first, int id)
+    private static void ThrowWhenIdMatches<TWorld>(in FirstQueryComponent first, int id) where TWorld : struct, IWorld
     {
         if (first.Id == id)
         {
@@ -84,7 +84,7 @@ public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualRe
     public int Calls;
 
     [Query(typeof(EntityWithQueryComponents))]
-    private void Hold<TWorld>(ref FirstQueryComponent first)
+    private void Hold<TWorld>(ref FirstQueryComponent first) where TWorld : struct, IWorld
     {
         entered.Signal();
         release.Wait();

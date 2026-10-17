@@ -15,54 +15,55 @@ public interface IArchetypeRangeJob
 public static class GeneratedQuery
 {
     /// <summary>Checks the world is active and the archetype is in the schema, once per query call.</summary>
-    public static void ValidateWorld<TWorld, TArchetype>() where TArchetype : struct, IArchetype
+    public static void ValidateWorld<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype
     {
         WorldState<TWorld>.ThrowIfInactive();
         ArchetypeId<TArchetype>.Get();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int GetActiveCount<TWorld, TArchetype>() where TArchetype : struct, IArchetype => ArchetypeState<TWorld, TArchetype>.ActiveCount;
+    public static int GetActiveCount<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype => ArchetypeState<TWorld, TArchetype>.ActiveCount;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int GetUsedLength<TWorld, TArchetype>() where TArchetype : struct, IArchetype => ArchetypeState<TWorld, TArchetype>.UsedLength;
+    public static int GetUsedLength<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype => ArchetypeState<TWorld, TArchetype>.UsedLength;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static uint[] GetGenerations<TWorld, TArchetype>() where TArchetype : struct, IArchetype =>
+    public static uint[] GetGenerations<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         ArchetypeState<TWorld, TArchetype>.Generations;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static TComponent[] GetComponents<TWorld, TArchetype, TComponent>()
+        where TWorld : struct, IWorld
         where TArchetype : struct, IArchetype
         where TComponent : struct => ComponentArray<TWorld, TArchetype, TComponent>.Items;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Entity<TWorld, TArchetype> CreateEntity<TWorld, TArchetype>(int slot, uint generation) where TArchetype : struct, IArchetype =>
+    public static Entity<TWorld, TArchetype> CreateEntity<TWorld, TArchetype>(int slot, uint generation) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         new(slot, generation);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static AnyEntity<TWorld> CreateAnyEntity<TWorld>(int archetypeId, int slot, uint generation) => new(archetypeId, slot, generation);
+    public static AnyEntity<TWorld> CreateAnyEntity<TWorld>(int archetypeId, int slot, uint generation) where TWorld : struct, IWorld => new(archetypeId, slot, generation);
 
-    public static JobHandle Schedule<TWorld, TJob>(TJob job, int end) where TJob : struct, IRangeJob => Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, end);
+    public static JobHandle Schedule<TWorld, TJob>(TJob job, int end) where TWorld : struct, IWorld where TJob : struct, IRangeJob => Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, end);
 
     /// <summary>
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
     /// as one job. Matching archetypes are resolved once per world type and query, then cached.
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without) where TJob : struct, IArchetypeRangeJob
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
         return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without));
     }
 
     /// <summary>Schedules a query over exactly the named archetypes, as one job. A named archetype outside the schema throws.</summary>
-    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes) where TJob : struct, IArchetypeRangeJob
+    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
         return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Name(query, archetypes));
     }
 
-    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds) where TJob : struct, IArchetypeRangeJob
+    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
     {
         var storages = new List<ArchetypeStorage<TWorld>>(archetypeIds.Length);
         var starts = new List<int>(archetypeIds.Length + 1);
@@ -91,7 +92,7 @@ public static class GeneratedQuery
 }
 
 /// <summary>Runs one job over the concatenated slot ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
-internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeStorage<TWorld>[] storages, int[] starts) : IRangeJob where TJob : struct, IArchetypeRangeJob
+internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeStorage<TWorld>[] storages, int[] starts) : IRangeJob where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
 {
     public void ExecuteRange(int start, int end)
     {

@@ -6,16 +6,16 @@ namespace StarEcs.Tests.Ecs.Storage;
 [TestClass]
 public sealed class StorageLifetimeTests
 {
-    private readonly struct FirstIsolatedWorld;
-    private readonly struct SecondIsolatedWorld;
-    private readonly struct RecreatedWorld;
-    private readonly struct DuplicateCreationWorld;
-    private readonly struct SecondDisposeWorld;
-    private readonly struct GuardWorld;
-    private readonly struct WrongThreadShutdownWorld;
-    private readonly struct HistoryWorld;
-    private readonly struct DirectRetirementWorld;
-    private readonly struct BufferedRetirementWorld;
+    private readonly struct FirstIsolatedWorld : IWorld;
+    private readonly struct SecondIsolatedWorld : IWorld;
+    private readonly struct RecreatedWorld : IWorld;
+    private readonly struct DuplicateCreationWorld : IWorld;
+    private readonly struct SecondDisposeWorld : IWorld;
+    private readonly struct GuardWorld : IWorld;
+    private readonly struct WrongThreadShutdownWorld : IWorld;
+    private readonly struct HistoryWorld : IWorld;
+    private readonly struct DirectRetirementWorld : IWorld;
+    private readonly struct BufferedRetirementWorld : IWorld;
 
     [TestMethod]
     public void Distinct_world_markers_have_isolated_closed_static_state()
@@ -109,7 +109,7 @@ public sealed class StorageLifetimeTests
         }
     }
 
-    private static void VerifyRetiredSlots<TWorld>(bool buffered)
+    private static void VerifyRetiredSlots<TWorld>(bool buffered) where TWorld : struct, IWorld
     {
         using (var world = global::StarEcs.Ecs.CreateWorld<TWorld>())
         {

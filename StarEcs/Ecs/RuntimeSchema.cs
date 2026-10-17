@@ -255,7 +255,7 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components)
     internal IReadOnlyList<Type> Components { get; } = components;
 
     /// <summary>Creates this archetype's storage for <typeparamref name="TWorld"/>, closing its generic storage types once by reflection.</summary>
-    internal ArchetypeStorage<TWorld> CreateStorage<TWorld>(int archetypeCount)
+    internal ArchetypeStorage<TWorld> CreateStorage<TWorld>(int archetypeCount) where TWorld : struct, IWorld
     {
         var storages = new ComponentStorage<TWorld>[Components.Count];
         for (var index = 0; index < storages.Length; index++)

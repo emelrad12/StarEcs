@@ -6,7 +6,7 @@ namespace StarEcs;
 /// Accepts concurrent independent appends. The caller must exclude other buffer operations during replay or disposal
 /// and coordinate replay with access to the affected archetypes.
 /// </summary>
-public sealed class MutationBuffer<TWorld> : IDisposable
+public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, IWorld
 {
     private readonly ConcurrentQueue<MutationCommand> _commands = new();
     private readonly OneShotDisposal _disposal = new();
@@ -110,7 +110,7 @@ public readonly struct PendingEntity<TArchetype> where TArchetype : struct, IArc
     }
 }
 
-public readonly struct PendingEntity<TWorld, TArchetype> where TArchetype : struct, IArchetype
+public readonly struct PendingEntity<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     private readonly long _id;
 
@@ -150,13 +150,13 @@ internal readonly struct MutationCommand
 
     internal static MutationCommand ForSpawn(int archetypeId, long pendingId) => new(MutationOperation.Spawn, archetypeId, 0, 0, pendingId);
 
-    internal static MutationCommand ForDestroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype =>
+    internal static MutationCommand ForDestroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         new(MutationOperation.Destroy, ArchetypeId<TArchetype>.Get(), entity.Slot, entity.Generation, 0);
 }
 
 internal static class MutationReplay
 {
-    internal static void Execute<TWorld>(ReadOnlySpan<MutationCommand> commands)
+    internal static void Execute<TWorld>(ReadOnlySpan<MutationCommand> commands) where TWorld : struct, IWorld
     {
         if (commands.IsEmpty)
         {
@@ -189,7 +189,7 @@ internal static class MutationReplay
         }
     }
 
-    private static Dictionary<int, ReplayPlan<TWorld>> CreatePlans<TWorld>(ReadOnlySpan<MutationCommand> commands)
+    private static Dictionary<int, ReplayPlan<TWorld>> CreatePlans<TWorld>(ReadOnlySpan<MutationCommand> commands) where TWorld : struct, IWorld
     {
         var plans = new Dictionary<int, ReplayPlan<TWorld>>();
         foreach (var command in commands)
@@ -203,7 +203,7 @@ internal static class MutationReplay
         return plans;
     }
 
-    private static void ValidateAndPlan<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<int, ReplayPlan<TWorld>> plans)
+    private static void ValidateAndPlan<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<int, ReplayPlan<TWorld>> plans) where TWorld : struct, IWorld
     {
         foreach (var plan in plans.Values)
         {
@@ -254,7 +254,7 @@ internal static class MutationReplay
         return count;
     }
 
-    private static void Apply<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<int, ReplayPlan<TWorld>> plans, Span<PendingPublication> pendingPublications)
+    private static void Apply<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<int, ReplayPlan<TWorld>> plans, Span<PendingPublication> pendingPublications) where TWorld : struct, IWorld
     {
         var publicationIndex = 0;
         foreach (var command in commands)
@@ -274,7 +274,7 @@ internal static class MutationReplay
         }
     }
 
-    private sealed class ReplayPlan<TWorld>(ArchetypeStorage<TWorld> storage)
+    private sealed class ReplayPlan<TWorld>(ArchetypeStorage<TWorld> storage) where TWorld : struct, IWorld
     {
         internal int AvailableFreeSlots { get; set; }
 

@@ -3,11 +3,14 @@ using StarEcs.Scheduling;
 
 namespace StarEcs;
 
-public readonly struct MainWorld;
+/// <summary>Marks a struct as a world. Every world implements this empty interface, and every StarEcs world type parameter requires it.</summary>
+public interface IWorld;
+
+public readonly struct MainWorld : IWorld;
 
 public sealed class InvalidEntityException : InvalidOperationException;
 
-public sealed class WorldLifetime<TWorld> : IDisposable
+public sealed class WorldLifetime<TWorld> : IDisposable where TWorld : struct, IWorld
 {
     private readonly OneShotDisposal _disposal = new();
 
@@ -34,7 +37,7 @@ public static class Ecs
     public static void Dispose() => ProgramState.Dispose();
     public static WorldLifetime<MainWorld> CreateWorld() => CreateWorld<MainWorld>();
 
-    public static WorldLifetime<TWorld> CreateWorld<TWorld>()
+    public static WorldLifetime<TWorld> CreateWorld<TWorld>() where TWorld : struct, IWorld
     {
         var lifetime = new WorldLifetime<TWorld>();
         WorldState<TWorld>.Create();
@@ -43,7 +46,7 @@ public static class Ecs
 
     public static MutationBuffer<MainWorld> CreateBuffer() => CreateBuffer<MainWorld>();
 
-    public static MutationBuffer<TWorld> CreateBuffer<TWorld>()
+    public static MutationBuffer<TWorld> CreateBuffer<TWorld>() where TWorld : struct, IWorld
     {
         var buffer = new MutationBuffer<TWorld>();
         WorldState<TWorld>.RegisterBuffer(buffer);
@@ -59,21 +62,21 @@ public static class Ecs
         pending = new(typedPending.Id);
     }
 
-    public static void SpawnBuffered<TWorld, TArchetype>() where TArchetype : struct, IArchetype =>
+    public static void SpawnBuffered<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Spawn<TArchetype>();
 
-    public static void SpawnBuffered<TWorld, TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetype =>
+    public static void SpawnBuffered<TWorld, TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Spawn<TArchetype>(out pending);
 
     public static void DestroyBuffered<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetype =>
         WorldState<MainWorld>.GetDefaultBuffer().Destroy(new Entity<MainWorld, TArchetype>(entity.Slot, entity.Generation));
 
-    public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype =>
+    public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Destroy(entity);
 
     public static void Replay() => Replay<MainWorld>();
 
-    public static void Replay<TWorld>() => WorldState<TWorld>.GetDefaultBuffer().Replay();
+    public static void Replay<TWorld>() where TWorld : struct, IWorld => WorldState<TWorld>.GetDefaultBuffer().Replay();
 
     public static Entity<TArchetype> Spawn<TArchetype>() where TArchetype : struct, IArchetype
     {
@@ -81,13 +84,13 @@ public static class Ecs
         return new(entity.Slot, entity.Generation);
     }
 
-    public static Entity<TWorld, TArchetype> Spawn<TWorld, TArchetype>() where TArchetype : struct, IArchetype =>
+    public static Entity<TWorld, TArchetype> Spawn<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         DirectStorage<TWorld, TArchetype>.Spawn();
 
     public static void Destroy<TArchetype>(Entity<TArchetype> entity) where TArchetype : struct, IArchetype =>
         DirectStorage<MainWorld, TArchetype>.Destroy(new(entity.Slot, entity.Generation));
 
-    public static void Destroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype =>
+    public static void Destroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         DirectStorage<TWorld, TArchetype>.Destroy(entity);
 }
 
@@ -168,7 +171,7 @@ internal static class ProgramState
         finally { Scheduler.Dispose(); }
     }
 }
-internal static class WorldState<TWorld>
+internal static class WorldState<TWorld> where TWorld : struct, IWorld
 {
     private static readonly Lock Sync = new();
     private static bool _active;
