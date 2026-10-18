@@ -1,0 +1,176 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using System.Text;
+using Microsoft.CodeAnalysis;
+
+namespace StarEcs.Generators;
+
+/// <summary>
+/// Everything the generator emits for one query, as value-equal data, so that an unchanged query compares equal on the next run and its file is not
+/// regenerated (I3). Type names are fully qualified with <c>global::</c>.
+/// </summary>
+/// <param name="TypeName">The declaring type's full metadata name, <c>Game.Outer+Inner</c>, which groups queries into files and names them (I4).</param>
+/// <param name="Namespace">The declaring type's namespace, empty for the global namespace.</param>
+/// <param name="TypeDeclarations">The partial declaration of each containing type and then the declaring type, outermost first.</param>
+/// <param name="TargetType">The declaring type, for static calls and the retained instance target.</param>
+/// <param name="DisplayName">The declaring type and method, as runtime query errors name the query.</param>
+/// <param name="Signature">The method's display signature, which orders the queries of one file.</param>
+internal sealed record QueryModel(
+    string TypeName,
+    string Namespace,
+    EquatableArray<string> TypeDeclarations,
+    string TargetType,
+    string DisplayName,
+    string Signature,
+    string MethodName,
+    bool IsStatic,
+    bool HasWorldParameter,
+    EquatableArray<string> Archetypes,
+    EquatableArray<string> Without,
+    EquatableArray<QueryParameterModel> Parameters)
+{
+    /// <summary>A query over exactly one archetype keeps the direct single-archetype job and typed entity.</summary>
+    internal bool HasSingleArchetype => Archetypes.Length == 1;
+
+    /// <summary>The model of a query whose shape is valid, or null. Membership is not proven here: the analyzer reports it (I2).</summary>
+    internal static QueryModel? Create(IMethodSymbol method)
+    {
+        var declaration = new QueryReader(report: null, memberships: null).Read(method);
+        if (declaration is null)
+        {
+            return null;
+        }
+
+        var type = method.ContainingType;
+        var types = new List<INamedTypeSymbol>();
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        {
+            types.Insert(0, current);
+        }
+
+        return new(
+            StarEcsSymbols.GetFullMetadataName(type),
+            StarEcsSymbols.GetNamespaceName(type),
+            new(types.Select(GetDeclaration).ToArray()),
+            FullyQualified(type),
+            type.ToDisplayString() + "." + method.Name,
+            method.ToDisplayString(),
+            method.Name,
+            method.IsStatic,
+            method.Arity == 1,
+            new(declaration.Archetypes.Select(FullyQualified).ToArray()),
+            new(declaration.Without.Select(FullyQualified).ToArray()),
+            new(declaration.Parameters.Select(static parameter => new QueryParameterModel(parameter.Kind, FullyQualified(parameter.Parameter.Type), parameter.Parameter.Name)).ToArray()));
+    }
+
+    private static string FullyQualified(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+    private static string GetDeclaration(INamedTypeSymbol type)
+    {
+        var declaration = new StringBuilder();
+        var accessibility = GetAccessibility(type.DeclaredAccessibility);
+        if (accessibility.Length != 0)
+        {
+            declaration.Append(accessibility).Append(' ');
+        }
+
+        if (type.TypeKind == TypeKind.Struct)
+        {
+            if (type.IsReadOnly)
+            {
+                declaration.Append("readonly ");
+            }
+
+            if (type.IsRefLikeType)
+            {
+                declaration.Append("ref ");
+            }
+        }
+        else if (type.TypeKind == TypeKind.Class)
+        {
+            if (type.IsStatic)
+            {
+                declaration.Append("static ");
+            }
+            else
+            {
+                if (type.IsAbstract)
+                {
+                    declaration.Append("abstract ");
+                }
+
+                if (type.IsSealed)
+                {
+                    declaration.Append("sealed ");
+                }
+            }
+        }
+
+        declaration.Append("partial ");
+        if (type.IsRecord)
+        {
+            declaration.Append(type.TypeKind == TypeKind.Struct ? "record struct " : "record class ");
+        }
+        else
+        {
+            declaration.Append(type.TypeKind == TypeKind.Struct ? "struct " : type.TypeKind == TypeKind.Interface ? "interface " : "class ");
+        }
+
+        declaration.Append(EcsGenerator.EscapeIdentifier(type.Name));
+        return declaration.ToString();
+    }
+
+    private static string GetAccessibility(Accessibility accessibility)
+    {
+        switch (accessibility)
+        {
+            case Accessibility.Public:
+                return "public";
+            case Accessibility.Internal:
+                return "internal";
+            case Accessibility.Private:
+                return "private";
+            case Accessibility.Protected:
+                return "protected";
+            case Accessibility.ProtectedAndInternal:
+                return "private protected";
+            case Accessibility.ProtectedOrInternal:
+                return "protected internal";
+            default:
+                return string.Empty;
+        }
+    }
+}
+
+internal sealed record QueryParameterModel(QueryParameterKind Kind, string Type, string Name);
+
+/// <summary>One generated file: the queries of one declaring type (I4).</summary>
+internal sealed record QueryFileModel(string HintName, string Namespace, EquatableArray<string> TypeDeclarations, EquatableArray<QueryModel> Queries)
+{
+    private const string HintNameSuffix = ".Queries.g.cs";
+
+    /// <summary>
+    /// Groups the queries by declaring type, in ordinal order of the types' full names. Roslyn compares hint names case-insensitively, so a type whose name
+    /// collides with an earlier one except for case gets <c>_2</c>, <c>_3</c>, … (A2).
+    /// </summary>
+    internal static ImmutableArray<QueryFileModel> Group(ImmutableArray<QueryModel> queries)
+    {
+        var files = ImmutableArray.CreateBuilder<QueryFileModel>();
+        var hintNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var type in queries.Distinct().GroupBy(static query => query.TypeName, StringComparer.Ordinal).OrderBy(static type => type.Key, StringComparer.Ordinal))
+        {
+            var name = type.Key;
+            for (var suffix = 2; !hintNames.Add(name); suffix++)
+            {
+                name = type.Key + "_" + suffix;
+            }
+
+            var first = type.First();
+            files.Add(new(name + HintNameSuffix, first.Namespace, first.TypeDeclarations, new(type.OrderBy(static query => query.Signature, StringComparer.Ordinal).ToArray())));
+        }
+
+        return files.ToImmutable();
+    }
+}

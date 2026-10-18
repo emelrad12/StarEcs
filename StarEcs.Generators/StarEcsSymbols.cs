@@ -1,0 +1,71 @@
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+
+namespace StarEcs.Generators;
+
+/// <summary>Recognizes StarEcs types and attributes, for the query reader, the membership index and the analyzer.</summary>
+internal static class StarEcsSymbols
+{
+    internal static bool IsStarEcsAttribute(AttributeData attribute, string metadataName) =>
+        attribute.AttributeClass is { } attributeClass && attributeClass.MetadataName == metadataName && attributeClass.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    internal static bool IsQueryAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "QueryAttribute");
+
+    internal static bool IsPartOfAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "PartOfAttribute");
+
+    /// <summary>The types named by a StarEcs attribute's <c>params Type[]</c> argument. A null list reads as one null entry.</summary>
+    internal static ImmutableArray<ITypeSymbol?> GetTypeArguments(AttributeData attribute)
+    {
+        if (attribute.ConstructorArguments.Length == 0)
+        {
+            return ImmutableArray<ITypeSymbol?>.Empty;
+        }
+
+        var argument = attribute.ConstructorArguments[0];
+        if (argument.Kind != TypedConstantKind.Array || argument.IsNull)
+        {
+            return ImmutableArray.Create(argument.IsNull ? null : argument.Value as ITypeSymbol);
+        }
+
+        return argument.Values.Select(static value => value.Value as ITypeSymbol).ToImmutableArray();
+    }
+
+    internal static bool IsArchetype(INamedTypeSymbol type) => type.AllInterfaces.Any(IsArchetypeInterface);
+
+    internal static bool IsWorldInterface(INamedTypeSymbol type) => type is { Name: "IWorld", Arity: 0, ContainingType: null } && type.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    internal static bool IsEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    internal static bool IsAnyEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "AnyEntity", Arity: 1 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    internal static bool IsInGenericType(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        {
+            if (current.Arity != 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The type's namespace, then its containing types and itself joined by <c>+</c>, as metadata names: <c>Game.Outer+Inner</c>.</summary>
+    internal static string GetFullMetadataName(INamedTypeSymbol type)
+    {
+        var name = type.MetadataName;
+        for (var containingType = type.ContainingType; containingType is not null; containingType = containingType.ContainingType)
+        {
+            name = containingType.MetadataName + "+" + name;
+        }
+
+        return type.ContainingNamespace.IsGlobalNamespace ? name : type.ContainingNamespace.ToDisplayString() + "." + name;
+    }
+
+    internal static string GetNamespaceName(INamedTypeSymbol type) => type.ContainingNamespace.IsGlobalNamespace ? string.Empty : type.ContainingNamespace.ToDisplayString();
+
+    private static bool IsArchetypeInterface(INamedTypeSymbol type) => type is { Name: "IArchetype", Arity: 0, ContainingType: null } &&
+        type.ContainingNamespace.ToDisplayString() == "StarEcs";
+}
