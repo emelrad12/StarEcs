@@ -42,10 +42,19 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
         _commands.Enqueue(MutationCommand.ForDestroy(entity));
     }
 
+    public void Destroy(AnyEntity<TWorld> entity)
+    {
+        ThrowIfDisposed();
+        WorldState<TWorld>.ThrowIfInactive();
+        _commands.Enqueue(MutationCommand.ForDestroy(entity));
+    }
+
     public void Replay()
     {
         WorldState<TWorld>.ThrowIfInactive();
         ThrowIfDisposed();
+        // Before the empty-buffer return, so a destructor's replay always throws (C5).
+        Destruction<TWorld>.ThrowIfRunning();
         var commands = Snapshot();
         if (commands.Length == 0)
         {
@@ -71,7 +80,15 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
 
     internal MutationCommand[] Snapshot() => _commands.ToArray();
 
-    internal void InvalidateForWorldDisposal() => Volatile.Write(ref _worldLifetimeEnded, 1);
+    /// <summary>
+    /// Ends the buffer's world lifetime. Disposal checked that every buffer was empty, so anything left was recorded by destructors during disposal and
+    /// is dropped, never replayed (P4).
+    /// </summary>
+    internal void InvalidateForWorldDisposal()
+    {
+        _commands.Clear();
+        Volatile.Write(ref _worldLifetimeEnded, 1);
+    }
 
     internal void ThrowIfNotEmpty()
     {
@@ -137,6 +154,9 @@ internal readonly struct MutationCommand
 
     internal static MutationCommand ForDestroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         new(MutationOperation.Destroy, ArchetypeId<TArchetype>.Get(), entity.Slot, entity.Generation, 0);
+
+    internal static MutationCommand ForDestroy<TWorld>(AnyEntity<TWorld> entity) where TWorld : struct, IWorld =>
+        new(MutationOperation.Destroy, entity.ArchetypeId, entity.Slot, entity.Generation, 0);
 }
 
 internal static class MutationReplay
@@ -157,6 +177,7 @@ internal static class MutationReplay
 
         var trackedCount = CountTrackedSpawns(commands);
         var pendingPublications = trackedCount == 0 ? Array.Empty<PendingPublication>() : new PendingPublication[trackedCount];
+        var runsDestructors = RunsDestructors(commands, plans);
         WorldState<TWorld>.ReservePendingResults(trackedCount);
         try
         {
@@ -165,13 +186,43 @@ internal static class MutationReplay
                 plan.Storage.Publish(plan.Prepared!);
             }
 
+            if (runsDestructors)
+            {
+                Destruction<TWorld>.Begin();
+            }
+
             Apply(commands, plans, pendingPublications);
             WorldState<TWorld>.PublishPending(pendingPublications);
+
+            // Destroys queued by destructors run once every command has applied, growing free slots as direct destroys do (P5).
+            if (runsDestructors)
+            {
+                Destruction<TWorld>.Drain();
+            }
         }
         finally
         {
+            if (runsDestructors)
+            {
+                Destruction<TWorld>.End();
+            }
+
             WorldState<TWorld>.ReleasePendingReservation(trackedCount);
         }
+    }
+
+    /// <summary>Whether any destroy command targets an archetype with destructors, so the replay must guard its world while they run.</summary>
+    private static bool RunsDestructors<TWorld>(ReadOnlySpan<MutationCommand> commands, Dictionary<int, ReplayPlan<TWorld>> plans) where TWorld : struct, IWorld
+    {
+        foreach (var command in commands)
+        {
+            if (command.Operation == MutationOperation.Destroy && plans[command.ArchetypeId].Storage.Destructors.Length != 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static Dictionary<int, ReplayPlan<TWorld>> CreatePlans<TWorld>(ReadOnlySpan<MutationCommand> commands) where TWorld : struct, IWorld
@@ -247,6 +298,11 @@ internal static class MutationReplay
             var plan = plans[command.ArchetypeId];
             if (command.Operation == MutationOperation.Destroy)
             {
+                if (plan.Storage.Destructors.Length != 0)
+                {
+                    Destruction<TWorld>.RunDestructors(plan.Storage, new AnyEntity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
+                }
+
                 plan.Storage.DestroyPrepared(command.Slot, command.Generation);
                 continue;
             }

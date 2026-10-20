@@ -46,11 +46,40 @@ public struct Anchored;
 [ComponentGroup, WithComponent(typeof(Position), typeof(Velocity))]
 public struct Motion;
 
-[WithGroup(typeof(Motion))]
+/// <summary>A marker for entities that exist only as long as the moving entity they follow.</summary>
+[Component]
+public struct Trail;
+
+/// <summary>
+/// Destroys its entity's trail along with it, in the same destroy or replay. Components are shared by every world but entity handles are not, so the
+/// trail's handle sits in a world-generic <see cref="TrailHandle{TWorld}"/>.
+/// </summary>
+[Component]
+public struct TrailLink : IComponentDestructor
+{
+    public TrailHandle? Handle;
+
+    public readonly void OnDestroy<TWorld>(AnyEntity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld
+    {
+        if (Handle is TrailHandle<TWorld> handle) context.Destroy(handle.Trail);
+    }
+}
+
+public abstract class TrailHandle;
+
+public sealed class TrailHandle<TWorld>(AnyEntity<TWorld> trail) : TrailHandle where TWorld : struct, IWorld
+{
+    public AnyEntity<TWorld> Trail { get; } = trail;
+}
+
+[WithGroup(typeof(Motion)), WithComponent(typeof(TrailLink))]
 public struct MovingEntity : IArchetype;
 
 [WithGroup(typeof(Motion)), WithComponent(typeof(Anchored))]
 public struct BeaconEntity : IArchetype;
+
+[WithComponent(typeof(Trail))]
+public struct TrailEntity : IArchetype;
 
 [IsStage]
 public sealed class SimulationStage;
@@ -72,6 +101,7 @@ public sealed class LifecycleManager : IDisposable
 {
     private readonly MutationBuffer<SimulationWorld> _buffer;
     private readonly List<Entity<SimulationWorld, MovingEntity>> _entities = new();
+    private readonly List<Entity<SimulationWorld, TrailEntity>> _trails = new();
 
     public LifecycleManager(ManagerBag _)
     {
@@ -81,18 +111,25 @@ public sealed class LifecycleManager : IDisposable
 
     public int CreatedCount { get; private set; }
 
+    public int TrailCount => _trails.Count;
+
     [UpdatesIn(typeof(CreateStage))]
     private void Create(UpdateContext _)
     {
         _buffer.Spawn<MovingEntity>(out var pending);
+        _buffer.Spawn<TrailEntity>(out var pendingTrail);
         _buffer.Replay();
         var entity = pending.Resolve();
+        var trail = pendingTrail.Resolve();
         entity.Get<Position>().Value = 0;
         entity.Get<Velocity>().Value = 1;
+        entity.Get<TrailLink>().Handle = new TrailHandle<SimulationWorld>(trail);
         _entities.Add(entity);
+        _trails.Add(trail);
         CreatedCount++;
     }
 
+    /// <summary>Retires finished entities. Their trails go in the same replay, through <see cref="TrailLink"/>'s destructor.</summary>
     public int RetireFinished()
     {
         var retired = 0;
@@ -106,6 +143,7 @@ public sealed class LifecycleManager : IDisposable
         }
 
         _buffer.Replay();
+        _trails.RemoveAll(trail => !trail.IsAlive);
         return retired;
     }
 
@@ -163,6 +201,6 @@ public sealed class ReportManager
         FrameSummary summary = context.Get<FrameSummary>();
         int retired = _lifecycle.RetireFinished();
         Console.WriteLine(
-            $"Frame {input.Number}: created {_lifecycle.CreatedCount}, measured {summary.Count} ({summary.AnchoredCount} anchored), position {summary.PositionSum}, retired {retired}");
+            $"Frame {input.Number}: created {_lifecycle.CreatedCount}, measured {summary.Count} ({summary.AnchoredCount} anchored), position {summary.PositionSum}, retired {retired}, trails {_lifecycle.TrailCount}");
     }
 }

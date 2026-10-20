@@ -17,6 +17,12 @@ public readonly struct AnyEntity<TWorld> : IEquatable<AnyEntity<TWorld>> where T
         _generation = generation;
     }
 
+    internal int ArchetypeId => _archetypeId;
+
+    internal int Slot => _slot;
+
+    internal uint Generation => _generation;
+
     /// <summary>Whether the entity is still alive. A default handle is never alive.</summary>
     public bool IsAlive
     {

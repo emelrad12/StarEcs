@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using StarEcs.Scheduling;
 
 namespace StarEcs;
@@ -16,7 +17,12 @@ public sealed class WorldLifetime<TWorld> : IDisposable where TWorld : struct, I
     {
     }
 
-    public void Dispose() => _disposal.Dispose(WorldState<TWorld>.Dispose);
+    public void Dispose()
+    {
+        // Checked before the one-shot disposal is consumed, so a destructor's attempt leaves the world disposable afterwards (C11).
+        Destruction<TWorld>.ThrowIfRunning();
+        _disposal.Dispose(WorldState<TWorld>.Dispose);
+    }
 }
 
 public static class Ecs
@@ -57,6 +63,8 @@ public static class Ecs
     public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Destroy(entity);
 
+    public static void DestroyBuffered<TWorld>(AnyEntity<TWorld> entity) where TWorld : struct, IWorld => WorldState<TWorld>.GetDefaultBuffer().Destroy(entity);
+
     public static void Replay<TWorld>() where TWorld : struct, IWorld => WorldState<TWorld>.GetDefaultBuffer().Replay();
 
     public static Entity<TWorld, TArchetype> Spawn<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
@@ -64,6 +72,25 @@ public static class Ecs
 
     public static void Destroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         DirectStorage<TWorld, TArchetype>.Destroy(entity);
+
+    public static void Destroy<TWorld>(AnyEntity<TWorld> entity) where TWorld : struct, IWorld
+    {
+        WorldState<TWorld>.ThrowIfInactive();
+        Destruction<TWorld>.ThrowIfRunning();
+        // A default handle names no archetype, so it is rejected before its archetype id is used.
+        if (entity.Generation == 0)
+        {
+            throw new InvalidEntityException();
+        }
+
+        var storage = WorldState<TWorld>.GetStorage(entity.ArchetypeId);
+        if (!storage.IsAlive(entity.Slot, entity.Generation))
+        {
+            throw new InvalidEntityException();
+        }
+
+        Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
+    }
 }
 
 internal static class ProgramState
@@ -229,24 +256,48 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         try { jobs.CompleteAndClose(); }
         catch (AggregateException exception) { failure = exception; }
 
-        lock (Sync)
+        // Destructors run while the world is still active, so they can read entities and record into buffers (C3). The world is released even if
+        // something escapes them.
+        IReadOnlyList<Exception> destructorFailures = [];
+        try { destructorFailures = Destruction<TWorld>.DestroyAllForDisposal(_archetypes!); }
+        finally
         {
-            _disposing = true;
-            foreach (var buffer in GetBuffersCore()) buffer.InvalidateForWorldDisposal();
-            foreach (var archetype in _archetypes!) archetype.Clear();
+            lock (Sync)
+            {
+                _disposing = true;
+                foreach (var buffer in GetBuffersCore()) buffer.InvalidateForWorldDisposal();
+                foreach (var archetype in _archetypes!) archetype.Clear();
 
-            _defaultBuffer = null;
-            _explicitBuffers = null;
-            _archetypes = null;
-            _pendingResults = null;
-            _pendingReservations = 0;
-            _jobs = null;
-            Volatile.Write(ref _active, false);
-            _disposing = false;
-            ProgramState.WorldDisposed();
+                _defaultBuffer = null;
+                _explicitBuffers = null;
+                _archetypes = null;
+                _pendingResults = null;
+                _pendingReservations = 0;
+                _jobs = null;
+                Volatile.Write(ref _active, false);
+                _disposing = false;
+                ProgramState.WorldDisposed();
+            }
         }
 
-        if (failure is not null) throw failure;
+        ThrowDisposalFailures(failure, destructorFailures);
+    }
+
+    /// <summary>
+    /// Rethrows what disposal collected: a lone destructor exception as itself, the jobs' failures as before, and anything more as one aggregate
+    /// (C10).
+    /// </summary>
+    private static void ThrowDisposalFailures(AggregateException? jobFailure, IReadOnlyList<Exception> destructorFailures)
+    {
+        if (destructorFailures.Count == 0)
+        {
+            if (jobFailure is not null) throw jobFailure;
+            return;
+        }
+
+        if (jobFailure is null && destructorFailures.Count == 1) ExceptionDispatchInfo.Capture(destructorFailures[0]).Throw();
+        IEnumerable<Exception> jobFailures = jobFailure?.InnerExceptions ?? Enumerable.Empty<Exception>();
+        throw new AggregateException(jobFailures.Concat(destructorFailures));
     }
 
     /// <summary>The archetype's storage in this world, which every world has for every schema archetype. An archetype outside the schema throws.</summary>

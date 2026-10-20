@@ -254,6 +254,9 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components)
 
     internal IReadOnlyList<Type> Components { get; } = components;
 
+    /// <summary>The components that implement <see cref="IComponentDestructor"/>, in component order.</summary>
+    internal IReadOnlyList<Type> Destructors { get; } = [.. components.Where(typeof(IComponentDestructor).IsAssignableFrom)];
+
     /// <summary>Creates this archetype's storage for <typeparamref name="TWorld"/>, closing its generic storage types once by reflection.</summary>
     internal ArchetypeStorage<TWorld> CreateStorage<TWorld>(int archetypeCount) where TWorld : struct, IWorld
     {
@@ -263,7 +266,13 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components)
             storages[index] = (ComponentStorage<TWorld>)Activator.CreateInstance(typeof(ComponentStorage<,,>).MakeGenericType(typeof(TWorld), Type, Components[index]), Id, archetypeCount)!;
         }
 
-        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages)!;
+        var destructors = new DestructorInvoker<TWorld>[Destructors.Count];
+        for (var index = 0; index < destructors.Length; index++)
+        {
+            destructors[index] = (DestructorInvoker<TWorld>)Activator.CreateInstance(typeof(DestructorInvoker<,,>).MakeGenericType(typeof(TWorld), Type, Destructors[index]))!;
+        }
+
+        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages, destructors)!;
     }
 }
 

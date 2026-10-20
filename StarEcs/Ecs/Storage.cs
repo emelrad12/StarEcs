@@ -81,11 +81,14 @@ internal sealed class PreparedStorage(uint[]? generations, FreeSlot[]? freeSlots
 /// One archetype's storage in one world, built from the runtime schema when the world is created. Structural operations go through it; queries and bare
 /// component access read the closed static arrays directly.
 /// </summary>
-internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components) where TWorld : struct, IWorld
+internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors) where TWorld : struct, IWorld
 {
     internal int Id { get; } = id;
 
     protected ComponentStorage<TWorld>[] Components { get; } = components;
+
+    /// <summary>One invoker per destructor component; empty when the archetype has none, which keeps its destroys on the plain path (P6).</summary>
+    internal DestructorInvoker<TWorld>[] Destructors { get; } = destructors;
 
     internal abstract int ActiveCount { get; }
 
@@ -98,18 +101,25 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
 
     internal abstract bool IsAlive(int slot, uint generation);
 
+    /// <summary>The generation of the entity in a used slot, or 0 when the slot is free.</summary>
+    internal abstract uint GetGeneration(int slot);
+
     internal abstract PreparedStorage Prepare(int requiredCapacity, int requiredFreeSlotCapacity);
 
     internal abstract void Publish(PreparedStorage prepared);
 
     internal abstract (int Slot, uint Generation) SpawnPrepared();
 
+    /// <summary>Frees a live slot, growing the free-slot list as needed. The caller checks liveness and runs destructors first.</summary>
+    internal abstract void DestroyDirect(int slot, uint generation);
+
     internal abstract void DestroyPrepared(int slot, uint generation);
 
     internal abstract void Clear();
 }
 
-internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStorage<TWorld>[] components) : ArchetypeStorage<TWorld>(id, components)
+internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors)
+    : ArchetypeStorage<TWorld>(id, components, destructors)
     where TWorld : struct, IWorld
     where TArchetype : struct, IArchetype
 {
@@ -125,6 +135,8 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         (uint)slot < (uint)ArchetypeState<TWorld, TArchetype>.UsedLength && generation != 0 &&
         Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]) == generation;
 
+    internal override uint GetGeneration(int slot) => Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]);
+
     internal Entity<TWorld, TArchetype> SpawnDirect()
     {
         if (ArchetypeState<TWorld, TArchetype>.FreeSlotCount == 0)
@@ -138,15 +150,10 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
     internal override (int Slot, uint Generation) SpawnPrepared() => Spawn(resetSlot: true);
 
-    internal void DestroyDirect(Entity<TWorld, TArchetype> entity)
+    internal override void DestroyDirect(int slot, uint generation)
     {
-        if (!IsAlive(entity.Slot, entity.Generation))
-        {
-            throw new InvalidEntityException();
-        }
-
-        EnsureFreeSlotCapacity(entity.Generation);
-        DestroyPrepared(entity.Slot, entity.Generation);
+        EnsureFreeSlotCapacity(generation);
+        DestroyPrepared(slot, generation);
     }
 
     internal override void DestroyPrepared(int slot, uint generation)
@@ -363,12 +370,20 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
     internal static Entity<TWorld, TArchetype> Spawn()
     {
         WorldState<TWorld>.ThrowIfInactive();
+        Destruction<TWorld>.ThrowIfRunning();
         return WorldState<TWorld>.GetStorage<TArchetype>().SpawnDirect();
     }
 
     internal static void Destroy(Entity<TWorld, TArchetype> entity)
     {
         WorldState<TWorld>.ThrowIfInactive();
-        WorldState<TWorld>.GetStorage<TArchetype>().DestroyDirect(entity);
+        Destruction<TWorld>.ThrowIfRunning();
+        var storage = WorldState<TWorld>.GetStorage<TArchetype>();
+        if (!storage.IsAlive(entity.Slot, entity.Generation))
+        {
+            throw new InvalidEntityException();
+        }
+
+        Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
     }
 }
