@@ -42,7 +42,7 @@ public static class GeneratedQuery
         new(slot, generation);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static AnyEntity<TWorld> CreateAnyEntity<TWorld>(int archetypeId, int slot, uint generation) where TWorld : struct, IWorld => new(archetypeId, slot, generation);
+    public static Entity<TWorld> CreateEntity<TWorld>(int archetypeId, int slot, uint generation) where TWorld : struct, IWorld => new(archetypeId, slot, generation);
 
     public static JobHandle Schedule<TWorld, TJob>(TJob job, int end) where TWorld : struct, IWorld where TJob : struct, IRangeJob => Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, end);
 

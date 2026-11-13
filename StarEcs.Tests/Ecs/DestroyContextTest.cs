@@ -74,6 +74,30 @@ public sealed class DestroyContextTest
             Assert.IsTrue(plain.IsAlive);
         }
 
+        [TestMethod]
+        public void Destroy_NarrowedPlainEntity_DestroysItInTheSameCall()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<NarrowedWorld>();
+            Entity entity = global::StarEcs.Ecs.Spawn<NarrowedWorld, PlainArchetype>();
+            var target = Destructors.Spawn<NarrowedWorld>((_, context) => context.Destroy(entity.As<NarrowedWorld>()));
+
+            global::StarEcs.Ecs.Destroy(target);
+
+            Assert.IsFalse(entity.IsAlive);
+        }
+
+        [TestMethod]
+        public void Destroy_NarrowedDefaultPlainEntity_DoesNothing()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<NoneWorld>();
+            var log = new DestroyLog();
+            var target = Destructors.Spawn(log.Record<NoneWorld>("target", (_, context) => context.Destroy(default(Entity).As<NoneWorld>())));
+
+            global::StarEcs.Ecs.Destroy(target);
+
+            CollectionAssert.AreEqual(new[] { "target" }, log.Calls);
+        }
+
         private readonly struct DeadWorld : IWorld;
 
         private readonly struct TwiceWorld : IWorld;
@@ -83,5 +107,9 @@ public sealed class DestroyContextTest
         private readonly struct TypedWorld : IWorld;
 
         private readonly struct DefaultContextWorld : IWorld;
+
+        private readonly struct NarrowedWorld : IWorld;
+
+        private readonly struct NoneWorld : IWorld;
     }
 }

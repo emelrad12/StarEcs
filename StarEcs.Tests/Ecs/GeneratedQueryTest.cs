@@ -39,14 +39,14 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void ScheduleMatching_AnyEntityParameter_IdentifiesEachEntityAcrossArchetypes()
+        public void ScheduleMatching_WorldEntityParameter_IdentifiesEachEntityAcrossArchetypes()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<EntityWorld>();
             SpawnArena<EntityWorld>();
 
             var boxes = new ConcurrentBag<object>();
             CollectQuery<EntityWorld>(boxes).Complete();
-            AnyEntity<EntityWorld>[] entities = [.. boxes.Cast<AnyEntity<EntityWorld>>()];
+            Entity<EntityWorld>[] entities = [.. boxes.Cast<Entity<EntityWorld>>()];
 
             Assert.HasCount(3, entities);
             Assert.AreEqual(2, entities.Count(entity => entity.TryAs<GameShip>(out _)));
@@ -80,7 +80,7 @@ public partial class GeneratedQueryTest
         private static void SumUnhealthyPositions<TWorld>(in LibraryPosition position, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], position.X);
 
         [Query]
-        private static void Collect<TWorld>(AnyEntity<TWorld> entity, in ModShield shield, ConcurrentBag<object> entities) where TWorld : struct, IWorld => entities.Add(entity);
+        private static void Collect<TWorld>(Entity<TWorld> entity, in ModShield shield, ConcurrentBag<object> entities) where TWorld : struct, IWorld => entities.Add(entity);
 
         [Query, Without(typeof(UnusedComponent))]
         private static void UnusedWithout<TWorld>(in LibraryPosition position, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], position.X);

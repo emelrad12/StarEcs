@@ -6,8 +6,9 @@ using StarEcs.SchemaFixtures.Mod;
 
 namespace StarEcs.Tests.Ecs;
 
+/// <summary>The world handle <see cref="Entity{TWorld}"/>. The behaviors it shares with the other handles are in <see cref="EntityFamilyTest"/>.</summary>
 [TestClass]
-public class AnyEntityTest
+public class WorldEntityTest
 {
     [TestClass]
     public class Get
@@ -17,7 +18,7 @@ public class AnyEntityTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GetWorld>();
             var ship = global::StarEcs.Ecs.Spawn<GetWorld, GameShip>();
-            AnyEntity<GetWorld> entity = ship;
+            Entity<GetWorld> entity = ship;
 
             entity.Get<ModShield>().Strength = 9;
 
@@ -28,7 +29,7 @@ public class AnyEntityTest
         public void Get_AfterTheArchetypeGrows_ReadsTheGrownArray()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
-            AnyEntity<GrowthWorld> first = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>();
+            Entity<GrowthWorld> first = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>();
             first.Get<LibraryPosition>().X = 3;
             Entity<GrowthWorld, GameWall> last = default;
             for (var index = 0; index < 40; index++)
@@ -37,7 +38,7 @@ public class AnyEntityTest
             }
 
             last.Get<LibraryPosition>().X = 4;
-            AnyEntity<GrowthWorld> lastAny = last;
+            Entity<GrowthWorld> lastAny = last;
 
             Assert.AreEqual(3, first.Get<LibraryPosition>().X);
             Assert.AreEqual(4, lastAny.Get<LibraryPosition>().X);
@@ -47,7 +48,7 @@ public class AnyEntityTest
         public void Get_ComponentTheArchetypeLacks_ThrowsNamingIt()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LackingWorld>();
-            AnyEntity<LackingWorld> wall = global::StarEcs.Ecs.Spawn<LackingWorld, GameWall>();
+            Entity<LackingWorld> wall = global::StarEcs.Ecs.Spawn<LackingWorld, GameWall>();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => wall.Get<GameHealth>());
             StringAssert.Contains(failure.Message, nameof(GameHealth));
@@ -67,7 +68,7 @@ public class AnyEntityTest
         public void Has_ComponentOfTheArchetype_ReturnsTrue()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<HasWorld>();
-            AnyEntity<HasWorld> entity = global::StarEcs.Ecs.Spawn<HasWorld, GameShip>();
+            Entity<HasWorld> entity = global::StarEcs.Ecs.Spawn<HasWorld, GameShip>();
 
             Assert.IsTrue(entity.Has<GameHealth>());
         }
@@ -76,7 +77,7 @@ public class AnyEntityTest
         public void Has_ComponentTheArchetypeLacks_ReturnsFalse()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            AnyEntity<LacksWorld> entity = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            Entity<LacksWorld> entity = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
 
             Assert.IsFalse(entity.Has<GameHealth>());
         }
@@ -85,7 +86,7 @@ public class AnyEntityTest
         public void Has_TypeThatIsNoComponentAnywhere_ReturnsFalse()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<NoComponentWorld>();
-            AnyEntity<NoComponentWorld> entity = global::StarEcs.Ecs.Spawn<NoComponentWorld, GameShip>();
+            Entity<NoComponentWorld> entity = global::StarEcs.Ecs.Spawn<NoComponentWorld, GameShip>();
 
             Assert.IsFalse(entity.Has<Vector2>());
         }
@@ -98,6 +99,57 @@ public class AnyEntityTest
     }
 
     [TestClass]
+    public class As
+    {
+        [TestMethod]
+        public void As_TheEntitysArchetype_ReturnsTheTypedEntity()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<AsWorld>();
+            var ship = global::StarEcs.Ecs.Spawn<AsWorld, GameShip>();
+            Entity<AsWorld> entity = ship;
+
+            Assert.AreEqual(ship, entity.As<GameShip>());
+        }
+
+        [TestMethod]
+        public void As_AnotherArchetype_ThrowsNamingBothArchetypes()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<MismatchWorld>();
+            Entity<MismatchWorld> entity = global::StarEcs.Ecs.Spawn<MismatchWorld, GameShip>();
+
+            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => entity.As<GameWall>());
+            StringAssert.Contains(failure.Message, nameof(GameShip));
+            StringAssert.Contains(failure.Message, nameof(GameWall));
+        }
+
+        [TestMethod]
+        public void As_ArchetypeOutsideTheSchema_Throws()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<StrayWorld>();
+            Entity<StrayWorld> entity = global::StarEcs.Ecs.Spawn<StrayWorld, GameShip>();
+
+            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => entity.As<LibraryStray>());
+            StringAssert.Contains(failure.Message, nameof(LibraryStray));
+        }
+
+        [TestMethod]
+        public void As_DefaultHandle_ReturnsTheDefaultTypedEntity()
+        {
+            Entity<NoneWorld> entity = default;
+
+            Assert.IsTrue(entity.As<GameShip>().IsNone);
+        }
+
+        private readonly struct AsWorld : IWorld;
+
+        private readonly struct MismatchWorld : IWorld;
+
+        private readonly struct StrayWorld : IWorld;
+
+        private readonly struct NoneWorld : IWorld;
+    }
+
+    [TestClass]
     public class TryAs
     {
         [TestMethod]
@@ -105,7 +157,7 @@ public class AnyEntityTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TryAsWorld>();
             var ship = global::StarEcs.Ecs.Spawn<TryAsWorld, GameShip>();
-            AnyEntity<TryAsWorld> entity = ship;
+            Entity<TryAsWorld> entity = ship;
 
             Assert.IsTrue(entity.TryAs<GameShip>(out var typed));
             Assert.AreEqual(ship.Slot, typed.Slot);
@@ -117,31 +169,41 @@ public class AnyEntityTest
         public void TryAs_ArchetypeOutsideTheSchema_Throws()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<StrayWorld>();
-            AnyEntity<StrayWorld> entity = global::StarEcs.Ecs.Spawn<StrayWorld, GameShip>();
+            Entity<StrayWorld> entity = global::StarEcs.Ecs.Spawn<StrayWorld, GameShip>();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => entity.TryAs<LibraryStray>(out _));
             StringAssert.Contains(failure.Message, nameof(LibraryStray));
         }
 
+        [TestMethod]
+        public void TryAs_DefaultHandle_ReturnsTrueWithTheDefaultTypedEntity()
+        {
+            Entity<NoneWorld> entity = default;
+
+            Assert.IsTrue(entity.TryAs<GameShip>(out var typed));
+            Assert.IsTrue(typed.IsNone);
+        }
+
         private readonly struct TryAsWorld : IWorld;
 
         private readonly struct StrayWorld : IWorld;
+
+        private readonly struct NoneWorld : IWorld;
     }
 
     [TestClass]
     public class DefaultHandle
     {
         [TestMethod]
-        public void IsAlive_DefaultHandle_ReturnsFalse() => Assert.IsFalse(default(AnyEntity<DefaultWorld>).IsAlive);
+        public void IsAlive_DefaultHandle_ReturnsFalse() => Assert.IsFalse(default(Entity<DefaultWorld>).IsAlive);
 
         [TestMethod]
-        public void HasGetAndTryAs_DefaultHandle_Throw()
+        public void HasAndGet_DefaultHandle_Throw()
         {
-            AnyEntity<DefaultWorld> entity = default;
+            Entity<DefaultWorld> entity = default;
 
             Assert.ThrowsExactly<InvalidOperationException>(() => entity.Has<GameHealth>());
             Assert.ThrowsExactly<InvalidOperationException>(() => entity.Get<GameHealth>());
-            Assert.ThrowsExactly<InvalidOperationException>(() => entity.TryAs<GameShip>(out _));
         }
 
         private readonly struct DefaultWorld : IWorld;
@@ -155,7 +217,7 @@ public class AnyEntityTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<AliveWorld>();
             var ship = global::StarEcs.Ecs.Spawn<AliveWorld, GameShip>();
-            AnyEntity<AliveWorld> entity = ship;
+            Entity<AliveWorld> entity = ship;
 
             Assert.IsTrue(entity.IsAlive);
             global::StarEcs.Ecs.Destroy(ship);
@@ -174,9 +236,9 @@ public class AnyEntityTest
             using var world = global::StarEcs.Ecs.CreateWorld<EqualityWorld>();
             var ship = global::StarEcs.Ecs.Spawn<EqualityWorld, GameShip>();
             var wall = global::StarEcs.Ecs.Spawn<EqualityWorld, GameWall>();
-            AnyEntity<EqualityWorld> first = ship;
-            AnyEntity<EqualityWorld> second = ship;
-            AnyEntity<EqualityWorld> other = wall;
+            Entity<EqualityWorld> first = ship;
+            Entity<EqualityWorld> second = ship;
+            Entity<EqualityWorld> other = wall;
 
             Assert.IsTrue(first == second);
             Assert.AreEqual(first.GetHashCode(), second.GetHashCode());

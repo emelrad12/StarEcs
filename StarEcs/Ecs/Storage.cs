@@ -37,15 +37,22 @@ internal abstract class ComponentStorage<TWorld> where TWorld : struct, IWorld
     internal abstract void Clear();
 }
 
-/// <summary>Also keeps the component's per-world <see cref="ComponentTable{TWorld, TComponent}"/> entry for its archetype in step with the array (D29).</summary>
+/// <summary>
+/// Also keeps the component's per-world <see cref="ComponentTable{TWorld, TComponent}"/> entry for its archetype (D29) and its entry in the world-agnostic
+/// <see cref="ComponentTable{TComponent}"/> in step with the array.
+/// </summary>
 internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : ComponentStorage<TWorld> where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
 {
+    private readonly int _worldId;
     private readonly int _archetypeId;
 
     public ComponentStorage(int archetypeId, int archetypeCount)
     {
+        _worldId = WorldId<TWorld>.Get();
         _archetypeId = archetypeId;
-        ComponentTable<TWorld, TComponent>.Attach(archetypeId, archetypeCount, ComponentArray<TWorld, TArchetype, TComponent>.Items);
+        TComponent[] items = ComponentArray<TWorld, TArchetype, TComponent>.Items;
+        ComponentTable<TWorld, TComponent>.Attach(archetypeId, archetypeCount, items);
+        ComponentTable<TComponent>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, items);
     }
 
     internal override Array Copy(int capacity) => StorageArrays.Copy(ComponentArray<TWorld, TArchetype, TComponent>.Items, capacity);
@@ -55,15 +62,17 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
         var typed = (TComponent[])items;
         ComponentArray<TWorld, TArchetype, TComponent>.Items = typed;
         ComponentTable<TWorld, TComponent>.Publish(_archetypeId, typed);
+        ComponentTable<TComponent>.Publish(_worldId, _archetypeId, typed);
     }
 
     internal override void Reset(int slot) => ComponentArray<TWorld, TArchetype, TComponent>.Items[slot] = default;
 
-    /// <summary>Releases the array when the world is disposed, and detaches the archetype from the component's table.</summary>
+    /// <summary>Releases the array when the world is disposed, and detaches the archetype from the component's tables.</summary>
     internal override void Clear()
     {
         ComponentArray<TWorld, TArchetype, TComponent>.Items = Array.Empty<TComponent>();
         ComponentTable<TWorld, TComponent>.Publish(_archetypeId, null);
+        ComponentTable<TComponent>.Publish(_worldId, _archetypeId, null);
     }
 }
 
@@ -365,6 +374,29 @@ internal static class StorageArrays
     }
 }
 
+/// <summary>Direct structural operations on an entity known only by runtime ids, for the world handle and the plain handle's runtime dispatch.</summary>
+internal static class UntypedStorage<TWorld> where TWorld : struct, IWorld
+{
+    internal static void Destroy(int archetypeId, int slot, uint generation)
+    {
+        WorldState<TWorld>.ThrowIfInactive();
+        Destruction<TWorld>.ThrowIfRunning();
+        // A none handle names no archetype, so it is rejected before its archetype id is used.
+        if (generation == 0)
+        {
+            throw new InvalidEntityException();
+        }
+
+        ArchetypeStorage<TWorld> storage = WorldState<TWorld>.GetStorage(archetypeId);
+        if (!storage.IsAlive(slot, generation))
+        {
+            throw new InvalidEntityException();
+        }
+
+        Destruction<TWorld>.Destroy(storage, slot, generation);
+    }
+}
+
 internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     internal static Entity<TWorld, TArchetype> Spawn()
@@ -386,4 +418,73 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
 
         Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
     }
+}
+
+/// <summary>
+/// One component's arrays in one world, indexed by runtime archetype id (D29). An entry is the archetype's current array when the archetype has the
+/// component and null otherwise. Storage updates an entry wherever it publishes or clears that array, so <see cref="Entity{TWorld}"/> needs no lookup.
+/// </summary>
+internal static class ComponentTable<TWorld, TComponent> where TWorld : struct, IWorld where TComponent : struct
+{
+    private static TComponent[]?[] _arrays = [];
+
+    internal static TComponent[]? Find(int archetypeId)
+    {
+        var arrays = _arrays;
+        return (uint)archetypeId < (uint)arrays.Length ? arrays[archetypeId] : null;
+    }
+
+    /// <summary>Marks the archetype as having the component when its world's storage is created. A schema with a different archetype count gets a new table.</summary>
+    internal static void Attach(int archetypeId, int archetypeCount, TComponent[] items)
+    {
+        if (_arrays.Length != archetypeCount)
+        {
+            _arrays = new TComponent[]?[archetypeCount];
+        }
+
+        _arrays[archetypeId] = items;
+    }
+
+    internal static void Publish(int archetypeId, TComponent[]? items) => _arrays[archetypeId] = items;
+}
+
+/// <summary>
+/// One component's arrays in every world, indexed by world id times the archetype count plus archetype id, for the plain <see cref="Entity"/>. Storage
+/// keeps it in step with the per-world <see cref="ComponentTable{TWorld, TComponent}"/>, so a plain handle pays one more array read than a world handle.
+/// </summary>
+internal static class ComponentTable<TComponent> where TComponent : struct
+{
+    private static readonly Lock Sync = new();
+    private static Table _table = new([], 0);
+
+    internal static TComponent[]? Find(int worldId, int archetypeId)
+    {
+        Table table = Volatile.Read(ref _table);
+        int index = worldId * table.ArchetypeCount + archetypeId;
+        return (uint)index < (uint)table.Arrays.Length ? table.Arrays[index] : null;
+    }
+
+    /// <summary>Marks the archetype as having the component when a world's storage is created. A schema with different counts gets a new table, which only happens while no world is active.</summary>
+    internal static void Attach(int worldId, int archetypeId, int worldCount, int archetypeCount, TComponent[] items)
+    {
+        lock (Sync)
+        {
+            Table table = _table;
+            if (table.ArchetypeCount != archetypeCount || table.Arrays.Length != worldCount * archetypeCount)
+            {
+                table = new Table(new TComponent[]?[worldCount * archetypeCount], archetypeCount);
+                Volatile.Write(ref _table, table);
+            }
+
+            table.Arrays[worldId * archetypeCount + archetypeId] = items;
+        }
+    }
+
+    internal static void Publish(int worldId, int archetypeId, TComponent[]? items)
+    {
+        Table table = Volatile.Read(ref _table);
+        table.Arrays[worldId * table.ArchetypeCount + archetypeId] = items;
+    }
+
+    private sealed record Table(TComponent[]?[] Arrays, int ArchetypeCount);
 }

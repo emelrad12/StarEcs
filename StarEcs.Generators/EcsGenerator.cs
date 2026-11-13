@@ -160,7 +160,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         source.AppendLine();
         EmitCallbackInvocation(source, indent, query, query.HasSingleArchetype
             ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(slot, generation)"
-            : "global::StarEcs.GeneratedQuery.CreateAnyEntity<TWorld>(__starEcsArchetypeId, slot, generation)");
+            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(__starEcsArchetypeId, slot, generation)");
         indent--;
         AppendLine(source, indent, "}");
         indent--;

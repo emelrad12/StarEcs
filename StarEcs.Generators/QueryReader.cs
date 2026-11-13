@@ -43,7 +43,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 {
     /// <summary>
     /// Reads a query. With no archetype named it matches archetypes at runtime by its components and <c>[Without]</c> exclusions; with one or more named, every
-    /// named archetype must provably have every queried component (D17). The optional entity is a typed entity for one archetype and an AnyEntity otherwise.
+    /// named archetype must provably have every queried component (D17). The optional entity is a typed entity for one archetype and an Entity<TWorld> otherwise.
     /// </summary>
     internal QueryDeclaration? Read(IMethodSymbol method)
     {
@@ -73,19 +73,19 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         var isValid = true;
         foreach (var parameter in method.Parameters)
         {
-            if (StarEcsSymbols.IsEntity(parameter.Type) || StarEcsSymbols.IsAnyEntity(parameter.Type))
+            if (StarEcsSymbols.IsTypedEntity(parameter.Type) || StarEcsSymbols.IsWorldEntity(parameter.Type))
             {
                 var entity = (INamedTypeSymbol)parameter.Type;
                 var validEntity = !hasEntity && parameter.RefKind == RefKind.None && method.Arity == 1 &&
                     SymbolEqualityComparer.Default.Equals(entity.TypeArguments[0], method.TypeParameters[0]) &&
                     (archetypes.Length == 1
-                        ? StarEcsSymbols.IsEntity(entity) && SymbolEqualityComparer.Default.Equals(entity.TypeArguments[1], archetypes[0])
-                        : StarEcsSymbols.IsAnyEntity(entity));
+                        ? StarEcsSymbols.IsTypedEntity(entity) && SymbolEqualityComparer.Default.Equals(entity.TypeArguments[1], archetypes[0])
+                        : StarEcsSymbols.IsWorldEntity(entity));
                 if (!validEntity)
                 {
                     ReportInvalidQueryParameter(method, parameter, archetypes.Length == 1
                         ? "the optional entity must be a by-value Entity<TWorld, TArchetype> for this query"
-                        : "the optional entity must be a by-value AnyEntity<TWorld> for a query that does not name exactly one archetype");
+                        : "the optional entity must be a by-value Entity<TWorld> for a query that does not name exactly one archetype");
                     isValid = false;
                     continue;
                 }

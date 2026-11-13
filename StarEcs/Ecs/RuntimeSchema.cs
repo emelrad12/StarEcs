@@ -3,24 +3,33 @@ using System.Reflection;
 namespace StarEcs;
 
 /// <summary>
-/// The program's closed schema: every archetype in the assemblies listed in <see cref="EcsSettings.Assemblies"/>, with its complete component set.
-/// <see cref="Build"/> validates every rule the runtime relies on and reports all problems in one exception.
+/// The program's closed schema: every archetype in the assemblies listed in <see cref="EcsSettings.Assemblies"/>, with its complete component set, and
+/// every world. <see cref="Build"/> validates every rule the runtime relies on and reports all problems in one exception.
 /// </summary>
 internal sealed class RuntimeSchema
 {
     private readonly Dictionary<Type, ArchetypeDescriptor> _byType;
+    private readonly Dictionary<Type, int> _worldIds;
 
-    private RuntimeSchema(ArchetypeDescriptor[] archetypes)
+    private RuntimeSchema(ArchetypeDescriptor[] archetypes, WorldDescriptor[] worlds)
     {
         Archetypes = archetypes;
+        Worlds = worlds;
         _byType = archetypes.ToDictionary(archetype => archetype.Type);
+        _worldIds = worlds.ToDictionary(world => world.Type, world => world.Id);
     }
 
     /// <summary>The archetypes, indexed by runtime id: the ordinal order of their full names.</summary>
     internal IReadOnlyList<ArchetypeDescriptor> Archetypes { get; }
 
+    /// <summary>The worlds, indexed by runtime id: the ordinal order of their full names.</summary>
+    internal IReadOnlyList<WorldDescriptor> Worlds { get; }
+
     /// <summary>The archetype's runtime id, or -1 when it is not in the schema.</summary>
     internal int GetId(Type archetype) => _byType.TryGetValue(archetype, out ArchetypeDescriptor? descriptor) ? descriptor.Id : -1;
+
+    /// <summary>The world's runtime id, or -1 when it is not in the schema.</summary>
+    internal int GetWorldId(Type world) => _worldIds.TryGetValue(world, out int id) ? id : -1;
 
     /// <summary>
     /// Builds the schema from the listed assemblies. An archetype's components come from its own <see cref="WithComponentAttribute"/> and
@@ -45,6 +54,15 @@ internal sealed class RuntimeSchema
                 string? violation = GetRoleViolation(candidate) ?? GetStructViolation(candidate);
                 if (violation is null) archetypes.Add(candidate);
                 else Report($"Archetype {candidate} is invalid: {violation}.");
+            }
+
+            // Worlds are not named by generated code, so unlike archetypes they may be private, nested or file-local.
+            var worlds = new List<Type>();
+            foreach (Type candidate in TypeHelper.GetAllTypesAssignableToIn<IWorld>(assemblies))
+            {
+                string? violation = GetValueTypeViolation(candidate);
+                if (violation is null) worlds.Add(candidate);
+                else Report($"World {candidate} is invalid: {violation}.");
             }
 
             var archetypeSet = archetypes.ToHashSet();
@@ -83,6 +101,7 @@ internal sealed class RuntimeSchema
             }
 
             AddNameClashes("archetypes", archetypes);
+            AddNameClashes("worlds", worlds);
             AddNameClashes("components", _validComponents.Where(entry => entry.Value).Select(entry => entry.Key));
             if (_problems.Count != 0) throw new InvalidOperationException("The StarEcs schema is invalid:" + string.Concat(_problems.Select(problem => Environment.NewLine + "- " + problem)));
 
@@ -94,7 +113,8 @@ internal sealed class RuntimeSchema
                 descriptors[id] = new(id, ordered[id], components);
             }
 
-            return new RuntimeSchema(descriptors);
+            Type[] orderedWorlds = [.. worlds.OrderBy(world => world.FullName, StringComparer.Ordinal)];
+            return new RuntimeSchema(descriptors, [.. orderedWorlds.Select((world, id) => new WorldDescriptor(id, world))]);
         }
 
         /// <summary>Every non-archetype type in the listed assemblies that carries a schema attribute, so each is checked even when nothing uses it.</summary>
@@ -230,11 +250,19 @@ internal sealed class RuntimeSchema
         return null;
     }
 
-    private static string? GetStructViolation(Type type)
+    /// <summary>The shape every schema type has: a struct that is not an enum, not generic and not a ref struct.</summary>
+    private static string? GetValueTypeViolation(Type type)
     {
         if (!type.IsValueType || type.IsEnum) return "it must be a struct";
         if (type.IsGenericType) return "it and its containing types must be non-generic";
         if (type.IsByRefLike) return "it must not be a ref struct";
+        return null;
+    }
+
+    /// <summary>Archetypes, components and groups are also named by generated code, so they must be reachable: neither private nor file-local.</summary>
+    private static string? GetStructViolation(Type type)
+    {
+        if (GetValueTypeViolation(type) is { } violation) return violation;
         for (Type? current = type; current is not null; current = current.DeclaringType)
         {
             if (current.IsNestedPrivate || current.IsNestedFamily || current.IsNestedFamANDAssem) return "it and its containing types must not be private, protected or private protected";
@@ -295,6 +323,33 @@ internal static class ArchetypeId<TArchetype> where TArchetype : struct, IArchet
         return cache.Id >= 0
             ? cache.Id
             : throw new InvalidOperationException($"Archetype {typeof(TArchetype)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.");
+    }
+
+    private sealed record Cache(RuntimeSchema Schema, int Id);
+}
+
+/// <summary>A world with its runtime id.</summary>
+internal sealed record WorldDescriptor(int Id, Type Type);
+
+/// <summary>A world's runtime id in the current program's schema, cached per closed type as <see cref="ArchetypeId{TArchetype}"/> caches an archetype's.</summary>
+internal static class WorldId<TWorld> where TWorld : struct, IWorld
+{
+    private static Cache? _cache;
+
+    /// <summary>The world's runtime id. A world outside the schema throws, because it cannot be created.</summary>
+    internal static int Get()
+    {
+        RuntimeSchema schema = ProgramState.Schema;
+        Cache? cache = Volatile.Read(ref _cache);
+        if (cache is null || !ReferenceEquals(cache.Schema, schema))
+        {
+            cache = new Cache(schema, schema.GetWorldId(typeof(TWorld)));
+            Volatile.Write(ref _cache, cache);
+        }
+
+        return cache.Id >= 0
+            ? cache.Id
+            : throw new InvalidOperationException($"World {typeof(TWorld)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.");
     }
 
     private sealed record Cache(RuntimeSchema Schema, int Id);

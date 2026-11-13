@@ -8,11 +8,11 @@ public sealed partial class EcsTest
     public sealed class DestroyBuffered
     {
         [TestMethod]
-        public void DestroyBuffered_AnyEntity_DestroysItOnReplayAndRunsItsDestructors()
+        public void DestroyBuffered_WorldEntity_DestroysItOnReplayAndRunsItsDestructors()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<UntypedWorld>();
             var log = new DestroyLog();
-            AnyEntity<UntypedWorld> entity = Destructors.Spawn(log.Record<UntypedWorld>("first"));
+            Entity<UntypedWorld> entity = Destructors.Spawn(log.Record<UntypedWorld>("first"));
 
             global::StarEcs.Ecs.DestroyBuffered(entity);
             var aliveBeforeReplay = entity.IsAlive;
@@ -23,7 +23,25 @@ public sealed partial class EcsTest
             CollectionAssert.AreEqual(new[] { "first" }, log.Calls);
         }
 
+        [TestMethod]
+        public void DestroyBuffered_PlainEntity_DestroysItOnReplayAndRunsItsDestructors()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<PlainHandleWorld>();
+            var log = new DestroyLog();
+            Entity entity = Destructors.Spawn(log.Record<PlainHandleWorld>("first"));
+
+            global::StarEcs.Ecs.DestroyBuffered(entity);
+            var aliveBeforeReplay = entity.IsAlive;
+            global::StarEcs.Ecs.Replay<PlainHandleWorld>();
+
+            Assert.IsTrue(aliveBeforeReplay);
+            Assert.IsFalse(entity.IsAlive);
+            CollectionAssert.AreEqual(new[] { "first" }, log.Calls);
+        }
+
         private readonly struct UntypedWorld : IWorld;
+
+        private readonly struct PlainHandleWorld : IWorld;
     }
 
     [TestClass]
@@ -95,7 +113,7 @@ public sealed partial class EcsTest
         public void Replay_ManyQueuedDestroys_GrowFreeSlotCapacity()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<CapacityWorld>();
-            var plains = new AnyEntity<CapacityWorld>[40];
+            var plains = new Entity<CapacityWorld>[40];
             for (var index = 0; index < plains.Length; index++)
             {
                 plains[index] = global::StarEcs.Ecs.Spawn<CapacityWorld, PlainArchetype>();

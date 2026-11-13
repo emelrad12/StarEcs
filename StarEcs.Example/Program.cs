@@ -51,25 +51,15 @@ public struct Motion;
 public struct Trail;
 
 /// <summary>
-/// Destroys its entity's trail along with it, in the same destroy or replay. Components are shared by every world but entity handles are not, so the
-/// trail's handle sits in a world-generic <see cref="TrailHandle{TWorld}"/>.
+/// Destroys its entity's trail along with it, in the same destroy or replay. Components are shared by every world, so the trail's handle is a plain
+/// <see cref="Entity"/>, which carries its world and is narrowed to the destructor's world when it is used.
 /// </summary>
 [Component]
 public struct TrailLink : IComponentDestructor
 {
-    public TrailHandle? Handle;
+    public Entity Trail;
 
-    public readonly void OnDestroy<TWorld>(AnyEntity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld
-    {
-        if (Handle is TrailHandle<TWorld> handle) context.Destroy(handle.Trail);
-    }
-}
-
-public abstract class TrailHandle;
-
-public sealed class TrailHandle<TWorld>(AnyEntity<TWorld> trail) : TrailHandle where TWorld : struct, IWorld
-{
-    public AnyEntity<TWorld> Trail { get; } = trail;
+    public readonly void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld => context.Destroy(Trail.As<TWorld>());
 }
 
 [WithGroup(typeof(Motion)), WithComponent(typeof(TrailLink))]
@@ -123,7 +113,7 @@ public sealed class LifecycleManager : IDisposable
         var trail = pendingTrail.Resolve();
         entity.Get<Position>().Value = 0;
         entity.Get<Velocity>().Value = 1;
-        entity.Get<TrailLink>().Handle = new TrailHandle<SimulationWorld>(trail);
+        entity.Get<TrailLink>().Trail = trail;
         _entities.Add(entity);
         _trails.Add(trail);
         CreatedCount++;
@@ -178,7 +168,7 @@ public sealed partial class SummaryManager
 
     /// <summary>Measures every entity with a position, whatever its archetype, and asks the entity itself whether it is anchored.</summary>
     [Query]
-    private void Measure<TWorld>(AnyEntity<TWorld> entity, in Position position, int[] totals) where TWorld : struct, IWorld
+    private void Measure<TWorld>(Entity<TWorld> entity, in Position position, int[] totals) where TWorld : struct, IWorld
     {
         Interlocked.Increment(ref totals[0]);
         if (entity.Has<Anchored>()) Interlocked.Increment(ref totals[1]);

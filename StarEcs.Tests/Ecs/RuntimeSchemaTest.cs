@@ -233,5 +233,44 @@ public partial class RuntimeSchemaTest
             StringAssert.Contains(failure, "Generic`1");
             StringAssert.Contains(failure, "names no archetypes");
         }
+
+        [TestMethod]
+        [DataRow("public class ReferenceWorld : IWorld;", "ReferenceWorld", "must be a struct", DisplayName = "class")]
+        [DataRow("public struct Generic<T> : IWorld;", "Generic`1", "non-generic", DisplayName = "generic")]
+        [DataRow("public ref struct StackOnly : IWorld;", "StackOnly", "ref struct", DisplayName = "ref struct")]
+        public void Build_InvalidWorld_ReportsIt(string source, string type, string rule)
+        {
+            string failure = SchemaAssemblies.BuildFailure(source);
+
+            StringAssert.Contains(failure, type);
+            StringAssert.Contains(failure, rule);
+        }
+
+        [TestMethod]
+        public void Build_WorldsSharingAFullName_ReportsTheClash()
+        {
+            string failure = SchemaAssemblies.BuildFailure("namespace Game; public struct Main : IWorld;", "namespace Game; public struct Main : IWorld;");
+
+            StringAssert.Contains(failure, "share the full name Game.Main");
+        }
+
+        [TestMethod]
+        [DataRow("public struct Zebra : IWorld; public struct Alpha : IWorld;", DisplayName = "zebra first")]
+        [DataRow("public struct Alpha : IWorld; public struct Zebra : IWorld;", DisplayName = "alpha first")]
+        public void Build_WorldDeclarationOrder_GivesWorldIdsInOrdinalNameOrder(string source)
+        {
+            RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(source));
+
+            CollectionAssert.AreEqual(new[] { "Alpha", "Zebra" }, schema.Worlds.Select(world => world.Type.Name).ToArray());
+            CollectionAssert.AreEqual(new[] { 0, 1 }, schema.Worlds.Select(world => world.Id).ToArray());
+        }
+
+        [TestMethod]
+        public void Build_PrivateNestedWorld_AcceptsIt()
+        {
+            RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load("public class Outer { private readonly struct Hidden : IWorld; }"));
+
+            Assert.AreEqual("Outer+Hidden", schema.Worlds.Single().Type.FullName);
+        }
     }
 }

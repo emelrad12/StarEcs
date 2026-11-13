@@ -62,7 +62,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             entityType = entityType.TypeArguments[0] as INamedTypeSymbol;
         }
 
-        if (entityType is null || !StarEcsSymbols.IsEntity(entityType))
+        if (entityType is null || !StarEcsSymbols.IsTypedEntity(entityType))
         {
             return;
         }

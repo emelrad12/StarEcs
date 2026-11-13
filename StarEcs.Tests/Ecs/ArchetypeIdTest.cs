@@ -32,7 +32,7 @@ public class ArchetypeIdTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DestroyWorld>();
 
-            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.Destroy), [typeof(DestroyWorld), Stray], DefaultEntity(typeof(DestroyWorld))));
+            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.Destroy), [typeof(Entity<,>).MakeGenericType(typeof(DestroyWorld), Stray)], DefaultEntity(typeof(DestroyWorld))));
         }
 
         [TestMethod]
@@ -48,7 +48,7 @@ public class ArchetypeIdTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DestroyBufferedWorld>();
 
-            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.DestroyBuffered), [typeof(DestroyBufferedWorld), Stray], DefaultEntity(typeof(DestroyBufferedWorld))));
+            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.DestroyBuffered), [typeof(Entity<,>).MakeGenericType(typeof(DestroyBufferedWorld), Stray)], DefaultEntity(typeof(DestroyBufferedWorld))));
         }
 
         [TestMethod]
@@ -84,11 +84,11 @@ public class ArchetypeIdTest
 
     private static object DefaultEntity(Type world) => Activator.CreateInstance(typeof(Entity<,>).MakeGenericType(world, Stray))!;
 
-    /// <summary>Invokes the two-type-argument overload of the named <see cref="global::StarEcs.Ecs"/> method that takes <paramref name="arguments"/>.</summary>
+    /// <summary>Invokes the overload of the named <see cref="global::StarEcs.Ecs"/> method that has one type parameter per <paramref name="typeArguments"/> entry and takes <paramref name="arguments"/>.</summary>
     private static void InvokeEcs(string name, Type[] typeArguments, params object[] arguments)
     {
         MethodInfo method = typeof(global::StarEcs.Ecs).GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Single(candidate => candidate.Name == name && candidate.GetGenericArguments().Length == 2 && candidate.GetParameters().Length == arguments.Length &&
+            .Single(candidate => candidate.Name == name && candidate.GetGenericArguments().Length == typeArguments.Length && candidate.GetParameters().Length == arguments.Length &&
                 candidate.GetParameters().All(parameter => !parameter.IsOut));
         method.MakeGenericMethod(typeArguments).Invoke(null, arguments);
     }

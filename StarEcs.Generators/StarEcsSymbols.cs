@@ -35,9 +35,9 @@ internal static class StarEcsSymbols
 
     internal static bool IsWorldInterface(INamedTypeSymbol type) => type is { Name: "IWorld", Arity: 0, ContainingType: null } && type.ContainingNamespace.ToDisplayString() == "StarEcs";
 
-    internal static bool IsEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+    internal static bool IsTypedEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
 
-    internal static bool IsAnyEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "AnyEntity", Arity: 1 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+    internal static bool IsWorldEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 1 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
 
     internal static bool IsInGenericType(INamedTypeSymbol type)
     {

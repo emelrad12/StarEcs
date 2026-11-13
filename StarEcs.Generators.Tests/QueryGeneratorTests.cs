@@ -123,7 +123,7 @@ public sealed class QueryGeneratorTests
     [DataRow("[Query]", "ScheduleMatching", DisplayName = "argument-free")]
     [DataRow("[Query, Without(typeof(Static))]", "ScheduleMatching", DisplayName = "argument-free with [Without]")]
     [DataRow("[Query(typeof(Ship), typeof(Wall))]", "ScheduleNamed", DisplayName = "several archetypes")]
-    public void Query_CrossArchetype_GeneratesAQueryWithAnAnyEntity(string attribute, string schedule)
+    public void Query_CrossArchetype_GeneratesAQueryWithAWorldEntity(string attribute, string schedule)
     {
         var result = GeneratorTestHost.Run($$"""
             using StarEcs;
@@ -135,7 +135,7 @@ public sealed class QueryGeneratorTests
             public static partial class QuerySystem
             {
                 {{attribute}}
-                private static void Move<TWorld>(AnyEntity<TWorld> entity, ref Position position, int step) where TWorld : struct, IWorld { }
+                private static void Move<TWorld>(Entity<TWorld> entity, ref Position position, int step) where TWorld : struct, IWorld { }
             }
             """);
 
@@ -150,8 +150,8 @@ public sealed class QueryGeneratorTests
         DisplayName = "named archetype lacking a component")]
     [DataRow("[Query]", "private static void Move<TWorld>(Entity<TWorld, Ship> entity, ref Position position) where TWorld : struct, IWorld { }", QueryParameterDiagnostic,
         DisplayName = "typed entity without exactly one archetype")]
-    [DataRow("[Query(typeof(Ship))]", "private static void Move<TWorld>(AnyEntity<TWorld> entity, ref Position position) where TWorld : struct, IWorld { }", QueryParameterDiagnostic,
-        DisplayName = "AnyEntity for exactly one archetype")]
+    [DataRow("[Query(typeof(Ship))]", "private static void Move<TWorld>(Entity<TWorld> entity, ref Position position) where TWorld : struct, IWorld { }", QueryParameterDiagnostic,
+        DisplayName = "Entity<TWorld> for exactly one archetype")]
     [DataRow("[Query(typeof(Ship)), Without(typeof(Fuel))]", "private static void Move<TWorld>(ref Position position) where TWorld : struct, IWorld { }", WithoutDiagnostic,
         DisplayName = "[Without] on a named query")]
     [DataRow("[Query, Without(typeof(Fuel)), Without(typeof(Fuel))]", "private static void Move<TWorld>(ref Position position) where TWorld : struct, IWorld { }", RepeatedAttributeTypeDiagnostic,
@@ -203,7 +203,7 @@ public sealed class QueryGeneratorTests
 
     [TestMethod]
     [DataRow("[Query(typeof(Ship))]", "Entity<TWorld, Ship> entity", DisplayName = "one archetype")]
-    [DataRow("[Query]", "AnyEntity<TWorld> entity", DisplayName = "argument-free")]
+    [DataRow("[Query]", "Entity<TWorld> entity", DisplayName = "argument-free")]
     public void Query_WorldConstrainedToStructAndIWorld_GeneratesTheQuery(string attribute, string entity)
     {
         var result = GeneratorTestHost.Run($$"""

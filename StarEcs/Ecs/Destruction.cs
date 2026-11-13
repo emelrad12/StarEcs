@@ -3,7 +3,7 @@ namespace StarEcs;
 /// <summary>Calls one destructor component's destructor for one archetype in one world. Archetype storage keeps one per destructor component (P6).</summary>
 internal abstract class DestructorInvoker<TWorld> where TWorld : struct, IWorld
 {
-    internal abstract void Invoke(AnyEntity<TWorld> entity, DestroyContext<TWorld> context);
+    internal abstract void Invoke(Entity<TWorld> entity, DestroyContext<TWorld> context);
 }
 
 internal sealed class DestructorInvoker<TWorld, TArchetype, TComponent> : DestructorInvoker<TWorld>
@@ -12,7 +12,7 @@ internal sealed class DestructorInvoker<TWorld, TArchetype, TComponent> : Destru
     where TComponent : struct, IComponentDestructor
 {
     // A constrained call on the stored element, so the component is neither copied nor boxed (P1).
-    internal override void Invoke(AnyEntity<TWorld> entity, DestroyContext<TWorld> context) =>
+    internal override void Invoke(Entity<TWorld> entity, DestroyContext<TWorld> context) =>
         ComponentArray<TWorld, TArchetype, TComponent>.Items[entity.Slot].OnDestroy(entity, context);
 }
 
@@ -23,10 +23,10 @@ internal sealed class DestructorInvoker<TWorld, TArchetype, TComponent> : Destru
 /// </summary>
 internal static class Destruction<TWorld> where TWorld : struct, IWorld
 {
-    private static readonly Queue<AnyEntity<TWorld>> Pending = new();
+    private static readonly Queue<Entity<TWorld>> Pending = new();
 
     // Every entity queued or destroyed by the running operation, so each is queued once and the entity being destroyed cannot queue itself (C7).
-    private static readonly HashSet<AnyEntity<TWorld>> Seen = [];
+    private static readonly HashSet<Entity<TWorld>> Seen = [];
 
     private static bool _running;
 
@@ -51,7 +51,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
         Begin();
         try
         {
-            RunDestructors(storage, new AnyEntity<TWorld>(storage.Id, slot, generation));
+            RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
             storage.DestroyDirect(slot, generation);
             Drain();
         }
@@ -95,7 +95,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
                     var generation = storage.GetGeneration(slot);
                     if (generation != 0)
                     {
-                        RunDestructors(storage, new AnyEntity<TWorld>(storage.Id, slot, generation), failures);
+                        RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation), failures);
                         storage.DestroyDirect(slot, generation);
                         Drain(failures);
                     }
@@ -114,7 +114,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
     /// Runs a live entity's destructors without freeing it, for a caller that frees it next. Exceptions propagate, unless <paramref name="failures"/> is
     /// given, which collects them so the remaining destructors still run (C10).
     /// </summary>
-    internal static void RunDestructors(ArchetypeStorage<TWorld> storage, AnyEntity<TWorld> entity, List<Exception>? failures = null)
+    internal static void RunDestructors(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity, List<Exception>? failures = null)
     {
         Seen.Add(entity);
         var context = new DestroyContext<TWorld>(valid: true);
@@ -155,7 +155,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
     }
 
     /// <summary>Queues a destroy for a running destructor. A dead entity, or one already queued or destroyed by this operation, is ignored (C7).</summary>
-    internal static void Queue(AnyEntity<TWorld> entity)
+    internal static void Queue(Entity<TWorld> entity)
     {
         if (entity.Generation != 0 && WorldState<TWorld>.GetStorage(entity.ArchetypeId).IsAlive(entity.Slot, entity.Generation) && Seen.Add(entity))
         {

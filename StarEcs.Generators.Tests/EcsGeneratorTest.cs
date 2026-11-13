@@ -117,7 +117,7 @@ public partial class EcsGeneratorTest
                 public static partial class QuerySystem
                 {
                     {{attribute}}
-                    private static void Move<TWorld>(AnyEntity<TWorld> entity, ref Position position) where TWorld : struct, IWorld { }
+                    private static void Move<TWorld>(Entity<TWorld> entity, ref Position position) where TWorld : struct, IWorld { }
                 }
                 """);
 

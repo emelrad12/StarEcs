@@ -40,10 +40,12 @@ public static class Ecs
 
     public static void Dispose() => ProgramState.Dispose();
 
+    /// <summary>Creates the world. A world outside the schema throws before anything is created.</summary>
     public static WorldLifetime<TWorld> CreateWorld<TWorld>() where TWorld : struct, IWorld
     {
+        int worldId = WorldId<TWorld>.Get();
         var lifetime = new WorldLifetime<TWorld>();
-        WorldState<TWorld>.Create();
+        WorldState<TWorld>.Create(worldId);
         return lifetime;
     }
 
@@ -60,37 +62,22 @@ public static class Ecs
     public static void SpawnBuffered<TWorld, TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         WorldState<TWorld>.GetDefaultBuffer().Spawn<TArchetype>(out pending);
 
-    public static void DestroyBuffered<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
-        WorldState<TWorld>.GetDefaultBuffer().Destroy(entity);
-
-    public static void DestroyBuffered<TWorld>(AnyEntity<TWorld> entity) where TWorld : struct, IWorld => WorldState<TWorld>.GetDefaultBuffer().Destroy(entity);
-
     public static void Replay<TWorld>() where TWorld : struct, IWorld => WorldState<TWorld>.GetDefaultBuffer().Replay();
 
     public static Entity<TWorld, TArchetype> Spawn<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         DirectStorage<TWorld, TArchetype>.Spawn();
 
-    public static void Destroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
-        DirectStorage<TWorld, TArchetype>.Destroy(entity);
+    /// <summary>
+    /// Destroys the entity now through its handle's own path, so the typed handle keeps its direct path and the plain handle dispatches on its world id. A
+    /// none or dead handle throws <see cref="InvalidEntityException"/>.
+    /// </summary>
+    public static void Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity => entity.DestroyDirect();
 
-    public static void Destroy<TWorld>(AnyEntity<TWorld> entity) where TWorld : struct, IWorld
-    {
-        WorldState<TWorld>.ThrowIfInactive();
-        Destruction<TWorld>.ThrowIfRunning();
-        // A default handle names no archetype, so it is rejected before its archetype id is used.
-        if (entity.Generation == 0)
-        {
-            throw new InvalidEntityException();
-        }
-
-        var storage = WorldState<TWorld>.GetStorage(entity.ArchetypeId);
-        if (!storage.IsAlive(entity.Slot, entity.Generation))
-        {
-            throw new InvalidEntityException();
-        }
-
-        Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
-    }
+    /// <summary>
+    /// Records the destroy in the world's default buffer through the handle's own path, for the next <see cref="Replay{TWorld}"/>. A none plain handle
+    /// throws <see cref="InvalidEntityException"/>, as it names no world to record into.
+    /// </summary>
+    public static void DestroyBuffered<TEntity>(in TEntity entity) where TEntity : struct, IEntity => entity.DestroyBuffered();
 }
 
 internal static class ProgramState
@@ -183,6 +170,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static Dictionary<long, PendingResult>? _pendingResults;
     private static int _pendingReservations;
     private static int _version;
+    private static int _worldId;
 
     internal static JobGroup Jobs
     {
@@ -209,7 +197,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         _jobs!.Complete();
         _jobs.ThrowPendingFailures();
     }
-    internal static void Create()
+    internal static void Create(int worldId)
     {
         lock (Sync)
         {
@@ -226,6 +214,8 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             }
             catch { ProgramState.WorldDisposed(); throw; }
 
+            WorldRuntime.Register(worldId, new WorldRuntime<TWorld>());
+            _worldId = worldId;
             _jobs = Scheduler.CreateJobGroup();
             _defaultBuffer = null;
             _disposing = false;
@@ -267,6 +257,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
                 _disposing = true;
                 foreach (var buffer in GetBuffersCore()) buffer.InvalidateForWorldDisposal();
                 foreach (var archetype in _archetypes!) archetype.Clear();
+                WorldRuntime.Unregister(_worldId);
 
                 _defaultBuffer = null;
                 _explicitBuffers = null;

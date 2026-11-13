@@ -1,7 +1,7 @@
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>What a fixture destructor does. Tests build these from their own locals, so the fixtures keep no static state.</summary>
-public delegate void DestroyAction<TWorld>(AnyEntity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld;
+public delegate void DestroyAction<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld;
 
 /// <summary>An archetype with two destructor components and a plain payload.</summary>
 public struct DestructibleArchetype : IArchetype;
@@ -14,7 +14,7 @@ public struct FirstDestructor : IComponentDestructor
 {
     public Delegate? Behavior;
 
-    public readonly void OnDestroy<TWorld>(AnyEntity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld =>
+    public readonly void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld =>
         ((DestroyAction<TWorld>?)Behavior)?.Invoke(entity, context);
 }
 
@@ -23,7 +23,7 @@ public struct SecondDestructor : IComponentDestructor
 {
     public Delegate? Behavior;
 
-    public readonly void OnDestroy<TWorld>(AnyEntity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld =>
+    public readonly void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld =>
         ((DestroyAction<TWorld>?)Behavior)?.Invoke(entity, context);
 }
 
@@ -47,7 +47,7 @@ internal static class Destructors
     }
 
     /// <summary>Queues each target in order.</summary>
-    internal static DestroyAction<TWorld> Queue<TWorld>(params AnyEntity<TWorld>[] targets) where TWorld : struct, IWorld =>
+    internal static DestroyAction<TWorld> Queue<TWorld>(params Entity<TWorld>[] targets) where TWorld : struct, IWorld =>
         (_, context) =>
         {
             foreach (var target in targets)

@@ -10,11 +10,11 @@ public sealed class MutationBufferTest
     public sealed class Destroy
     {
         [TestMethod]
-        public void Destroy_AnyEntity_DestroysItOnReplay()
+        public void Destroy_WorldEntity_DestroysItOnReplay()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<UntypedWorld>();
             using var buffer = global::StarEcs.Ecs.CreateBuffer<UntypedWorld>();
-            AnyEntity<UntypedWorld> entity = global::StarEcs.Ecs.Spawn<UntypedWorld, PlainArchetype>();
+            Entity<UntypedWorld> entity = global::StarEcs.Ecs.Spawn<UntypedWorld, PlainArchetype>();
 
             buffer.Destroy(entity);
             var aliveBeforeReplay = entity.IsAlive;
@@ -24,7 +24,24 @@ public sealed class MutationBufferTest
             Assert.IsFalse(entity.IsAlive);
         }
 
+        [TestMethod]
+        public void Destroy_NarrowedPlainEntity_DestroysItOnReplay()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<NarrowedWorld>();
+            using var buffer = global::StarEcs.Ecs.CreateBuffer<NarrowedWorld>();
+            Entity entity = global::StarEcs.Ecs.Spawn<NarrowedWorld, PlainArchetype>();
+
+            buffer.Destroy(entity.As<NarrowedWorld>());
+            var aliveBeforeReplay = entity.IsAlive;
+            buffer.Replay();
+
+            Assert.IsTrue(aliveBeforeReplay);
+            Assert.IsFalse(entity.IsAlive);
+        }
+
         private readonly struct UntypedWorld : IWorld;
+
+        private readonly struct NarrowedWorld : IWorld;
     }
 
     [TestClass]
@@ -35,7 +52,7 @@ public sealed class MutationBufferTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DiedWorld>();
             var plain = global::StarEcs.Ecs.Spawn<DiedWorld, PlainArchetype>();
-            AnyEntity<DiedWorld> entity = plain;
+            Entity<DiedWorld> entity = plain;
             global::StarEcs.Ecs.Destroy(plain);
 
             Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DiedWorld>([MutationCommand.ForDestroy(entity)]));
@@ -46,14 +63,24 @@ public sealed class MutationBufferTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DuplicateWorld>();
             var plain = global::StarEcs.Ecs.Spawn<DuplicateWorld, PlainArchetype>();
-            AnyEntity<DuplicateWorld> entity = plain;
+            Entity<DuplicateWorld> entity = plain;
 
             Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DuplicateWorld>([MutationCommand.ForDestroy(plain), MutationCommand.ForDestroy(entity)]));
             Assert.IsTrue(plain.IsAlive);
         }
 
+        [TestMethod]
+        public void Replay_DestroyOfANarrowedDefaultPlainEntity_ThrowsInvalidEntity()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<NoneWorld>();
+
+            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<NoneWorld>([MutationCommand.ForDestroy(default(Entity).As<NoneWorld>())]));
+        }
+
         private readonly struct DiedWorld : IWorld;
 
         private readonly struct DuplicateWorld : IWorld;
+
+        private readonly struct NoneWorld : IWorld;
     }
 }

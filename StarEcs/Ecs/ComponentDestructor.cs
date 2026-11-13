@@ -11,7 +11,7 @@ public interface IComponentDestructor
     /// Runs before <paramref name="entity"/> is destroyed. It may read and write the components of live entities, queue destroys through
     /// <paramref name="context"/>, and record into mutation buffers. A direct spawn, destroy or replay in the same world throws.
     /// </summary>
-    void OnDestroy<TWorld>(AnyEntity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld;
+    void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld;
 }
 
 /// <summary>
@@ -25,15 +25,17 @@ public readonly ref struct DestroyContext<TWorld> where TWorld : struct, IWorld
 
     internal DestroyContext(bool valid) => _valid = valid;
 
-    public void Destroy(AnyEntity<TWorld> entity)
+    /// <summary>
+    /// Queues a destroy of a handle bound to this world; the compiler rejects another world's handle. A plain <see cref="Entity"/> is narrowed with
+    /// <see cref="Entity.As{TWorld}"/> first, which yields none for none.
+    /// </summary>
+    public void Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity<TWorld>
     {
         if (!_valid)
         {
             throw new InvalidOperationException("A default DestroyContext cannot queue destroys. Use the context a destructor receives.");
         }
 
-        Destruction<TWorld>.Queue(entity);
+        Destruction<TWorld>.Queue(new Entity<TWorld>(entity.ArchetypeId, entity.Slot, entity.Generation));
     }
-
-    public void Destroy<TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype => Destroy((AnyEntity<TWorld>)entity);
 }

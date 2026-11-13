@@ -35,18 +35,18 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
         pending = new(pendingId);
     }
 
-    public void Destroy<TArchetype>(Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype
-    {
-        ThrowIfDisposed();
-        WorldState<TWorld>.ThrowIfInactive();
-        _commands.Enqueue(MutationCommand.ForDestroy(entity));
-    }
+    /// <summary>
+    /// Records a destroy of a handle bound to this world; the compiler rejects another world's handle. A plain <see cref="Entity"/> is narrowed with
+    /// <see cref="Entity.As{TWorld}"/> first.
+    /// </summary>
+    public void Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity<TWorld> => Destroy(entity.ArchetypeId, entity.Slot, entity.Generation);
 
-    public void Destroy(AnyEntity<TWorld> entity)
+    /// <summary>Records a destroy of the entity with these runtime ids, for every handle and for the plain handle's runtime dispatch.</summary>
+    internal void Destroy(int archetypeId, int slot, uint generation)
     {
         ThrowIfDisposed();
         WorldState<TWorld>.ThrowIfInactive();
-        _commands.Enqueue(MutationCommand.ForDestroy(entity));
+        _commands.Enqueue(MutationCommand.ForDestroy(archetypeId, slot, generation));
     }
 
     public void Replay()
@@ -152,11 +152,9 @@ internal readonly struct MutationCommand
 
     internal static MutationCommand ForSpawn(int archetypeId, long pendingId) => new(MutationOperation.Spawn, archetypeId, 0, 0, pendingId);
 
-    internal static MutationCommand ForDestroy<TWorld, TArchetype>(Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
-        new(MutationOperation.Destroy, ArchetypeId<TArchetype>.Get(), entity.Slot, entity.Generation, 0);
+    internal static MutationCommand ForDestroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity => ForDestroy(entity.ArchetypeId, entity.Slot, entity.Generation);
 
-    internal static MutationCommand ForDestroy<TWorld>(AnyEntity<TWorld> entity) where TWorld : struct, IWorld =>
-        new(MutationOperation.Destroy, entity.ArchetypeId, entity.Slot, entity.Generation, 0);
+    internal static MutationCommand ForDestroy(int archetypeId, int slot, uint generation) => new(MutationOperation.Destroy, archetypeId, slot, generation, 0);
 }
 
 internal static class MutationReplay
@@ -300,7 +298,7 @@ internal static class MutationReplay
             {
                 if (plan.Storage.Destructors.Length != 0)
                 {
-                    Destruction<TWorld>.RunDestructors(plan.Storage, new AnyEntity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
+                    Destruction<TWorld>.RunDestructors(plan.Storage, new Entity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
                 }
 
                 plan.Storage.DestroyPrepared(command.Slot, command.Generation);

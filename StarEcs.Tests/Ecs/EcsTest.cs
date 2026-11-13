@@ -25,12 +25,12 @@ public sealed partial class EcsTest
         public void Destroy_EntityWithDestructors_PassesTheDestroyedEntity()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<HandleWorld>();
-            AnyEntity<HandleWorld> received = default;
+            Entity<HandleWorld> received = default;
             var entity = Destructors.Spawn<HandleWorld>((destroyed, _) => received = destroyed);
 
             global::StarEcs.Ecs.Destroy(entity);
 
-            Assert.AreEqual<AnyEntity<HandleWorld>>(entity, received);
+            Assert.AreEqual<Entity<HandleWorld>>(entity, received);
         }
 
         [TestMethod]
@@ -251,11 +251,11 @@ public sealed partial class EcsTest
         }
 
         [TestMethod]
-        public void Destroy_AnyEntity_DestroysItAndRunsItsDestructors()
+        public void Destroy_WorldEntity_DestroysItAndRunsItsDestructors()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<UntypedWorld>();
             var log = new DestroyLog();
-            AnyEntity<UntypedWorld> entity = Destructors.Spawn(log.Record<UntypedWorld>("first"));
+            Entity<UntypedWorld> entity = Destructors.Spawn(log.Record<UntypedWorld>("first"));
 
             global::StarEcs.Ecs.Destroy(entity);
 
@@ -264,22 +264,54 @@ public sealed partial class EcsTest
         }
 
         [TestMethod]
-        public void Destroy_DeadAnyEntity_ThrowsInvalidEntity()
+        public void Destroy_DeadWorldEntity_ThrowsInvalidEntity()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DeadUntypedWorld>();
             var plain = global::StarEcs.Ecs.Spawn<DeadUntypedWorld, PlainArchetype>();
-            AnyEntity<DeadUntypedWorld> entity = plain;
+            Entity<DeadUntypedWorld> entity = plain;
             global::StarEcs.Ecs.Destroy(plain);
 
             Assert.ThrowsExactly<InvalidEntityException>(() => global::StarEcs.Ecs.Destroy(entity));
         }
 
         [TestMethod]
-        public void Destroy_DefaultAnyEntity_ThrowsInvalidEntity()
+        public void Destroy_DefaultWorldEntity_ThrowsInvalidEntity()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DefaultUntypedWorld>();
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => global::StarEcs.Ecs.Destroy(default(AnyEntity<DefaultUntypedWorld>)));
+            Assert.ThrowsExactly<InvalidEntityException>(() => global::StarEcs.Ecs.Destroy(default(Entity<DefaultUntypedWorld>)));
+        }
+
+        [TestMethod]
+        public void Destroy_PlainEntity_DestroysItAndRunsItsDestructors()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<PlainHandleWorld>();
+            var log = new DestroyLog();
+            Entity entity = Destructors.Spawn(log.Record<PlainHandleWorld>("first"));
+
+            global::StarEcs.Ecs.Destroy(entity);
+
+            Assert.IsFalse(entity.IsAlive);
+            CollectionAssert.AreEqual(new[] { "first" }, log.Calls);
+        }
+
+        [TestMethod]
+        public void Destroy_DeadPlainEntity_ThrowsInvalidEntity()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<DeadPlainHandleWorld>();
+            var typed = global::StarEcs.Ecs.Spawn<DeadPlainHandleWorld, PlainArchetype>();
+            Entity entity = typed;
+            global::StarEcs.Ecs.Destroy(typed);
+
+            Assert.ThrowsExactly<InvalidEntityException>(() => global::StarEcs.Ecs.Destroy(entity));
+        }
+
+        [TestMethod]
+        public void Destroy_DefaultPlainEntity_ThrowsInvalidEntity()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<DefaultPlainHandleWorld>();
+
+            Assert.ThrowsExactly<InvalidEntityException>(() => global::StarEcs.Ecs.Destroy(default(Entity)));
         }
 
         private readonly struct CallsWorld : IWorld;
@@ -321,5 +353,11 @@ public sealed partial class EcsTest
         private readonly struct DeadUntypedWorld : IWorld;
 
         private readonly struct DefaultUntypedWorld : IWorld;
+
+        private readonly struct PlainHandleWorld : IWorld;
+
+        private readonly struct DeadPlainHandleWorld : IWorld;
+
+        private readonly struct DefaultPlainHandleWorld : IWorld;
     }
 }
