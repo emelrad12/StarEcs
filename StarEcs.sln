@@ -13,8 +13,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Tests", "StarEcs.Te
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Benchmarks", "StarEcs.Benchmarks\StarEcs.Benchmarks.csproj", "{548D8F5C-0BF9-434F-A9BC-D76782D3791D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Example", "StarEcs.Example\StarEcs.Example.csproj", "{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}"
-EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Scheduling", "StarEcs.Scheduling\StarEcs.Scheduling.csproj", "{AE48669E-F4E2-4034-9E16-67623683F0B1}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Scheduling.Tests", "StarEcs.Scheduling.Tests\StarEcs.Scheduling.Tests.csproj", "{C0165107-68A8-4FB8-AB71-6D636D017974}"
@@ -24,8 +22,6 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Physics", "StarEcs.Physics\StarEcs.Physics.csproj", "{5F02438B-655E-4D90-A191-B3B17DC616D7}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Physics.Tests", "StarEcs.Physics.Tests\StarEcs.Physics.Tests.csproj", "{3587A595-1403-44D6-ADB3-28409187163C}"
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Physics.Legacy", "StarEcs.Physics.Legacy\StarEcs.Physics.Legacy.csproj", "{90EF1D95-AB14-4DD3-925C-FF535D1D83A6}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.SchemaFixtures.Library", "StarEcs.SchemaFixtures.Library\StarEcs.SchemaFixtures.Library.csproj", "{F02F17AE-BEC7-467E-A724-5E664578447D}"
 EndProject
@@ -103,18 +99,6 @@ Global
 		{548D8F5C-0BF9-434F-A9BC-D76782D3791D}.Release|x64.Build.0 = Release|Any CPU
 		{548D8F5C-0BF9-434F-A9BC-D76782D3791D}.Release|x86.ActiveCfg = Release|Any CPU
 		{548D8F5C-0BF9-434F-A9BC-D76782D3791D}.Release|x86.Build.0 = Release|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Debug|x64.Build.0 = Debug|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Debug|x86.Build.0 = Debug|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Release|Any CPU.Build.0 = Release|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Release|x64.ActiveCfg = Release|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Release|x64.Build.0 = Release|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Release|x86.ActiveCfg = Release|Any CPU
-		{AC01D7AB-3AF4-4C34-BD3E-2FC4C75A1A7A}.Release|x86.Build.0 = Release|Any CPU
 		{AE48669E-F4E2-4034-9E16-67623683F0B1}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{AE48669E-F4E2-4034-9E16-67623683F0B1}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{AE48669E-F4E2-4034-9E16-67623683F0B1}.Debug|x64.ActiveCfg = Debug|Any CPU
@@ -175,12 +159,6 @@ Global
 		{3587A595-1403-44D6-ADB3-28409187163C}.Release|x64.Build.0 = Release|Any CPU
 		{3587A595-1403-44D6-ADB3-28409187163C}.Release|x86.ActiveCfg = Release|Any CPU
 		{3587A595-1403-44D6-ADB3-28409187163C}.Release|x86.Build.0 = Release|Any CPU
-		{90EF1D95-AB14-4DD3-925C-FF535D1D83A6}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{90EF1D95-AB14-4DD3-925C-FF535D1D83A6}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{90EF1D95-AB14-4DD3-925C-FF535D1D83A6}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{90EF1D95-AB14-4DD3-925C-FF535D1D83A6}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{90EF1D95-AB14-4DD3-925C-FF535D1D83A6}.Release|x64.ActiveCfg = Release|Any CPU
-		{90EF1D95-AB14-4DD3-925C-FF535D1D83A6}.Release|x86.ActiveCfg = Release|Any CPU
 		{F02F17AE-BEC7-467E-A724-5E664578447D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{F02F17AE-BEC7-467E-A724-5E664578447D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F02F17AE-BEC7-467E-A724-5E664578447D}.Debug|x64.ActiveCfg = Debug|Any CPU
