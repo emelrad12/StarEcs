@@ -16,7 +16,7 @@ internal enum QueryParameterKind
 }
 
 /// <summary>A query read from its method, still as symbols. <see cref="QueryReader"/> creates one only for a query whose shape is valid.</summary>
-internal sealed class QueryDeclaration(IMethodSymbol method, INamedTypeSymbol[] archetypes, INamedTypeSymbol[] without, QueryParameterDeclaration[] parameters)
+internal sealed class QueryDeclaration(IMethodSymbol method, INamedTypeSymbol[] archetypes, INamedTypeSymbol[] without, TagFilters tagFilters, QueryParameterDeclaration[] parameters)
 {
     internal IMethodSymbol Method { get; } = method;
 
@@ -25,7 +25,21 @@ internal sealed class QueryDeclaration(IMethodSymbol method, INamedTypeSymbol[] 
 
     internal INamedTypeSymbol[] Without { get; } = without;
 
+    /// <summary>The tags each visited entity must have set, from <c>[IfTag]</c>.</summary>
+    internal INamedTypeSymbol[] IfTags { get; } = tagFilters.IfTags;
+
+    /// <summary>The tags each visited entity must have clear, from <c>[IfNotTag]</c>.</summary>
+    internal INamedTypeSymbol[] IfNotTags { get; } = tagFilters.IfNotTags;
+
     internal QueryParameterDeclaration[] Parameters { get; } = parameters;
+}
+
+/// <summary>A query's <c>[IfTag]</c> and <c>[IfNotTag]</c> tags, each list in declaration order.</summary>
+internal sealed class TagFilters(INamedTypeSymbol[] ifTags, INamedTypeSymbol[] ifNotTags)
+{
+    internal INamedTypeSymbol[] IfTags { get; } = ifTags;
+
+    internal INamedTypeSymbol[] IfNotTags { get; } = ifNotTags;
 }
 
 internal sealed class QueryParameterDeclaration(IParameterSymbol parameter, QueryParameterKind kind)
@@ -63,6 +77,12 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
         var without = ReadWithout(method, argumentFree: archetypes.Length == 0);
         if (without is null)
+        {
+            return null;
+        }
+
+        var tagFilters = ReadTagFilters(method, archetypes);
+        if (tagFilters is null)
         {
             return null;
         }
@@ -152,7 +172,79 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return null;
         }
 
-        return isValid ? new(method, archetypes, without, parameters.ToArray()) : null;
+        return isValid ? new(method, archetypes, without, tagFilters, parameters.ToArray()) : null;
+    }
+
+    /// <summary>
+    /// The query's <c>[IfTag]</c> and <c>[IfNotTag]</c> tags (entity tags spec P9). Each must be a <c>[Tag]</c> type named once across both lists, and every
+    /// named archetype must provably declare it; an argument-free query matches at runtime and needs no proof.
+    /// </summary>
+    private TagFilters? ReadTagFilters(IMethodSymbol method, INamedTypeSymbol[] archetypes)
+    {
+        var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
+        var ifTags = new List<INamedTypeSymbol>();
+        var ifNotTags = new List<INamedTypeSymbol>();
+        foreach (var attribute in method.GetAttributes().Where(StarEcsSymbols.IsTagFilterAttribute))
+        {
+            var name = attribute.AttributeClass!.Name.Substring(0, attribute.AttributeClass.Name.Length - "Attribute".Length);
+            var types = StarEcsSymbols.GetTypeArguments(attribute);
+            if (types.Length == 0)
+            {
+                Report(Diagnostics.InvalidTagFilter, GetLocation(attribute, method), method.ToDisplayString(), $"[{name}] must name a tag");
+                return null;
+            }
+
+            foreach (var type in types)
+            {
+                if (type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } tag || !StarEcsSymbols.IsTag(tag))
+                {
+                    Report(Diagnostics.InvalidTagFilter, GetLocation(attribute, method), method.ToDisplayString(), $"'{type?.ToDisplayString() ?? "<null>"}' is not a tag");
+                    return null;
+                }
+
+                if (!seen.Add(tag))
+                {
+                    Report(Diagnostics.RepeatedAttributeType, GetLocation(attribute, method), method.ToDisplayString(), tag.ToDisplayString(), "IfTag] and [IfNotTag");
+                    return null;
+                }
+
+                if (!ProveFilterTag(attribute, method, tag, archetypes))
+                {
+                    return null;
+                }
+
+                (name == "IfTag" ? ifTags : ifNotTags).Add(tag);
+            }
+        }
+
+        return new(ifTags.ToArray(), ifNotTags.ToArray());
+    }
+
+    /// <summary>Whether every named archetype provably declares the filter's tag. The generator reads without a membership index and accepts every tag.</summary>
+    private bool ProveFilterTag(AttributeData attribute, IMethodSymbol method, INamedTypeSymbol tag, INamedTypeSymbol[] archetypes)
+    {
+        if (memberships is null)
+        {
+            return true;
+        }
+
+        foreach (var archetype in archetypes)
+        {
+            var proof = memberships.ProveTag(archetype, tag, out var cycle);
+            if (proof == MembershipProof.GroupCycle)
+            {
+                Report(Diagnostics.GroupCycle, GetLocation(attribute, method), tag.ToDisplayString(), archetype.ToDisplayString(), cycle);
+                return false;
+            }
+
+            if (proof == MembershipProof.NotProven)
+            {
+                Report(Diagnostics.TagMembership, GetLocation(attribute, method), tag.ToDisplayString(), archetype.ToDisplayString());
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>The named archetypes, none for an argument-free query. A repeated, null or invalid archetype is a diagnostic.</summary>

@@ -22,9 +22,11 @@ public class EcsCoreBenchmarks
         CreateWorld<GeneratedDenseWorld>();
         CreateWorld<GeneratedSparseWorld>();
         CreateWorld<ManagedReferenceWorld>();
+        CreateWorld<TagFilteredWorld>();
         PopulateDense<GeneratedDenseWorld>();
         PopulateSparse<GeneratedSparseWorld>();
         PopulateManaged<ManagedReferenceWorld>();
+        PopulateTagged<TagFilteredWorld>();
         ValidateChecksums();
     }
 
@@ -33,6 +35,14 @@ public class EcsCoreBenchmarks
     {
         CoreBenchmarkQueries.AddQuery<GeneratedDenseWorld>().Complete();
         return GeneratedQuery.GetComponents<GeneratedDenseWorld, EntityWithNumericComponents, AccumulatedComponent>()[0].Value;
+    }
+
+    /// <summary>The dense query's archetype and size with a tag filter that half the entities pass, to show the per-slot tag test's cost (entity tags spec P12).</summary>
+    [Benchmark]
+    public long TagFilteredDenseQuery()
+    {
+        CoreBenchmarkQueries.AddMarkedQuery<TagFilteredWorld>().Complete();
+        return GeneratedQuery.GetComponents<TagFilteredWorld, EntityWithNumericComponents, AccumulatedComponent>()[0].Value;
     }
 
     [Benchmark]
@@ -74,6 +84,21 @@ public class EcsCoreBenchmarks
             var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>();
             entity.Get<AccumulatedComponent>().Value = index;
             entity.Get<AddedComponent>().Value = 3;
+        }
+    }
+
+    /// <summary>The dense population with every even-indexed entity marked.</summary>
+    private static void PopulateTagged<TWorld>() where TWorld : struct, IWorld
+    {
+        for (var index = 0; index < EntityCount; index++)
+        {
+            var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>();
+            entity.Get<AccumulatedComponent>().Value = index;
+            entity.Get<AddedComponent>().Value = 3;
+            if (index % 2 == 0)
+            {
+                entity.SetTag<BenchmarkMarked>();
+            }
         }
     }
 
@@ -153,6 +178,13 @@ public class EcsCoreBenchmarks
         if (generatedManaged[0].Value != "managed".Length)
         {
             throw new InvalidOperationException("Managed-reference query checksum is invalid.");
+        }
+
+        CoreBenchmarkQueries.AddMarkedQuery<TagFilteredWorld>().Complete();
+        long expectedTagged = (long)EntityCount * (EntityCount - 1) / 2 + 3L * ((EntityCount + 1) / 2);
+        if (Checksum<TagFilteredWorld>() != expectedTagged)
+        {
+            throw new InvalidOperationException("Tag-filtered query checksum is invalid.");
         }
     }
 }
@@ -236,6 +268,7 @@ public class EcsMutationBenchmarks
 public readonly struct GeneratedDenseWorld : IWorld;
 public readonly struct GeneratedSparseWorld : IWorld;
 public readonly struct ManagedReferenceWorld : IWorld;
+public readonly struct TagFilteredWorld : IWorld;
 public readonly struct DirectMutationWorld : IWorld;
 public readonly struct BufferedMutationWorld : IWorld;
 
@@ -262,10 +295,16 @@ public struct ManagedReferenceComponent
     public string? Value;
 }
 
+[Tag, PartOf(typeof(EntityWithNumericComponents))]
+public struct BenchmarkMarked;
+
 public static partial class CoreBenchmarkQueries
 {
     [Query(typeof(EntityWithNumericComponents))]
     private static void Add(ref AccumulatedComponent accumulated, in AddedComponent added) => accumulated.Value += added.Value;
+
+    [Query(typeof(EntityWithNumericComponents)), IfTag(typeof(BenchmarkMarked))]
+    private static void AddMarked(ref AccumulatedComponent accumulated, in AddedComponent added) => accumulated.Value += added.Value;
 
     [Query(typeof(EntityWithManagedReference))]
     private static void MeasureManaged(ref AccumulatedComponent accumulated, in ManagedReferenceComponent managed) => accumulated.Value += managed.Value!.Length;

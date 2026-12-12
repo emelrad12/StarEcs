@@ -24,6 +24,13 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
+        public void Build_ListedGameAndMod_GivesEachArchetypeTagsFromEveryAssembly()
+        {
+            CollectionAssert.AreEqual(new[] { typeof(GameDocked), typeof(LibraryResting), typeof(ModShieldsUp), typeof(ModTargeted) }, TagsOf(typeof(GameShip)));
+            CollectionAssert.AreEqual(new[] { typeof(ModShieldsUp) }, TagsOf(typeof(GameWall)));
+        }
+
+        [TestMethod]
         public void Spawn_GameShip_StoresComponentsFromEveryAssembly()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SpawnWorld>();
@@ -67,6 +74,8 @@ public partial class RuntimeSchemaTest
         }
 
         private static Type[] ComponentsOf(Type archetype) => [.. ProgramState.Schema.Archetypes.Single(descriptor => descriptor.Type == archetype).Components];
+
+        private static Type[] TagsOf(Type archetype) => [.. ProgramState.Schema.Archetypes.Single(descriptor => descriptor.Type == archetype).Tags];
 
         private readonly struct SpawnWorld : IWorld;
 

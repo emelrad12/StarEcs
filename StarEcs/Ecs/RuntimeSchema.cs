@@ -43,6 +43,7 @@ internal sealed class RuntimeSchema
         private readonly List<string> _problems = [];
         private readonly HashSet<string> _reportedCycles = [];
         private readonly Dictionary<Type, bool> _validComponents = [];
+        private readonly Dictionary<Type, bool> _validTags = [];
         private readonly Dictionary<Type, List<Contribution>?> _groupContents = [];
         private readonly List<Type> _groupPath = [];
 
@@ -76,7 +77,8 @@ internal sealed class RuntimeSchema
                 }
 
                 bool isGroup = declared.IsDefined(typeof(ComponentGroupAttribute), false);
-                List<Contribution>? contents = isGroup ? ExpandGroup(declared) : IsValidComponent(declared) ? [new(declared, "its own declaration")] : null;
+                bool isTag = declared.IsDefined(typeof(TagAttribute), false);
+                List<Contribution>? contents = isGroup ? ExpandGroup(declared) : (isTag ? IsValidTag(declared) : IsValidComponent(declared)) ? [new(declared, "its own declaration")] : null;
 
                 // The [PartOf] list is checked even for an invalid type, so every problem is reported together; only a valid type contributes.
                 foreach (Type target in ReadTypes(declared, declared.GetCustomAttributes<PartOfAttribute>(false).Select(attribute => attribute.Archetypes), "PartOf", "archetype"))
@@ -94,23 +96,24 @@ internal sealed class RuntimeSchema
 
             foreach (var (archetype, reached) in contributions)
             {
-                foreach (IGrouping<Type, Contribution> repeat in reached.GroupBy(contribution => contribution.Component).Where(group => group.Count() > 1))
+                foreach (IGrouping<Type, Contribution> repeat in reached.GroupBy(contribution => contribution.Member).Where(group => group.Count() > 1))
                 {
-                    Report($"Component {repeat.Key} reaches archetype {archetype} more than once: {string.Join("; ", repeat.Select(contribution => contribution.Path))}.");
+                    Report($"{Describe(repeat.Key)} {repeat.Key} reaches archetype {archetype} more than once: {string.Join("; ", repeat.Select(contribution => contribution.Path))}.");
                 }
             }
 
             AddNameClashes("archetypes", archetypes);
             AddNameClashes("worlds", worlds);
             AddNameClashes("components", _validComponents.Where(entry => entry.Value).Select(entry => entry.Key));
+            AddNameClashes("tags", _validTags.Where(entry => entry.Value).Select(entry => entry.Key));
             if (_problems.Count != 0) throw new InvalidOperationException("The StarEcs schema is invalid:" + string.Concat(_problems.Select(problem => Environment.NewLine + "- " + problem)));
 
             Type[] ordered = [.. archetypes.OrderBy(archetype => archetype.FullName, StringComparer.Ordinal)];
             var descriptors = new ArchetypeDescriptor[ordered.Length];
             for (var id = 0; id < ordered.Length; id++)
             {
-                Type[] components = [.. contributions[ordered[id]].Select(contribution => contribution.Component).Distinct().OrderBy(component => component.FullName, StringComparer.Ordinal)];
-                descriptors[id] = new(id, ordered[id], components);
+                Type[] members = [.. contributions[ordered[id]].Select(contribution => contribution.Member).Distinct().OrderBy(member => member.FullName, StringComparer.Ordinal)];
+                descriptors[id] = new(id, ordered[id], [.. members.Where(member => !IsTag(member))], [.. members.Where(IsTag)]);
             }
 
             Type[] orderedWorlds = [.. worlds.OrderBy(world => world.FullName, StringComparer.Ordinal)];
@@ -124,21 +127,42 @@ internal sealed class RuntimeSchema
                 .Concat(TypeHelper.GetAllTypesWithAttributeIn<ComponentGroupAttribute>(assemblies))
                 .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithComponentAttribute>(assemblies))
                 .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithGroupAttribute>(assemblies))
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<TagAttribute>(assemblies))
+                .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithTagAttribute>(assemblies))
                 .Distinct();
 
-        /// <summary>The components an archetype or group declares with <see cref="WithComponentAttribute"/> and <see cref="WithGroupAttribute"/>, groups expanded.</summary>
+        /// <summary>
+        /// The components and tags an archetype or group declares with <see cref="WithComponentAttribute"/>, <see cref="WithTagAttribute"/> and
+        /// <see cref="WithGroupAttribute"/>, groups expanded.
+        /// </summary>
         private List<Contribution> ExpandDeclaration(Type owner, string ownerPath)
         {
             var contents = new List<Contribution>();
             foreach (Type component in ReadTypes(owner, owner.GetCustomAttributes<WithComponentAttribute>(false).Select(attribute => attribute.Components), "WithComponent", "component"))
             {
-                if (!component.IsDefined(typeof(ComponentAttribute), false) && !component.IsDefined(typeof(PartOfAttribute), false))
+                if (IsTag(component))
+                {
+                    Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is a tag; name it in [WithTag].");
+                }
+                else if (!component.IsDefined(typeof(ComponentAttribute), false) && !component.IsDefined(typeof(PartOfAttribute), false))
                 {
                     Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is not marked [Component] or [PartOf].");
                 }
                 else if (IsValidComponent(component))
                 {
                     contents.Add(new(component, ownerPath));
+                }
+            }
+
+            foreach (Type tag in ReadTypes(owner, owner.GetCustomAttributes<WithTagAttribute>(false).Select(attribute => attribute.Tags), "WithTag", "tag"))
+            {
+                if (!IsTag(tag))
+                {
+                    Report($"{Describe(owner)} {owner}'s [WithTag] names {tag}, which is not marked [Tag].");
+                }
+                else if (IsValidTag(tag))
+                {
+                    contents.Add(new(tag, ownerPath));
                 }
             }
 
@@ -159,7 +183,7 @@ internal sealed class RuntimeSchema
             return contents;
         }
 
-        /// <summary>A group's expanded components, or null when the group is invalid or part of a cycle. Each group is expanded and reported once.</summary>
+        /// <summary>A group's expanded components and tags, or null when the group is invalid or part of a cycle. Each group is expanded and reported once.</summary>
         private List<Contribution>? ExpandGroup(Type group)
         {
             int cycleStart = _groupPath.IndexOf(group);
@@ -172,9 +196,10 @@ internal sealed class RuntimeSchema
 
             if (_groupContents.TryGetValue(group, out List<Contribution>? cached)) return cached;
             string? violation = GetRoleViolation(group) ?? GetStructViolation(group);
-            if (violation is null && !group.IsDefined(typeof(WithComponentAttribute), false) && !group.IsDefined(typeof(WithGroupAttribute), false))
+            if (violation is null && !group.IsDefined(typeof(WithComponentAttribute), false) && !group.IsDefined(typeof(WithGroupAttribute), false) &&
+                !group.IsDefined(typeof(WithTagAttribute), false))
             {
-                violation = "it names no components or groups";
+                violation = "it names no components, tags or groups";
             }
 
             if (violation is not null)
@@ -197,6 +222,17 @@ internal sealed class RuntimeSchema
             string? violation = GetRoleViolation(component) ?? GetStructViolation(component);
             if (violation is not null) Report($"Component {component} is invalid: {violation}.");
             _validComponents[component] = violation is null;
+            return violation is null;
+        }
+
+        /// <summary>Whether the tag has a valid shape: a component's shape without instance fields. Each tag is checked and reported once.</summary>
+        private bool IsValidTag(Type tag)
+        {
+            if (_validTags.TryGetValue(tag, out bool valid)) return valid;
+            string? violation = GetRoleViolation(tag) ?? GetStructViolation(tag);
+            if (violation is null && tag.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0) violation = "a tag must have no instance fields";
+            if (violation is not null) Report($"Tag {tag} is invalid: {violation}.");
+            _validTags[tag] = violation is null;
             return violation is null;
         }
 
@@ -227,26 +263,38 @@ internal sealed class RuntimeSchema
         private void Report(string problem) => _problems.Add(problem);
     }
 
-    private readonly record struct Contribution(Type Component, string Path);
+    /// <summary>A component or tag reaching an archetype, and the path it took.</summary>
+    private readonly record struct Contribution(Type Member, string Path);
+
+    private static bool IsTag(Type type) => type.IsDefined(typeof(TagAttribute), false);
 
     /// <summary>A path through a group: the group alone when the component is its own, otherwise the group followed by the inner path.</summary>
     private static string Via(string outer, string inner) => inner == "its own declaration" ? outer : outer + " via " + inner;
 
     private static string Describe(Type type) =>
-        typeof(IArchetype).IsAssignableFrom(type) ? "Archetype" : type.IsDefined(typeof(ComponentGroupAttribute), false) ? "Group" : "Component";
+        typeof(IArchetype).IsAssignableFrom(type) ? "Archetype" : type.IsDefined(typeof(ComponentGroupAttribute), false) ? "Group" : IsTag(type) ? "Tag" : "Component";
 
-    /// <summary>The A4 roles: a type is an archetype, a component or a group. Only archetypes and groups declare contents, and only components and groups use [PartOf].</summary>
+    /// <summary>
+    /// The A4 roles: a type is an archetype, a component, a tag or a group. Only archetypes and groups declare contents, and only components, tags and groups use
+    /// [PartOf]. A [PartOf] struct is a component unless it is marked [Tag] (entity tags spec P1).
+    /// </summary>
     private static string? GetRoleViolation(Type type)
     {
         bool isArchetype = typeof(IArchetype).IsAssignableFrom(type);
         bool isGroup = type.IsDefined(typeof(ComponentGroupAttribute), false);
         bool isMarked = type.IsDefined(typeof(ComponentAttribute), false);
         bool hasPartOf = type.IsDefined(typeof(PartOfAttribute), false);
-        bool declaresContents = type.IsDefined(typeof(WithComponentAttribute), false) || type.IsDefined(typeof(WithGroupAttribute), false);
-        if ((isArchetype ? 1 : 0) + (isGroup ? 1 : 0) + (isMarked || (hasPartOf && !isGroup) ? 1 : 0) > 1) return "a type plays one schema role: archetype, component or group";
+        bool isTag = IsTag(type);
+        bool declaresContents = type.IsDefined(typeof(WithComponentAttribute), false) || type.IsDefined(typeof(WithGroupAttribute), false) ||
+            type.IsDefined(typeof(WithTagAttribute), false);
+        if ((isArchetype ? 1 : 0) + (isGroup ? 1 : 0) + (isTag ? 1 : 0) + (isMarked || (hasPartOf && !isGroup && !isTag) ? 1 : 0) > 1)
+        {
+            return "a type plays one schema role: archetype, component, tag or group";
+        }
+
         if (isArchetype && hasPartOf) return "an archetype cannot carry [PartOf]";
         if (isMarked && hasPartOf) return "[Component] is redundant with [PartOf], which already marks the component";
-        if (declaresContents && !isArchetype && !isGroup) return "only archetypes and groups may use [WithComponent] and [WithGroup]";
+        if (declaresContents && !isArchetype && !isGroup) return "only archetypes and groups may use [WithComponent], [WithGroup] and [WithTag]";
         return null;
     }
 
@@ -273,14 +321,25 @@ internal sealed class RuntimeSchema
     }
 }
 
-/// <summary>An archetype with its runtime id and its complete component set in metadata-name order.</summary>
-internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components)
+/// <summary>An archetype with its runtime id, and its complete component set and tag set, each in metadata-name order.</summary>
+internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components, Type[] tags)
 {
+    private readonly Dictionary<Type, int> _tagIndices = tags.Select((tag, index) => (tag, index)).ToDictionary(entry => entry.tag, entry => entry.index);
+
     internal int Id { get; } = id;
 
     internal Type Type { get; } = type;
 
     internal IReadOnlyList<Type> Components { get; } = components;
+
+    /// <summary>The tags, indexed by tag id: the ordinal order of their full names.</summary>
+    internal IReadOnlyList<Type> Tags { get; } = tags;
+
+    /// <summary>The 64-bit tag words each entity slot holds: one per 64 tags, and none for an archetype without tags.</summary>
+    internal int TagStride { get; } = (tags.Length + 63) / 64;
+
+    /// <summary>The tag's id in this archetype, or -1 when the archetype does not declare it.</summary>
+    internal int GetTagIndex(Type tag) => _tagIndices.TryGetValue(tag, out int index) ? index : -1;
 
     /// <summary>The components that implement <see cref="IComponentDestructor"/>, in component order.</summary>
     internal IReadOnlyList<Type> Destructors { get; } = [.. components.Where(typeof(IComponentDestructor).IsAssignableFrom)];
@@ -300,7 +359,13 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components)
             destructors[index] = (DestructorInvoker<TWorld>)Activator.CreateInstance(typeof(DestructorInvoker<,,>).MakeGenericType(typeof(TWorld), Type, Destructors[index]))!;
         }
 
-        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages, destructors)!;
+        var tags = new TagStorage<TWorld>[Tags.Count];
+        for (var index = 0; index < tags.Length; index++)
+        {
+            tags[index] = (TagStorage<TWorld>)Activator.CreateInstance(typeof(TagStorage<,>).MakeGenericType(typeof(TWorld), Tags[index]), Id, archetypeCount, index, TagStride)!;
+        }
+
+        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages, destructors, tags, TagStride)!;
     }
 }
 

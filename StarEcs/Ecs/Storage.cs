@@ -21,6 +21,12 @@ internal static class ArchetypeState<TWorld, TArchetype> where TWorld : struct, 
     // Last issued generation across completed lifetimes; uint.MaxValue permanently retires a slot.
     internal static uint[] GenerationHistory = Array.Empty<uint>();
     internal static int UsedLength;
+
+    /// <summary>The tag words: <see cref="TagStride"/> words per slot, growing with <see cref="Generations"/>. Empty for an archetype without tags.</summary>
+    internal static ulong[] TagWords = Array.Empty<ulong>();
+
+    /// <summary>The words each slot holds, one per 64 of the archetype's tags; set when a world creates the archetype's storage.</summary>
+    internal static int TagStride;
 }
 
 internal readonly record struct FreeSlot(int Slot, uint NextGeneration);
@@ -77,24 +83,33 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
 }
 
 /// <summary>Storage arrays copied for a replay before any of them is published, so a failed allocation publishes nothing.</summary>
-internal sealed class PreparedStorage(uint[]? generations, FreeSlot[]? freeSlots, Array[]? components)
+internal sealed class PreparedStorage(uint[]? generations, FreeSlot[]? freeSlots, Array[]? components, ulong[]? tagWords)
 {
     internal uint[]? Generations { get; } = generations;
 
     internal FreeSlot[]? FreeSlots { get; } = freeSlots;
 
     internal Array[]? Components { get; } = components;
+
+    internal ulong[]? TagWords { get; } = tagWords;
 }
 
 /// <summary>
 /// One archetype's storage in one world, built from the runtime schema when the world is created. Structural operations go through it; queries and bare
 /// component access read the closed static arrays directly.
 /// </summary>
-internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors) where TWorld : struct, IWorld
+internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors, TagStorage<TWorld>[] tags, int tagStride)
+    where TWorld : struct, IWorld
 {
     internal int Id { get; } = id;
 
     protected ComponentStorage<TWorld>[] Components { get; } = components;
+
+    /// <summary>One lookup-table publisher per tag, in tag id order; empty when the archetype has no tags.</summary>
+    protected TagStorage<TWorld>[] Tags { get; } = tags;
+
+    /// <summary>The tag words each slot holds; 0 when the archetype has no tags.</summary>
+    protected int TagStride { get; } = tagStride;
 
     /// <summary>One invoker per destructor component; empty when the archetype has none, which keeps its destroys on the plain path (P6).</summary>
     internal DestructorInvoker<TWorld>[] Destructors { get; } = destructors;
@@ -127,11 +142,11 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
     internal abstract void Clear();
 }
 
-internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors)
-    : ArchetypeStorage<TWorld>(id, components, destructors)
-    where TWorld : struct, IWorld
-    where TArchetype : struct, IArchetype
+internal sealed class ArchetypeStorage<TWorld, TArchetype> : ArchetypeStorage<TWorld> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
+    public ArchetypeStorage(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors, TagStorage<TWorld>[] tags, int tagStride)
+        : base(id, components, destructors, tags, tagStride) => ArchetypeState<TWorld, TArchetype>.TagStride = tagStride;
+
     internal override int ActiveCount => ArchetypeState<TWorld, TArchetype>.ActiveCount;
 
     internal override int UsedLength => ArchetypeState<TWorld, TArchetype>.UsedLength;
@@ -193,7 +208,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             : StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, requiredFreeSlotCapacity));
         if (capacity == 0)
         {
-            return new(null, freeSlots, null);
+            return new(null, freeSlots, null, null);
         }
 
         var generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
@@ -203,7 +218,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             components[index] = Components[index].Copy(capacity);
         }
 
-        return new(generations, freeSlots, components);
+        return new(generations, freeSlots, components, CopyTagWords(capacity));
     }
 
     internal override void Publish(PreparedStorage prepared)
@@ -215,6 +230,8 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             {
                 Components[index].Publish(prepared.Components![index]);
             }
+
+            PublishTagWords(prepared.TagWords);
         }
 
         if (prepared.FreeSlots is not null)
@@ -228,6 +245,13 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         foreach (var component in Components)
         {
             component.Clear();
+        }
+
+        // Tag words do not survive a world lifetime (P4); the lookup tables forget the archetype as the component tables do.
+        ArchetypeState<TWorld, TArchetype>.TagWords = Array.Empty<ulong>();
+        foreach (var tag in Tags)
+        {
+            tag.Publish(null);
         }
 
         var usedLength = ArchetypeState<TWorld, TArchetype>.UsedLength;
@@ -271,10 +295,30 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             components[index] = Components[index].Copy(capacity);
         }
 
+        var tagWords = CopyTagWords(capacity);
         ArchetypeState<TWorld, TArchetype>.Generations = generations;
         for (var index = 0; index < components.Length; index++)
         {
             Components[index].Publish(components[index]);
+        }
+
+        PublishTagWords(tagWords);
+    }
+
+    /// <summary>The tag words grown to <paramref name="capacity"/> slots, or null when the archetype has no tags.</summary>
+    private ulong[]? CopyTagWords(int capacity) => TagStride == 0 ? null : StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.TagWords, checked(capacity * TagStride));
+
+    private void PublishTagWords(ulong[]? tagWords)
+    {
+        if (tagWords is null)
+        {
+            return;
+        }
+
+        ArchetypeState<TWorld, TArchetype>.TagWords = tagWords;
+        foreach (var tag in Tags)
+        {
+            tag.Publish(tagWords);
         }
     }
 
@@ -329,6 +373,11 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         foreach (var component in Components)
         {
             component.Reset(slot);
+        }
+
+        if (TagStride != 0)
+        {
+            Array.Clear(ArchetypeState<TWorld, TArchetype>.TagWords, slot * TagStride, TagStride);
         }
     }
 

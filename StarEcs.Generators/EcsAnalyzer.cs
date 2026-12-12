@@ -16,7 +16,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Diagnostics.ComponentMembership, Diagnostics.InvalidQuery,
         Diagnostics.InvalidQueryTarget, Diagnostics.InvalidQueryParameter, Diagnostics.DuplicateQueryComponent, Diagnostics.RepeatedAttributeType, Diagnostics.GroupCycle,
-        Diagnostics.InvalidWithout);
+        Diagnostics.InvalidWithout, Diagnostics.TagMembership, Diagnostics.InvalidTagFilter);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -26,7 +26,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         {
             var memberships = new MembershipIndex(start.Compilation);
             start.RegisterSymbolAction(symbolContext => AnalyzeQuery(symbolContext, memberships), SymbolKind.Method);
-            start.RegisterSyntaxNodeAction(nodeContext => AnalyzeGetAccess(nodeContext, memberships), SyntaxKind.GenericName);
+            start.RegisterSyntaxNodeAction(nodeContext => AnalyzeTypedAccess(nodeContext, memberships), SyntaxKind.GenericName);
         });
     }
 
@@ -36,14 +36,27 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         if (method.GetAttributes().Any(StarEcsSymbols.IsQueryAttribute))
         {
             new QueryReader(context.ReportDiagnostic, memberships).Read(method);
+            return;
+        }
+
+        // A tag filter only means something on a query, so a stray one is an error rather than silently ignored (entity tags spec C13).
+        foreach (var filter in method.GetAttributes().Where(StarEcsSymbols.IsTagFilterAttribute))
+        {
+            var location = filter.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation() ?? method.Locations.FirstOrDefault() ?? Location.None;
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidTagFilter, location, method.ToDisplayString(), "[IfTag] and [IfNotTag] are allowed only on a [Query]"));
         }
     }
 
-    /// <summary>Proves the membership of a bare <c>Get&lt;TComponent&gt;()</c> on a StarEcs entity, including method groups and conditional access.</summary>
-    private static void AnalyzeGetAccess(SyntaxNodeAnalysisContext context, MembershipIndex memberships)
+    /// <summary>
+    /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c> and its <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including
+    /// method groups and conditional access. <c>ArchetypeHasTag</c> asks the question, so like <c>Has</c> it needs no proof.
+    /// </summary>
+    private static void AnalyzeTypedAccess(SyntaxNodeAnalysisContext context, MembershipIndex memberships)
     {
         var name = (GenericNameSyntax)context.Node;
-        if (name.Identifier.ValueText != "Get" || name.TypeArgumentList.Arguments.Count != 1 || name.Parent is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax))
+        var isTag = name.Identifier.ValueText is "HasTag" or "SetTag" or "ClearTag";
+        if (!isTag && name.Identifier.ValueText != "Get" || name.TypeArgumentList.Arguments.Count != 1 ||
+            name.Parent is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax))
         {
             return;
         }
@@ -72,7 +85,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         var component = context.SemanticModel.GetTypeInfo(componentSyntax, context.CancellationToken).Type;
         if (component is INamedTypeSymbol namedComponent && archetype is INamedTypeSymbol namedArchetype)
         {
-            var proof = memberships.Prove(namedArchetype, namedComponent, out var cycle);
+            var proof = isTag ? memberships.ProveTag(namedArchetype, namedComponent, out var cycle) : memberships.Prove(namedArchetype, namedComponent, out cycle);
             if (proof == MembershipProof.Proven)
             {
                 return;
@@ -85,7 +98,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             }
         }
 
-        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ComponentMembership, componentSyntax.GetLocation(), component?.ToDisplayString() ?? componentSyntax.ToString(),
-            archetype.ToDisplayString()));
+        context.ReportDiagnostic(Diagnostic.Create(isTag ? Diagnostics.TagMembership : Diagnostics.ComponentMembership, componentSyntax.GetLocation(),
+            component?.ToDisplayString() ?? componentSyntax.ToString(), archetype.ToDisplayString()));
     }
 }

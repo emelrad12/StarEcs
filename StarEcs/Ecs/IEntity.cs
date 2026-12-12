@@ -23,6 +23,24 @@ public interface IEntity
     /// </summary>
     ref TComponent Get<TComponent>() where TComponent : struct;
 
+    /// <summary>
+    /// Whether the entity's archetype declares <typeparamref name="TTag"/>; a type that is no tag anywhere answers false. Compare <see cref="Has{TComponent}"/>,
+    /// whether the archetype has a component, and <see cref="HasTag{TTag}"/>, whether this entity's tag is set.
+    /// </summary>
+    bool ArchetypeHasTag<TTag>() where TTag : struct;
+
+    /// <summary>
+    /// Whether this entity's <typeparamref name="TTag"/> is set. A none handle throws, and the world and plain handles throw when the archetype lacks the tag.
+    /// Liveness is not checked.
+    /// </summary>
+    bool HasTag<TTag>() where TTag : struct;
+
+    /// <summary>Sets this entity's <typeparamref name="TTag"/> atomically; setting a set tag does nothing. Throws as <see cref="HasTag{TTag}"/> does.</summary>
+    void SetTag<TTag>() where TTag : struct;
+
+    /// <summary>Clears this entity's <typeparamref name="TTag"/> atomically; clearing a clear tag does nothing. Throws as <see cref="HasTag{TTag}"/> does.</summary>
+    void ClearTag<TTag>() where TTag : struct;
+
     /// <summary>The archetype's runtime id, which the typed handle resolves from its type argument.</summary>
     internal int ArchetypeId { get; }
 

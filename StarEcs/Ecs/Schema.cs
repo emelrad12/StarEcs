@@ -58,3 +58,32 @@ public sealed class WithoutAttribute(params Type[] components) : Attribute
 {
     public IReadOnlyList<Type> Components { get; } = components;
 }
+
+/// <summary>
+/// Marks a struct without instance fields as a tag: an on/off state each entity of an archetype that declares it can set and clear at runtime, without
+/// changing its archetype. Unlike <see cref="ComponentAttribute"/>, it is required even on a tag that carries <see cref="PartOfAttribute"/>.
+/// </summary>
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
+[AttributeUsage(AttributeTargets.Struct, Inherited = false)]
+public sealed class TagAttribute : Attribute;
+
+/// <summary>Adds the named <see cref="TagAttribute"/> tags to the archetype or group. Every entity starts with them clear.</summary>
+[AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+public sealed class WithTagAttribute(params Type[] tags) : Attribute
+{
+    public IReadOnlyList<Type> Tags { get; } = tags;
+}
+
+/// <summary>Limits a <see cref="QueryAttribute"/> to the entities that have every named tag set.</summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
+public sealed class IfTagAttribute(params Type[] tags) : Attribute
+{
+    public IReadOnlyList<Type> Tags { get; } = tags;
+}
+
+/// <summary>Limits a <see cref="QueryAttribute"/> to the entities that have every named tag clear.</summary>
+[AttributeUsage(AttributeTargets.Method, AllowMultiple = true, Inherited = false)]
+public sealed class IfNotTagAttribute(params Type[] tags) : Attribute
+{
+    public IReadOnlyList<Type> Tags { get; } = tags;
+}

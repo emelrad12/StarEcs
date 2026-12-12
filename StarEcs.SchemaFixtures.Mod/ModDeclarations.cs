@@ -15,6 +15,13 @@ public struct ModShield
     public int Strength;
 }
 
-/// <summary>A mod group that extends both game archetypes with its components (D10).</summary>
-[ComponentGroup, PartOf(typeof(GameShip), typeof(GameWall)), WithComponent(typeof(ModShield))]
+[Tag]
+public struct ModShieldsUp;
+
+/// <summary>A mod tag that extends the game's ship through its own <see cref="PartOfAttribute"/>; unlike a component, it still needs <see cref="TagAttribute"/>.</summary>
+[Tag, PartOf(typeof(GameShip))]
+public struct ModTargeted;
+
+/// <summary>A mod group that extends both game archetypes with its components (D10) and its tag.</summary>
+[ComponentGroup, PartOf(typeof(GameShip), typeof(GameWall)), WithComponent(typeof(ModShield)), WithTag(typeof(ModShieldsUp))]
 public struct ModDefences;

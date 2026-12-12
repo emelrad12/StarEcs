@@ -149,6 +149,13 @@ public sealed class EcsGenerator : IIncrementalGenerator
             AppendLine(source, indent + 1, components[index].Type + ">();");
         }
 
+        if (query.HasTagFilters)
+        {
+            // Resolved once per range, outside the per-slot loop, like the component arrays (entity tags spec P9).
+            AppendLine(source, indent, "var __starEcsTags = global::StarEcs.GeneratedQuery.GetTagFilter<TWorld, " + archetype + ", " + stateName + "<TWorld>>(" + stateName +
+                "IfTags, " + stateName + "IfNotTags);");
+        }
+
         AppendLine(source, indent, "for (var slot = start; slot < end; slot++)");
         AppendLine(source, indent, "{");
         indent++;
@@ -158,6 +165,15 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent + 1, "continue;");
         AppendLine(source, indent, "}");
         source.AppendLine();
+        if (query.HasTagFilters)
+        {
+            AppendLine(source, indent, "if (!__starEcsTags.Matches(slot))");
+            AppendLine(source, indent, "{");
+            AppendLine(source, indent + 1, "continue;");
+            AppendLine(source, indent, "}");
+            source.AppendLine();
+        }
+
         EmitCallbackInvocation(source, indent, query, query.HasSingleArchetype
             ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(slot, generation)"
             : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(__starEcsArchetypeId, slot, generation)");
@@ -226,7 +242,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         stateArguments.AddRange(uniformArguments);
-        if (!query.HasSingleArchetype)
+        if (!query.HasSingleArchetype || query.HasTagFilters)
         {
             EmitQueryTypeLists(source, indent, query, stateName);
         }
@@ -252,8 +268,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
         else
         {
             var queryName = "\"" + query.DisplayName + "\"";
+            var tagLists = query.HasTagFilters ? ", " + stateName + "IfTags, " + stateName + "IfNotTags" : string.Empty;
             var schedule = query.Archetypes.Length == 0
-                ? "ScheduleMatching<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Components, " + stateName + "Without);"
+                ? "ScheduleMatching<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Components, " + stateName + "Without" +
+                    tagLists + ");"
                 : "ScheduleNamed<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Archetypes);";
             AppendLine(source, indent, "var " + stateVariableName + " = new " + state + "(" + string.Join(", ", stateArguments) + ");");
             AppendLine(source, indent, "return global::StarEcs.GeneratedQuery." + schedule);
@@ -263,7 +281,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "}");
     }
 
-    /// <summary>The types a cross-archetype query resolves its archetypes from at runtime, once per world type.</summary>
+    /// <summary>
+    /// The types a cross-archetype query resolves its archetypes from at runtime, once per world type, and the tags a filtered query resolves its masks from,
+    /// once per archetype.
+    /// </summary>
     private static void EmitQueryTypeLists(StringBuilder source, int indent, QueryModel query, string stateName)
     {
         if (query.Archetypes.Length == 0)
@@ -272,9 +293,15 @@ public sealed class EcsGenerator : IIncrementalGenerator
             EmitTypeList(source, indent, stateName + "Components", components);
             EmitTypeList(source, indent, stateName + "Without", query.Without);
         }
-        else
+        else if (!query.HasSingleArchetype)
         {
             EmitTypeList(source, indent, stateName + "Archetypes", query.Archetypes);
+        }
+
+        if (query.HasTagFilters)
+        {
+            EmitTypeList(source, indent, stateName + "IfTags", query.IfTags);
+            EmitTypeList(source, indent, stateName + "IfNotTags", query.IfNotTags);
         }
 
         source.AppendLine();

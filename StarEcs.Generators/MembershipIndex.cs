@@ -16,7 +16,8 @@ internal enum MembershipProof
 }
 
 /// <summary>
-/// Proves component membership for one compilation snapshot (D17). An archetype has a component when:
+/// Proves component and tag membership for one compilation snapshot (D17, entity tags spec P3). Tags follow the same paths through <c>[WithTag]</c>.
+/// An archetype has a component when:
 /// <list type="bullet">
 /// <item>the component's own <c>[PartOf]</c> names the archetype;</item>
 /// <item>the archetype's own <c>[WithComponent]</c> declarations, or its <c>[WithGroup]</c> declarations expanded, include it;</item>
@@ -35,10 +36,21 @@ internal sealed class MembershipIndex(Compilation compilation)
     private readonly Dictionary<INamedTypeSymbol, Expansion> _expansions = new(SymbolEqualityComparer.Default);
     private Dictionary<string, List<INamedTypeSymbol>>? _groupsByTarget;
 
-    internal MembershipProof Prove(INamedTypeSymbol archetype, INamedTypeSymbol component, out string? cycle)
+    /// <summary>Proves that the archetype has the component. A <c>[Tag]</c> type is never a component, even when it carries <c>[PartOf]</c>.</summary>
+    internal MembershipProof Prove(INamedTypeSymbol archetype, INamedTypeSymbol component, out string? cycle) => ProveMember(archetype, component, isTag: false, out cycle);
+
+    /// <summary>Proves that the archetype declares the tag, through the same paths as components (entity tags spec P3). A type not marked <c>[Tag]</c> is never a tag.</summary>
+    internal MembershipProof ProveTag(INamedTypeSymbol archetype, INamedTypeSymbol tag, out string? cycle) => ProveMember(archetype, tag, isTag: true, out cycle);
+
+    private MembershipProof ProveMember(INamedTypeSymbol archetype, INamedTypeSymbol member, bool isTag, out string? cycle)
     {
         cycle = null;
-        if (component.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
+        if (StarEcsSymbols.IsTag(member) != isTag)
+        {
+            return MembershipProof.NotProven;
+        }
+
+        if (member.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
             .Any(target => SymbolEqualityComparer.Default.Equals(target, archetype)))
         {
             return MembershipProof.Proven;
@@ -56,7 +68,7 @@ internal sealed class MembershipIndex(Compilation compilation)
             return MembershipProof.GroupCycle;
         }
 
-        return expansion.Components.Contains(component) ? MembershipProof.Proven : MembershipProof.NotProven;
+        return (isTag ? expansion.Tags : expansion.Components).Contains(member) ? MembershipProof.Proven : MembershipProof.NotProven;
     }
 
     private Expansion Expand(INamedTypeSymbol archetype)
@@ -90,6 +102,13 @@ internal sealed class MembershipIndex(Compilation compilation)
                 foreach (var component in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>())
                 {
                     expansion.Components.Add(component);
+                }
+            }
+            else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithTagAttribute"))
+            {
+                foreach (var tag in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>())
+                {
+                    expansion.Tags.Add(tag);
                 }
             }
             else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithGroupAttribute"))
@@ -212,6 +231,8 @@ internal sealed class MembershipIndex(Compilation compilation)
     private sealed class Expansion
     {
         internal HashSet<INamedTypeSymbol> Components { get; } = new(SymbolEqualityComparer.Default);
+
+        internal HashSet<INamedTypeSymbol> Tags { get; } = new(SymbolEqualityComparer.Default);
 
         internal string? Cycle { get; set; }
     }

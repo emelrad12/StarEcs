@@ -29,4 +29,10 @@ internal static class Diagnostics
 
     internal static readonly DiagnosticDescriptor InvalidWithout = new("SECS014", "Invalid [Without]", "Query callback '{0}' has an invalid [Without]: {1}", Category,
         DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor TagMembership = new("SECS015", "Tag does not belong to entity archetype",
+        "Tag '{0}' cannot be accessed through archetype '{1}' because membership cannot be proven", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor InvalidTagFilter = new("SECS016", "Invalid tag filter", "'{0}' has an invalid tag filter: {1}", Category,
+        DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

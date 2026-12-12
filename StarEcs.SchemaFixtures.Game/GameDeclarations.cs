@@ -2,8 +2,11 @@ using StarEcs.SchemaFixtures.Library;
 
 namespace StarEcs.SchemaFixtures.Game;
 
-[WithGroup(typeof(LibraryBody)), WithComponent(typeof(GameHealth))]
+[WithGroup(typeof(LibraryBody)), WithComponent(typeof(GameHealth)), WithTag(typeof(GameDocked))]
 public struct GameShip : IArchetype;
+
+[Tag]
+public struct GameDocked;
 
 [WithComponent(typeof(LibraryPosition))]
 public struct GameWall : IArchetype;

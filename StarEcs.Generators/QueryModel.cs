@@ -29,10 +29,15 @@ internal sealed record QueryModel(
     bool HasWorldParameter,
     EquatableArray<string> Archetypes,
     EquatableArray<string> Without,
+    EquatableArray<string> IfTags,
+    EquatableArray<string> IfNotTags,
     EquatableArray<QueryParameterModel> Parameters)
 {
     /// <summary>A query over exactly one archetype keeps the direct single-archetype job and typed entity.</summary>
     internal bool HasSingleArchetype => Archetypes.Length == 1;
+
+    /// <summary>Whether the query filters entities by tag. A query without filters emits exactly what it did before tags existed (entity tags spec P10).</summary>
+    internal bool HasTagFilters => IfTags.Length != 0 || IfNotTags.Length != 0;
 
     /// <summary>The model of a query whose shape is valid, or null. Membership is not proven here: the analyzer reports it (I2).</summary>
     internal static QueryModel? Create(IMethodSymbol method)
@@ -62,6 +67,8 @@ internal sealed record QueryModel(
             method.Arity == 1,
             new(declaration.Archetypes.Select(FullyQualified).ToArray()),
             new(declaration.Without.Select(FullyQualified).ToArray()),
+            new(declaration.IfTags.Select(FullyQualified).ToArray()),
+            new(declaration.IfNotTags.Select(FullyQualified).ToArray()),
             new(declaration.Parameters.Select(static parameter => new QueryParameterModel(parameter.Kind, FullyQualified(parameter.Parameter.Type), parameter.Parameter.Name)).ToArray()));
     }
 

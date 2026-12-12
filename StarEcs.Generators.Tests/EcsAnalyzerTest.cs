@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Generators.Tests;
 
 [TestClass]
-public class EcsAnalyzerTest
+public partial class EcsAnalyzerTest
 {
     private const string OverloadDiagnostic = "SECS006";
 

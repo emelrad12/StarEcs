@@ -50,11 +50,28 @@ public static class GeneratedQuery
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
     /// as one job. Matching archetypes are resolved once per world type and query, then cached.
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob =>
+        ScheduleMatching<TWorld, TJob>(job, query, components, without, [], []);
+
+    /// <summary>
+    /// Schedules an argument-free query with tag filters. An archetype that lacks an <paramref name="ifTags"/> tag cannot match and is skipped; one that lacks
+    /// an <paramref name="ifNotTags"/> tag matches with every entity untagged. A filter tag no archetype in the schema has throws (entity tags spec C11).
+    /// </summary>
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags)
+        where TWorld : struct, IWorld
+        where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without));
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags));
     }
+
+    /// <summary>
+    /// A filtered query's tag test for one archetype, resolved outside the per-slot loop. The masks are resolved once per query and archetype; the words are
+    /// the archetype's current tag words.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static TagFilter GetTagFilter<TWorld, TArchetype, TJob>(Type[] ifTags, Type[] ifNotTags) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
+        new(ArchetypeState<TWorld, TArchetype>.TagWords, ArchetypeState<TWorld, TArchetype>.TagStride, TagFilterTerms<TJob, TArchetype>.Get(ifTags, ifNotTags));
 
     /// <summary>Schedules a query over exactly the named archetypes, as one job. A named archetype outside the schema throws.</summary>
     public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
@@ -113,7 +130,7 @@ internal static class QueryArchetypes<TJob>
 {
     private static Cache? _cache;
 
-    internal static int[] Match(string query, Type[] components, Type[] without) => Resolve(schema =>
+    internal static int[] Match(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) => Resolve(schema =>
     {
         foreach (Type excluded in without)
         {
@@ -123,7 +140,16 @@ internal static class QueryArchetypes<TJob>
             }
         }
 
-        return [.. schema.Archetypes.Where(archetype => components.All(archetype.Components.Contains) && !without.Any(archetype.Components.Contains)).Select(archetype => archetype.Id)];
+        foreach (Type tag in ifTags.Concat(ifNotTags))
+        {
+            if (!schema.Archetypes.Any(archetype => archetype.GetTagIndex(tag) >= 0))
+            {
+                throw new InvalidOperationException($"Query {query} has a tag filter naming {tag}, which no archetype in the schema has.");
+            }
+        }
+
+        return [.. schema.Archetypes.Where(archetype => components.All(archetype.Components.Contains) && !without.Any(archetype.Components.Contains) &&
+            ifTags.All(tag => archetype.GetTagIndex(tag) >= 0)).Select(archetype => archetype.Id)];
     });
 
     internal static int[] Name(string query, Type[] archetypes) => Resolve(schema => [.. archetypes.Select(archetype => schema.GetId(archetype) is var id and >= 0
@@ -144,4 +170,90 @@ internal static class QueryArchetypes<TJob>
     }
 
     private sealed record Cache(RuntimeSchema Schema, int[] ArchetypeIds);
+}
+
+/// <summary>
+/// A filtered query's per-slot tag test for one archetype (entity tags spec P9): one term per tag word the filters touch, each naming the bits that must be
+/// set and the bits that must be clear. A tag the archetype lacks is clear, so it adds no term.
+/// </summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public readonly struct TagFilter
+{
+    private readonly ulong[] _words;
+    private readonly int _stride;
+    private readonly TagTerm[] _terms;
+
+    internal TagFilter(ulong[] words, int stride, TagTerm[] terms)
+    {
+        _words = words;
+        _stride = stride;
+        _terms = terms;
+    }
+
+    /// <summary>Whether the slot's tags pass every filter. The query's slot range lies within the archetype's arrays, so its words do too.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool Matches(int slot)
+    {
+        var first = slot * _stride;
+        foreach (var term in _terms)
+        {
+            var word = Volatile.Read(ref _words[first + term.Offset]);
+            if ((word & term.Set) != term.Set || (word & term.Clear) != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}
+
+/// <summary>The bits one tag word must have set and clear for a slot to pass a tag filter.</summary>
+internal readonly record struct TagTerm(int Offset, ulong Set, ulong Clear);
+
+/// <summary>A filtered query's terms for one archetype, resolved once per query and archetype, and again only when the program's schema changes.</summary>
+internal static class TagFilterTerms<TJob, TArchetype> where TArchetype : struct, IArchetype
+{
+    private static Cache? _cache;
+
+    internal static TagTerm[] Get(Type[] ifTags, Type[] ifNotTags)
+    {
+        RuntimeSchema schema = ProgramState.Schema;
+        Cache? cache = Volatile.Read(ref _cache);
+        if (cache is null || !ReferenceEquals(cache.Schema, schema))
+        {
+            cache = new Cache(schema, Resolve(schema.Archetypes[ArchetypeId<TArchetype>.Get()], ifTags, ifNotTags));
+            Volatile.Write(ref _cache, cache);
+        }
+
+        return cache.Terms;
+    }
+
+    /// <summary>
+    /// Every required tag must exist in the archetype: the analyzer proves it for a named query and matching guarantees it for an argument-free one, so a
+    /// missing one throws. An excluded tag the archetype lacks is never set and adds nothing.
+    /// </summary>
+    private static TagTerm[] Resolve(ArchetypeDescriptor archetype, Type[] ifTags, Type[] ifNotTags)
+    {
+        var terms = new SortedDictionary<int, (ulong Set, ulong Clear)>();
+        foreach (Type tag in ifTags)
+        {
+            int index = archetype.GetTagIndex(tag);
+            if (index < 0) throw new InvalidOperationException($"Archetype {archetype.Type} has no tag {tag}.");
+            var (set, clear) = terms.GetValueOrDefault(index >> 6);
+            terms[index >> 6] = (set | 1UL << index, clear);
+        }
+
+        foreach (Type tag in ifNotTags)
+        {
+            int index = archetype.GetTagIndex(tag);
+            if (index < 0) continue;
+            var (set, clear) = terms.GetValueOrDefault(index >> 6);
+            terms[index >> 6] = (set, clear | 1UL << index);
+        }
+
+        return [.. terms.Select(entry => new TagTerm(entry.Key, entry.Value.Set, entry.Value.Clear))];
+    }
+
+    private sealed record Cache(RuntimeSchema Schema, TagTerm[] Terms);
 }

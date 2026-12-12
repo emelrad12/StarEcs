@@ -11,7 +11,7 @@ namespace StarEcs.Tests.Ecs;
 /// <c>Get</c> is unchecked by design, so the none and missing-component cases of <c>Get</c> cover the two runtime-checked handles only.
 /// </summary>
 [TestClass]
-public class EntityFamilyTest
+public partial class EntityFamilyTest
 {
     [TestClass]
     public class IsNone

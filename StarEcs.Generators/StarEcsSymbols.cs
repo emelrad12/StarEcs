@@ -14,6 +14,12 @@ internal static class StarEcsSymbols
 
     internal static bool IsPartOfAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "PartOfAttribute");
 
+    /// <summary>Whether the attribute is <c>[IfTag]</c> or <c>[IfNotTag]</c>, a query's tag filter.</summary>
+    internal static bool IsTagFilterAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "IfTagAttribute") || IsStarEcsAttribute(attribute, "IfNotTagAttribute");
+
+    /// <summary>Whether the type is marked <c>[Tag]</c>. A tag is never a component, even when it carries <c>[PartOf]</c>.</summary>
+    internal static bool IsTag(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "TagAttribute"));
+
     /// <summary>The types named by a StarEcs attribute's <c>params Type[]</c> argument. A null list reads as one null entry.</summary>
     internal static ImmutableArray<ITypeSymbol?> GetTypeArguments(AttributeData attribute)
     {
