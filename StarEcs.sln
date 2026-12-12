@@ -1,4 +1,4 @@
-
+﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
 VisualStudioVersion = 17.0.31903.59
@@ -18,10 +18,6 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Scheduling.Tests", "StarEcs.Scheduling.Tests\StarEcs.Scheduling.Tests.csproj", "{C0165107-68A8-4FB8-AB71-6D636D017974}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.UpdateFixtures", "StarEcs.UpdateFixtures\StarEcs.UpdateFixtures.csproj", "{370910A5-A6B6-4E09-BCBF-85A8256495D0}"
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Physics", "StarEcs.Physics\StarEcs.Physics.csproj", "{5F02438B-655E-4D90-A191-B3B17DC616D7}"
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.Physics.Tests", "StarEcs.Physics.Tests\StarEcs.Physics.Tests.csproj", "{3587A595-1403-44D6-ADB3-28409187163C}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "StarEcs.SchemaFixtures.Library", "StarEcs.SchemaFixtures.Library\StarEcs.SchemaFixtures.Library.csproj", "{F02F17AE-BEC7-467E-A724-5E664578447D}"
 EndProject
@@ -135,30 +131,6 @@ Global
 		{370910A5-A6B6-4E09-BCBF-85A8256495D0}.Release|x64.Build.0 = Release|Any CPU
 		{370910A5-A6B6-4E09-BCBF-85A8256495D0}.Release|x86.ActiveCfg = Release|Any CPU
 		{370910A5-A6B6-4E09-BCBF-85A8256495D0}.Release|x86.Build.0 = Release|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Debug|x64.Build.0 = Debug|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Debug|x86.Build.0 = Debug|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Release|Any CPU.Build.0 = Release|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Release|x64.ActiveCfg = Release|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Release|x64.Build.0 = Release|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Release|x86.ActiveCfg = Release|Any CPU
-		{5F02438B-655E-4D90-A191-B3B17DC616D7}.Release|x86.Build.0 = Release|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Debug|x64.Build.0 = Debug|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Debug|x86.Build.0 = Debug|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Release|Any CPU.Build.0 = Release|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Release|x64.ActiveCfg = Release|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Release|x64.Build.0 = Release|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Release|x86.ActiveCfg = Release|Any CPU
-		{3587A595-1403-44D6-ADB3-28409187163C}.Release|x86.Build.0 = Release|Any CPU
 		{F02F17AE-BEC7-467E-A724-5E664578447D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{F02F17AE-BEC7-467E-A724-5E664578447D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{F02F17AE-BEC7-467E-A724-5E664578447D}.Debug|x64.ActiveCfg = Debug|Any CPU
