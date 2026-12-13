@@ -87,14 +87,31 @@ public static class GeneratedQuery
                 continue;
             }
 
+            // The four words are read out of the block at once: read in a loop over the lanes, the JIT stored the whole vector to the stack and loaded one
+            // word back on every pass, which cost a fifth of a 50% scattered tag query (2026-12-13 measurement).
             var first = block << BlockShift;
-            for (var lane = 0; lane < 4; lane++)
+            var word0 = bits.GetElement(0);
+            var word1 = bits.GetElement(1);
+            var word2 = bits.GetElement(2);
+            var word3 = bits.GetElement(3);
+            if (word0 != 0)
             {
-                var laneBits = bits.GetElement(lane);
-                if (laneBits != 0)
-                {
-                    local.VisitWord(first + (lane << 6), laneBits);
-                }
+                local.VisitWord(first, word0);
+            }
+
+            if (word1 != 0)
+            {
+                local.VisitWord(first + 64, word1);
+            }
+
+            if (word2 != 0)
+            {
+                local.VisitWord(first + 128, word2);
+            }
+
+            if (word3 != 0)
+            {
+                local.VisitWord(first + 192, word3);
             }
         }
 

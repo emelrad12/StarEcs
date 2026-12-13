@@ -256,37 +256,26 @@ public sealed class EcsGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// A per-entity visitor's word: its arrays viewed as 64-element spans from the word's first slot, so the indexes below 64 need no bounds checks. A full
-    /// word is unrolled eight slots at a time (<see cref="EmitFullWord"/>); any other is walked by its set bits, each index masked to 0–63 so the JIT can
-    /// prove it. A generation is read only when the callback takes the entity handle.
+    /// A per-entity visitor's word. Its arrays are viewed as 64-element spans from the word's first slot, and each span's start is taken as a ref, so every
+    /// slot is reached by an offset below 64 from a checked start and needs no bounds check of its own. A full word is unrolled eight slots at a time; any
+    /// other is walked by its set bits, whose indexes are below 64. A generation is read only when the callback takes the entity handle.
     /// </summary>
     private static void EmitVisitWord(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, string? archetype)
     {
         AppendLine(source, indent, "public void VisitWord(int first, ulong bits)");
         AppendLine(source, indent, "{");
         indent++;
-        for (var index = 0; index < components.Length; index++)
-        {
-            var span = components[index].Kind == QueryParameterKind.Write ? "global::System.Span<" : "global::System.ReadOnlySpan<";
-            AppendLine(source, indent, "var __starEcsComponent" + index + " = new " + span + components[index].Type + ">(_component" + index + ", first, 64);");
-        }
-
-        if (query.ReadsGenerations)
-        {
-            AppendLine(source, indent, "var __starEcsGenerations = new global::System.Span<uint>(_generations, first, 64);");
-        }
-
+        EmitSlotRefs(source, indent, query, components, 64);
         AppendLine(source, indent, "if (bits == ulong.MaxValue)");
         AppendLine(source, indent, "{");
-        EmitFullWord(source, indent + 1, query, components, archetype);
+        EmitFullWord(source, indent + 1, query, archetype);
         AppendLine(source, indent + 1, "return;");
         AppendLine(source, indent, "}");
         source.AppendLine();
         AppendLine(source, indent, "while (bits != 0)");
         AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "var __starEcsIndex = (int)(global::System.Runtime.Intrinsics.X86.Bmi1.X64.TrailingZeroCount(bits) & 63);");
-        var generation = "global::System.Threading.Volatile.Read(ref __starEcsGenerations[__starEcsIndex])";
-        EmitCallbackInvocation(source, indent + 1, query, CreateEntity(archetype, "first + __starEcsIndex", generation), static component => "__starEcsComponent" + component + "[__starEcsIndex]");
+        AppendLine(source, indent + 1, "var __starEcsIndex = (nint)global::System.Runtime.Intrinsics.X86.Bmi1.X64.TrailingZeroCount(bits);");
+        EmitSlotCallback(source, indent + 1, query, archetype, "__starEcsIndex");
         AppendLine(source, indent + 1, "bits = global::System.Runtime.Intrinsics.X86.Bmi1.X64.ResetLowestSetBit(bits);");
         AppendLine(source, indent, "}");
         indent--;
@@ -294,11 +283,22 @@ public sealed class EcsGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// A full word, unrolled eight slots at a time. Each span's start is taken as a ref once, and the slots are reached by fixed offsets from it below 64, which the
-    /// span's checked length of 64 keeps in range; written as span indexes, the JIT could not prove an offset index in range and checked every one.
+    /// Spans of <paramref name="length"/> elements over the visitor's arrays from <c>first</c>, whose creation checks them against the arrays, and a ref to
+    /// each span's start for the callbacks to reach slots by offsets below <paramref name="length"/>.
     /// </summary>
-    private static void EmitFullWord(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, string? archetype)
+    private static void EmitSlotRefs(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, int length)
     {
+        for (var index = 0; index < components.Length; index++)
+        {
+            var span = components[index].Kind == QueryParameterKind.Write ? "global::System.Span<" : "global::System.ReadOnlySpan<";
+            AppendLine(source, indent, "var __starEcsComponent" + index + " = new " + span + components[index].Type + ">(_component" + index + ", first, " + length + ");");
+        }
+
+        if (query.ReadsGenerations)
+        {
+            AppendLine(source, indent, "var __starEcsGenerations = new global::System.Span<uint>(_generations, first, " + length + ");");
+        }
+
         for (var index = 0; index < components.Length; index++)
         {
             AppendLine(source, indent, "ref var __starEcsRef" + index + " = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent" + index + ");");
@@ -308,24 +308,35 @@ public sealed class EcsGenerator : IIncrementalGenerator
         {
             AppendLine(source, indent, "ref var __starEcsGenerationRef = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsGenerations);");
         }
+    }
 
+    /// <summary>
+    /// A full word, unrolled eight slots at a time by fixed offsets below 64. Written as span indexes, the JIT could not prove an offset index in range and
+    /// checked every one.
+    /// </summary>
+    private static void EmitFullWord(StringBuilder source, int indent, QueryModel query, string? archetype)
+    {
         AppendLine(source, indent, "for (nint __starEcsGroup = 0; __starEcsGroup < 64; __starEcsGroup += 8)");
         AppendLine(source, indent, "{");
         for (var offset = 0; offset < 8; offset++)
         {
-            var slot = offset == 0 ? "__starEcsGroup" : "__starEcsGroup + " + offset;
-            var generation = "global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, " + slot + "))";
-            var entity = CreateEntity(archetype, "first + (int)(" + slot + ")", generation);
-            EmitCallbackInvocation(source, indent + 1, query, entity, component => "global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef" + component + ", " + slot + ")");
+            EmitSlotCallback(source, indent + 1, query, archetype, offset == 0 ? "__starEcsGroup" : "__starEcsGroup + " + offset);
         }
 
         AppendLine(source, indent, "}");
         source.AppendLine();
     }
 
-    private static string CreateEntity(string? archetype, string slot, string generation) => archetype is null
-        ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, " + slot + ", " + generation + ")"
-        : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(" + slot + ", " + generation + ")";
+    /// <summary>The callback for the slot <paramref name="offset"/> past <c>first</c>, an <c>nint</c> expression below the spans' length.</summary>
+    private static void EmitSlotCallback(StringBuilder source, int indent, QueryModel query, string? archetype, string offset)
+    {
+        var slot = "first + (int)(" + offset + ")";
+        var generation = "global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, " + offset + "))";
+        var entity = archetype is null
+            ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, " + slot + ", " + generation + ")"
+            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(" + slot + ", " + generation + ")";
+        EmitCallbackInvocation(source, indent, query, entity, component => "global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef" + component + ", " + offset + ")");
+    }
 
     /// <summary>
     /// The callback call. A per-entity query passes references to the slot's components, each the expression <paramref name="component"/> gives for the

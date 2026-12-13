@@ -81,7 +81,8 @@ public partial class EcsGeneratorTest
             string source = result.GeneratedSource;
             int visit = source.IndexOf("public void VisitWord(int first, ulong bits)", StringComparison.Ordinal);
             Assert.IsGreaterThan(-1, visit);
-            Assert.IsGreaterThan(visit, source.IndexOf("global::System.Threading.Volatile.Read(ref __starEcsGenerations[__starEcsIndex])", StringComparison.Ordinal));
+            var generation = "global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, __starEcsIndex))";
+            Assert.IsGreaterThan(visit, source.IndexOf(generation, StringComparison.Ordinal));
         }
 
         private static string Snippet(string attribute, string entity = "") => Schema + $$"""
