@@ -61,6 +61,17 @@ public class EntityTest
         }
 
         [TestMethod]
+        public void As_AnotherWorldAndArchetype_ThrowsNamingBothWorlds()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<TypedOwnWorld>();
+            Entity plain = global::StarEcs.Ecs.Spawn<TypedOwnWorld, GameShip>();
+
+            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => plain.As<TypedOtherWorld, GameWall>());
+            StringAssert.Contains(failure.Message, nameof(TypedOwnWorld));
+            StringAssert.Contains(failure.Message, nameof(TypedOtherWorld));
+        }
+
+        [TestMethod]
         public void As_DefaultHandle_ReturnsTheDefaultTarget()
         {
             Entity none = default;
@@ -89,6 +100,10 @@ public class EntityTest
         private readonly struct OwnWorld : IWorld;
 
         private readonly struct OtherWorld : IWorld;
+
+        private readonly struct TypedOwnWorld : IWorld;
+
+        private readonly struct TypedOtherWorld : IWorld;
 
         private readonly struct ArchetypeWorld : IWorld;
 

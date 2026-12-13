@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace StarEcs;
 
@@ -371,10 +372,21 @@ internal static class ArchetypeId<TArchetype> where TArchetype : struct, IArchet
 {
     private static Cache? _cache;
 
-    /// <summary>The archetype's runtime id. An archetype outside the schema throws, because no world has storage for it.</summary>
+    /// <summary>
+    /// The archetype's runtime id. An archetype outside the schema throws, because no world has storage for it. The cached id returns inline; refreshing
+    /// the cache and the throw stay out of line, so narrowing a handle inside a query stays cheap.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int Get()
     {
         RuntimeSchema schema = ProgramState.Schema;
+        Cache? cache = Volatile.Read(ref _cache);
+        return cache is not null && ReferenceEquals(cache.Schema, schema) && cache.Id >= 0 ? cache.Id : Refresh(schema);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Refresh(RuntimeSchema schema)
+    {
         Cache? cache = Volatile.Read(ref _cache);
         if (cache is null || !ReferenceEquals(cache.Schema, schema))
         {
@@ -398,10 +410,18 @@ internal static class WorldId<TWorld> where TWorld : struct, IWorld
 {
     private static Cache? _cache;
 
-    /// <summary>The world's runtime id. A world outside the schema throws, because it cannot be created.</summary>
+    /// <summary>The world's runtime id. A world outside the schema throws, because it cannot be created. Inlined as <see cref="ArchetypeId{TArchetype}.Get"/> is.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int Get()
     {
         RuntimeSchema schema = ProgramState.Schema;
+        Cache? cache = Volatile.Read(ref _cache);
+        return cache is not null && ReferenceEquals(cache.Schema, schema) && cache.Id >= 0 ? cache.Id : Refresh(schema);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Refresh(RuntimeSchema schema)
+    {
         Cache? cache = Volatile.Read(ref _cache);
         if (cache is null || !ReferenceEquals(cache.Schema, schema))
         {

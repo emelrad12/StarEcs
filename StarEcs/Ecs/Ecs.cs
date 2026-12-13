@@ -1,4 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using StarEcs.Scheduling;
 
@@ -89,8 +91,19 @@ internal static class ProgramState
     private static Assembly[]? _assemblies;
     private static RuntimeSchema? _schema;
 
-    /// <summary>The program's schema, read without locking on structural paths. Reading it while StarEcs is not initialized throws.</summary>
-    internal static RuntimeSchema Schema => Volatile.Read(ref _schema) ?? throw new InvalidOperationException("StarEcs is not initialized.");
+    /// <summary>
+    /// The program's schema, read without locking on structural paths. Reading it while StarEcs is not initialized throws. Inlined, with the throw out of
+    /// line, because narrowing a handle inside a query reads it per entity.
+    /// </summary>
+    internal static RuntimeSchema Schema
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _schema) ?? ThrowNotInitialized();
+    }
+
+    [DoesNotReturn]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static RuntimeSchema ThrowNotInitialized() => throw new InvalidOperationException("StarEcs is not initialized.");
 
     /// <summary>The assemblies listed in the program's <see cref="EcsSettings"/>. Reading them while StarEcs is not initialized throws.</summary>
     internal static IReadOnlyList<Assembly> Assemblies

@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace StarEcs;
 
 /// <summary>
@@ -66,6 +68,11 @@ public interface IEntity<TWorld> : IEntity where TWorld : struct, IWorld;
 internal static class EntityHandle
 {
     internal static InvalidOperationException None() => new("A none entity handle refers to no entity.");
+
+    /// <summary>The failure of narrowing an entity of the archetype with <paramref name="archetypeId"/> to <typeparamref name="TArchetype"/>.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static InvalidOperationException WrongArchetype<TArchetype>(int archetypeId) where TArchetype : struct, IArchetype =>
+        new($"The entity's archetype is {DescribeArchetype(archetypeId)}, not {typeof(TArchetype)}.");
 
     internal static string DescribeWorld(int worldId)
     {

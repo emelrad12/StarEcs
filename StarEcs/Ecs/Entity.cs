@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 
 namespace StarEcs;
@@ -69,6 +70,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(), _slot);
 
     /// <summary>The same entity as a world handle. An entity of another world throws; a none handle narrows to none.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld> As<TWorld>() where TWorld : struct, IWorld
     {
         if (_generation != 0)
@@ -93,15 +95,12 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     }
 
     /// <summary>The same entity as a typed handle. An entity of another world or archetype throws; a none handle narrows to none.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld, TArchetype> As<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype
     {
-        if (_generation != 0)
+        if (_generation != 0 && (!IsIn<TWorld>() || ArchetypeId<TArchetype>.Get() != _archetypeId))
         {
-            ThrowIfNotIn<TWorld>();
-            if (ArchetypeId<TArchetype>.Get() != _archetypeId)
-            {
-                throw new InvalidOperationException($"The entity's archetype is {EntityHandle.DescribeArchetype(_archetypeId)}, not {typeof(TArchetype)}.");
-            }
+            ThrowNotOf<TWorld, TArchetype>();
         }
 
         return new(_slot, _generation);
@@ -153,12 +152,25 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
 
     private bool IsIn<TWorld>() where TWorld : struct, IWorld => _worldId == WorldId<TWorld>.Get();
 
+    // The throws live outside the As overloads and ThrowIfNotIn, so those stay small enough to inline where a query narrows a stored handle per entity.
     private void ThrowIfNotIn<TWorld>() where TWorld : struct, IWorld
     {
         if (!IsIn<TWorld>())
         {
-            throw new InvalidOperationException($"The entity belongs to world {EntityHandle.DescribeWorld(_worldId)}, not to world {typeof(TWorld)}.");
+            ThrowNotIn<TWorld>();
         }
+    }
+
+    [DoesNotReturn]
+    private void ThrowNotIn<TWorld>() where TWorld : struct, IWorld =>
+        throw new InvalidOperationException($"The entity belongs to world {EntityHandle.DescribeWorld(_worldId)}, not to world {typeof(TWorld)}.");
+
+    /// <summary>Throws for an entity outside <typeparamref name="TWorld"/> or <typeparamref name="TArchetype"/>, naming the world when that is what differs.</summary>
+    [DoesNotReturn]
+    private void ThrowNotOf<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype
+    {
+        ThrowIfNotIn<TWorld>();
+        throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
     }
 
     private void ThrowIfNone()
@@ -263,11 +275,12 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(), _slot);
 
     /// <summary>The same entity as a typed handle. An entity of another archetype throws; a none handle narrows to none. An archetype outside the schema throws.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld, TArchetype> As<TArchetype>() where TArchetype : struct, IArchetype
     {
         if (_generation != 0 && ArchetypeId<TArchetype>.Get() != _archetypeId)
         {
-            throw new InvalidOperationException($"The entity's archetype is {EntityHandle.DescribeArchetype(_archetypeId)}, not {typeof(TArchetype)}.");
+            throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
         }
 
         return new(_slot, _generation);
