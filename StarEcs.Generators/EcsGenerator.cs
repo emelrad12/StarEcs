@@ -243,7 +243,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         {
             AppendLine(source, indent, "public void Visit(global::StarEcs.QueryBatch batch)");
             AppendLine(source, indent, "{");
-            EmitCallbackInvocation(source, indent + 1, query, entity: string.Empty);
+            EmitCallbackInvocation(source, indent + 1, query, entity: string.Empty, component: null);
             AppendLine(source, indent, "}");
         }
         else
@@ -257,8 +257,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     /// <summary>
     /// A per-entity visitor's word: its arrays viewed as 64-element spans from the word's first slot, so the indexes below 64 need no bounds checks. A full
-    /// word is a plain loop; any other is walked by its set bits, each index masked to 0–63 so the JIT can prove it. A generation is read only when the
-    /// callback takes the entity handle.
+    /// word is unrolled eight slots at a time (<see cref="EmitFullWord"/>); any other is walked by its set bits, each index masked to 0–63 so the JIT can
+    /// prove it. A generation is read only when the callback takes the entity handle.
     /// </summary>
     private static void EmitVisitWord(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, string? archetype)
     {
@@ -276,24 +276,17 @@ public sealed class EcsGenerator : IIncrementalGenerator
             AppendLine(source, indent, "var __starEcsGenerations = new global::System.Span<uint>(_generations, first, 64);");
         }
 
-        var generation = "global::System.Threading.Volatile.Read(ref __starEcsGenerations[__starEcsIndex])";
-        var entity = archetype is null
-            ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, first + __starEcsIndex, " + generation + ")"
-            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(first + __starEcsIndex, " + generation + ")";
         AppendLine(source, indent, "if (bits == ulong.MaxValue)");
         AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "for (var __starEcsIndex = 0; __starEcsIndex < 64; __starEcsIndex++)");
-        AppendLine(source, indent + 1, "{");
-        EmitCallbackInvocation(source, indent + 2, query, entity);
-        AppendLine(source, indent + 1, "}");
-        source.AppendLine();
+        EmitFullWord(source, indent + 1, query, components, archetype);
         AppendLine(source, indent + 1, "return;");
         AppendLine(source, indent, "}");
         source.AppendLine();
         AppendLine(source, indent, "while (bits != 0)");
         AppendLine(source, indent, "{");
         AppendLine(source, indent + 1, "var __starEcsIndex = (int)(global::System.Runtime.Intrinsics.X86.Bmi1.X64.TrailingZeroCount(bits) & 63);");
-        EmitCallbackInvocation(source, indent + 1, query, entity);
+        var generation = "global::System.Threading.Volatile.Read(ref __starEcsGenerations[__starEcsIndex])";
+        EmitCallbackInvocation(source, indent + 1, query, CreateEntity(archetype, "first + __starEcsIndex", generation), static component => "__starEcsComponent" + component + "[__starEcsIndex]");
         AppendLine(source, indent + 1, "bits = global::System.Runtime.Intrinsics.X86.Bmi1.X64.ResetLowestSetBit(bits);");
         AppendLine(source, indent, "}");
         indent--;
@@ -301,10 +294,44 @@ public sealed class EcsGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// The callback call. A per-entity query passes the references at <c>__starEcsIndex</c> of its word's spans and the handle; a vectorized one passes its
-    /// batch and spans over the piece (batched queries spec C4, D14).
+    /// A full word, unrolled eight slots at a time. Each span's start is taken as a ref once, and the slots are reached by fixed offsets from it below 64, which the
+    /// span's checked length of 64 keeps in range; written as span indexes, the JIT could not prove an offset index in range and checked every one.
     /// </summary>
-    private static void EmitCallbackInvocation(StringBuilder source, int indent, QueryModel query, string entity)
+    private static void EmitFullWord(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, string? archetype)
+    {
+        for (var index = 0; index < components.Length; index++)
+        {
+            AppendLine(source, indent, "ref var __starEcsRef" + index + " = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent" + index + ");");
+        }
+
+        if (query.ReadsGenerations)
+        {
+            AppendLine(source, indent, "ref var __starEcsGenerationRef = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsGenerations);");
+        }
+
+        AppendLine(source, indent, "for (nint __starEcsGroup = 0; __starEcsGroup < 64; __starEcsGroup += 8)");
+        AppendLine(source, indent, "{");
+        for (var offset = 0; offset < 8; offset++)
+        {
+            var slot = offset == 0 ? "__starEcsGroup" : "__starEcsGroup + " + offset;
+            var generation = "global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, " + slot + "))";
+            var entity = CreateEntity(archetype, "first + (int)(" + slot + ")", generation);
+            EmitCallbackInvocation(source, indent + 1, query, entity, component => "global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef" + component + ", " + slot + ")");
+        }
+
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+    }
+
+    private static string CreateEntity(string? archetype, string slot, string generation) => archetype is null
+        ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, " + slot + ", " + generation + ")"
+        : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(" + slot + ", " + generation + ")";
+
+    /// <summary>
+    /// The callback call. A per-entity query passes references to the slot's components, each the expression <paramref name="component"/> gives for the
+    /// component's index, and the handle; a vectorized one passes its batch and spans over the piece (batched queries spec C4, D14).
+    /// </summary>
+    private static void EmitCallbackInvocation(StringBuilder source, int indent, QueryModel query, string entity, Func<int, string>? component)
     {
         var archetype = query.HasSingleArchetype ? query.Archetypes[0] : null;
         var arguments = new List<string>(query.Parameters.Length);
@@ -318,10 +345,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
                     arguments.Add(entity);
                     break;
                 case QueryParameterKind.Read:
-                    arguments.Add("in __starEcsComponent" + componentIndex++ + "[__starEcsIndex]");
+                    arguments.Add("in " + component!(componentIndex++));
                     break;
                 case QueryParameterKind.Write:
-                    arguments.Add("ref __starEcsComponent" + componentIndex++ + "[__starEcsIndex]");
+                    arguments.Add("ref " + component!(componentIndex++));
                     break;
                 case QueryParameterKind.Uniform:
                     arguments.Add("_uniform" + uniformIndex++);
