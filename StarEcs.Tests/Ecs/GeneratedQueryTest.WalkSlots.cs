@@ -88,11 +88,46 @@ public partial class GeneratedQueryTest
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => Walk(alive, [filter], [], start, end));
         }
 
-        private static int[] Walk(ulong[] alive, ulong[][] required, ulong[][] excluded, int start, int end)
+        [TestMethod]
+        [DataRow(0, 512, DisplayName = "two whole blocks")]
+        [DataRow(64, 448, DisplayName = "head and tail words")]
+        [DataRow(8, 40, DisplayName = "inside one word")]
+        [DataRow(248, 264, DisplayName = "across a block edge")]
+        public void WalkSlots_AnySlotRange_PassesEachNonEmptyWordOnceAlignedWithOnlyItsInRangeBits(int start, int end)
+        {
+            ulong[] alive = RandomWords(3);
+
+            var words = WalkWords(alive, [], [], start, end);
+
+            var expected = Enumerable.Range(0, Words)
+                .Select(word => (First: word << 6, Bits: alive[word] & RangeBits(word << 6, start, end)))
+                .Where(static word => word.Bits != 0)
+                .ToArray();
+            CollectionAssert.AreEqual(expected, words.ToArray());
+        }
+
+        private static int[] Walk(ulong[] alive, ulong[][] required, ulong[][] excluded, int start, int end) =>
+            [.. WalkWords(alive, required, excluded, start, end).SelectMany(static word => Enumerable.Range(0, 64)
+                .Where(bit => (word.Bits & (1UL << bit)) != 0)
+                .Select(bit => word.First + bit))];
+
+        private static List<(int First, ulong Bits)> WalkWords(ulong[] alive, ulong[][] required, ulong[][] excluded, int start, int end)
         {
             var visitor = new Recorder([]);
             global::StarEcs.GeneratedQuery.WalkSlots(ref visitor, alive, required, excluded, start, end);
-            return [.. visitor.Slots];
+            return visitor.Words;
+        }
+
+        /// <summary>The bits of the word starting at <paramref name="first"/> that lie in the slot range.</summary>
+        private static ulong RangeBits(int first, int start, int end)
+        {
+            var bits = 0UL;
+            for (var bit = 0; bit < 64; bit++)
+            {
+                if (first + bit >= start && first + bit < end) bits |= 1UL << bit;
+            }
+
+            return bits;
         }
 
         private static ulong[] RandomWords(int seed)
@@ -110,11 +145,11 @@ public partial class GeneratedQueryTest
         private static int[] SetSlots(ulong[] words, int start, int end) =>
             [.. Enumerable.Range(start, end - start).Where(slot => (words[slot >> 6] & (1UL << slot)) != 0)];
 
-        private readonly struct Recorder(List<int> slots) : global::StarEcs.ISlotVisitor
+        private readonly struct Recorder(List<(int First, ulong Bits)> words) : global::StarEcs.ISlotVisitor
         {
-            internal List<int> Slots { get; } = slots;
+            internal List<(int First, ulong Bits)> Words { get; } = words;
 
-            public void Visit(int slot) => Slots.Add(slot);
+            public void VisitWord(int first, ulong bits) => Words.Add((first, bits));
         }
     }
 }

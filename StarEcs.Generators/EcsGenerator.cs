@@ -182,7 +182,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         "[" + string.Join(", ", tags.Select(tag => "global::StarEcs.GeneratedQuery.GetTagWords<TWorld, " + archetype + ", " + tag + ">()")) + "]";
 
     /// <summary>
-    /// The work the walk calls: it holds the arrays and arguments one range needs and invokes the callback for a slot, or for a vectorized query for a piece
+    /// The work the walk calls: it holds the arrays and arguments one range needs and invokes the callback for each slot of a word, or for a vectorized query for a piece
     /// (batched queries spec C4). The walk is generic over it, so the JIT specializes the walk per query and can inline the callback. Generations are read
     /// only here, for a visited slot or a requested handle.
     /// </summary>
@@ -239,20 +239,70 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         AppendLine(source, indent, "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
-        AppendLine(source, indent, query.IsVectorized ? "public void Visit(global::StarEcs.QueryBatch batch)" : "public void Visit(int slot)");
+        if (query.IsVectorized)
+        {
+            AppendLine(source, indent, "public void Visit(global::StarEcs.QueryBatch batch)");
+            AppendLine(source, indent, "{");
+            EmitCallbackInvocation(source, indent + 1, query, entity: string.Empty);
+            AppendLine(source, indent, "}");
+        }
+        else
+        {
+            EmitVisitWord(source, indent, query, components, archetype);
+        }
+
+        indent--;
+        AppendLine(source, indent, "}");
+    }
+
+    /// <summary>
+    /// A per-entity visitor's word: its arrays viewed as 64-element spans from the word's first slot, so the indexes below 64 need no bounds checks. A full
+    /// word is a plain loop; any other is walked by its set bits, each index masked to 0–63 so the JIT can prove it. A generation is read only when the
+    /// callback takes the entity handle.
+    /// </summary>
+    private static void EmitVisitWord(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, string? archetype)
+    {
+        AppendLine(source, indent, "public void VisitWord(int first, ulong bits)");
         AppendLine(source, indent, "{");
-        var generation = "global::System.Threading.Volatile.Read(ref _generations[slot])";
-        EmitCallbackInvocation(source, indent + 1, query, archetype is null
-            ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, slot, " + generation + ")"
-            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(slot, " + generation + ")");
+        indent++;
+        for (var index = 0; index < components.Length; index++)
+        {
+            var span = components[index].Kind == QueryParameterKind.Write ? "global::System.Span<" : "global::System.ReadOnlySpan<";
+            AppendLine(source, indent, "var __starEcsComponent" + index + " = new " + span + components[index].Type + ">(_component" + index + ", first, 64);");
+        }
+
+        if (query.ReadsGenerations)
+        {
+            AppendLine(source, indent, "var __starEcsGenerations = new global::System.Span<uint>(_generations, first, 64);");
+        }
+
+        var generation = "global::System.Threading.Volatile.Read(ref __starEcsGenerations[__starEcsIndex])";
+        var entity = archetype is null
+            ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, first + __starEcsIndex, " + generation + ")"
+            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(first + __starEcsIndex, " + generation + ")";
+        AppendLine(source, indent, "if (bits == ulong.MaxValue)");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "for (var __starEcsIndex = 0; __starEcsIndex < 64; __starEcsIndex++)");
+        AppendLine(source, indent + 1, "{");
+        EmitCallbackInvocation(source, indent + 2, query, entity);
+        AppendLine(source, indent + 1, "}");
+        source.AppendLine();
+        AppendLine(source, indent + 1, "return;");
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+        AppendLine(source, indent, "while (bits != 0)");
+        AppendLine(source, indent, "{");
+        AppendLine(source, indent + 1, "var __starEcsIndex = (int)(global::System.Runtime.Intrinsics.X86.Bmi1.X64.TrailingZeroCount(bits) & 63);");
+        EmitCallbackInvocation(source, indent + 1, query, entity);
+        AppendLine(source, indent + 1, "bits = global::System.Runtime.Intrinsics.X86.Bmi1.X64.ResetLowestSetBit(bits);");
         AppendLine(source, indent, "}");
         indent--;
         AppendLine(source, indent, "}");
     }
 
     /// <summary>
-    /// The callback call. A per-entity query passes the slot's references and handle; a vectorized one passes its batch and spans over the piece (batched
-    /// queries spec C4, D14).
+    /// The callback call. A per-entity query passes the references at <c>__starEcsIndex</c> of its word's spans and the handle; a vectorized one passes its
+    /// batch and spans over the piece (batched queries spec C4, D14).
     /// </summary>
     private static void EmitCallbackInvocation(StringBuilder source, int indent, QueryModel query, string entity)
     {
@@ -268,10 +318,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
                     arguments.Add(entity);
                     break;
                 case QueryParameterKind.Read:
-                    arguments.Add("in _component" + componentIndex++ + "[slot]");
+                    arguments.Add("in __starEcsComponent" + componentIndex++ + "[__starEcsIndex]");
                     break;
                 case QueryParameterKind.Write:
-                    arguments.Add("ref _component" + componentIndex++ + "[slot]");
+                    arguments.Add("ref __starEcsComponent" + componentIndex++ + "[__starEcsIndex]");
                     break;
                 case QueryParameterKind.Uniform:
                     arguments.Add("_uniform" + uniformIndex++);

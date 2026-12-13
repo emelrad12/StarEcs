@@ -14,11 +14,15 @@ public interface IArchetypeRangeJob
     void ExecuteRange<TArchetype>(int archetypeId, int start, int end) where TArchetype : struct, IArchetype;
 }
 
-/// <summary>A generated query's per-slot work: the walk calls <see cref="Visit"/> for each slot it visits, specialized per visitor struct.</summary>
+/// <summary>
+/// A per-entity query's work: the walk calls <see cref="VisitWord"/> for each 64-slot word with a slot to visit, specialized per visitor struct. The
+/// generated visitor views its arrays as 64-element spans from <c>first</c>, so the indexes it takes from <c>bits</c> need no bounds checks.
+/// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public interface ISlotVisitor
 {
-    void Visit(int slot);
+    /// <summary>Visits slot <paramref name="first"/> + <c>i</c> for every set bit <c>i</c> of <paramref name="bits"/>, in ascending order.</summary>
+    void VisitWord(int first, ulong bits);
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -62,7 +66,7 @@ public static class GeneratedQuery
     /// Visits every slot from <paramref name="startSlot"/> to <paramref name="endSlot"/> whose bit is set in <paramref name="alive"/> and in every
     /// <paramref name="required"/> array and clear in every <paramref name="excluded"/> array, in ascending order (batched queries spec C3, C4; entity tags
     /// spec C17, C20). The range is walked in aligned 256-slot blocks, each combined with AVX2 and skipped when empty; the blocks at the range's edges are
-    /// clipped to it. A full word visits its 64 slots directly, and any other is walked by its set bits.
+    /// clipped to it. Each non-empty word goes to the visitor whole, which loops over its bits with its arrays seen as 64-element spans.
     /// </summary>
     // Optimized from the first call: a query's range runs one call, so tiering would leave short ranges in unoptimized code (2026-12-12 measurement).
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -83,13 +87,13 @@ public static class GeneratedQuery
                 continue;
             }
 
-            var word = block << 2;
+            var first = block << BlockShift;
             for (var lane = 0; lane < 4; lane++)
             {
                 var laneBits = bits.GetElement(lane);
                 if (laneBits != 0)
                 {
-                    VisitWord(ref local, laneBits, word + lane);
+                    local.VisitWord(first + (lane << 6), laneBits);
                 }
             }
         }
@@ -350,27 +354,6 @@ public static class GeneratedQuery
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<ulong> LoadBlock(ulong[] words, int word) => Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(words), (nuint)word);
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void VisitWord<TVisitor>(ref TVisitor visitor, ulong bits, int word) where TVisitor : struct, ISlotVisitor
-    {
-        var first = word << 6;
-        if (bits == ulong.MaxValue)
-        {
-            for (var bit = 0; bit < 64; bit++)
-            {
-                visitor.Visit(first + bit);
-            }
-
-            return;
-        }
-
-        while (bits != 0)
-        {
-            visitor.Visit(first + (int)Bmi1.X64.TrailingZeroCount(bits));
-            bits = Bmi1.X64.ResetLowestSetBit(bits);
-        }
-    }
 
     private static void ThrowIfShort(ReadOnlySpan<ulong[]> arrays, long endWord)
     {
