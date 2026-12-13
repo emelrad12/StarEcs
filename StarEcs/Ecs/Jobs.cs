@@ -69,7 +69,9 @@ public static class GeneratedQuery
     /// clipped to it. Each non-empty word goes to the visitor whole, which loops over its bits with its arrays seen as 64-element spans.
     /// </summary>
     // Optimized from the first call: a query's range runs one call, so tiering would leave short ranges in unoptimized code (2026-12-12 measurement).
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    // Never inlined: with tiering on, the caller's Tier1 compile inlined the walk, ran out of inline budget, and called the per-block helpers out of line
+    // (2026-12-13, 100k entities, c1 += c2: a 256-slot vector query took 17.1 us tiered against 12.2 us untiered; see the vectorized queries spec).
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static void WalkSlots<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
         where TVisitor : struct, ISlotVisitor
     {
@@ -87,31 +89,25 @@ public static class GeneratedQuery
                 continue;
             }
 
-            // The four words are read out of the block at once: read in a loop over the lanes, the JIT stored the whole vector to the stack and loaded one
-            // word back on every pass, which cost a fifth of a 50% scattered tag query (2026-12-13 measurement).
+            // The four words are read out of the block at once and rotated through registers by one loop. Indexing the vector inside the loop made the JIT
+            // store it to the stack and load one word back on every pass, which cost a fifth of a 50% scattered tag query; visiting the four words by name
+            // instead put four copies of the visitor's unrolled loops in this method, and past the JIT's inlining budget the callback became a call at
+            // most of them (2026-12-13 measurements).
             var first = block << BlockShift;
-            var word0 = bits.GetElement(0);
-            var word1 = bits.GetElement(1);
-            var word2 = bits.GetElement(2);
-            var word3 = bits.GetElement(3);
-            if (word0 != 0)
+            var word = bits.GetElement(0);
+            var next1 = bits.GetElement(1);
+            var next2 = bits.GetElement(2);
+            var next3 = bits.GetElement(3);
+            for (var lane = 0; lane < 4; lane++, first += 64)
             {
-                local.VisitWord(first, word0);
-            }
+                if (word != 0)
+                {
+                    local.VisitWord(first, word);
+                }
 
-            if (word1 != 0)
-            {
-                local.VisitWord(first + 64, word1);
-            }
-
-            if (word2 != 0)
-            {
-                local.VisitWord(first + 128, word2);
-            }
-
-            if (word3 != 0)
-            {
-                local.VisitWord(first + 192, word3);
+                word = next1;
+                next1 = next2;
+                next2 = next3;
             }
         }
 
@@ -125,7 +121,8 @@ public static class GeneratedQuery
     /// ends on multiples of the query's batch size, which the vector size divides, so no piece straddles the range's edges. The vector size is a constant of
     /// the visitor type, so the JIT compiles this walk once per size, with its piece loops unrolled.
     /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    // Optimized from the first call and never inlined, as WalkSlots is.
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static void WalkBatches<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
         where TVisitor : struct, IBatchVisitor
     {
