@@ -3,6 +3,7 @@ using Perfolizer.Mathematics.OutlierDetection;
 
 namespace StarEcs.Benchmarks;
 
+[Config(typeof(QuickJobConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 [MinColumn]

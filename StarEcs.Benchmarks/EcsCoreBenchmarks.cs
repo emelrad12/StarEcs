@@ -2,6 +2,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace StarEcs.Benchmarks;
 
+[Config(typeof(QuickJobConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 public class EcsCoreBenchmarks
@@ -189,6 +190,7 @@ public class EcsCoreBenchmarks
     }
 }
 
+[Config(typeof(QuickJobConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 public class EcsMutationBenchmarks

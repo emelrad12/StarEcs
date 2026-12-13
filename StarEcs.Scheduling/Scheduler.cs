@@ -10,8 +10,10 @@ public static unsafe partial class Scheduler
 
     public static void Initialize() => Initialize(SchedulerThreadingMode.MultiThreaded);
 
+    /// <summary>Starts the scheduler. A machine without the x86-64-v3 baseline is refused first, before anything starts (platform baseline spec C3).</summary>
     public static void Initialize(SchedulerThreadingMode mode)
     {
+        PlatformBaseline.EnsureSupported();
         if (mode is not SchedulerThreadingMode.MultiThreaded and not SchedulerThreadingMode.SingleThreaded)
         {
             throw new ArgumentOutOfRangeException(nameof(mode));

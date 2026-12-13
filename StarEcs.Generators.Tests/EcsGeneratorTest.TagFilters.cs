@@ -5,8 +5,8 @@ namespace StarEcs.Generators.Tests;
 public partial class EcsGeneratorTest
 {
     /// <summary>
-    /// Tag filters add a per-slot test resolved outside the loop, and nothing else; a query without filters emits exactly what it did before tags (entity
-    /// tags spec P9, P10).
+    /// Every generated query walks the alive words through the runtime walk, passing the filter tags' words to it (entity tags spec C15, C20, P15). A query
+    /// without filters emits no tag code, and the generation is read only for visited slots, when the callback takes the entity.
     /// </summary>
     [TestClass]
     public class TagFilters
@@ -32,20 +32,32 @@ public partial class EcsGeneratorTest
         }
 
         [TestMethod]
-        [DataRow("[Query(typeof(Ship)), IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", DisplayName = "one archetype")]
-        [DataRow("[Query(typeof(Ship), typeof(Ship2)), IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", DisplayName = "named archetypes")]
-        [DataRow("[Query, IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", DisplayName = "argument-free")]
-        public void Generate_QueryWithFilters_ResolvesTheFilterOutsideTheLoopAndTestsEachSlot(string attribute)
+        public void Generate_UnfilteredQuery_WalksTheAliveWords()
+        {
+            var result = GeneratorTestHost.Run(Snippet("[Query(typeof(Ship))]"));
+
+            GeneratorAssert.NoCompilationErrors(result);
+            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, global::Game.Ship>()");
+            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.WalkWords(");
+            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetUsedWords<");
+            Assert.DoesNotContain("for (var slot", result.GeneratedSource);
+            Assert.DoesNotContain("GetGenerations", result.GeneratedSource);
+        }
+
+        [TestMethod]
+        [DataRow("[Query(typeof(Ship)), IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", "global::Game.Ship", DisplayName = "one archetype")]
+        [DataRow("[Query(typeof(Ship), typeof(Ship2)), IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", "__StarEcsArchetype", DisplayName = "named archetypes")]
+        [DataRow("[Query, IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", "__StarEcsArchetype", DisplayName = "argument-free")]
+        public void Generate_QueryWithFilters_PassesRequiredAndExcludedTagWordsToTheWalk(string attribute, string archetype)
         {
             var result = GeneratorTestHost.Run(Snippet(attribute));
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "__StarEcsMoveStateIfTags = new global::System.Type[] { typeof(global::Game.Dead) };");
-            StringAssert.Contains(source, "__StarEcsMoveStateIfNotTags = new global::System.Type[] { typeof(global::Game.Hidden) };");
-            Assert.IsLessThan(source.IndexOf("for (var slot", StringComparison.Ordinal), source.IndexOf("global::StarEcs.GeneratedQuery.GetTagFilter<", StringComparison.Ordinal));
-            StringAssert.Contains(source, "if (!__starEcsTags.Matches(slot))");
+            StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Dead>()]");
+            StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Hidden>()]");
+            StringAssert.Contains(source, "global::StarEcs.GeneratedQuery.WalkWords(");
         }
 
         [TestMethod]
@@ -58,12 +70,26 @@ public partial class EcsGeneratorTest
                 "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags);");
         }
 
-        private static string Snippet(string attribute) => Schema + $$"""
+        [TestMethod]
+        [DataRow("[Query(typeof(Ship))]", "Entity<TWorld, Ship> entity, ", DisplayName = "one archetype")]
+        [DataRow("[Query]", "Entity<TWorld> entity, ", DisplayName = "argument-free")]
+        public void Generate_EntityParameter_ReadsTheGenerationOnlyForVisitedSlots(string attribute, string entity)
+        {
+            var result = GeneratorTestHost.Run(Snippet(attribute, entity));
+
+            GeneratorAssert.NoCompilationErrors(result);
+            string source = result.GeneratedSource;
+            int visit = source.IndexOf("public void Visit(int slot)", StringComparison.Ordinal);
+            Assert.IsGreaterThan(-1, visit);
+            Assert.IsGreaterThan(visit, source.IndexOf("global::System.Threading.Volatile.Read(ref _generations[slot])", StringComparison.Ordinal));
+        }
+
+        private static string Snippet(string attribute, string entity = "") => Schema + $$"""
 
             [WithComponent(typeof(Position)), WithTag(typeof(Dead), typeof(Hidden))] public struct Ship2 : IArchetype;
             public static partial class QuerySystem
             {
-                {{attribute}} private static void Move<TWorld>(ref Position position) where TWorld : struct, IWorld { }
+                {{attribute}} private static void Move<TWorld>({{entity}}ref Position position) where TWorld : struct, IWorld { }
             }
             """;
     }

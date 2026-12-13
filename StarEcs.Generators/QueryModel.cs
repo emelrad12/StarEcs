@@ -36,7 +36,7 @@ internal sealed record QueryModel(
     /// <summary>A query over exactly one archetype keeps the direct single-archetype job and typed entity.</summary>
     internal bool HasSingleArchetype => Archetypes.Length == 1;
 
-    /// <summary>Whether the query filters entities by tag. A query without filters emits exactly what it did before tags existed (entity tags spec P10).</summary>
+    /// <summary>Whether the query filters entities by tag. A query without filters emits no tag code (entity tags spec P10).</summary>
     internal bool HasTagFilters => IfTags.Length != 0 || IfNotTags.Length != 0;
 
     /// <summary>The model of a query whose shape is valid, or null. Membership is not proven here: the analyzer reports it (I2).</summary>

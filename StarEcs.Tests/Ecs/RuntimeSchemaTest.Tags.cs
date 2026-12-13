@@ -156,18 +156,17 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
-        [DataRow(0, 0, DisplayName = "no tags")]
-        [DataRow(1, 1, DisplayName = "one tag")]
-        [DataRow(64, 1, DisplayName = "64 tags")]
-        [DataRow(65, 2, DisplayName = "65 tags")]
-        public void Build_TagCount_GivesTheStride(int count, int stride)
+        [DataRow(0, DisplayName = "no tags")]
+        [DataRow(1, DisplayName = "one tag")]
+        [DataRow(64, DisplayName = "64 tags")]
+        [DataRow(65, DisplayName = "65 tags")]
+        public void Build_ManyTags_GivesTheArchetypeEveryTag(int count)
         {
             string tags = string.Concat(Enumerable.Range(0, count).Select(index => $"[Tag, PartOf(typeof(Ship))] public struct Tag{index:D2}; "));
 
             RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(tags + "public struct Ship : IArchetype;"));
 
             Assert.HasCount(count, schema.Archetypes.Single().Tags);
-            Assert.AreEqual(stride, schema.Archetypes.Single().TagStride);
         }
 
         [TestMethod]

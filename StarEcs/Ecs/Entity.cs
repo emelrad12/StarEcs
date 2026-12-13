@@ -60,13 +60,13 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     }
 
     /// <inheritdoc />
-    public bool HasTag<TTag>() where TTag : struct => TagBits.Has(ref TagWord<TTag>(out int index), index);
+    public bool HasTag<TTag>() where TTag : struct => TagBits.Has(ref TagWord<TTag>(), _slot);
 
     /// <inheritdoc />
-    public void SetTag<TTag>() where TTag : struct => TagBits.Set(ref TagWord<TTag>(out int index), index);
+    public void SetTag<TTag>() where TTag : struct => TagBits.Set(ref TagWord<TTag>(), _slot);
 
     /// <inheritdoc />
-    public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(out int index), index);
+    public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(), _slot);
 
     /// <summary>The same entity as a world handle. An entity of another world throws; a none handle narrows to none.</summary>
     public Entity<TWorld> As<TWorld>() where TWorld : struct, IWorld
@@ -170,13 +170,12 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     }
 
     /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the table spanning every world. None or a tag the archetype lacks throws.</summary>
-    private ref ulong TagWord<TTag>(out int index) where TTag : struct
+    private ref ulong TagWord<TTag>() where TTag : struct
     {
         ThrowIfNone();
         TagEntry entry = TagTable<TTag>.Find(_worldId, _archetypeId);
         ulong[] words = entry.Words ?? throw TagBits.Missing<TTag>(_archetypeId);
-        index = entry.Index;
-        return ref TagBits.Word(words, entry.Stride, index, _slot);
+        return ref TagBits.Word(words, _slot);
     }
 
     /// <summary>A none handle names no world to destroy in, so a destroy rejects it as an invalid entity, as the world handle's path does.</summary>
@@ -255,13 +254,13 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     }
 
     /// <inheritdoc />
-    public bool HasTag<TTag>() where TTag : struct => TagBits.Has(ref TagWord<TTag>(out int index), index);
+    public bool HasTag<TTag>() where TTag : struct => TagBits.Has(ref TagWord<TTag>(), _slot);
 
     /// <inheritdoc />
-    public void SetTag<TTag>() where TTag : struct => TagBits.Set(ref TagWord<TTag>(out int index), index);
+    public void SetTag<TTag>() where TTag : struct => TagBits.Set(ref TagWord<TTag>(), _slot);
 
     /// <inheritdoc />
-    public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(out int index), index);
+    public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(), _slot);
 
     /// <summary>The same entity as a typed handle. An entity of another archetype throws; a none handle narrows to none. An archetype outside the schema throws.</summary>
     public Entity<TWorld, TArchetype> As<TArchetype>() where TArchetype : struct, IArchetype
@@ -322,13 +321,12 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     }
 
     /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the world's table. None or a tag the archetype lacks throws.</summary>
-    private ref ulong TagWord<TTag>(out int index) where TTag : struct
+    private ref ulong TagWord<TTag>() where TTag : struct
     {
         ThrowIfDefault();
         TagEntry entry = TagTable<TWorld, TTag>.Find(_archetypeId);
         ulong[] words = entry.Words ?? throw TagBits.Missing<TTag>(_archetypeId);
-        index = entry.Index;
-        return ref TagBits.Word(words, entry.Stride, index, _slot);
+        return ref TagBits.Word(words, _slot);
     }
 }
 
@@ -382,13 +380,13 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     /// Whether this entity's <typeparamref name="TTag"/> is set. The analyzer proves the archetype declares the tag (SECS015); the access is bounds-checked
     /// and a none handle throws, but liveness is not checked.
     /// </summary>
-    public bool HasTag<TTag>() where TTag : struct => TagBits.Has(ref TagWord<TTag>(out int index), index);
+    public bool HasTag<TTag>() where TTag : struct => TagBits.Has(ref TagWord<TTag>(), _slot);
 
     /// <summary>Sets this entity's <typeparamref name="TTag"/> atomically; setting a set tag does nothing. Checked as <see cref="HasTag{TTag}"/> is.</summary>
-    public void SetTag<TTag>() where TTag : struct => TagBits.Set(ref TagWord<TTag>(out int index), index);
+    public void SetTag<TTag>() where TTag : struct => TagBits.Set(ref TagWord<TTag>(), _slot);
 
     /// <summary>Clears this entity's <typeparamref name="TTag"/> atomically; clearing a clear tag does nothing. Checked as <see cref="HasTag{TTag}"/> is.</summary>
-    public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(out int index), index);
+    public void ClearTag<TTag>() where TTag : struct => TagBits.Clear(ref TagWord<TTag>(), _slot);
 
     public bool Equals(Entity<TWorld, TArchetype> other) => _slot == other._slot && _generation == other._generation;
 
@@ -427,13 +425,15 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
         }
     }
 
-    /// <summary>The word holding this entity's <typeparamref name="TTag"/>, straight from the archetype's static storage. None or a tag the archetype lacks throws.</summary>
+    /// <summary>
+    /// The word holding this entity's <typeparamref name="TTag"/>, straight from the tag's static bit array (P14). None, a tag the archetype lacks, or an
+    /// inactive world throws.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private ref ulong TagWord<TTag>(out int index) where TTag : struct
+    private ref ulong TagWord<TTag>() where TTag : struct
     {
         ThrowIfNone();
-        index = Tag<TArchetype, TTag>.Id;
-        return ref TagBits.Word(ArchetypeState<TWorld, TArchetype>.TagWords, ArchetypeState<TWorld, TArchetype>.TagStride, index, _slot);
+        return ref TagBits.Word(TagArray<TWorld, TArchetype, TTag>.Words ?? throw TagBits.Missing<TArchetype, TTag>(), _slot);
     }
 }
 

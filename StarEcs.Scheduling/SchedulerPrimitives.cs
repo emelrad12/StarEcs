@@ -68,16 +68,7 @@ internal struct WorkerIdleBackoff
     internal readonly bool ShouldSleep(long timestamp) => timestamp >= _sleepAtTimestamp;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void LowPowerPause()
-    {
-        if (X86Base.IsSupported)
-        {
-            X86Base.Pause();
-            return;
-        }
-
-        Thread.SpinWait(1);
-    }
+    internal static void LowPowerPause() => X86Base.Pause();
 
     internal static WorkerIdleBackoff CreateForCurrentPlatform() => new(Stopwatch.Frequency);
 }

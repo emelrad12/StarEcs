@@ -1,5 +1,8 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using StarEcs.Scheduling;
 
 namespace StarEcs;
@@ -9,6 +12,13 @@ namespace StarEcs;
 public interface IArchetypeRangeJob
 {
     void ExecuteRange<TArchetype>(int archetypeId, int start, int end) where TArchetype : struct, IArchetype;
+}
+
+/// <summary>A generated query's per-slot work: the walk calls <see cref="Visit"/> for each slot it visits, specialized per visitor struct.</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public interface ISlotVisitor
+{
+    void Visit(int slot);
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -30,6 +40,85 @@ public static class GeneratedQuery
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static uint[] GetGenerations<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         ArchetypeState<TWorld, TArchetype>.Generations;
+
+    /// <summary>The number of 64-slot words a query over the archetype schedules: <c>ceil(UsedLength / 64)</c> (entity tags spec P15).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int GetUsedWords<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype => (ArchetypeState<TWorld, TArchetype>.UsedLength + 63) >> 6;
+
+    /// <summary>The archetype's alive bits, which every generated query walks (C15).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong[] GetAliveWords<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype => ArchetypeState<TWorld, TArchetype>.AliveWords;
+
+    /// <summary>The tag's bits in the archetype, or the archetype's all-zero words when it lacks the tag, which only an excluded tag can (P16).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong[] GetTagWords<TWorld, TArchetype, TTag>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TTag : struct =>
+        TagArray<TWorld, TArchetype, TTag>.Words ?? ArchetypeState<TWorld, TArchetype>.ZeroWords;
+
+    /// <summary>
+    /// Visits every slot in words <paramref name="startWord"/> to <paramref name="endWord"/> whose bit is set in <paramref name="alive"/> and in every
+    /// <paramref name="required"/> array and clear in every <paramref name="excluded"/> array, in ascending order (entity tags spec C17, C20, P15). Whole
+    /// 4-word blocks are combined with AVX2 and skipped when empty; words at the range edges are combined one at a time. A full word visits its 64 slots
+    /// directly, and any other is walked by its set bits.
+    /// </summary>
+    // Optimized from the first call: a query's range runs one call, so tiering would leave short ranges in unoptimized code (2026-12-12 measurement).
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void WalkWords<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startWord, int endWord)
+        where TVisitor : struct, ISlotVisitor
+    {
+        // The block loads below skip bounds checks, so every array must cover the range rounded up to its last 4-word block, as the padded storage does.
+        var blockEnd = (endWord + 3) & ~3;
+        if ((uint)startWord > (uint)endWord || alive.Length < blockEnd)
+        {
+            throw new ArgumentOutOfRangeException(nameof(endWord), $"Words {startWord} to {endWord} are outside the alive words.");
+        }
+
+        ThrowIfShort(required, blockEnd);
+        ThrowIfShort(excluded, blockEnd);
+
+        // A local copy lets the JIT keep the visitor's arrays in registers; through the reference it reloads them for every slot, since the callback's
+        // writes could alias it. The copy is written back, so a visitor that keeps state still sees its own updates.
+        var local = visitor;
+        var word = startWord;
+        for (; word < endWord && (word & 3) != 0; word++)
+        {
+            VisitWord(ref local, CombineWord(alive, required, excluded, word), word);
+        }
+
+        for (; word + 4 <= endWord; word += 4)
+        {
+            var block = LoadBlock(alive, word);
+            foreach (var words in required)
+            {
+                block &= LoadBlock(words, word);
+            }
+
+            foreach (var words in excluded)
+            {
+                block = Vector256.AndNot(block, LoadBlock(words, word));
+            }
+
+            if (Avx.TestZ(block, block))
+            {
+                continue;
+            }
+
+            for (var lane = 0; lane < 4; lane++)
+            {
+                var bits = block.GetElement(lane);
+                if (bits != 0)
+                {
+                    VisitWord(ref local, bits, word + lane);
+                }
+            }
+        }
+
+        for (; word < endWord; word++)
+        {
+            VisitWord(ref local, CombineWord(alive, required, excluded, word), word);
+        }
+
+        visitor = local;
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static TComponent[] GetComponents<TWorld, TArchetype, TComponent>()
@@ -65,14 +154,6 @@ public static class GeneratedQuery
         return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags));
     }
 
-    /// <summary>
-    /// A filtered query's tag test for one archetype, resolved outside the per-slot loop. The masks are resolved once per query and archetype; the words are
-    /// the archetype's current tag words.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static TagFilter GetTagFilter<TWorld, TArchetype, TJob>(Type[] ifTags, Type[] ifNotTags) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
-        new(ArchetypeState<TWorld, TArchetype>.TagWords, ArchetypeState<TWorld, TArchetype>.TagStride, TagFilterTerms<TJob, TArchetype>.Get(ifTags, ifNotTags));
-
     /// <summary>Schedules a query over exactly the named archetypes, as one job. A named archetype outside the schema throws.</summary>
     public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
     {
@@ -95,7 +176,7 @@ public static class GeneratedQuery
 
             storages.Add(storage);
             starts.Add(total);
-            total = checked(total + storage.UsedLength);
+            total = checked(total + storage.UsedWords);
         }
 
         if (storages.Count == 0)
@@ -106,9 +187,60 @@ public static class GeneratedQuery
         starts.Add(total);
         return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, [.. storages], [.. starts]), 0, total);
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<ulong> LoadBlock(ulong[] words, int word) => Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(words), (nuint)word);
+
+    private static ulong CombineWord(ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int word)
+    {
+        var bits = alive[word];
+        foreach (var words in required)
+        {
+            bits &= words[word];
+        }
+
+        foreach (var words in excluded)
+        {
+            bits &= ~words[word];
+        }
+
+        return bits;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void VisitWord<TVisitor>(ref TVisitor visitor, ulong bits, int word) where TVisitor : struct, ISlotVisitor
+    {
+        var first = word << 6;
+        if (bits == ulong.MaxValue)
+        {
+            for (var bit = 0; bit < 64; bit++)
+            {
+                visitor.Visit(first + bit);
+            }
+
+            return;
+        }
+
+        while (bits != 0)
+        {
+            visitor.Visit(first + (int)Bmi1.X64.TrailingZeroCount(bits));
+            bits = Bmi1.X64.ResetLowestSetBit(bits);
+        }
+    }
+
+    private static void ThrowIfShort(ReadOnlySpan<ulong[]> arrays, int blockEnd)
+    {
+        foreach (var words in arrays)
+        {
+            if (words.Length < blockEnd)
+            {
+                throw new ArgumentOutOfRangeException(nameof(arrays), "A filter's words do not cover the range.");
+            }
+        }
+    }
 }
 
-/// <summary>Runs one job over the concatenated slot ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
+/// <summary>Runs one job over the concatenated word ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
 internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeStorage<TWorld>[] storages, int[] starts) : IRangeJob where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
 {
     public void ExecuteRange(int start, int end)
@@ -170,90 +302,4 @@ internal static class QueryArchetypes<TJob>
     }
 
     private sealed record Cache(RuntimeSchema Schema, int[] ArchetypeIds);
-}
-
-/// <summary>
-/// A filtered query's per-slot tag test for one archetype (entity tags spec P9): one term per tag word the filters touch, each naming the bits that must be
-/// set and the bits that must be clear. A tag the archetype lacks is clear, so it adds no term.
-/// </summary>
-[EditorBrowsable(EditorBrowsableState.Never)]
-public readonly struct TagFilter
-{
-    private readonly ulong[] _words;
-    private readonly int _stride;
-    private readonly TagTerm[] _terms;
-
-    internal TagFilter(ulong[] words, int stride, TagTerm[] terms)
-    {
-        _words = words;
-        _stride = stride;
-        _terms = terms;
-    }
-
-    /// <summary>Whether the slot's tags pass every filter. The query's slot range lies within the archetype's arrays, so its words do too.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool Matches(int slot)
-    {
-        var first = slot * _stride;
-        foreach (var term in _terms)
-        {
-            var word = Volatile.Read(ref _words[first + term.Offset]);
-            if ((word & term.Set) != term.Set || (word & term.Clear) != 0)
-            {
-                return false;
-            }
-        }
-
-        return true;
-    }
-}
-
-/// <summary>The bits one tag word must have set and clear for a slot to pass a tag filter.</summary>
-internal readonly record struct TagTerm(int Offset, ulong Set, ulong Clear);
-
-/// <summary>A filtered query's terms for one archetype, resolved once per query and archetype, and again only when the program's schema changes.</summary>
-internal static class TagFilterTerms<TJob, TArchetype> where TArchetype : struct, IArchetype
-{
-    private static Cache? _cache;
-
-    internal static TagTerm[] Get(Type[] ifTags, Type[] ifNotTags)
-    {
-        RuntimeSchema schema = ProgramState.Schema;
-        Cache? cache = Volatile.Read(ref _cache);
-        if (cache is null || !ReferenceEquals(cache.Schema, schema))
-        {
-            cache = new Cache(schema, Resolve(schema.Archetypes[ArchetypeId<TArchetype>.Get()], ifTags, ifNotTags));
-            Volatile.Write(ref _cache, cache);
-        }
-
-        return cache.Terms;
-    }
-
-    /// <summary>
-    /// Every required tag must exist in the archetype: the analyzer proves it for a named query and matching guarantees it for an argument-free one, so a
-    /// missing one throws. An excluded tag the archetype lacks is never set and adds nothing.
-    /// </summary>
-    private static TagTerm[] Resolve(ArchetypeDescriptor archetype, Type[] ifTags, Type[] ifNotTags)
-    {
-        var terms = new SortedDictionary<int, (ulong Set, ulong Clear)>();
-        foreach (Type tag in ifTags)
-        {
-            int index = archetype.GetTagIndex(tag);
-            if (index < 0) throw new InvalidOperationException($"Archetype {archetype.Type} has no tag {tag}.");
-            var (set, clear) = terms.GetValueOrDefault(index >> 6);
-            terms[index >> 6] = (set | 1UL << index, clear);
-        }
-
-        foreach (Type tag in ifNotTags)
-        {
-            int index = archetype.GetTagIndex(tag);
-            if (index < 0) continue;
-            var (set, clear) = terms.GetValueOrDefault(index >> 6);
-            terms[index >> 6] = (set, clear | 1UL << index);
-        }
-
-        return [.. terms.Select(entry => new TagTerm(entry.Key, entry.Value.Set, entry.Value.Clear))];
-    }
-
-    private sealed record Cache(RuntimeSchema Schema, TagTerm[] Terms);
 }

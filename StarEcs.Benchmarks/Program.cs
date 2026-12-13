@@ -1,7 +1,5 @@
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
-using BenchmarkDotNet.Engines;
-using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
@@ -17,7 +15,6 @@ internal static class Program
             BenchmarkValidator.ValidateAll();
             return;
         }
-
         if (args.Length == 0)
         {
             args = ["--filter", "*"];
@@ -31,13 +28,6 @@ internal static class Program
             .AddValidator(DefaultConfig.Instance.GetValidators().ToArray())
             .AddEventProcessor(table)
             .HideColumns("Job", "OutlierMode")
-            .AddJob(Job.Default
-                .WithStrategy(RunStrategy.Monitoring)
-                .WithLaunchCount(1)
-                .WithWarmupCount(1)
-                .WithIterationCount(2)
-                .WithInvocationCount(1)
-                .WithUnrollFactor(1))
             .WithSummaryStyle(SummaryStyle.Default.WithRatioStyle(RatioStyle.Trend))
             .WithOptions(ConfigOptions.JoinSummary | ConfigOptions.DisableLogFile);
         var summary = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, config).Single();

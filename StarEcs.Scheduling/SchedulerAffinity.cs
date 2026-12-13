@@ -322,11 +322,6 @@ internal static unsafe class SchedulerAffinityDetector
 
     private static bool IsAmdProcessor()
     {
-        if (!X86Base.IsSupported)
-        {
-            return false;
-        }
-
         var (_, ebx, ecx, edx) = X86Base.CpuId(0, 0);
         return ebx == 0x68747541 && edx == 0x69746E65 && ecx == 0x444D4163;
     }

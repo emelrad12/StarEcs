@@ -199,7 +199,7 @@ public partial class EntityFamilyTest
             Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity<RangeWorld>, GameDocked>(outside));
             Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity, GameDocked>(outside));
 
-            CollectionAssert.AreEqual(new ulong[ArchetypeState<RangeWorld, GameShip>.TagWords.Length], ArchetypeState<RangeWorld, GameShip>.TagWords);
+            CollectionAssert.AreEqual(new ulong[4], TagArray<RangeWorld, GameShip, GameDocked>.Words);
         }
 
         [TestMethod]
@@ -278,71 +278,75 @@ public partial class EntityFamilyTest
     }
 
     /// <summary>
-    /// Set and clear are interlocked, so jobs changing different tags of one entity at once never lose each other's bits (C5). Two tags change once while the
-    /// other two flip thousands of times on other workers; a non-atomic write of the shared word would drop the single change.
+    /// Set and clear are interlocked, so jobs changing the tags of different entities that share a tag word never lose each other's bits (C16). One entity's
+    /// tag changes once while its 63 neighbours in the same word flip thousands of times on other workers; a non-atomic write of the shared word would drop
+    /// the single change.
     /// </summary>
     [TestClass]
     public class TagThreading
     {
+        private const int Neighbours = 64;
         private const int Iterations = 20_000;
 
         [TestMethod]
-        public void SetTag_DisjointTagsOfOneEntityFromParallelJobs_SetsExactlyThoseBits()
+        public void SetTag_NeighbouringEntitiesFromParallelJobs_SetsOnlyTheOnceSetEntitysBit()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SetWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<SetWorld, GameShip>();
+            var ships = SpawnWord<SetWorld>();
 
             Scheduler.ParallelFor(0, Iterations, index =>
             {
-                switch (index)
+                if (index == Iterations / 2)
                 {
-                    case 0: TagFamily.SetTag<Entity<SetWorld, GameShip>, GameDocked>(ship); break;
-                    case Iterations / 2: TagFamily.SetTag<Entity<SetWorld, GameShip>, ModShieldsUp>(ship); break;
-                    default:
-                        TagFamily.SetTag<Entity<SetWorld, GameShip>, LibraryResting>(ship);
-                        TagFamily.ClearTag<Entity<SetWorld, GameShip>, LibraryResting>(ship);
-                        TagFamily.SetTag<Entity<SetWorld, GameShip>, ModTargeted>(ship);
-                        TagFamily.ClearTag<Entity<SetWorld, GameShip>, ModTargeted>(ship);
-                        break;
+                    TagFamily.SetTag<Entity<SetWorld, GameShip>, GameDocked>(ships[0]);
+                    return;
                 }
+
+                var neighbour = ships[1 + index % (Neighbours - 1)];
+                TagFamily.SetTag<Entity<SetWorld, GameShip>, GameDocked>(neighbour);
+                TagFamily.ClearTag<Entity<SetWorld, GameShip>, GameDocked>(neighbour);
             });
 
-            Assert.AreEqual(Bit<GameDocked>() | Bit<ModShieldsUp>(), ArchetypeState<SetWorld, GameShip>.TagWords[ship.Slot]);
+            CollectionAssert.AreEqual(new[] { true }.Concat(Enumerable.Repeat(false, Neighbours - 1)).ToArray(),
+                ships.Select(ship => TagFamily.HasTag<Entity<SetWorld, GameShip>, GameDocked>(ship)).ToArray());
         }
 
         [TestMethod]
-        public void ClearTag_DisjointTagsOfOneEntityFromParallelJobs_ClearsExactlyThoseBits()
+        public void ClearTag_NeighbouringEntitiesFromParallelJobs_ClearsOnlyTheOnceClearedEntitysBit()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<ClearWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<ClearWorld, GameShip>();
-            TagFamily.SetTag<Entity<ClearWorld, GameShip>, GameDocked>(ship);
-            TagFamily.SetTag<Entity<ClearWorld, GameShip>, ModShieldsUp>(ship);
+            var ships = SpawnWord<ClearWorld>();
+            foreach (var ship in ships)
+            {
+                TagFamily.SetTag<Entity<ClearWorld, GameShip>, GameDocked>(ship);
+            }
 
             Scheduler.ParallelFor(0, Iterations, index =>
             {
-                switch (index)
+                if (index == Iterations / 2)
                 {
-                    case 0: TagFamily.ClearTag<Entity<ClearWorld, GameShip>, GameDocked>(ship); break;
-                    case Iterations / 2: TagFamily.ClearTag<Entity<ClearWorld, GameShip>, ModShieldsUp>(ship); break;
-                    default:
-                        TagFamily.ClearTag<Entity<ClearWorld, GameShip>, LibraryResting>(ship);
-                        TagFamily.SetTag<Entity<ClearWorld, GameShip>, LibraryResting>(ship);
-                        TagFamily.ClearTag<Entity<ClearWorld, GameShip>, ModTargeted>(ship);
-                        TagFamily.SetTag<Entity<ClearWorld, GameShip>, ModTargeted>(ship);
-                        break;
+                    TagFamily.ClearTag<Entity<ClearWorld, GameShip>, GameDocked>(ships[0]);
+                    return;
                 }
+
+                var neighbour = ships[1 + index % (Neighbours - 1)];
+                TagFamily.ClearTag<Entity<ClearWorld, GameShip>, GameDocked>(neighbour);
+                TagFamily.SetTag<Entity<ClearWorld, GameShip>, GameDocked>(neighbour);
             });
 
-            Assert.AreEqual(Bit<LibraryResting>() | Bit<ModTargeted>(), ArchetypeState<ClearWorld, GameShip>.TagWords[ship.Slot]);
+            CollectionAssert.AreEqual(new[] { false }.Concat(Enumerable.Repeat(true, Neighbours - 1)).ToArray(),
+                ships.Select(ship => TagFamily.HasTag<Entity<ClearWorld, GameShip>, GameDocked>(ship)).ToArray());
         }
 
-        private static ulong Bit<TTag>() where TTag : struct => 1UL << Tag<GameShip, TTag>.Id;
+        /// <summary>64 ships in slots 0 to 63, which share the first word of every tag array.</summary>
+        private static Entity<TWorld, GameShip>[] SpawnWord<TWorld>() where TWorld : struct, IWorld =>
+            [.. Enumerable.Range(0, Neighbours).Select(_ => global::StarEcs.Ecs.Spawn<TWorld, GameShip>())];
 
         private readonly struct SetWorld : IWorld;
 
         private readonly struct ClearWorld : IWorld;
     }
 
-    /// <summary>A slot far beyond the 16-slot first allocation, so its tag word lies outside the array.</summary>
+    /// <summary>A slot far beyond the first allocation, whose 4 tag words cover slots 0 to 255, so its word lies outside every tag array.</summary>
     private const int OutsideSlot = 1_000;
 }

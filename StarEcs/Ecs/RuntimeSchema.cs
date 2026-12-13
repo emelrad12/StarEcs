@@ -335,9 +335,6 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components, 
     /// <summary>The tags, indexed by tag id: the ordinal order of their full names.</summary>
     internal IReadOnlyList<Type> Tags { get; } = tags;
 
-    /// <summary>The 64-bit tag words each entity slot holds: one per 64 tags, and none for an archetype without tags.</summary>
-    internal int TagStride { get; } = (tags.Length + 63) / 64;
-
     /// <summary>The tag's id in this archetype, or -1 when the archetype does not declare it.</summary>
     internal int GetTagIndex(Type tag) => _tagIndices.TryGetValue(tag, out int index) ? index : -1;
 
@@ -362,10 +359,10 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components, 
         var tags = new TagStorage<TWorld>[Tags.Count];
         for (var index = 0; index < tags.Length; index++)
         {
-            tags[index] = (TagStorage<TWorld>)Activator.CreateInstance(typeof(TagStorage<,>).MakeGenericType(typeof(TWorld), Tags[index]), Id, archetypeCount, index, TagStride)!;
+            tags[index] = (TagStorage<TWorld>)Activator.CreateInstance(typeof(TagStorage<,,>).MakeGenericType(typeof(TWorld), Type, Tags[index]), Id, archetypeCount)!;
         }
 
-        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages, destructors, tags, TagStride)!;
+        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages, destructors, tags)!;
     }
 }
 

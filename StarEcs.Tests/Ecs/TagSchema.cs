@@ -212,3 +212,7 @@ public struct Wide64;
 /// <summary>A tag no archetype declares, so a query filter naming it is shown to throw (entity tags spec C11).</summary>
 [Tag]
 public struct UnusedTag;
+
+/// <summary>An archetype without any tags that shares <see cref="WidePayload"/> with <see cref="WideTagged"/>, so a filter is shown on an archetype with no bit arrays but alive and zero words.</summary>
+[WithComponent(typeof(WidePayload))]
+public struct TaglessArchetype : IArchetype;

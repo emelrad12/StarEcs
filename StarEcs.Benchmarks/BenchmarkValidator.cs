@@ -7,6 +7,7 @@ internal static class BenchmarkValidator
         ValidateTableFormatting();
         ValidateUnevenDistribution();
         ValidateJobStartWorkloads();
+        ParallelLoopComparisonBenchmarks.Validate();
 
         var singleThreadedScheduler = SchedulerBenchmarkScenario.RunValidation(BenchmarkSchedulerMode.SingleThreaded);
         var parallelScheduler = SchedulerBenchmarkScenario.RunValidation(BenchmarkSchedulerMode.Parallel);

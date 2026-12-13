@@ -135,51 +135,108 @@ public sealed class EcsGenerator : IIncrementalGenerator
             source.AppendLine();
         }
 
+        // Ranges count 64-slot words. The walk combines the alive and filter words and calls the visitor for each visited slot (entity tags spec C20, P15).
         AppendLine(source, indent, query.HasSingleArchetype
             ? "public void ExecuteRange(int start, int end)"
             : "public void ExecuteRange<__StarEcsArchetype>(int __starEcsArchetypeId, int start, int end) where __StarEcsArchetype : struct, global::StarEcs.IArchetype");
         AppendLine(source, indent, "{");
         indent++;
-        AppendLine(source, indent, "var generations = global::StarEcs.GeneratedQuery.GetGenerations<TWorld, " + archetype + ">();");
-        for (var index = 0; index < components.Length; index++)
+        var visitorArguments = new List<string>();
+        if (!query.IsStatic)
         {
-            AppendLine(source, indent, "var component" + index + " = global::StarEcs.GeneratedQuery.GetComponents<");
-            AppendLine(source, indent + 1, "TWorld,");
-            AppendLine(source, indent + 1, archetype + ",");
-            AppendLine(source, indent + 1, components[index].Type + ">();");
+            visitorArguments.Add("_target");
         }
 
-        if (query.HasTagFilters)
+        if (HasEntity(query))
         {
-            // Resolved once per range, outside the per-slot loop, like the component arrays (entity tags spec P9).
-            AppendLine(source, indent, "var __starEcsTags = global::StarEcs.GeneratedQuery.GetTagFilter<TWorld, " + archetype + ", " + stateName + "<TWorld>>(" + stateName +
-                "IfTags, " + stateName + "IfNotTags);");
+            visitorArguments.Add("global::StarEcs.GeneratedQuery.GetGenerations<TWorld, " + archetype + ">()");
+            if (!query.HasSingleArchetype)
+            {
+                visitorArguments.Add("__starEcsArchetypeId");
+            }
         }
 
-        AppendLine(source, indent, "for (var slot = start; slot < end; slot++)");
-        AppendLine(source, indent, "{");
-        indent++;
-        AppendLine(source, indent, "var generation = global::System.Threading.Volatile.Read(ref generations[slot]);");
-        AppendLine(source, indent, "if (generation == 0)");
-        AppendLine(source, indent, "{");
-        AppendLine(source, indent + 1, "continue;");
+        visitorArguments.AddRange(components.Select(component => "global::StarEcs.GeneratedQuery.GetComponents<TWorld, " + archetype + ", " + component.Type + ">()"));
+        visitorArguments.AddRange(uniforms.Select(static (_, index) => "_uniform" + index));
+        AppendLine(source, indent, "var __starEcsVisitor = new " + VisitorName(query) + "<TWorld>(" + string.Join(", ", visitorArguments) + ");");
+        AppendLine(source, indent, "global::StarEcs.GeneratedQuery.WalkWords(");
+        AppendLine(source, indent + 1, "ref __starEcsVisitor,");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, " + archetype + ">(),");
+        AppendLine(source, indent + 1, TagWordsList(query.IfTags, archetype) + ",");
+        AppendLine(source, indent + 1, TagWordsList(query.IfNotTags, archetype) + ",");
+        AppendLine(source, indent + 1, "start,");
+        AppendLine(source, indent + 1, "end);");
+        indent--;
+        AppendLine(source, indent, "}");
+        indent--;
         AppendLine(source, indent, "}");
         source.AppendLine();
-        if (query.HasTagFilters)
+        EmitQueryVisitor(source, indent, query, components, uniforms);
+    }
+
+    private static bool HasEntity(QueryModel query) => query.Parameters.Any(static parameter => parameter.Kind == QueryParameterKind.Entity);
+
+    private static string VisitorName(QueryModel query) => "__StarEcs" + query.MethodName + "Visitor";
+
+    /// <summary>The filter tags' words for the walk, as a collection expression; an excluded tag the archetype lacks reads its all-zero words (P16).</summary>
+    private static string TagWordsList(EquatableArray<string> tags, string archetype) =>
+        "[" + string.Join(", ", tags.Select(tag => "global::StarEcs.GeneratedQuery.GetTagWords<TWorld, " + archetype + ", " + tag + ">()")) + "]";
+
+    /// <summary>
+    /// The per-slot work the walk calls: it holds the arrays and arguments one range needs and invokes the callback for a slot. The walk is generic over it,
+    /// so the JIT specializes the walk per query and can inline the callback. The generation is read only here, for a visited slot.
+    /// </summary>
+    private static void EmitQueryVisitor(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, QueryParameterModel[] uniforms)
+    {
+        var archetype = query.HasSingleArchetype ? query.Archetypes[0] : null;
+        var fields = new List<(string Type, string Name)>();
+        if (!query.IsStatic)
         {
-            AppendLine(source, indent, "if (!__starEcsTags.Matches(slot))");
+            fields.Add((query.TargetType, "target"));
+        }
+
+        if (HasEntity(query))
+        {
+            fields.Add(("uint[]", "generations"));
+            if (archetype is null)
+            {
+                fields.Add(("int", "archetypeId"));
+            }
+        }
+
+        fields.AddRange(components.Select(static (component, index) => (component.Type + "[]", "component" + index)));
+        fields.AddRange(uniforms.Select(static (uniform, index) => (uniform.Type, "uniform" + index)));
+
+        var name = VisitorName(query);
+        AppendLine(source, indent, "private readonly struct " + name + "<TWorld> : global::StarEcs.ISlotVisitor where TWorld : struct, global::StarEcs.IWorld");
+        AppendLine(source, indent, "{");
+        indent++;
+        foreach (var (type, fieldName) in fields)
+        {
+            AppendLine(source, indent, "private readonly " + type + " _" + fieldName + ";");
+        }
+
+        if (fields.Count != 0)
+        {
+            source.AppendLine();
+            AppendLine(source, indent, "internal " + name + "(" + string.Join(", ", fields.Select(static field => field.Type + " " + field.Name)) + ")");
             AppendLine(source, indent, "{");
-            AppendLine(source, indent + 1, "continue;");
+            foreach (var (_, fieldName) in fields)
+            {
+                AppendLine(source, indent + 1, "_" + fieldName + " = " + fieldName + ";");
+            }
+
             AppendLine(source, indent, "}");
             source.AppendLine();
         }
 
-        EmitCallbackInvocation(source, indent, query, query.HasSingleArchetype
-            ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(slot, generation)"
-            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(__starEcsArchetypeId, slot, generation)");
-        indent--;
-        AppendLine(source, indent, "}");
-        indent--;
+        AppendLine(source, indent, "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]");
+        AppendLine(source, indent, "public void Visit(int slot)");
+        AppendLine(source, indent, "{");
+        var generation = "global::System.Threading.Volatile.Read(ref _generations[slot])";
+        EmitCallbackInvocation(source, indent + 1, query, archetype is null
+            ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, slot, " + generation + ")"
+            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(slot, " + generation + ")");
         AppendLine(source, indent, "}");
         indent--;
         AppendLine(source, indent, "}");
@@ -198,10 +255,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
                     arguments.Add(entity);
                     break;
                 case QueryParameterKind.Read:
-                    arguments.Add("in component" + componentIndex++ + "[slot]");
+                    arguments.Add("in _component" + componentIndex++ + "[slot]");
                     break;
                 case QueryParameterKind.Write:
-                    arguments.Add("ref component" + componentIndex++ + "[slot]");
+                    arguments.Add("ref _component" + componentIndex++ + "[slot]");
                     break;
                 case QueryParameterKind.Uniform:
                     arguments.Add("_uniform" + uniformIndex++);
@@ -233,7 +290,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var uniformArguments = uniforms.Select(static parameter => EscapeIdentifier(parameter.Name)).ToArray();
         var occupiedNames = new HashSet<string>(uniforms.Select(static parameter => parameter.Name), StringComparer.Ordinal);
         var worldTypeName = GetGeneratedName("__StarEcsWorld", occupiedNames);
-        var usedLengthName = GetGeneratedName("__starEcsUsedLength", occupiedNames);
+        var usedWordsName = GetGeneratedName("__starEcsUsedWords", occupiedNames);
         var stateVariableName = GetGeneratedName("__starEcsState", occupiedNames);
         var stateArguments = new List<string>();
         if (!query.IsStatic)
@@ -242,7 +299,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         stateArguments.AddRange(uniformArguments);
-        if (!query.HasSingleArchetype || query.HasTagFilters)
+        if (!query.HasSingleArchetype)
         {
             EmitQueryTypeLists(source, indent, query, stateName);
         }
@@ -261,9 +318,9 @@ public sealed class EcsGenerator : IIncrementalGenerator
             AppendLine(source, indent + 1, "return default;");
             AppendLine(source, indent, "}");
             source.AppendLine();
-            AppendLine(source, indent, "var " + usedLengthName + " = global::StarEcs.GeneratedQuery.GetUsedLength<" + worldTypeName + ", " + archetype + ">();");
+            AppendLine(source, indent, "var " + usedWordsName + " = global::StarEcs.GeneratedQuery.GetUsedWords<" + worldTypeName + ", " + archetype + ">();");
             AppendLine(source, indent, "var " + stateVariableName + " = new " + state + "(" + string.Join(", ", stateArguments) + ");");
-            AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + usedLengthName + ");");
+            AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + usedWordsName + ");");
         }
         else
         {
@@ -282,8 +339,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// The types a cross-archetype query resolves its archetypes from at runtime, once per world type, and the tags a filtered query resolves its masks from,
-    /// once per archetype.
+    /// The types a cross-archetype query resolves its archetypes from at runtime, once per world type. An argument-free query also matches by its filter tags
+    /// (C11).
     /// </summary>
     private static void EmitQueryTypeLists(StringBuilder source, int indent, QueryModel query, string stateName)
     {
@@ -292,16 +349,15 @@ public sealed class EcsGenerator : IIncrementalGenerator
             var components = query.Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write).Select(static parameter => parameter.Type);
             EmitTypeList(source, indent, stateName + "Components", components);
             EmitTypeList(source, indent, stateName + "Without", query.Without);
+            if (query.HasTagFilters)
+            {
+                EmitTypeList(source, indent, stateName + "IfTags", query.IfTags);
+                EmitTypeList(source, indent, stateName + "IfNotTags", query.IfNotTags);
+            }
         }
-        else if (!query.HasSingleArchetype)
+        else
         {
             EmitTypeList(source, indent, stateName + "Archetypes", query.Archetypes);
-        }
-
-        if (query.HasTagFilters)
-        {
-            EmitTypeList(source, indent, stateName + "IfTags", query.IfTags);
-            EmitTypeList(source, indent, stateName + "IfNotTags", query.IfNotTags);
         }
 
         source.AppendLine();
