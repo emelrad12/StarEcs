@@ -320,7 +320,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
             source.AppendLine();
             AppendLine(source, indent, "var " + usedWordsName + " = global::StarEcs.GeneratedQuery.GetUsedWords<" + worldTypeName + ", " + archetype + ">();");
             AppendLine(source, indent, "var " + stateVariableName + " = new " + state + "(" + string.Join(", ", stateArguments) + ");");
-            AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + usedWordsName + ");");
+            AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + usedWordsName + ", " + query.Weight + ");");
         }
         else
         {
@@ -328,8 +328,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
             var tagLists = query.HasTagFilters ? ", " + stateName + "IfTags, " + stateName + "IfNotTags" : string.Empty;
             var schedule = query.Archetypes.Length == 0
                 ? "ScheduleMatching<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Components, " + stateName + "Without" +
-                    tagLists + ");"
-                : "ScheduleNamed<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Archetypes);";
+                    tagLists + ", " + query.Weight + ");"
+                : "ScheduleNamed<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Archetypes, " + query.Weight + ");";
             AppendLine(source, indent, "var " + stateVariableName + " = new " + state + "(" + string.Join(", ", stateArguments) + ");");
             AppendLine(source, indent, "return global::StarEcs.GeneratedQuery." + schedule);
         }

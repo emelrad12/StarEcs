@@ -1,14 +1,14 @@
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 
 namespace StarEcs.Scheduling;
 
 internal sealed unsafe class SchedulerEngine : IDisposable
 {
-    internal const int DefaultStealPollInterval = 32;
+    /// <summary>The most work items the shared concurrent queue holds; a producer that finds it full runs the work itself (lock-free job completion spec C7, D18).</summary>
+    internal const int ConcurrentQueueCapacity = 4_096;
 
     private readonly SchedulerAffinityPlan? _affinityPlan;
-    private readonly ConcurrentQueue<SchedulerWorkItem>? _concurrentJobs;
+    private readonly BoundedQueue<SchedulerWorkItem>? _concurrentJobs;
     private readonly SchedulerWorker[] _concurrentWakeWorkers;
     private readonly DirectRoundRobinDispatcher? _directDispatcher;
     private readonly DirectMailboxStorage? _directStorage;
@@ -49,7 +49,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         ConcurrentOnlyWorkerCount = singleThreaded ? 0 : _affinityPlan?.ConcurrentWorkerTarget is { } target
             ? Math.Min(workerCount - DirectWorkerCount, target.LogicalProcessorCount)
             : 0;
-        _concurrentJobs = singleThreaded ? null : new ConcurrentQueue<SchedulerWorkItem>();
+        _concurrentJobs = singleThreaded ? null : new BoundedQueue<SchedulerWorkItem>(ConcurrentQueueCapacity);
         _directStorage = DirectWorkerCount == 0
             ? null
             : new DirectMailboxStorage(DirectWorkerCount, directQueueCapacity);
@@ -138,8 +138,6 @@ internal sealed unsafe class SchedulerEngine : IDisposable
 
     internal int ConcurrentOnlyWorkerCount { get; }
 
-    internal int PendingConcurrentJobCount => _concurrentJobs?.Count ?? 0;
-
     internal bool Is3dCacheRestricted => _affinityPlan.HasValue;
 
     internal int DirectAffinityLogicalProcessorCount =>
@@ -172,12 +170,12 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         }
     }
 
-    internal void PublishRange(
-        int start,
-        int end,
-        delegate* managed<int, int, nint, void> execute,
-        nint context,
-        int stealPollInterval = DefaultStealPollInterval)
+    /// <summary>
+    /// Publishes a job's indices as <see cref="GetInitialRangeCount"/> initial ranges, sized by <paramref name="granularity"/>. A job left with one range runs
+    /// here, on the calling thread, without stealing, so it has finished when this returns (lock-free job completion spec C11, D10), as every job does in
+    /// single-threaded mode (C9).
+    /// </summary>
+    internal void PublishRange(int start, int end, delegate* managed<int, int, nint, void> execute, nint context, JobGranularity granularity)
     {
         if (execute == null)
         {
@@ -189,9 +187,9 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             throw new ArgumentOutOfRangeException(nameof(end));
         }
 
-        if (stealPollInterval <= 0)
+        if (granularity.BlockSize <= 0 || granularity.MinimumRangeLength <= 0)
         {
-            throw new ArgumentOutOfRangeException(nameof(stealPollInterval));
+            throw new ArgumentOutOfRangeException(nameof(granularity));
         }
 
         if (Volatile.Read(ref _disposeState) != 0)
@@ -199,26 +197,24 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             ThrowDisposed();
         }
 
-        if (_workers.Length == 0)
+        var rangeLength = (long)end - start;
+        var initialRangeCount = _workers.Length == 0 ? 1 : GetInitialRangeCount(rangeLength, granularity.MinimumRangeLength, _workers.Length);
+        if (initialRangeCount == 1)
         {
             new JobState(unchecked((ulong)context)).RetainRange();
-            var item = new SchedulerWorkItem(start, end, execute, context);
-            Execute(item);
+            Execute(new SchedulerWorkItem(start, end, execute, context));
             return;
         }
 
-        var rangeLength = (long)end - start;
-        var initialRangeCount = (int)Math.Min(rangeLength, _workers.Length);
         var rangeSize = rangeLength / initialRangeCount;
         var largerRangeCount = rangeLength % initialRangeCount;
-        var effectiveStealPollInterval = _concurrentJobs is null ? 0 : stealPollInterval;
         var useDirectQueues = Environment.CurrentManagedThreadId == _producerThreadId;
         long nextStart = start;
 
         for (var rangeIndex = 0; rangeIndex < initialRangeCount; rangeIndex++)
         {
             var nextEnd = nextStart + rangeSize + (rangeIndex < largerRangeCount ? 1 : 0);
-            var item = new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, effectiveStealPollInterval);
+            var item = new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, granularity.BlockSize);
             new JobState(unchecked((ulong)context)).RetainRange();
             try
             {
@@ -233,6 +229,9 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             nextStart = nextEnd;
         }
     }
+
+    /// <summary>How many ranges a job of <paramref name="length"/> indices starts with: one per <paramref name="minimumRangeLength"/>, from one up to one per worker.</summary>
+    internal static int GetInitialRangeCount(long length, int minimumRangeLength, int workerCount) => (int)Math.Clamp(length / minimumRangeLength, 1, workerCount);
 
     public void Dispose()
     {
@@ -349,24 +348,17 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             return;
         }
 
-        var concurrentJobs = _concurrentJobs!;
-        var previousEnd = end;
         var split = (int)(start + (remainingLength / 2));
+        var job = new JobState(unchecked((ulong)item.Context));
+        job.RetainRange();
+        if (!_concurrentJobs!.TryEnqueue(item.Slice(split, end)))
+        {
+            // A full queue keeps the tail with this worker (lock-free job completion spec C7); the range this worker still runs keeps the job alive.
+            job.CompleteRange(null);
+            return;
+        }
+
         end = split;
-        new JobState(unchecked((ulong)item.Context)).RetainRange();
-
-        try
-        {
-            concurrentJobs.Enqueue(item.Slice(split, previousEnd));
-        }
-        catch
-        {
-            end = previousEnd;
-            new JobState(unchecked((ulong)item.Context)).CompleteRange(null);
-
-            throw;
-        }
-
         SignalConcurrentWorker();
     }
 
@@ -390,15 +382,25 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             return;
         }
 
-        var concurrentJobs = _concurrentJobs;
-        if (concurrentJobs is null)
+        if (_concurrentJobs is null)
         {
             ThrowWrongProducerThread();
             return;
         }
 
-        concurrentJobs.Enqueue(item);
-        SignalConcurrentWorker();
+        EnqueueConcurrentOrRun(item);
+    }
+
+    /// <summary>Queues <paramref name="item"/> for any thread, or runs it here when the queue is full (lock-free job completion spec C7).</summary>
+    private void EnqueueConcurrentOrRun(SchedulerWorkItem item)
+    {
+        if (_concurrentJobs!.TryEnqueue(item))
+        {
+            SignalConcurrentWorker();
+            return;
+        }
+
+        Execute(item);
     }
 
     private void ScheduleInitialRange(SchedulerWorkItem item, int rangeIndex)
@@ -412,11 +414,9 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             return;
         }
 
-        var concurrentJobs = _concurrentJobs;
-        if (concurrentJobs is not null)
+        if (_concurrentJobs is not null)
         {
-            concurrentJobs.Enqueue(item);
-            SignalConcurrentWorker();
+            EnqueueConcurrentOrRun(item);
             return;
         }
 

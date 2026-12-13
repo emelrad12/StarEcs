@@ -254,12 +254,12 @@ public struct WalkTagB;
 
 public static partial class WalkQueries
 {
-    [Query(typeof(WalkEntity))]
+    [Query(typeof(WalkEntity), Weight = JobWeightHint.Tiny)]
     private static void Add(ref WalkValue value, in WalkStep step) => value.Value += step.Value;
 
-    [Query(typeof(WalkEntity)), IfTag(typeof(WalkTagA))]
+    [Query(typeof(WalkEntity), Weight = JobWeightHint.Tiny), IfTag(typeof(WalkTagA))]
     private static void AddA(ref WalkValue value, in WalkStep step) => value.Value += step.Value;
 
-    [Query(typeof(WalkEntity)), IfTag(typeof(WalkTagA)), IfNotTag(typeof(WalkTagB))]
+    [Query(typeof(WalkEntity), Weight = JobWeightHint.Tiny), IfTag(typeof(WalkTagA)), IfNotTag(typeof(WalkTagB))]
     private static void AddANotB(ref WalkValue value, in WalkStep step) => value.Value += step.Value;
 }

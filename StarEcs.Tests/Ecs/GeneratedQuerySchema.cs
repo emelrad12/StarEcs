@@ -1,3 +1,5 @@
+using StarEcs.Scheduling;
+
 namespace StarEcs.Tests.Ecs.GeneratedQuery;
 
 public partial struct EntityWithQueryComponents : IArchetype;
@@ -34,25 +36,37 @@ public static partial class StaticQuerySystem
         first.Value += second.Value * multiplier;
     }
 
-    [Query(typeof(EntityWithQueryComponents))]
-    private static void HoldFirstRead<TWorld>(in FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release) where TWorld : struct, IWorld
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    private static void HoldFirstRead<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, in FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
+        where TWorld : struct, IWorld
     {
-        entered.Signal();
-        release.Wait();
+        if (entity.Slot == 0)
+        {
+            entered.Signal();
+            release.Wait();
+        }
     }
 
-    [Query(typeof(EntityWithQueryComponents))]
-    private static void HoldFirstWrite<TWorld>(ref FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release) where TWorld : struct, IWorld
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    private static void HoldFirstWrite<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
+        where TWorld : struct, IWorld
     {
-        entered.Signal();
-        release.Wait();
+        if (entity.Slot == 0)
+        {
+            entered.Signal();
+            release.Wait();
+        }
     }
 
-    [Query(typeof(EntityWithQueryComponents))]
-    private static void HoldSecondWrite<TWorld>(ref SecondQueryComponent _, CountdownEvent entered, ManualResetEventSlim release) where TWorld : struct, IWorld
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    private static void HoldSecondWrite<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref SecondQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
+        where TWorld : struct, IWorld
     {
-        entered.Signal();
-        release.Wait();
+        if (entity.Slot == 0)
+        {
+            entered.Signal();
+            release.Wait();
+        }
     }
 
     [Query(typeof(EntityWithQueryComponents))]
@@ -83,11 +97,15 @@ public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualRe
 {
     public int Calls;
 
-    [Query(typeof(EntityWithQueryComponents))]
-    private void Hold<TWorld>(ref FirstQueryComponent first) where TWorld : struct, IWorld
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    private void Hold<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent first) where TWorld : struct, IWorld
     {
-        entered.Signal();
-        release.Wait();
+        if (entity.Slot == 0)
+        {
+            entered.Signal();
+            release.Wait();
+        }
+
         first.Value++;
         Interlocked.Increment(ref Calls);
     }

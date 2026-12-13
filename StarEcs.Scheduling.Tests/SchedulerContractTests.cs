@@ -36,7 +36,7 @@ public sealed class SchedulerContractTests
             Scheduler.ScheduleRange(healthy, new CountJob(new int[1]), 0, 1).Complete();
             healthy.CompleteAndClose();
             Assert.ThrowsExactly<AggregateException>(failing.ThrowPendingFailures);
-            Assert.ThrowsExactly<AggregateException>(handle.Complete);
+            handle.Complete();
             failing.CompleteAndClose();
         }
         finally
@@ -46,7 +46,7 @@ public sealed class SchedulerContractTests
     }
 
     [TestMethod]
-    public void GroupClosureConsumesAbandonedHandles()
+    public void GroupClosureCompletesAbandonedHandles()
     {
         Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
         try
@@ -54,8 +54,8 @@ public sealed class SchedulerContractTests
             var group = Scheduler.CreateJobGroup();
             var handle = Scheduler.ScheduleRange(group, new CountJob(new int[1]), 0, 1);
             group.CompleteAndClose();
-            Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
-            Assert.ThrowsExactly<ObjectDisposedException>(() => _ = handle.IsCompleted);
+            handle.Complete();
+            Assert.IsTrue(handle.IsCompleted);
         }
         finally
         {

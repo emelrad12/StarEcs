@@ -63,13 +63,14 @@ public sealed class SchedulerLifecycleTests
             var group = Scheduler.CreateJobGroup();
             using var started = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
-            var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release), 0, 1);
+            var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release), 0, 2, JobWeightHint.Huge);
             Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
             var closing = Task.Run(group.CompleteAndClose);
             Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(20)));
             release.Set();
             Assert.IsTrue(closing.Wait(TimeSpan.FromSeconds(10)));
-            Assert.ThrowsExactly<ObjectDisposedException>(handle.Complete);
+            handle.Complete();
+            Assert.IsTrue(handle.IsCompleted);
         }
         finally { Scheduler.Dispose(); }
     }

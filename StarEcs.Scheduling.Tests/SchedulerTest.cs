@@ -1,0 +1,320 @@
+using System.Globalization;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace StarEcs.Scheduling.Tests;
+
+public class SchedulerTest
+{
+    [TestClass]
+    public sealed class ScheduleRange
+    {
+        [TestMethod]
+        public void ScheduleRange_PayloadPoolFull_ThrowsNamingTheJobTypeAndRecovers() => SchedulerScenario.Run(group =>
+        {
+            var rented = PoolScenario.RentAll<PayloadFillerJob>();
+            try
+            {
+                var failure = Assert.ThrowsExactly<InvalidOperationException>(() => Scheduler.ScheduleRange(group, new PayloadFillerJob(), 0, 1));
+                StringAssert.Contains(failure.Message, nameof(PayloadFillerJob));
+                StringAssert.Contains(failure.Message, SlotPool<PayloadFillerJob>.Capacity.ToString(CultureInfo.InvariantCulture));
+            }
+            finally
+            {
+                PoolScenario.ReturnAll<PayloadFillerJob>(rented);
+            }
+
+            Scheduler.ScheduleRange(group, new PayloadFillerJob(), 0, 1).Complete();
+        });
+
+        [TestMethod]
+        public void ScheduleRange_RecordPoolFull_ThrowsNamingTheJobTypeAndRecovers() => SchedulerScenario.Run(group =>
+        {
+            var rented = PoolScenario.RentAll<JobRecord>();
+            try
+            {
+                var failure = Assert.ThrowsExactly<InvalidOperationException>(() => Scheduler.ScheduleRange(group, new RecordFillerJob(), 0, 1));
+                StringAssert.Contains(failure.Message, nameof(RecordFillerJob));
+                StringAssert.Contains(failure.Message, SlotPool<JobRecord>.Capacity.ToString(CultureInfo.InvariantCulture));
+            }
+            finally
+            {
+                PoolScenario.ReturnAll<JobRecord>(rented);
+            }
+
+            Scheduler.ScheduleRange(group, new RecordFillerJob(), 0, 1).Complete();
+            Assert.HasCount(SlotPool<RecordFillerJob>.Capacity, PoolScenario.ReturnAll<RecordFillerJob>(PoolScenario.RentAll<RecordFillerJob>()));
+        });
+
+        [TestMethod]
+        public void ScheduleRange_WorkQueueFullOnAnotherThread_PublisherRunsTheRangesItselfAndEveryIndexRunsOnce() => SchedulerScenario.Run(group =>
+        {
+            var workerCount = Scheduler.Engine.WorkerCount;
+            using var gate = new JobGate();
+            var blocker = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, workerCount, JobWeightHint.Huge);
+            var jobLength = workerCount * 2;
+            var jobCount = (SchedulerEngine.ConcurrentQueueCapacity / workerCount) + 8;
+            var visits = new int[jobCount * jobLength];
+            var handles = new JobHandle[jobCount];
+            var publisher = new PublisherRecord();
+            try
+            {
+                Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The workers did not all reach the gate.");
+                SchedulerScenario.OnThreads(1, _ =>
+                {
+                    publisher.ThreadId = Environment.CurrentManagedThreadId;
+                    for (var job = 0; job < jobCount; job++)
+                    {
+                        handles[job] = Scheduler.ScheduleRange(group, new RecordingJob(visits, job * jobLength, publisher), 0, jobLength, JobWeightHint.Huge);
+                    }
+                });
+            }
+            finally
+            {
+                gate.Open();
+            }
+
+            blocker.Complete();
+            foreach (var handle in handles)
+            {
+                handle.Complete();
+            }
+
+            Assert.IsGreaterThan(0, publisher.RangesRun);
+            CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+        });
+
+        [TestMethod]
+        public void ScheduleRange_JobWithOneInitialRange_RunsOnTheCallingThreadBeforeReturning() => SchedulerScenario.Run(group =>
+        {
+            var publisher = new PublisherRecord { ThreadId = Environment.CurrentManagedThreadId };
+            var visits = new int[10];
+
+            var handle = Scheduler.ScheduleRange(group, new RecordingJob(visits, 0, publisher), 0, visits.Length, JobWeightHint.Tiny);
+
+            Assert.IsTrue(handle.IsCompleted);
+            Assert.AreEqual(1, publisher.RangesRun);
+            CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+            handle.Complete();
+        });
+
+        [TestMethod]
+        public void ScheduleRange_FailingJobWithOneInitialRange_ReturnsAHandleThatReportsTheFailure() => SchedulerScenario.Run(group =>
+        {
+            var handle = Scheduler.ScheduleRange(group, new ThrowJob(), 0, 1);
+
+            Assert.IsTrue(handle.IsCompleted);
+            Assert.ThrowsExactly<AggregateException>(handle.Complete);
+        });
+
+        [TestMethod]
+        public void ScheduleRange_JobWithSeveralInitialRanges_RunsThemOnWorkers() => SchedulerScenario.Run(group =>
+        {
+            using var gate = new JobGate();
+            var length = Scheduler.Engine.WorkerCount;
+
+            var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, length, JobWeightHint.Huge);
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == length, SchedulerScenario.Timeout), "The ranges did not all start on workers.");
+            Assert.IsFalse(handle.IsCompleted);
+            gate.Open();
+            handle.Complete();
+        });
+
+        [TestMethod]
+        public void ScheduleRange_UndefinedWeight_ThrowsBeforeScheduling() => SchedulerScenario.Run(group =>
+        {
+            var visits = new int[1];
+
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => Scheduler.ScheduleRange(group, new CountJob(visits), 0, 1, (JobWeightHint)42));
+            Assert.AreEqual(0, visits[0]);
+        });
+
+        private sealed class PublisherRecord
+        {
+            internal int ThreadId;
+            internal int RangesRun;
+        }
+
+        /// <summary>Counts the visits of its own slice of <paramref name="Visits"/>, and the ranges its publishing thread ran.</summary>
+        private readonly record struct RecordingJob(int[] Visits, int Offset, PublisherRecord Publisher) : IRangeJob
+        {
+            public void ExecuteRange(int start, int end)
+            {
+                if (Environment.CurrentManagedThreadId == Volatile.Read(ref Publisher.ThreadId))
+                {
+                    Interlocked.Increment(ref Publisher.RangesRun);
+                }
+
+                for (var index = start; index < end; index++)
+                {
+                    Interlocked.Increment(ref Visits[Offset + index]);
+                }
+            }
+        }
+
+        private readonly record struct PayloadFillerJob : IRangeJob
+        {
+            public void ExecuteRange(int start, int end) { }
+        }
+
+        private readonly record struct RecordFillerJob : IRangeJob
+        {
+            public void ExecuteRange(int start, int end) { }
+        }
+    }
+
+    [TestClass]
+    public sealed class ParallelForAsync
+    {
+        [TestMethod]
+        public void ParallelForAsync_TinyWeightOverFewIndices_RunsOnTheCallingThreadBeforeReturning() => SchedulerScenario.Run(() =>
+        {
+            var caller = Environment.CurrentManagedThreadId;
+            var elsewhere = 0;
+
+            var handle = Scheduler.ParallelForAsync(0, 100, _ => Interlocked.Add(ref elsewhere, Environment.CurrentManagedThreadId == caller ? 0 : 1), JobWeightHint.Tiny);
+
+            Assert.IsTrue(handle.IsCompleted);
+            Assert.AreEqual(0, elsewhere);
+        });
+    }
+
+    [TestClass]
+    public sealed class ParallelForEachAsync
+    {
+        [TestMethod]
+        public void ParallelForEachAsync_LazyEnumerableWithTinyWeight_StillRunsOnWorkers() => SchedulerScenario.Run(() =>
+        {
+            using var gate = new JobGate();
+            var items = Enumerable.Range(0, 4).Where(static _ => true);
+
+            var handle = Scheduler.ParallelForEachAsync(items, _ => gate.Enter(), JobWeightHint.Tiny);
+
+            Assert.IsFalse(handle.IsCompleted);
+            gate.Open();
+            handle.Complete();
+            Assert.AreEqual(4, gate.Entered);
+        });
+    }
+
+    [TestClass]
+    public sealed class Initialize
+    {
+        [TestMethod]
+        public void Initialize_FromSeveralThreadsAtOnce_OnlyOneSucceeds()
+        {
+            const int threadCount = 8;
+            for (var iteration = 0; iteration < 50; iteration++)
+            {
+                var initialized = 0;
+                var refused = 0;
+                using var start = new Barrier(threadCount);
+                using var attempted = new Barrier(threadCount);
+                SchedulerScenario.OnThreads(threadCount, _ =>
+                {
+                    var won = false;
+                    start.SignalAndWait();
+                    try
+                    {
+                        Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+                        won = true;
+                        Interlocked.Increment(ref initialized);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        Interlocked.Increment(ref refused);
+                    }
+
+                    attempted.SignalAndWait();
+                    if (won)
+                    {
+                        Scheduler.Dispose();
+                    }
+                });
+
+                Assert.AreEqual(1, initialized, $"Iteration {iteration}.");
+                Assert.AreEqual(threadCount - 1, refused, $"Iteration {iteration}.");
+            }
+        }
+    }
+
+    [TestClass]
+    public sealed class CreateJobGroup
+    {
+        [TestMethod]
+        public void CreateJobGroup_FromSeveralThreadsAtOnce_KeepsDisposeRefusedUntilEveryGroupCloses() => SchedulerScenario.OnOwnThread(() =>
+        {
+            const int threadCount = 8;
+            const int groupsPerThread = 100;
+            Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+            var groups = new JobGroup[threadCount * groupsPerThread];
+            SchedulerScenario.OnThreads(threadCount, number =>
+            {
+                for (var group = 0; group < groupsPerThread; group++)
+                {
+                    groups[(number * groupsPerThread) + group] = Scheduler.CreateJobGroup();
+                }
+            });
+
+            Assert.ThrowsExactly<InvalidOperationException>(Scheduler.Dispose);
+            SchedulerScenario.OnThreads(threadCount, number =>
+            {
+                for (var group = 0; group < groupsPerThread; group++)
+                {
+                    groups[(number * groupsPerThread) + group].CompleteAndClose();
+                }
+            });
+
+            Scheduler.Dispose();
+        });
+    }
+
+    [TestClass]
+    public sealed class Dispose
+    {
+        [TestMethod]
+        public void Dispose_RacingWithCreateJobGroup_NeverLeavesAnOpenGroupOnAStoppedScheduler() => SchedulerScenario.OnOwnThread(() =>
+        {
+            for (var iteration = 0; iteration < 200; iteration++)
+            {
+                Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
+                using var start = new Barrier(2);
+                JobGroup? created = null;
+                var creator = Task.Run(() =>
+                {
+                    start.SignalAndWait();
+                    try
+                    {
+                        created = Scheduler.CreateJobGroup();
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        // The scheduler stopped first.
+                    }
+                });
+                start.SignalAndWait();
+                var disposed = false;
+                try
+                {
+                    Scheduler.Dispose();
+                    disposed = true;
+                }
+                catch (InvalidOperationException)
+                {
+                    // The group was created first.
+                }
+
+                Assert.IsTrue(creator.Wait(SchedulerScenario.Timeout));
+                if (disposed)
+                {
+                    Assert.IsNull(created, $"Iteration {iteration}: a group was created on a stopped scheduler.");
+                    continue;
+                }
+
+                Assert.IsNotNull(created, $"Iteration {iteration}: disposal was refused without an open group.");
+                created.CompleteAndClose();
+                Scheduler.Dispose();
+            }
+        });
+    }
+}

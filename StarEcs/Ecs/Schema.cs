@@ -1,4 +1,5 @@
 using JetBrains.Annotations;
+using StarEcs.Scheduling;
 
 namespace StarEcs;
 
@@ -50,6 +51,9 @@ public sealed class PartOfAttribute(params Type[] archetypes) : Attribute
 public sealed class QueryAttribute(params Type[] archetypes) : Attribute
 {
     public IReadOnlyList<Type> Archetypes { get; } = archetypes;
+
+    /// <summary>How heavy the query's work is per entity, which sets how it is cut up between threads (lock-free job completion spec C11). Medium when not set.</summary>
+    public JobWeightHint Weight { get; set; } = JobWeightHint.Medium;
 }
 
 /// <summary>Excludes archetypes that have any of the named components from an argument-free <see cref="QueryAttribute"/>.</summary>

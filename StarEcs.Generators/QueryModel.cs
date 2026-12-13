@@ -17,6 +17,7 @@ namespace StarEcs.Generators;
 /// <param name="TargetType">The declaring type, for static calls and the retained instance target.</param>
 /// <param name="DisplayName">The declaring type and method, as runtime query errors name the query.</param>
 /// <param name="Signature">The method's display signature, which orders the queries of one file.</param>
+/// <param name="Weight">The <c>JobWeightHint</c> member the schedule call passes, from <c>[Query(Weight = …)]</c>, or Medium (lock-free job completion spec C11).</param>
 internal sealed record QueryModel(
     string TypeName,
     string Namespace,
@@ -31,7 +32,8 @@ internal sealed record QueryModel(
     EquatableArray<string> Without,
     EquatableArray<string> IfTags,
     EquatableArray<string> IfNotTags,
-    EquatableArray<QueryParameterModel> Parameters)
+    EquatableArray<QueryParameterModel> Parameters,
+    string Weight)
 {
     /// <summary>A query over exactly one archetype keeps the direct single-archetype job and typed entity.</summary>
     internal bool HasSingleArchetype => Archetypes.Length == 1;
@@ -69,7 +71,26 @@ internal sealed record QueryModel(
             new(declaration.Without.Select(FullyQualified).ToArray()),
             new(declaration.IfTags.Select(FullyQualified).ToArray()),
             new(declaration.IfNotTags.Select(FullyQualified).ToArray()),
-            new(declaration.Parameters.Select(static parameter => new QueryParameterModel(parameter.Kind, FullyQualified(parameter.Parameter.Type), parameter.Parameter.Name)).ToArray()));
+            new(declaration.Parameters.Select(static parameter => new QueryParameterModel(parameter.Kind, FullyQualified(parameter.Parameter.Type), parameter.Parameter.Name)).ToArray()),
+            GetWeight(method.GetAttributes().First(StarEcsSymbols.IsQueryAttribute)));
+    }
+
+    /// <summary>The weight hint from the attribute's <c>Weight</c> property as a member access, or a cast for a value the enum does not name.</summary>
+    private static string GetWeight(AttributeData attribute)
+    {
+        const string hint = "global::StarEcs.Scheduling.JobWeightHint";
+        foreach (var argument in attribute.NamedArguments)
+        {
+            if (argument.Key != "Weight" || argument.Value.Value is not { } value)
+            {
+                continue;
+            }
+
+            var member = argument.Value.Type?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(field => field.HasConstantValue && Equals(field.ConstantValue, value));
+            return member is null ? "(" + hint + ")(" + value + ")" : hint + "." + member.Name;
+        }
+
+        return hint + ".Medium";
     }
 
     private static string FullyQualified(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

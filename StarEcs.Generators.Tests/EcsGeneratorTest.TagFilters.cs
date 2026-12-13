@@ -67,7 +67,7 @@ public partial class EcsGeneratorTest
 
             StringAssert.Contains(result.GeneratedSource,
                 "ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, \"Game.QuerySystem.Move\", __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
-                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags);");
+                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, global::StarEcs.Scheduling.JobWeightHint.Medium);");
         }
 
         [TestMethod]

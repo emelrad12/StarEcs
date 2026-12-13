@@ -7,8 +7,8 @@ Scheduler.Initialize();
 try
 {
     Scheduler.ParallelFor(0, count, index => Process(index));
-    JobHandle job = Scheduler.ParallelForEachAsync(items, item => Process(item));
-    await job; // job.Complete() also waits and reports failures
+    JobHandle job = Scheduler.ParallelForEachAsync(items, item => Process(item), JobWeightHint.Large);
+    job.Complete(); // waits, helping with queued work, and reports failures
 }
 finally
 {
@@ -16,8 +16,12 @@ finally
 }
 ```
 
-`ParallelFor` and `ParallelForEach` block. Their `Async` counterparts return an awaitable, eight-byte `JobHandle` without waiting. A handle can be consumed once by either `Complete()` or `await`; copies become invalid after consumption. The default handle is already complete. Array iteration uses indexed ranges. Other `IEnumerable<T>` sources use dynamic partitions without materializing the sequence.
+`ParallelFor` and `ParallelForEach` block. Their `Async` counterparts return an eight-byte `JobHandle` without waiting; it cannot be awaited. `Complete()` waits for the job and reports its failures as an `AggregateException`. Handles are not consumed: every copy reports completion once the job has finished, and `Complete()` can be called any number of times. A failure is reported once, by the first of `Complete()` on any copy, `JobGroup.ThrowPendingFailures()` and group completion; later observers see success. The default handle is already complete. Array iteration uses indexed ranges. Other `IEnumerable<T>` sources use dynamic partitions without materializing the sequence.
+
+Each job declares how heavy one index's work is with a `JobWeightHint`, from `Tiny` (a few instructions) to `Huge`, defaulting to `Medium`. The hint sets how many contiguous ranges the job starts with and how often a busy worker checks for steal requests. A job left with one range runs on the calling thread before `ScheduleRange` or the `Async` loop returns. Nothing is measured at runtime.
 
 The default mode starts workers automatically. `Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded)` runs callbacks inline; `MultiThreaded` is the other configured mode. ECS users call `Ecs.Initialize()` instead, which initializes this same scheduler. `Ecs.Dispose()` shuts it down after every world is closed.
 
-The scheduler publishes contiguous ranges to direct worker mailboxes from its initializing thread and uses a shared concurrent queue for overflow and other producers. Idle workers can steal untouched range tails. All jobs, including generated ECS queries, use `ScheduleRange` with an `IRangeJob` payload and a `JobGroup` for completion, failures, and lifetime. Callbacks must not wait for nested scheduler or ECS jobs.
+The scheduler publishes contiguous ranges to direct worker mailboxes from its initializing thread and uses a bounded concurrent queue of 4,096 work items for overflow and other producers; a producer that finds it full runs the range itself. Idle workers can steal untouched range tails. All jobs, including generated ECS queries, use `ScheduleRange` with an `IRangeJob` payload and a `JobGroup` for completion, failures, and lifetime. At most 4,096 jobs of one type, and 4,096 jobs in all, can be in flight; running out throws. Callbacks must not wait for nested scheduler or ECS jobs.
+
+The scheduler takes no lock: completion, pools, the work queue, job groups and its lifecycle use atomic operations only. Only idle workers sleep, on a `ManualResetEventSlim`; a thread waiting in `Complete()` spins and then yields, but never sleeps.

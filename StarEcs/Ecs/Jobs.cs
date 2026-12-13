@@ -133,35 +133,37 @@ public static class GeneratedQuery
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Entity<TWorld> CreateEntity<TWorld>(int archetypeId, int slot, uint generation) where TWorld : struct, IWorld => new(archetypeId, slot, generation);
 
-    public static JobHandle Schedule<TWorld, TJob>(TJob job, int end) where TWorld : struct, IWorld where TJob : struct, IRangeJob => Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, end);
+    public static JobHandle Schedule<TWorld, TJob>(TJob job, int end, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
+        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, end, JobGranularity.ForQueryWords(weight));
 
     /// <summary>
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
     /// as one job. Matching archetypes are resolved once per world type and query, then cached.
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob =>
-        ScheduleMatching<TWorld, TJob>(job, query, components, without, [], []);
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, JobWeightHint weight)
+        where TWorld : struct, IWorld
+        where TJob : struct, IArchetypeRangeJob => ScheduleMatching<TWorld, TJob>(job, query, components, without, [], [], weight);
 
     /// <summary>
     /// Schedules an argument-free query with tag filters. An archetype that lacks an <paramref name="ifTags"/> tag cannot match and is skipped; one that lacks
     /// an <paramref name="ifNotTags"/> tag matches with every entity untagged. A filter tag no archetype in the schema has throws (entity tags spec C11).
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags)
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, JobWeightHint weight)
         where TWorld : struct, IWorld
         where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags));
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags), weight);
     }
 
     /// <summary>Schedules a query over exactly the named archetypes, as one job. A named archetype outside the schema throws.</summary>
-    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
+    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Name(query, archetypes));
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Name(query, archetypes), weight);
     }
 
-    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
+    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
     {
         var storages = new List<ArchetypeStorage<TWorld>>(archetypeIds.Length);
         var starts = new List<int>(archetypeIds.Length + 1);
@@ -185,7 +187,7 @@ public static class GeneratedQuery
         }
 
         starts.Add(total);
-        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, [.. storages], [.. starts]), 0, total);
+        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, [.. storages], [.. starts]), 0, total, JobGranularity.ForQueryWords(weight));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

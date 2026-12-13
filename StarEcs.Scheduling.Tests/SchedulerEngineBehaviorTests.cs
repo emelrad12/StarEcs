@@ -16,9 +16,9 @@ public sealed class SchedulerEngineBehaviorTests
             Assert.IsTrue(SpinWait.SpinUntil(() => engine.IsWorkerWaiting(0), TimeSpan.FromSeconds(10)));
             var before = engine.GetWorkerWakeSignalCount(0);
             var group = Scheduler.CreateJobGroup();
-            var visits = new int[1];
-            Scheduler.ScheduleRange(group, new CountJob(visits), 0, 1).Complete();
-            Assert.AreEqual(1, visits[0]);
+            var visits = new int[2];
+            Scheduler.ScheduleRange(group, new CountJob(visits), 0, visits.Length, JobWeightHint.Huge).Complete();
+            CollectionAssert.AreEqual(new[] { 1, 1 }, visits);
             Assert.IsGreaterThan(before, engine.GetWorkerWakeSignalCount(0));
             group.CompleteAndClose();
         }

@@ -83,7 +83,7 @@ public sealed class GeneratedQueryTests
     public void Read_queries_can_run_together()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ReaderWorld>();
-        global::StarEcs.Ecs.Spawn<ReaderWorld, EntityWithQueryComponents>();
+        SpawnAcrossTwoWords<ReaderWorld>();
         using var firstEntered = new CountdownEvent(1);
         using var secondEntered = new CountdownEvent(1);
         using var firstRelease = new ManualResetEventSlim(false);
@@ -124,7 +124,7 @@ public sealed class GeneratedQueryTests
     public void Caller_synchronized_queries_can_overlap_on_the_same_component()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<OverlappingQueryWorld>();
-        global::StarEcs.Ecs.Spawn<OverlappingQueryWorld, EntityWithQueryComponents>();
+        SpawnAcrossTwoWords<OverlappingQueryWorld>();
         using var writerEntered = new CountdownEvent(1);
         using var writerRelease = new ManualResetEventSlim(false);
         using var readerEntered = new CountdownEvent(1);
@@ -175,7 +175,7 @@ public sealed class GeneratedQueryTests
     public void Disjoint_component_writers_can_run_together()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<DisjointWriterWorld>();
-        global::StarEcs.Ecs.Spawn<DisjointWriterWorld, EntityWithQueryComponents>();
+        SpawnAcrossTwoWords<DisjointWriterWorld>();
         using var firstEntered = new CountdownEvent(1);
         using var secondEntered = new CountdownEvent(1);
         using var release = new ManualResetEventSlim(false);
@@ -217,7 +217,7 @@ public sealed class GeneratedQueryTests
     public void Caller_synchronized_structural_mutation_is_not_rejected_by_a_running_query(bool buffered)
     {
         using var world = global::StarEcs.Ecs.CreateWorld<CallerMutationWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<CallerMutationWorld, EntityWithQueryComponents>();
+        var entity = SpawnAcrossTwoWords<CallerMutationWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<CallerMutationWorld>();
         using var entered = new CountdownEvent(1);
         using var release = new ManualResetEventSlim(false);
@@ -244,7 +244,7 @@ public sealed class GeneratedQueryTests
             }
 
             Assert.IsFalse(entity.IsAlive);
-            Assert.AreEqual(1, ArchetypeState<CallerMutationWorld, EntityWithQueryComponents>.ActiveCount);
+            Assert.AreEqual(TwoWords, ArchetypeState<CallerMutationWorld, EntityWithQueryComponents>.ActiveCount);
         }
         finally
         {
@@ -289,7 +289,7 @@ public sealed class GeneratedQueryTests
     public void Instance_query_retains_its_target_until_completion()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<InstanceWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<InstanceWorld, EntityWithQueryComponents>();
+        var entity = SpawnAcrossTwoWords<InstanceWorld>();
         using var entered = new CountdownEvent(1);
         using var release = new ManualResetEventSlim(false);
         var scheduled = ScheduleInstanceQuery(entered, release);
@@ -317,7 +317,7 @@ public sealed class GeneratedQueryTests
     }
 
     [TestMethod]
-    public void Callback_failure_is_retained_by_the_handle_and_surfaced_by_the_world()
+    public void Callback_failure_is_surfaced_once_by_the_world_and_the_handle_then_completes()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<FailureWorld>();
         for (var id = 0; id < 2; id++)
@@ -327,35 +327,29 @@ public sealed class GeneratedQueryTests
         }
 
         var handle = StaticQuerySystem.ThrowWhenIdMatchesQuery<FailureWorld>(1);
-        var observed = false;
-        try
-        {
-            Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing query never completed.");
+        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing query never completed.");
 
-            AggregateException? worldFailure = null;
-            try
-            {
-                global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>();
-            }
-            catch (AggregateException exception)
-            {
-                worldFailure = exception;
-            }
+        var worldFailure = Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>());
+        Assert.IsInstanceOfType<QueryCallbackException>(worldFailure.InnerExceptions.Single());
+        handle.Complete();
+        Assert.IsTrue(handle.IsCompleted);
+        Assert.IsTrue(global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().IsAlive);
+    }
 
-            var handleFailure = Assert.ThrowsExactly<AggregateException>(handle.Complete);
-            observed = true;
-            Assert.IsNotNull(worldFailure);
-            Assert.IsInstanceOfType<QueryCallbackException>(worldFailure.InnerExceptions.Single());
-            Assert.AreSame(worldFailure.InnerExceptions.Single(), handleFailure.InnerExceptions.Single());
-            Assert.IsTrue(global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().IsAlive);
-        }
-        finally
+    /// <summary>The fewest entities that fill two 64-entity words, so a Huge query has two ranges and is published to workers instead of running on the caller (lock-free
+    /// job completion spec D10).</summary>
+    private const int TwoWords = 65;
+
+    /// <summary>Spawns <see cref="TwoWords"/> entities and returns the first, at slot 0, where the hold queries wait.</summary>
+    private static Entity<TWorld, EntityWithQueryComponents> SpawnAcrossTwoWords<TWorld>() where TWorld : struct, IWorld
+    {
+        var first = global::StarEcs.Ecs.Spawn<TWorld, EntityWithQueryComponents>();
+        for (var count = 1; count < TwoWords; count++)
         {
-            if (!observed)
-            {
-                handle.Complete();
-            }
+            global::StarEcs.Ecs.Spawn<TWorld, EntityWithQueryComponents>();
         }
+
+        return first;
     }
 
     private static ScheduledInstanceQuery ScheduleInstanceQuery(CountdownEvent entered, ManualResetEventSlim release)

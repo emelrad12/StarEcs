@@ -11,6 +11,12 @@ public enum LoopWork
     Heavy,
 }
 
+/// <summary>The weight hint each kind of loop work declares (lock-free job completion spec C11): light work is Tiny, heavy work the default, Medium.</summary>
+internal static class LoopWorkWeights
+{
+    internal static JobWeightHint Of(LoopWork work) => work == LoopWork.Light ? JobWeightHint.Tiny : JobWeightHint.Medium;
+}
+
 /// <summary>
 /// The scheduler and the ECS against the .NET parallel loops on the same work: each case writes <c>output[i] = f(input[i])</c> for <see cref="Count"/> elements.
 /// The pairs that match in shape are <see cref="ParallelFor"/> with <see cref="SchedulerParallelFor"/> (a delegate call per element) and
@@ -33,7 +39,7 @@ public class ParallelLoopComparisonBenchmarks
     [Params(10_000, 1_000_000)]
     public int Count { get; set; }
 
-    [Params(LoopWork.Light)]
+    [Params(LoopWork.Light, LoopWork.Heavy)]
     public LoopWork Work { get; set; }
 
     [GlobalSetup(Targets = [nameof(ParallelFor), nameof(ParallelForEachRanges)])]
@@ -74,14 +80,14 @@ public class ParallelLoopComparisonBenchmarks
     [Benchmark]
     public uint SchedulerParallelFor()
     {
-        Scheduler.ParallelFor(0, Count, _arrays.Body);
+        Scheduler.ParallelFor(0, Count, _arrays.Body, LoopWorkWeights.Of(Work));
         return _arrays.Result;
     }
 
     [Benchmark]
     public uint SchedulerRangeJob()
     {
-        Scheduler.ScheduleRange(_group!, new LoopRangeJob(_arrays), 0, Count).Complete();
+        Scheduler.ScheduleRange(_group!, new LoopRangeJob(_arrays), 0, Count, LoopWorkWeights.Of(Work)).Complete();
         return _arrays.Result;
     }
 
@@ -125,8 +131,8 @@ public class ParallelLoopComparisonBenchmarks
                     var group = Scheduler.CreateJobGroup();
                     try
                     {
-                        Check("Scheduler.ParallelFor", work, count, expected, arrays => Scheduler.ParallelFor(0, count, arrays.Body));
-                        Check("scheduler range job", work, count, expected, arrays => Scheduler.ScheduleRange(group, new LoopRangeJob(arrays), 0, count).Complete());
+                        Check("Scheduler.ParallelFor", work, count, expected, arrays => Scheduler.ParallelFor(0, count, arrays.Body, LoopWorkWeights.Of(work)));
+                        Check("scheduler range job", work, count, expected, arrays => Scheduler.ScheduleRange(group, new LoopRangeJob(arrays), 0, count, LoopWorkWeights.Of(work)).Complete());
                     }
                     finally { group.CompleteAndClose(); }
                 }
@@ -252,7 +258,7 @@ public readonly struct LoopComparisonWorld : IWorld;
 
 public static partial class LoopComparisonQueries
 {
-    [Query(typeof(SimpleJobEntity))]
+    [Query(typeof(SimpleJobEntity), Weight = JobWeightHint.Tiny)]
     private static void Light(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = input.Value + 1;
 
     [Query(typeof(SimpleJobEntity))]

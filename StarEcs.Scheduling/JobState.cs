@@ -1,88 +1,56 @@
+using System.Runtime.Intrinsics.X86;
+
 namespace StarEcs.Scheduling;
 
+/// <summary>
+/// One rental of a pooled job record, named by the record's index and the generation it had when it was rented (lock-free job completion spec C1). The
+/// thread that finishes the job recycles the record; a handle's job is finished once the record's generation differs from the handle's.
+/// </summary>
 internal readonly unsafe struct JobState(ulong id)
 {
+    /// <summary>The job's ranges are running, or it has not started.</summary>
+    private const uint Running = 0;
+
+    /// <summary>The last range finished and a failure was recorded; the record stays rented until one observer reports it.</summary>
+    private const uint Failed = 1;
+
+    /// <summary>One observer has claimed the failure and is recycling the record.</summary>
+    private const uint Reporting = 2;
+
     internal ulong Id { get; } = id;
     internal bool IsNull => Id == 0;
     internal int Index => unchecked((int)(uint)Id - 1);
     private uint Generation => (uint)(Id >> 32);
+    private ulong RunningStatus => (ulong)Generation << 32;
     private ref JobRecord Data => ref SlotPool<JobRecord>.Get(Index);
 
-    internal ref JobState ActiveNext => ref Data.ActiveNext;
-    internal ref JobState ActivePrevious => ref Data.ActivePrevious;
-    internal ref JobState FailedNext => ref Data.FailedNext;
-    internal ref JobState FailedPrevious => ref Data.FailedPrevious;
-    internal ref bool IsActiveTracked => ref Data.IsActiveTracked;
-    internal ref bool IsFailureTracked => ref Data.IsFailureTracked;
-    internal bool IsFailureObserved => Data.FailureObserved;
+    /// <summary>True unless the job is still running: finished, failed, or having its failure reported (C5).</summary>
+    internal bool IsCompleted => Volatile.Read(ref Data.Status) != RunningStatus;
 
-    internal bool IsCompleted
-    {
-        get
-        {
-            ref var data = ref Data;
-            lock (data.Sync!)
-            {
-                ThrowIfReleased(ref data);
-                return data.Completed;
-            }
-        }
-    }
-
-    internal Task GetCompletionTask()
-    {
-        ref var data = ref Data;
-        lock (data.Sync!)
-        {
-            ThrowIfReleased(ref data);
-            if (data.Completed)
-            {
-                return Task.CompletedTask;
-            }
-
-            return (data.CompletionSignal ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
-        }
-    }
-
+    /// <summary>Rents a payload slot and a record for <paramref name="job"/>. Running out of either throws, because that many jobs in flight is a bug (C2).</summary>
     internal static JobState Rent<TJob>(JobGroup group, TJob job) where TJob : struct, IRangeJob
     {
-        var payloadIndex = SlotPool<TJob>.Rent();
-        SlotPool<TJob>.Get(payloadIndex) = job;
-        int index;
-        try
+        if (!SlotPool<TJob>.TryRent(out var payloadIndex))
         {
-            index = SlotPool<JobRecord>.Rent();
+            throw new InvalidOperationException($"Cannot schedule a job of type {typeof(TJob)}: all {SlotPool<TJob>.Capacity} slots for jobs of that type are in flight.");
         }
-        catch
+
+        SlotPool<TJob>.Get(payloadIndex) = job;
+        if (!SlotPool<JobRecord>.TryRent(out var index))
         {
             ReleasePayload<TJob>(payloadIndex);
-            throw;
+            throw new InvalidOperationException($"Cannot schedule a job of type {typeof(TJob)}: all {SlotPool<JobRecord>.Capacity} job records are in flight.");
         }
 
         ref var data = ref SlotPool<JobRecord>.Get(index);
-        try
-        {
-            data.Sync ??= new object();
-        }
-        catch
-        {
-            SlotPool<JobRecord>.Return(index);
-            ReleasePayload<TJob>(payloadIndex);
-            throw;
-        }
-
-        lock (data.Sync)
-        {
-            data.Generation++;
-            data.PayloadIndex = payloadIndex;
-            data.RemainingRanges = 1;
-            data.Execute = &ExecutePayload<TJob>;
-            data.CompletePayload = &CompletePayload<TJob>;
-            data.ReleasePayload = &ReleasePayload<TJob>;
-            data.Group = group;
-            data.Rented = true;
-            return new(((ulong)data.Generation << 32) | (uint)(index + 1));
-        }
+        data.PayloadIndex = payloadIndex;
+        data.RemainingRanges = 1;
+        data.Execute = &ExecutePayload<TJob>;
+        data.CompletePayload = &CompletePayload<TJob>;
+        data.ReleasePayload = &ReleasePayload<TJob>;
+        data.Group = group;
+        var generation = (uint)(Volatile.Read(ref data.Status) >> 32);
+        return new(((ulong)generation << 32) | (uint)(index + 1));
     }
 
     internal void RetainRange() => Interlocked.Increment(ref Data.RemainingRanges);
@@ -93,15 +61,23 @@ internal readonly unsafe struct JobState(ulong id)
         data.Execute(start, end, data.PayloadIndex);
     }
 
+    /// <summary>Records a failure of one of the job's ranges, or of its publication.</summary>
     internal void RecordFailure(Exception exception)
     {
-        ref var data = ref Data;
-        lock (data.Sync!)
+        ref var failures = ref Data.Failures;
+        var failure = new JobFailure(exception);
+        while (true)
         {
-            (data.Failures ??= []).Add(exception);
+            var head = Volatile.Read(ref failures);
+            failure.Next = head;
+            if (Interlocked.CompareExchange(ref failures, failure, head) == head)
+            {
+                return;
+            }
         }
     }
 
+    /// <summary>Ends one range. The thread whose range ends the job recycles it, or marks it failed for one observer to report (C4).</summary>
     internal void CompleteRange(Exception? exception)
     {
         if (exception is not null)
@@ -124,106 +100,96 @@ internal readonly unsafe struct JobState(ulong id)
             RecordFailure(completionFailure);
         }
 
-        TaskCompletionSource? signal;
-        lock (data.Sync!)
+        // Every range's decrement is a full fence, so each failure pushed before it is visible here.
+        var group = data.Group!;
+        if (data.Failures is not { } failures)
         {
-            if (data.Failures is not null)
-            {
-                data.Failure = new AggregateException(data.Failures);
-                data.Group!.JobFinishing(this);
-            }
-
-            data.Completed = true;
-            signal = data.CompletionSignal;
-            Monitor.PulseAll(data.Sync!);
+            Recycle(ref data);
+            group.JobFinished();
+            return;
         }
 
-        signal?.TrySetResult();
+        data.Failure = new AggregateException(failures.OldestFirst());
+        Volatile.Write(ref data.Status, RunningStatus | Failed);
+        group.JobFailed(this);
     }
 
-    internal AggregateException? ObservePendingFailure()
+    /// <summary>
+    /// Waits for the job, helping with queued work, and returns its failure if this thread is the one that reports it (C5, X2). It never sleeps: after the spin
+    /// window it yields instead of pausing (D1, D5).
+    /// </summary>
+    internal AggregateException? Complete()
     {
-        ref var data = ref Data;
-        lock (data.Sync!)
+        ref var status = ref Data.Status;
+        var waiter = CompletionWaiter.Create();
+        while (true)
         {
-            if (!IsCurrent(ref data) || data.Failure is null || data.FailureObserved)
+            var observed = Volatile.Read(ref status);
+            if ((uint)(observed >> 32) != Generation)
             {
                 return null;
             }
 
-            data.FailureObserved = true;
-            data.Group!.FailureObserved(this);
-            return data.Failure;
+            switch ((uint)observed)
+            {
+                case Failed:
+                    if (TryClaimFailure(out var failure))
+                    {
+                        return failure;
+                    }
+
+                    break;
+                case Reporting:
+                    X86Base.Pause();
+                    break;
+                default:
+                    waiter.Wait();
+                    break;
+            }
         }
     }
 
-    internal AggregateException? Consume(bool onlyUnobserved, bool ignoreReleased)
+    /// <summary>
+    /// Claims the job's failure for this thread to report, with one compare-exchange from failed to reporting; because the status word holds the generation,
+    /// a stale claim never takes a later rental's failure. The winner recycles the record (C5).
+    /// </summary>
+    internal bool TryClaimFailure(out AggregateException? failure)
     {
         ref var data = ref Data;
-        var sync = data.Sync!;
-        while (true)
+        var failed = RunningStatus | Failed;
+        if (Interlocked.CompareExchange(ref data.Status, RunningStatus | Reporting, failed) != failed)
         {
-            SchedulerEngine engine;
-            lock (sync)
-            {
-                if (!IsCurrent(ref data))
-                {
-                    if (ignoreReleased)
-                    {
-                        return null;
-                    }
-
-                    throw new ObjectDisposedException(nameof(JobHandle), "The job has already been consumed.");
-                }
-
-                if (data.Completed)
-                {
-                    var failure = onlyUnobserved && data.FailureObserved ? null : data.Failure;
-                    data.Group!.JobReleased(this);
-                    data.ReleasePayload(data.PayloadIndex);
-                    var generation = data.Generation;
-                    data = new JobRecord { Sync = sync, Generation = generation };
-                    if (generation != uint.MaxValue)
-                    {
-                        SlotPool<JobRecord>.Return(Index);
-                    }
-
-                    Monitor.PulseAll(sync);
-                    return failure;
-                }
-
-                engine = data.Group!.Engine;
-            }
-
-            if (engine.TryExecuteConcurrentForCompletion())
-            {
-                continue;
-            }
-
-            engine.RequestSteal();
-            lock (sync)
-            {
-                if (IsCurrent(ref data) && !data.Completed)
-                {
-                    Monitor.Wait(sync);
-                }
-            }
+            failure = null;
+            return false;
         }
+
+        failure = data.Failure;
+        Recycle(ref data);
+        return true;
     }
 
-    internal void ReleaseUnpublished()
-    {
-        CompleteRange(null);
-        _ = Consume(onlyUnobserved: false, ignoreReleased: false);
-    }
+    /// <summary>Returns a record that never joined its group, after the group refused it.</summary>
+    internal void ReleaseUnregistered() => Recycle(ref Data);
 
-    private bool IsCurrent(ref JobRecord data) => data.Rented && data.Generation == Generation;
-
-    private void ThrowIfReleased(ref JobRecord data)
+    /// <summary>
+    /// Releases the payload, clears the record and advances its generation, from which moment every handle of the job reports it finished; then returns the
+    /// record to its pool, unless the generation is exhausted and the record retires.
+    /// </summary>
+    private void Recycle(ref JobRecord data)
     {
-        if (!IsCurrent(ref data))
+        data.ReleasePayload(data.PayloadIndex);
+        data.Failures = null;
+        data.Failure = null;
+        data.Group = null;
+        data.Execute = null;
+        data.CompletePayload = null;
+        data.ReleasePayload = null;
+        data.PayloadIndex = 0;
+        var next = Generation + 1;
+        Volatile.Write(ref data.Status, (ulong)next << 32);
+        if (next != uint.MaxValue)
         {
-            throw new ObjectDisposedException(nameof(JobHandle), "The job has already been consumed.");
+            SlotPool<JobRecord>.Return(Index);
         }
     }
 
@@ -243,24 +209,46 @@ internal readonly unsafe struct JobState(ulong id)
 
 internal unsafe struct JobRecord
 {
-    internal object? Sync;
-    internal uint Generation;
-    internal bool Rented;
-    internal bool Completed;
-    internal bool FailureObserved;
+    /// <summary>The generation in the high 32 bits and the phase in the low bits, so one compare-exchange checks both (C1).</summary>
+    internal ulong Status;
+
+    /// <summary>Published and donated ranges still to finish, plus one while the job is being published.</summary>
     internal int RemainingRanges;
+
     internal int PayloadIndex;
-    internal List<Exception>? Failures;
+
+    /// <summary>A lock-free stack of the exceptions the job's ranges threw.</summary>
+    internal JobFailure? Failures;
+
     internal AggregateException? Failure;
-    internal TaskCompletionSource? CompletionSignal;
     internal JobGroup? Group;
-    internal JobState ActiveNext;
-    internal JobState ActivePrevious;
-    internal JobState FailedNext;
-    internal JobState FailedPrevious;
-    internal bool IsActiveTracked;
-    internal bool IsFailureTracked;
     internal delegate* managed<int, int, int, void> Execute;
     internal delegate* managed<int, void> CompletePayload;
     internal delegate* managed<int, void> ReleasePayload;
+}
+
+/// <summary>One exception on a job's failure stack. Nodes are never reused, so the stack has no ABA problem.</summary>
+internal sealed class JobFailure(Exception exception)
+{
+    internal Exception Exception { get; } = exception;
+
+    internal JobFailure? Next { get; set; }
+
+    /// <summary>The exceptions from this node down, oldest first, in the order the ranges recorded them.</summary>
+    internal Exception[] OldestFirst()
+    {
+        var count = 0;
+        for (var node = this; node is not null; node = node.Next)
+        {
+            count++;
+        }
+
+        var exceptions = new Exception[count];
+        for (var node = this; node is not null; node = node.Next)
+        {
+            exceptions[--count] = node.Exception;
+        }
+
+        return exceptions;
+    }
 }

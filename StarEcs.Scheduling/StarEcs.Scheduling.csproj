@@ -9,6 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="StarEcs" />
     <InternalsVisibleTo Include="StarEcs.Scheduling.Tests" />
     <InternalsVisibleTo Include="StarEcs.Tests" />
     <InternalsVisibleTo Include="StarEcs.Benchmarks" />
