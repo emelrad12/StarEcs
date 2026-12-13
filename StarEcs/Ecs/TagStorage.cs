@@ -3,15 +3,6 @@ using System.Runtime.CompilerServices;
 namespace StarEcs;
 
 /// <summary>
-/// Where one tag lives in one archetype: the tag's bit array, one bit per slot (entity tags spec P14). <see cref="Words"/> is null when the archetype does
-/// not declare the tag, or its world is not active.
-/// </summary>
-internal readonly struct TagEntry(ulong[]? words)
-{
-    internal ulong[]? Words { get; } = words;
-}
-
-/// <summary>
 /// The bit operations on the archetype bit arrays: slot <c>s</c> is bit <c>s % 64</c> of word <c>s / 64</c>. Every handle access is bounds-checked (C8), and
 /// set and clear are atomic because 64 entities share a word (C16).
 /// </summary>
@@ -75,84 +66,18 @@ internal sealed class TagStorage<TWorld, TArchetype, TTag> : TagStorage<TWorld> 
         _archetypeId = archetypeId;
         ulong[] words = Array.Empty<ulong>();
         TagArray<TWorld, TArchetype, TTag>.Words = words;
-        TagTable<TWorld, TTag>.Attach(archetypeId, archetypeCount, new(words));
-        TagTable<TTag>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, new(words));
+        ArchetypeTable<TWorld, TTag, ulong>.Attach(archetypeId, archetypeCount, words);
+        ArchetypeTable<TTag, ulong>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, words);
     }
 
-    internal override ulong[] Copy(int wordCount) => StorageArrays.Copy(TagArray<TWorld, TArchetype, TTag>.Words ?? Array.Empty<ulong>(), wordCount);
+    internal override ulong[] Copy(int wordCount) => StorageArrays.Copy(TagArray<TWorld, TArchetype, TTag>.Words!, wordCount);
 
     internal override void Publish(ulong[]? words)
     {
         TagArray<TWorld, TArchetype, TTag>.Words = words;
-        TagTable<TWorld, TTag>.Publish(_archetypeId, new(words));
-        TagTable<TTag>.Publish(_worldId, _archetypeId, new(words));
+        ArchetypeTable<TWorld, TTag, ulong>.Publish(_archetypeId, words);
+        ArchetypeTable<TTag, ulong>.Publish(_worldId, _archetypeId, words);
     }
 
     internal override void Reset(int slot) => TagBits.ClearUnsynchronized(TagArray<TWorld, TArchetype, TTag>.Words!, slot);
-}
-
-/// <summary>One tag's entries in one world, indexed by runtime archetype id, for <see cref="Entity{TWorld}"/>, as <see cref="ComponentTable{TWorld, TComponent}"/> is for components.</summary>
-internal static class TagTable<TWorld, TTag> where TWorld : struct, IWorld where TTag : struct
-{
-    private static TagEntry[] _entries = [];
-
-    internal static TagEntry Find(int archetypeId)
-    {
-        var entries = _entries;
-        return (uint)archetypeId < (uint)entries.Length ? entries[archetypeId] : default;
-    }
-
-    /// <summary>Marks the archetype as declaring the tag when its world's storage is created. A schema with a different archetype count gets a new table.</summary>
-    internal static void Attach(int archetypeId, int archetypeCount, TagEntry entry)
-    {
-        if (_entries.Length != archetypeCount)
-        {
-            _entries = new TagEntry[archetypeCount];
-        }
-
-        _entries[archetypeId] = entry;
-    }
-
-    internal static void Publish(int archetypeId, TagEntry entry) => _entries[archetypeId] = entry;
-}
-
-/// <summary>
-/// One tag's entries in every world, indexed by world id times the archetype count plus archetype id, for the plain <see cref="Entity"/>, as
-/// <see cref="ComponentTable{TComponent}"/> is for components.
-/// </summary>
-internal static class TagTable<TTag> where TTag : struct
-{
-    private static readonly Lock Sync = new();
-    private static Table _table = new([], 0);
-
-    internal static TagEntry Find(int worldId, int archetypeId)
-    {
-        Table table = Volatile.Read(ref _table);
-        int index = worldId * table.ArchetypeCount + archetypeId;
-        return (uint)index < (uint)table.Entries.Length ? table.Entries[index] : default;
-    }
-
-    /// <summary>Marks the archetype as declaring the tag when a world's storage is created. A schema with different counts gets a new table, which only happens while no world is active.</summary>
-    internal static void Attach(int worldId, int archetypeId, int worldCount, int archetypeCount, TagEntry entry)
-    {
-        lock (Sync)
-        {
-            Table table = _table;
-            if (table.ArchetypeCount != archetypeCount || table.Entries.Length != worldCount * archetypeCount)
-            {
-                table = new Table(new TagEntry[worldCount * archetypeCount], archetypeCount);
-                Volatile.Write(ref _table, table);
-            }
-
-            table.Entries[worldId * archetypeCount + archetypeId] = entry;
-        }
-    }
-
-    internal static void Publish(int worldId, int archetypeId, TagEntry entry)
-    {
-        Table table = Volatile.Read(ref _table);
-        table.Entries[worldId * table.ArchetypeCount + archetypeId] = entry;
-    }
-
-    private sealed record Table(TagEntry[] Entries, int ArchetypeCount);
 }

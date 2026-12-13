@@ -30,10 +30,12 @@ public sealed class MutationBufferLifecycleTests
         buffer.Spawn<StorageArchetype>();
 
         Assert.ThrowsExactly<InvalidOperationException>(buffer.ThrowIfNotEmpty);
-        Assert.ThrowsExactly<InvalidOperationException>(WorldState<PreflightWorld>.ThrowIfBuffersNotEmpty);
-        Assert.AreEqual(1, buffer.Count);
+
+        // The world's disposal body refuses before it changes anything; the lifetime's one-shot token is not involved.
+        Assert.ThrowsExactly<InvalidOperationException>(WorldState<PreflightWorld>.Dispose);
 
         buffer.Replay();
+        Assert.AreEqual(1, ArchetypeState<PreflightWorld, StorageArchetype>.ActiveCount);
     }
 
     [TestMethod]
@@ -45,7 +47,7 @@ public sealed class MutationBufferLifecycleTests
         try
         {
             Assert.ThrowsExactly<InvalidOperationException>(buffer.Dispose);
-            Assert.AreEqual(1, buffer.Count);
+            Assert.ThrowsExactly<InvalidOperationException>(buffer.ThrowIfNotEmpty);
             Assert.ThrowsExactly<ObjectDisposedException>(buffer.Dispose);
             Assert.ThrowsExactly<ObjectDisposedException>(() => buffer.Spawn<StorageArchetype>());
             Assert.ThrowsExactly<ObjectDisposedException>(buffer.Replay);

@@ -67,7 +67,14 @@ public interface IEntity<TWorld> : IEntity where TWorld : struct, IWorld;
 /// <summary>What the handles share when they refuse: the none error and the names of the worlds and archetypes behind runtime ids.</summary>
 internal static class EntityHandle
 {
-    internal static InvalidOperationException None() => new("A none entity handle refers to no entity.");
+    /// <summary>Throws for a none handle, whose generation is 0, which every handle refuses for component and tag access.</summary>
+    internal static void ThrowIfNone(uint generation)
+    {
+        if (generation == 0)
+        {
+            throw new InvalidOperationException("A none entity handle refers to no entity.");
+        }
+    }
 
     /// <summary>The failure of narrowing an entity of the archetype with <paramref name="archetypeId"/> to <typeparamref name="TArchetype"/>.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -549,11 +549,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return "it must not be async";
         }
 
-        if (ContainsYield(method))
-        {
-            return "it must not be an iterator";
-        }
-
+        // An iterator fails here too: a void method cannot be one.
         if (!method.ReturnsVoid)
         {
             return "it must return void";
@@ -593,10 +589,6 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     private static bool IsWorldConstrained(ITypeParameterSymbol parameter) => parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint &&
         !parameter.HasConstructorConstraint && !parameter.HasNotNullConstraint && !parameter.HasReferenceTypeConstraint && !parameter.AllowsRefLikeType &&
         parameter.ConstraintTypes.Length == 1 && parameter.ConstraintTypes[0] is INamedTypeSymbol constraint && StarEcsSymbols.IsWorldInterface(constraint);
-
-    private static bool ContainsYield(IMethodSymbol method) => method.DeclaringSyntaxReferences.Any(static reference =>
-        reference.GetSyntax() is MethodDeclarationSyntax declaration && declaration.DescendantNodes(static node => node is not AnonymousFunctionExpressionSyntax and not LocalFunctionStatementSyntax)
-            .OfType<YieldStatementSyntax>().Any());
 
     private static bool ContainsTypeParameter(ITypeSymbol type, ITypeParameterSymbol parameter)
     {

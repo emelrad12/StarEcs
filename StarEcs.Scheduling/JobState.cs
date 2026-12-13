@@ -61,8 +61,8 @@ internal readonly unsafe struct JobState(ulong id)
         data.Execute(start, end, data.PayloadIndex);
     }
 
-    /// <summary>Records a failure of one of the job's ranges, or of its publication.</summary>
-    internal void RecordFailure(Exception exception)
+    /// <summary>Records a failure of one of the job's ranges, or of disposing its payload.</summary>
+    private void RecordFailure(Exception exception)
     {
         ref var failures = ref Data.Failures;
         var failure = new JobFailure(exception);

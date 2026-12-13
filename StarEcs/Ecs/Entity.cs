@@ -40,15 +40,15 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     /// <inheritdoc />
     public bool Has<TComponent>() where TComponent : struct
     {
-        ThrowIfNone();
-        return ComponentTable<TComponent>.Find(_worldId, _archetypeId) is not null;
+        EntityHandle.ThrowIfNone(_generation);
+        return ArchetypeTable<TComponent, TComponent>.Find(_worldId, _archetypeId) is not null;
     }
 
     /// <inheritdoc />
     public ref TComponent Get<TComponent>() where TComponent : struct
     {
-        ThrowIfNone();
-        TComponent[] items = ComponentTable<TComponent>.Find(_worldId, _archetypeId) ??
+        EntityHandle.ThrowIfNone(_generation);
+        TComponent[] items = ArchetypeTable<TComponent, TComponent>.Find(_worldId, _archetypeId) ??
             throw new InvalidOperationException($"The entity's archetype has no {typeof(TComponent)} component.");
         return ref items[_slot];
     }
@@ -56,8 +56,8 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     /// <inheritdoc />
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
-        ThrowIfNone();
-        return TagTable<TTag>.Find(_worldId, _archetypeId).Words is not null;
+        EntityHandle.ThrowIfNone(_generation);
+        return ArchetypeTable<TTag, ulong>.Find(_worldId, _archetypeId) is not null;
     }
 
     /// <inheritdoc />
@@ -173,20 +173,11 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
         throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
     }
 
-    private void ThrowIfNone()
-    {
-        if (_generation == 0)
-        {
-            throw EntityHandle.None();
-        }
-    }
-
     /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the table spanning every world. None or a tag the archetype lacks throws.</summary>
     private ref ulong TagWord<TTag>() where TTag : struct
     {
-        ThrowIfNone();
-        TagEntry entry = TagTable<TTag>.Find(_worldId, _archetypeId);
-        ulong[] words = entry.Words ?? throw TagBits.Missing<TTag>(_archetypeId);
+        EntityHandle.ThrowIfNone(_generation);
+        ulong[] words = ArchetypeTable<TTag, ulong>.Find(_worldId, _archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
         return ref TagBits.Word(words, _slot);
     }
 
@@ -245,15 +236,15 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     /// <summary>Whether the entity's archetype has <typeparamref name="TComponent"/>. A type that is no component anywhere answers false.</summary>
     public bool Has<TComponent>() where TComponent : struct
     {
-        ThrowIfDefault();
-        return ComponentTable<TWorld, TComponent>.Find(_archetypeId) is not null;
+        EntityHandle.ThrowIfNone(_generation);
+        return ArchetypeTable<TWorld, TComponent, TComponent>.Find(_archetypeId) is not null;
     }
 
     /// <summary>The component's slot. Throws when the entity's archetype lacks <typeparamref name="TComponent"/>.</summary>
     public ref TComponent Get<TComponent>() where TComponent : struct
     {
-        ThrowIfDefault();
-        TComponent[] items = ComponentTable<TWorld, TComponent>.Find(_archetypeId) ??
+        EntityHandle.ThrowIfNone(_generation);
+        TComponent[] items = ArchetypeTable<TWorld, TComponent, TComponent>.Find(_archetypeId) ??
             throw new InvalidOperationException($"The entity's archetype has no {typeof(TComponent)} component.");
         return ref items[_slot];
     }
@@ -261,8 +252,8 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     /// <inheritdoc />
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
-        ThrowIfDefault();
-        return TagTable<TWorld, TTag>.Find(_archetypeId).Words is not null;
+        EntityHandle.ThrowIfNone(_generation);
+        return ArchetypeTable<TWorld, TTag, ulong>.Find(_archetypeId) is not null;
     }
 
     /// <inheritdoc />
@@ -325,20 +316,11 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
 
     void IEntity.DestroyBuffered() => WorldState<TWorld>.GetDefaultBuffer().Destroy(_archetypeId, _slot, _generation);
 
-    private void ThrowIfDefault()
-    {
-        if (_generation == 0)
-        {
-            throw EntityHandle.None();
-        }
-    }
-
     /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the world's table. None or a tag the archetype lacks throws.</summary>
     private ref ulong TagWord<TTag>() where TTag : struct
     {
-        ThrowIfDefault();
-        TagEntry entry = TagTable<TWorld, TTag>.Find(_archetypeId);
-        ulong[] words = entry.Words ?? throw TagBits.Missing<TTag>(_archetypeId);
+        EntityHandle.ThrowIfNone(_generation);
+        ulong[] words = ArchetypeTable<TWorld, TTag, ulong>.Find(_archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
         return ref TagBits.Word(words, _slot);
     }
 }
@@ -371,12 +353,8 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     /// <summary>Whether <typeparamref name="TArchetype"/> has <typeparamref name="TComponent"/>, which its type argument answers. A none handle throws, as on every handle.</summary>
     public bool Has<TComponent>() where TComponent : struct
     {
-        if (_generation == 0)
-        {
-            throw EntityHandle.None();
-        }
-
-        return ComponentTable<TWorld, TComponent>.Find(ArchetypeId<TArchetype>.Get()) is not null;
+        EntityHandle.ThrowIfNone(_generation);
+        return ArchetypeTable<TWorld, TComponent, TComponent>.Find(ArchetypeId<TArchetype>.Get()) is not null;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -385,8 +363,8 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     /// <summary>Whether <typeparamref name="TArchetype"/> declares <typeparamref name="TTag"/>. A none handle throws, as on every handle (C12).</summary>
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
-        ThrowIfNone();
-        return TagTable<TWorld, TTag>.Find(ArchetypeId<TArchetype>.Get()).Words is not null;
+        EntityHandle.ThrowIfNone(_generation);
+        return ArchetypeTable<TWorld, TTag, ulong>.Find(ArchetypeId<TArchetype>.Get()) is not null;
     }
 
     /// <summary>
@@ -430,14 +408,6 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
 
     void IEntity.DestroyBuffered() => WorldState<TWorld>.GetDefaultBuffer().Destroy(ArchetypeId<TArchetype>.Get(), _slot, _generation);
 
-    private void ThrowIfNone()
-    {
-        if (_generation == 0)
-        {
-            throw EntityHandle.None();
-        }
-    }
-
     /// <summary>
     /// The word holding this entity's <typeparamref name="TTag"/>, straight from the tag's static bit array (P14). None, a tag the archetype lacks, or an
     /// inactive world throws.
@@ -445,7 +415,7 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref ulong TagWord<TTag>() where TTag : struct
     {
-        ThrowIfNone();
+        EntityHandle.ThrowIfNone(_generation);
         return ref TagBits.Word(TagArray<TWorld, TArchetype, TTag>.Words ?? throw TagBits.Missing<TArchetype, TTag>(), _slot);
     }
 }

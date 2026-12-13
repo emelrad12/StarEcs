@@ -144,14 +144,6 @@ internal static class ProgramState
         lock (Sync) { _activeWorldCount--; }
     }
 
-    internal static void ThrowIfWorldsActive()
-    {
-        lock (Sync)
-        {
-            if (_activeWorldCount != 0) throw new InvalidOperationException("All StarEcs worlds must be disposed before disposing StarEcs.");
-        }
-    }
-
     internal static void Dispose()
     {
         JobGroup guard;
@@ -181,8 +173,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static ArchetypeStorage<TWorld>[]? _archetypes;
     private static long _nextPendingId;
     private static Dictionary<long, PendingResult>? _pendingResults;
-    private static int _pendingReservations;
-    private static int _version;
     private static int _worldId;
 
     internal static JobGroup Jobs
@@ -193,23 +183,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             return _jobs!;
         }
     }
-    internal static int Version => Volatile.Read(ref _version);
 
-    internal static void ThrowIfBuffersNotEmpty()
-    {
-        lock (Sync)
-        {
-            ThrowIfUnavailable();
-            ThrowIfBuffersNotEmptyCore();
-        }
-    }
-
-    internal static void CompleteJobsAndThrowFailures()
-    {
-        ThrowIfUnavailable();
-        _jobs!.Complete();
-        _jobs.ThrowPendingFailures();
-    }
     internal static void Create(int worldId)
     {
         lock (Sync)
@@ -234,13 +208,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             _disposing = false;
             _explicitBuffers = null;
             _pendingResults = null;
-            _pendingReservations = 0;
-            _version = unchecked(_version + 1);
-            if (_version == 0)
-            {
-                _version = 1;
-            }
-
             Volatile.Write(ref _active, true);
         }
     }
@@ -268,7 +235,8 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             lock (Sync)
             {
                 _disposing = true;
-                foreach (var buffer in GetBuffersCore()) buffer.InvalidateForWorldDisposal();
+                _defaultBuffer?.InvalidateForWorldDisposal();
+                foreach (var buffer in _explicitBuffers ?? []) buffer.InvalidateForWorldDisposal();
                 foreach (var archetype in _archetypes!) archetype.Clear();
                 WorldRuntime.Unregister(_worldId);
 
@@ -276,7 +244,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
                 _explicitBuffers = null;
                 _archetypes = null;
                 _pendingResults = null;
-                _pendingReservations = 0;
                 _jobs = null;
                 Volatile.Write(ref _active, false);
                 _disposing = false;
@@ -332,12 +299,10 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
 
     internal static void RegisterBuffer(MutationBuffer<TWorld> buffer)
     {
-        ThrowIfInactive();
         lock (Sync)
         {
-            ThrowIfUnavailable();
-            _explicitBuffers ??= [];
-            _explicitBuffers.Add(buffer);
+            ThrowIfInactive();
+            (_explicitBuffers ??= []).Add(buffer);
         }
     }
 
@@ -354,67 +319,28 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         lock (Sync)
         {
             ThrowIfUnavailable();
-            do
-            {
-                _nextPendingId = unchecked(_nextPendingId + 1);
-            }
-            while (_nextPendingId == 0);
-
-            return _nextPendingId;
+            return ++_nextPendingId;
         }
     }
 
-    internal static void ReservePendingResults(int count)
+    /// <summary>Makes a replay's tracked spawns resolvable through their <see cref="PendingEntity{TWorld, TArchetype}"/> receipts.</summary>
+    internal static void PublishPending(List<PendingPublication> publications)
     {
-        if (count == 0)
-        {
-            return;
-        }
-
         lock (Sync)
         {
-            ThrowIfUnavailable();
             _pendingResults ??= [];
-            _pendingResults.EnsureCapacity(checked(_pendingResults.Count + _pendingReservations + count));
-            _pendingReservations += count;
-        }
-    }
-
-    internal static void ReleasePendingReservation(int count)
-    {
-        if (count == 0)
-        {
-            return;
-        }
-
-        lock (Sync)
-        {
-            _pendingReservations -= count;
-        }
-    }
-
-    internal static void PublishPending(ReadOnlySpan<PendingPublication> publications)
-    {
-        if (publications.IsEmpty)
-        {
-            return;
-        }
-
-        lock (Sync)
-        {
             foreach (var publication in publications)
             {
-                _pendingResults!.Add(publication.PendingId, publication.Result);
+                _pendingResults.Add(publication.PendingId, publication.Result);
             }
         }
     }
 
     internal static PendingResult ResolvePending(long pendingId, int archetypeId)
     {
-        ThrowIfInactive();
         lock (Sync)
         {
-            ThrowIfUnavailable();
+            ThrowIfInactive();
             if (pendingId == 0 || _pendingResults is null || !_pendingResults.Remove(pendingId, out var result) || result.ArchetypeId != archetypeId)
             {
                 throw new InvalidOperationException("The pending entity has not completed or was already resolved.");
@@ -433,36 +359,10 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static void ThrowIfBuffersNotEmptyCore()
     {
         _defaultBuffer?.ThrowIfNotEmpty();
-        if (_explicitBuffers is null)
-        {
-            return;
-        }
-
-        foreach (var buffer in _explicitBuffers)
+        foreach (var buffer in _explicitBuffers ?? [])
         {
             buffer.ThrowIfNotEmpty();
         }
-    }
-
-    private static MutationBuffer<TWorld>[] GetBuffersCore()
-    {
-        var explicitCount = _explicitBuffers?.Count ?? 0;
-        var buffers = new MutationBuffer<TWorld>[explicitCount + (_defaultBuffer is null ? 0 : 1)];
-        var index = 0;
-        if (_defaultBuffer is not null)
-        {
-            buffers[index++] = _defaultBuffer;
-        }
-
-        if (_explicitBuffers is not null)
-        {
-            foreach (var buffer in _explicitBuffers)
-            {
-                buffers[index++] = buffer;
-            }
-        }
-
-        return buffers;
     }
 
     private static void ThrowIfUnavailable()

@@ -55,7 +55,7 @@ public sealed class MutationBufferTest
             Entity<DiedWorld> entity = plain;
             global::StarEcs.Ecs.Destroy(plain);
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DiedWorld>([MutationCommand.ForDestroy(entity)]));
+            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DiedWorld>([ReplayCommands.Destroy(entity)]));
         }
 
         [TestMethod]
@@ -65,7 +65,7 @@ public sealed class MutationBufferTest
             var plain = global::StarEcs.Ecs.Spawn<DuplicateWorld, PlainArchetype>();
             Entity<DuplicateWorld> entity = plain;
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DuplicateWorld>([MutationCommand.ForDestroy(plain), MutationCommand.ForDestroy(entity)]));
+            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DuplicateWorld>([ReplayCommands.Destroy(plain), ReplayCommands.Destroy(entity)]));
             Assert.IsTrue(plain.IsAlive);
         }
 
@@ -74,7 +74,7 @@ public sealed class MutationBufferTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<NoneWorld>();
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<NoneWorld>([MutationCommand.ForDestroy(default(Entity).As<NoneWorld>())]));
+            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<NoneWorld>([ReplayCommands.Destroy(default(Entity).As<NoneWorld>())]));
         }
 
         private readonly struct DiedWorld : IWorld;
@@ -83,4 +83,10 @@ public sealed class MutationBufferTest
 
         private readonly struct NoneWorld : IWorld;
     }
+}
+
+/// <summary>Builds the destroy command a buffer records for a handle, so a replay can run without a buffer that would keep a failed command.</summary>
+file static class ReplayCommands
+{
+    internal static MutationCommand Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity => MutationCommand.ForDestroy(entity.ArchetypeId, entity.Slot, entity.Generation);
 }

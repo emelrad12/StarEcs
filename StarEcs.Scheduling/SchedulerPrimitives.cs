@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Scheduling;
 
@@ -66,9 +65,6 @@ internal struct WorkerIdleBackoff
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal readonly bool ShouldSleep(long timestamp) => timestamp >= _sleepAtTimestamp;
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void LowPowerPause() => X86Base.Pause();
 
     internal static WorkerIdleBackoff CreateForCurrentPlatform() => new(Stopwatch.Frequency);
 }

@@ -6,22 +6,15 @@ namespace StarEcs;
 /// </summary>
 public static class Tag<TArchetype, TTag> where TArchetype : struct, IArchetype where TTag : struct
 {
-    private static Cache? _cache;
+    private static SchemaCache<int>? _cache;
 
     /// <summary>The tag's index in the archetype. A tag the archetype lacks, an archetype outside the schema, or an uninitialized program throws.</summary>
     public static int Id
     {
         get
         {
-            RuntimeSchema schema = ProgramState.Schema;
-            Cache? cache = Volatile.Read(ref _cache);
-            if (cache is null || !ReferenceEquals(cache.Schema, schema))
-            {
-                cache = new Cache(schema, Resolve(schema));
-                Volatile.Write(ref _cache, cache);
-            }
-
-            return cache.Id >= 0 ? cache.Id : throw Missing(cache.Id);
+            int id = SchemaCache<int>.Get(ref _cache, ProgramState.Schema, Resolve);
+            return id >= 0 ? id : throw Missing(id);
         }
     }
 
@@ -37,6 +30,4 @@ public static class Tag<TArchetype, TTag> where TArchetype : struct, IArchetype 
     private static InvalidOperationException Missing(int id) => id == -1
         ? new($"Archetype {typeof(TArchetype)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.")
         : new($"Archetype {typeof(TArchetype)} has no tag {typeof(TTag)}.");
-
-    private sealed record Cache(RuntimeSchema Schema, int Id);
 }

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Scheduling;
 
@@ -15,7 +16,6 @@ internal sealed unsafe class SchedulerWorker
     private int _isWaiting;
     private Exception? _startupException;
     private int _stopRequested;
-    private long _wakeSignalCount;
 
     internal SchedulerWorker(
         SchedulerEngine scheduler,
@@ -34,10 +34,6 @@ internal sealed unsafe class SchedulerWorker
             Name = $"Scheduler Worker {workerIndex}",
         };
     }
-
-    internal bool IsWaiting => Volatile.Read(ref _isWaiting) != 0;
-
-    internal long WakeSignalCount => Volatile.Read(ref _wakeSignalCount);
 
     internal void Start() => _thread.Start();
 
@@ -65,7 +61,6 @@ internal sealed unsafe class SchedulerWorker
             return;
         }
 
-        Interlocked.Increment(ref _wakeSignalCount);
         _workAvailable.Set();
     }
 
@@ -156,7 +151,7 @@ internal sealed unsafe class SchedulerWorker
                 continue;
             }
 
-            WorkerIdleBackoff.LowPowerPause();
+            X86Base.Pause();
             timestampChecksRemaining--;
 
             if (timestampChecksRemaining != 0)

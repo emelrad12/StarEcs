@@ -8,7 +8,7 @@ namespace StarEcs.Generators;
 internal static class StarEcsSymbols
 {
     internal static bool IsStarEcsAttribute(AttributeData attribute, string metadataName) =>
-        attribute.AttributeClass is { } attributeClass && attributeClass.MetadataName == metadataName && attributeClass.ContainingNamespace.ToDisplayString() == "StarEcs";
+        attribute.AttributeClass is { } attributeClass && attributeClass.MetadataName == metadataName && IsInStarEcsNamespace(attributeClass);
 
     internal static bool IsQueryAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "QueryAttribute");
 
@@ -39,15 +39,14 @@ internal static class StarEcsSymbols
 
     internal static bool IsArchetype(INamedTypeSymbol type) => type.AllInterfaces.Any(IsArchetypeInterface);
 
-    internal static bool IsWorldInterface(INamedTypeSymbol type) => type is { Name: "IWorld", Arity: 0, ContainingType: null } && type.ContainingNamespace.ToDisplayString() == "StarEcs";
+    internal static bool IsWorldInterface(INamedTypeSymbol type) => IsStarEcsType(type, "IWorld", 0);
 
-    internal static bool IsTypedEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 2 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+    internal static bool IsTypedEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 2);
 
-    internal static bool IsWorldEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 1 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
+    internal static bool IsWorldEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 1);
 
     /// <summary>Whether the type is <c>QueryBatch</c>, <c>QueryBatch&lt;TWorld&gt;</c> or <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> (batched queries spec D14).</summary>
-    internal static bool IsQueryBatch(ITypeSymbol type) => type is INamedTypeSymbol { Name: "QueryBatch", Arity: <= 2, ContainingType: null } batch &&
-        batch.ContainingNamespace.ToDisplayString() == "StarEcs";
+    internal static bool IsQueryBatch(ITypeSymbol type) => type is INamedTypeSymbol { Arity: <= 2 } batch && IsStarEcsType(batch, "QueryBatch", batch.Arity);
 
     /// <summary>Whether the type is <c>System.Span&lt;T&gt;</c> or <c>System.ReadOnlySpan&lt;T&gt;</c>, a vectorized query's component (batched queries spec C1).</summary>
     internal static bool IsSpan(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Span" or "ReadOnlySpan", Arity: 1, ContainingType: null } span &&
@@ -82,6 +81,11 @@ internal static class StarEcsSymbols
 
     internal static string GetNamespaceName(INamedTypeSymbol type) => type.ContainingNamespace.IsGlobalNamespace ? string.Empty : type.ContainingNamespace.ToDisplayString();
 
-    private static bool IsArchetypeInterface(INamedTypeSymbol type) => type is { Name: "IArchetype", Arity: 0, ContainingType: null } &&
-        type.ContainingNamespace.ToDisplayString() == "StarEcs";
+    private static bool IsArchetypeInterface(INamedTypeSymbol type) => IsStarEcsType(type, "IArchetype", 0);
+
+    /// <summary>Whether the type is the top-level StarEcs type with this name and arity.</summary>
+    private static bool IsStarEcsType(ITypeSymbol type, string name, int arity) =>
+        type is INamedTypeSymbol { ContainingType: null } named && named.Name == name && named.Arity == arity && IsInStarEcsNamespace(named);
+
+    private static bool IsInStarEcsNamespace(ISymbol symbol) => symbol.ContainingNamespace.ToDisplayString() == "StarEcs";
 }

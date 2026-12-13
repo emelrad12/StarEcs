@@ -1,4 +1,3 @@
-using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
@@ -6,34 +5,25 @@ namespace StarEcs.Scheduling;
 
 internal sealed unsafe class DirectMailboxStorage : IDisposable
 {
-    internal const int DefaultCapacity = 8;
+    /// <summary>The slots in each worker's mailbox; a power of two.</summary>
+    internal const int Capacity = 8;
     internal const int CacheLineSizeInBytes = 64;
 
     private readonly nuint _allocationSizeInBytes;
     private DirectJobSlot* _storage;
 
-    internal DirectMailboxStorage(int workerCount, int queueCapacity = DefaultCapacity)
+    internal DirectMailboxStorage(int workerCount)
     {
         if (workerCount <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Worker count must be positive.");
         }
 
-        if (queueCapacity <= 0 || !BitOperations.IsPow2((uint)queueCapacity))
-        {
-            throw new ArgumentOutOfRangeException(nameof(queueCapacity), queueCapacity, "Queue capacity must be a positive power of two.");
-        }
-
         WorkerCount = workerCount;
-        QueueCapacity = queueCapacity;
-        WorkerStrideInBytes = AlignUpToCacheLine(checked((nuint)queueCapacity * (nuint)sizeof(DirectJobSlot)));
+        QueueCapacity = Capacity;
+        WorkerStrideInBytes = AlignUpToCacheLine(checked((nuint)Capacity * (nuint)sizeof(DirectJobSlot)));
         _allocationSizeInBytes = checked((nuint)workerCount * WorkerStrideInBytes);
         _storage = (DirectJobSlot*)NativeMemory.AlignedAlloc(_allocationSizeInBytes, CacheLineSizeInBytes);
-        if (_storage == null)
-        {
-            throw new OutOfMemoryException($"Could not allocate {_allocationSizeInBytes} bytes for direct worker mailboxes.");
-        }
-
         NativeMemory.Clear(_storage, _allocationSizeInBytes);
     }
 
@@ -99,8 +89,6 @@ internal unsafe struct DirectMailboxSlice
         _indexMask = capacity - 1;
         _nextSlotIndex = 0;
     }
-
-    internal nuint StartAddress => (nuint)_slots;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryDequeue(out SchedulerWorkItem item)

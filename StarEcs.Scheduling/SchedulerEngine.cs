@@ -7,7 +7,6 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     /// <summary>The most work items the shared concurrent queue holds; a producer that finds it full runs the work itself (lock-free job completion spec C7, D18).</summary>
     internal const int ConcurrentQueueCapacity = 4_096;
 
-    private readonly SchedulerAffinityPlan? _affinityPlan;
     private readonly BoundedQueue<SchedulerWorkItem>? _concurrentJobs;
     private readonly SchedulerWorker[] _concurrentWakeWorkers;
     private readonly DirectRoundRobinDispatcher? _directDispatcher;
@@ -21,38 +20,22 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     private int _stealRequested;
     private SchedulerAffinity.WindowsGroupAffinity _previousMainAffinity;
 
-    internal SchedulerEngine(SchedulerThreadingMode mode, int workerCount = 0, int directQueueCapacity = DirectMailboxStorage.DefaultCapacity)
+    /// <summary>Starts one worker per logical processor, or none in single-threaded mode. <see cref="Scheduler.Initialize(SchedulerThreadingMode)"/> validates the mode.</summary>
+    internal SchedulerEngine(SchedulerThreadingMode mode)
     {
-        if (mode is not SchedulerThreadingMode.SingleThreaded and not SchedulerThreadingMode.MultiThreaded)
-        {
-            throw new ArgumentOutOfRangeException(nameof(mode));
-        }
-
         var singleThreaded = mode == SchedulerThreadingMode.SingleThreaded;
-        if (singleThreaded)
-        {
-            workerCount = 0;
-        }
-        else if (workerCount == 0)
-        {
-            workerCount = Environment.ProcessorCount;
-        }
-        else if (workerCount < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(workerCount));
-        }
-
+        var workerCount = singleThreaded ? 0 : Environment.ProcessorCount;
         _mode = mode;
         _producerThreadId = Environment.CurrentManagedThreadId;
-        _affinityPlan = singleThreaded ? null : SchedulerAffinityDetector.DetectPlan();
-        DirectWorkerCount = singleThreaded ? 0 : GetDirectWorkerCount(workerCount, _affinityPlan);
-        ConcurrentOnlyWorkerCount = singleThreaded ? 0 : _affinityPlan?.ConcurrentWorkerTarget is { } target
+        var affinityPlan = singleThreaded ? null : SchedulerAffinityDetector.DetectPlan();
+        DirectWorkerCount = singleThreaded ? 0 : GetDirectWorkerCount(workerCount, affinityPlan);
+        ConcurrentOnlyWorkerCount = singleThreaded ? 0 : affinityPlan?.ConcurrentWorkerTarget is { } target
             ? Math.Min(workerCount - DirectWorkerCount, target.LogicalProcessorCount)
             : 0;
         _concurrentJobs = singleThreaded ? null : new BoundedQueue<SchedulerWorkItem>(ConcurrentQueueCapacity);
         _directStorage = DirectWorkerCount == 0
             ? null
-            : new DirectMailboxStorage(DirectWorkerCount, directQueueCapacity);
+            : new DirectMailboxStorage(DirectWorkerCount);
         _directDispatcher = _directStorage is null
             ? null
             : new DirectRoundRobinDispatcher(_directStorage);
@@ -70,7 +53,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
                     workerIndex,
                     hasDirectQueue: true,
                     _directStorage!.GetWorkerSlice(workerIndex),
-                    SelectWorkerAffinity(_affinityPlan?.DirectWorkerTarget, workerIndex));
+                    SelectWorkerAffinity(affinityPlan?.DirectWorkerTarget, workerIndex));
                 createdWorkerCount++;
             }
 
@@ -82,7 +65,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
                     workerIndex,
                     hasDirectQueue: false,
                     default,
-                    SelectWorkerAffinity(_affinityPlan?.ConcurrentWorkerTarget, concurrentIndex));
+                    SelectWorkerAffinity(affinityPlan?.ConcurrentWorkerTarget, concurrentIndex));
                 createdWorkerCount++;
             }
 
@@ -92,9 +75,9 @@ internal sealed unsafe class SchedulerEngine : IDisposable
                 ConcurrentOnlyWorkerCount,
                 _concurrentJobs is not null);
 
-            if (_affinityPlan is { } affinityPlan)
+            if (affinityPlan is { } plan)
             {
-                _previousMainAffinity = SchedulerAffinity.ApplyToCurrentThread(affinityPlan.MainThreadTarget);
+                _previousMainAffinity = SchedulerAffinity.ApplyToCurrentThread(plan.MainThreadTarget);
                 _mainAffinityApplied = true;
             }
 
@@ -138,65 +121,14 @@ internal sealed unsafe class SchedulerEngine : IDisposable
 
     internal int ConcurrentOnlyWorkerCount { get; }
 
-    internal bool Is3dCacheRestricted => _affinityPlan.HasValue;
-
-    internal int DirectAffinityLogicalProcessorCount =>
-        _affinityPlan?.DirectWorkerTarget.LogicalProcessorCount ?? Environment.ProcessorCount;
-
-    internal nuint MainAffinityProcessorMask => _affinityPlan?.MainThreadTarget.ProcessorMask ?? 0;
-
-    internal ushort MainAffinityProcessorGroup => _affinityPlan?.MainThreadTarget.Group ?? 0;
-
-    internal nuint DirectAffinityProcessorMask => _affinityPlan?.DirectWorkerTarget.ProcessorMask ?? 0;
-
-    internal string AffinityDescription
-    {
-        get
-        {
-            if (_mode == SchedulerThreadingMode.SingleThreaded)
-            {
-                return "Single-threaded inline execution";
-            }
-
-            if (_affinityPlan is not { } plan)
-            {
-                return "Unrestricted: all workers use direct mailboxes";
-            }
-            var direct = $"3D cache CCD: L3 {plan.Cache.CacheSizeInBytes / (1_024 * 1_024)} MiB, group {plan.Cache.Group}, " +
-                $"main mask 0x{plan.MainThreadTarget.ProcessorMask:X}, direct mask 0x{plan.DirectWorkerTarget.ProcessorMask:X}";
-            return ConcurrentOnlyWorkerCount != 0 && plan.ConcurrentWorkerTarget is { } concurrent
-                ? $"{direct}; concurrent group {concurrent.Group}, mask 0x{concurrent.ProcessorMask:X}"
-                : direct;
-        }
-    }
-
     /// <summary>
     /// Publishes a job's indices as <see cref="GetInitialRangeCount"/> initial ranges, sized by <paramref name="granularity"/>. A job left with one range runs
     /// here, on the calling thread, without stealing, so it has finished when this returns (lock-free job completion spec C11, D10), as every job does in
-    /// single-threaded mode (C9).
+    /// single-threaded mode (C9). <see cref="Scheduler.ScheduleRange{TJob}(JobGroup, TJob, int, int, JobGranularity)"/> has checked the range and that this
+    /// engine is running.
     /// </summary>
     internal void PublishRange(int start, int end, delegate* managed<int, int, nint, void> execute, nint context, JobGranularity granularity)
     {
-        if (execute == null)
-        {
-            throw new ArgumentNullException(nameof(execute));
-        }
-
-        if (end <= start)
-        {
-            throw new ArgumentOutOfRangeException(nameof(end));
-        }
-
-        if (granularity.BlockSize <= 0 || granularity.MinimumRangeLength <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(granularity));
-        }
-
-        if (Volatile.Read(ref _disposeState) != 0)
-        {
-            ThrowDisposed();
-        }
-
         var rangeLength = (long)end - start;
         var initialRangeCount = _workers.Length == 0 ? 1 : GetInitialRangeCount(rangeLength, granularity.MinimumRangeLength, _workers.Length);
         if (initialRangeCount == 1)
@@ -216,16 +148,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             var nextEnd = nextStart + rangeSize + (rangeIndex < largerRangeCount ? 1 : 0);
             var item = new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, granularity.BlockSize);
             new JobState(unchecked((ulong)context)).RetainRange();
-            try
-            {
-                SchedulePublishedRange(item, rangeIndex, useDirectQueues);
-            }
-            catch
-            {
-                new JobState(unchecked((ulong)context)).CompleteRange(null);
-                throw;
-            }
-
+            SchedulePublishedRange(item, rangeIndex, useDirectQueues);
             nextStart = nextEnd;
         }
     }
@@ -269,10 +192,6 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         }
     }
 
-    internal bool IsWorkerWaiting(int workerIndex) => _workers[workerIndex].IsWaiting;
-
-    internal long GetWorkerWakeSignalCount(int workerIndex) => _workers[workerIndex].WakeSignalCount;
-
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void RequestSteal()
     {
@@ -299,8 +218,6 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         item = default;
         return false;
     }
-
-    internal bool TryExecuteConcurrentForCompletion() => TryExecuteConcurrent();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(SchedulerWorkItem item)
@@ -363,7 +280,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryExecuteConcurrent()
+    internal bool TryExecuteConcurrent()
     {
         if (!TryTakeConcurrent(out var item))
         {
@@ -374,17 +291,15 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Hands one initial range to the workers: on the producer thread to the next direct mailbox while the ranges last and it has room, otherwise to the
+    /// shared queue. Only a multi-threaded engine gets here, because a single-threaded job always has one range, so the shared queue exists.
+    /// </summary>
     private void SchedulePublishedRange(SchedulerWorkItem item, int rangeIndex, bool useDirectQueues)
     {
-        if (useDirectQueues)
+        if (useDirectQueues && rangeIndex < DirectWorkerCount && _directDispatcher!.TryEnqueue(item, out var directWorkerIndex))
         {
-            ScheduleInitialRange(item, rangeIndex);
-            return;
-        }
-
-        if (_concurrentJobs is null)
-        {
-            ThrowWrongProducerThread();
+            _workers[directWorkerIndex].SignalIfWaiting();
             return;
         }
 
@@ -401,31 +316,6 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         }
 
         Execute(item);
-    }
-
-    private void ScheduleInitialRange(SchedulerWorkItem item, int rangeIndex)
-    {
-        var directWorkerIndex = -1;
-        if (rangeIndex < DirectWorkerCount &&
-            _directDispatcher is not null &&
-            _directDispatcher.TryEnqueue(item, out directWorkerIndex))
-        {
-            _workers[directWorkerIndex].SignalIfWaiting();
-            return;
-        }
-
-        if (_concurrentJobs is not null)
-        {
-            EnqueueConcurrentOrRun(item);
-            return;
-        }
-
-        while (!_directDispatcher!.TryEnqueue(item, out directWorkerIndex))
-        {
-            WorkerIdleBackoff.LowPowerPause();
-        }
-
-        _workers[directWorkerIndex].SignalIfWaiting();
     }
 
     private static int GetDirectWorkerCount(int workerCount, SchedulerAffinityPlan? affinityPlan) =>
@@ -493,12 +383,4 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     {
         throw new InvalidOperationException("Direct scheduling is single-producer; use only the scheduler's creating thread.");
     }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowDisposed()
-    {
-        throw new ObjectDisposedException(nameof(Scheduler));
-    }
-
-
 }

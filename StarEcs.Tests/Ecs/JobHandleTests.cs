@@ -167,7 +167,7 @@ public sealed class JobHandleTests
         var drain = Task.Run(() =>
         {
             consumersStarted.Signal();
-            WorldState<DrainRaceWorld>.CompleteJobsAndThrowFailures();
+            WorldState<DrainRaceWorld>.Jobs.Complete();
         });
         try
         {
@@ -509,10 +509,10 @@ public sealed class JobHandleTests
         try
         {
             Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The blocked world job never started.");
-            WorldState<OtherDisposalWorld>.CompleteJobsAndThrowFailures();
+            WorldState<OtherDisposalWorld>.Jobs.Complete();
             Assert.IsFalse(handle.IsCompleted);
             release.Set();
-            WorldState<DisposalWaitWorld>.CompleteJobsAndThrowFailures();
+            WorldState<DisposalWaitWorld>.Jobs.Complete();
             consumed = true;
             Assert.IsTrue(handle.IsCompleted);
         }
@@ -549,7 +549,7 @@ public sealed class JobHandleTests
             Assert.AreEqual((uint)(retiring + 1), (uint)finalId);
             Assert.AreEqual(uint.MaxValue - 1, (uint)(finalId >> 32));
             final.Complete();
-            WorldState<GenerationWorld>.CompleteJobsAndThrowFailures();
+            WorldState<GenerationWorld>.Jobs.Complete();
 
             Assert.IsTrue(final.IsCompleted);
             Assert.IsFalse(SlotPool<JobRecord>.TryRent(out var reused), $"The retired slot {reused} was returned to the pool.");
@@ -592,7 +592,7 @@ public sealed class JobHandleTests
         var handle = Schedule(state, 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
 
-        Assert.ThrowsExactly<AggregateException>(WorldState<DisposalFailureWorld>.CompleteJobsAndThrowFailures);
+        Assert.ThrowsExactly<AggregateException>(() => WorldState<DisposalFailureWorld>.Jobs.Complete());
         handle.Complete();
     }
 
@@ -616,7 +616,7 @@ public sealed class JobHandleTests
         releaseFirst.Set();
         Assert.IsTrue(SpinWait.SpinUntil(() => firstHandle.IsCompleted && secondHandle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing jobs never completed.");
 
-        var exception = Assert.ThrowsExactly<AggregateException>(WorldState<MultipleDisposalFailureWorld>.CompleteJobsAndThrowFailures);
+        var exception = Assert.ThrowsExactly<AggregateException>(() => WorldState<MultipleDisposalFailureWorld>.Jobs.Complete());
         firstHandle.Complete();
         secondHandle.Complete();
         CollectionAssert.AreEquivalent(new Exception[] { firstFailure, secondFailure }, exception.InnerExceptions.ToArray());

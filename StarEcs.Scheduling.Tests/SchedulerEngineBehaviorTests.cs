@@ -7,25 +7,6 @@ namespace StarEcs.Scheduling.Tests;
 public sealed class SchedulerEngineBehaviorTests
 {
     [TestMethod]
-    public void DirectPublicationWakesAWaitingWorker()
-    {
-        Scheduler.Initialize();
-        try
-        {
-            var engine = Scheduler.Engine;
-            Assert.IsTrue(SpinWait.SpinUntil(() => engine.IsWorkerWaiting(0), TimeSpan.FromSeconds(10)));
-            var before = engine.GetWorkerWakeSignalCount(0);
-            var group = Scheduler.CreateJobGroup();
-            var visits = new int[2];
-            Scheduler.ScheduleRange(group, new CountJob(visits), 0, visits.Length, JobWeightHint.Huge).Complete();
-            CollectionAssert.AreEqual(new[] { 1, 1 }, visits);
-            Assert.IsGreaterThan(before, engine.GetWorkerWakeSignalCount(0));
-            group.CompleteAndClose();
-        }
-        finally { Scheduler.Dispose(); }
-    }
-
-    [TestMethod]
     public void IdleWorkerRequestDonatesAnUntouchedTail()
     {
         Scheduler.Initialize();
@@ -51,14 +32,6 @@ public sealed class SchedulerEngineBehaviorTests
             group.CompleteAndClose();
         }
         finally { Scheduler.Dispose(); }
-    }
-
-    private readonly record struct CountJob(int[] Visits) : IRangeJob
-    {
-        public void ExecuteRange(int start, int end)
-        {
-            for (var index = start; index < end; index++) Interlocked.Increment(ref Visits[index]);
-        }
     }
 
     private readonly record struct BlockingFirstBlockJob(int[] Visits, int[] Calls, ManualResetEventSlim Started, ManualResetEventSlim Release) : IRangeJob

@@ -53,8 +53,8 @@ internal abstract class ComponentStorage<TWorld> where TWorld : struct, IWorld
 }
 
 /// <summary>
-/// Also keeps the component's per-world <see cref="ComponentTable{TWorld, TComponent}"/> entry for its archetype (D29) and its entry in the world-agnostic
-/// <see cref="ComponentTable{TComponent}"/> in step with the array.
+/// Also keeps the component's per-world <see cref="ArchetypeTable{TWorld, TMember, TItem}"/> entry for its archetype (D29) and its entry in the world-agnostic
+/// <see cref="ArchetypeTable{TMember, TItem}"/> in step with the array.
 /// </summary>
 internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : ComponentStorage<TWorld> where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
 {
@@ -66,8 +66,8 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
         _worldId = WorldId<TWorld>.Get();
         _archetypeId = archetypeId;
         TComponent[] items = ComponentArray<TWorld, TArchetype, TComponent>.Items;
-        ComponentTable<TWorld, TComponent>.Attach(archetypeId, archetypeCount, items);
-        ComponentTable<TComponent>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, items);
+        ArchetypeTable<TWorld, TComponent, TComponent>.Attach(archetypeId, archetypeCount, items);
+        ArchetypeTable<TComponent, TComponent>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, items);
     }
 
     internal override Array Copy(int capacity) => StorageArrays.Copy(ComponentArray<TWorld, TArchetype, TComponent>.Items, capacity);
@@ -76,8 +76,8 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
     {
         var typed = (TComponent[])items;
         ComponentArray<TWorld, TArchetype, TComponent>.Items = typed;
-        ComponentTable<TWorld, TComponent>.Publish(_archetypeId, typed);
-        ComponentTable<TComponent>.Publish(_worldId, _archetypeId, typed);
+        ArchetypeTable<TWorld, TComponent, TComponent>.Publish(_archetypeId, typed);
+        ArchetypeTable<TComponent, TComponent>.Publish(_worldId, _archetypeId, typed);
     }
 
     internal override void Reset(int slot) => ComponentArray<TWorld, TArchetype, TComponent>.Items[slot] = default;
@@ -86,25 +86,10 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
     internal override void Clear()
     {
         ComponentArray<TWorld, TArchetype, TComponent>.Items = Array.Empty<TComponent>();
-        ComponentTable<TWorld, TComponent>.Publish(_archetypeId, null);
-        ComponentTable<TComponent>.Publish(_worldId, _archetypeId, null);
+        ArchetypeTable<TWorld, TComponent, TComponent>.Publish(_archetypeId, null);
+        ArchetypeTable<TComponent, TComponent>.Publish(_worldId, _archetypeId, null);
     }
 }
-
-/// <summary>Storage arrays copied for a replay before any of them is published, so a failed allocation publishes nothing.</summary>
-internal sealed class PreparedStorage(uint[]? generations, FreeSlot[]? freeSlots, Array[]? components, PreparedBits? bits)
-{
-    internal uint[]? Generations { get; } = generations;
-
-    internal FreeSlot[]? FreeSlots { get; } = freeSlots;
-
-    internal Array[]? Components { get; } = components;
-
-    internal PreparedBits? Bits { get; } = bits;
-}
-
-/// <summary>An archetype's bit arrays grown to a new capacity: alive, all-zero, and one per tag in tag id order (entity tags spec P13).</summary>
-internal sealed record PreparedBits(ulong[] Alive, ulong[] Zero, ulong[][] Tags);
 
 /// <summary>
 /// One archetype's storage in one world, built from the runtime schema when the world is created. Structural operations go through it; queries and bare
@@ -130,8 +115,6 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
     /// <summary>The batches a query of <paramref name="batchSize"/> schedules over this archetype: <c>ceil(UsedLength / batchSize)</c> (batched queries spec C2).</summary>
     internal int GetBatchCount(int batchSize) => StorageArrays.GetBatchCount(UsedLength, batchSize);
 
-    internal abstract int FreeSlotCount { get; }
-
     /// <summary>Runs a cross-archetype query's loop over this archetype's slots, with the archetype's type closed for the loop.</summary>
     internal abstract void ExecuteRange<TJob>(TJob job, int start, int end) where TJob : struct, IArchetypeRangeJob;
 
@@ -140,16 +123,11 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
     /// <summary>The generation of the entity in a used slot, or 0 when the slot is free.</summary>
     internal abstract uint GetGeneration(int slot);
 
-    internal abstract PreparedStorage Prepare(int requiredCapacity, int requiredFreeSlotCapacity);
-
-    internal abstract void Publish(PreparedStorage prepared);
-
-    internal abstract (int Slot, uint Generation) SpawnPrepared();
+    /// <summary>Spawns an entity into a free slot, growing the arrays when none is free, for a direct spawn and a replay alike.</summary>
+    internal abstract (int Slot, uint Generation) SpawnSlot();
 
     /// <summary>Frees a live slot, growing the free-slot list as needed. The caller checks liveness and runs destructors first.</summary>
     internal abstract void DestroyDirect(int slot, uint generation);
-
-    internal abstract void DestroyPrepared(int slot, uint generation);
 
     internal abstract void Clear();
 }
@@ -165,8 +143,6 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
     internal override void ExecuteRange<TJob>(TJob job, int start, int end) => job.ExecuteRange<TArchetype>(Id, start, end);
 
-    internal override int FreeSlotCount => ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
-
     internal override bool IsAlive(int slot, uint generation) =>
         (uint)slot < (uint)ArchetypeState<TWorld, TArchetype>.UsedLength && generation != 0 &&
         Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]) == generation;
@@ -175,81 +151,59 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
     internal Entity<TWorld, TArchetype> SpawnDirect()
     {
-        if (ArchetypeState<TWorld, TArchetype>.FreeSlotCount == 0)
-        {
-            EnsureCapacity(ArchetypeState<TWorld, TArchetype>.UsedLength + 1);
-        }
-
-        var (slot, generation) = Spawn(resetSlot: false);
+        var (slot, generation) = SpawnSlot();
         return new(slot, generation);
     }
 
-    internal override (int Slot, uint Generation) SpawnPrepared() => Spawn(resetSlot: true);
+    /// <inheritdoc />
+    /// <remarks>A freed slot was reset when its entity was destroyed, and a new slot is still default, so neither is reset here.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal override (int Slot, uint Generation) SpawnSlot()
+    {
+        int slot;
+        uint generation;
+        if (ArchetypeState<TWorld, TArchetype>.FreeSlotCount != 0)
+        {
+            var freeSlot = ArchetypeState<TWorld, TArchetype>.FreeSlots[--ArchetypeState<TWorld, TArchetype>.FreeSlotCount];
+            slot = freeSlot.Slot;
+            generation = freeSlot.NextGeneration;
+        }
+        else
+        {
+            EnsureCapacity(ArchetypeState<TWorld, TArchetype>.UsedLength + 1);
+            var history = ArchetypeState<TWorld, TArchetype>.GenerationHistory;
+            do
+            {
+                slot = ArchetypeState<TWorld, TArchetype>.UsedLength++;
+                generation = slot < history.Length ? unchecked(history[slot] + 1) : 1;
+            }
+            while (generation == 0);
+        }
+
+        Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], generation);
+        TagBits.SetUnsynchronized(ArchetypeState<TWorld, TArchetype>.AliveWords, slot);
+        ArchetypeState<TWorld, TArchetype>.ActiveCount++;
+        return (slot, generation);
+    }
 
     internal override void DestroyDirect(int slot, uint generation)
     {
-        EnsureFreeSlotCapacity(generation);
-        DestroyPrepared(slot, generation);
-    }
-
-    internal override void DestroyPrepared(int slot, uint generation)
-    {
+        // A generation that would wrap to 0 retires the slot instead of freeing it. The free-slot list grows before anything changes.
         var nextGeneration = generation + 1;
-        if (nextGeneration != 0 && ArchetypeState<TWorld, TArchetype>.FreeSlotCount == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length)
+        var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
+        if (nextGeneration != 0 && count == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length)
         {
-            throw new InvalidOperationException("Buffered mutation replay did not prepare enough free-slot capacity.");
+            Array.Resize(ref ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, count * 2));
         }
 
         ResetSlot(slot);
         TagBits.ClearUnsynchronized(ArchetypeState<TWorld, TArchetype>.AliveWords, slot);
         Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], 0);
         ArchetypeState<TWorld, TArchetype>.ActiveCount--;
-
         if (nextGeneration != 0)
         {
-            var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
             ArchetypeState<TWorld, TArchetype>.FreeSlots[count] = new(slot, nextGeneration);
             ArchetypeState<TWorld, TArchetype>.FreeSlotCount = count + 1;
-        }
-    }
-
-    internal override PreparedStorage Prepare(int requiredCapacity, int requiredFreeSlotCapacity)
-    {
-        var capacity = GetGrowthCapacity(requiredCapacity);
-        var freeSlots = requiredFreeSlotCapacity <= ArchetypeState<TWorld, TArchetype>.FreeSlots.Length
-            ? null
-            : StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, requiredFreeSlotCapacity));
-        if (capacity == 0)
-        {
-            return new(null, freeSlots, null, null);
-        }
-
-        var generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
-        var components = new Array[Components.Length];
-        for (var index = 0; index < components.Length; index++)
-        {
-            components[index] = Components[index].Copy(capacity);
-        }
-
-        return new(generations, freeSlots, components, CopyBits(capacity));
-    }
-
-    internal override void Publish(PreparedStorage prepared)
-    {
-        if (prepared.Generations is not null)
-        {
-            ArchetypeState<TWorld, TArchetype>.Generations = prepared.Generations;
-            for (var index = 0; index < Components.Length; index++)
-            {
-                Components[index].Publish(prepared.Components![index]);
-            }
-
-            PublishBits(prepared.Bits!);
-        }
-
-        if (prepared.FreeSlots is not null)
-        {
-            ArchetypeState<TWorld, TArchetype>.FreeSlots = prepared.FreeSlots;
         }
     }
 
@@ -302,6 +256,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             return;
         }
 
+        // Every array is allocated before any is published, so a failed allocation publishes nothing (core design, atomic operations).
         var generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
         var components = new Array[Components.Length];
         for (var index = 0; index < components.Length; index++)
@@ -309,84 +264,28 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             components[index] = Components[index].Copy(capacity);
         }
 
-        var bits = CopyBits(capacity);
-        ArchetypeState<TWorld, TArchetype>.Generations = generations;
-        for (var index = 0; index < components.Length; index++)
-        {
-            Components[index].Publish(components[index]);
-        }
-
-        PublishBits(bits);
-    }
-
-    /// <summary>The bit arrays grown to cover <paramref name="capacity"/> slots, allocated before anything is published.</summary>
-    private PreparedBits CopyBits(int capacity)
-    {
+        // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order (entity tags spec P13).
         var wordCount = TagBits.WordCount(capacity);
+        var alive = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.AliveWords, wordCount);
+        var zero = new ulong[wordCount];
         var tags = new ulong[Tags.Length][];
         for (var index = 0; index < tags.Length; index++)
         {
             tags[index] = Tags[index].Copy(wordCount);
         }
 
-        return new(StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.AliveWords, wordCount), new ulong[wordCount], tags);
-    }
-
-    private void PublishBits(PreparedBits bits)
-    {
-        ArchetypeState<TWorld, TArchetype>.AliveWords = bits.Alive;
-        ArchetypeState<TWorld, TArchetype>.ZeroWords = bits.Zero;
-        for (var index = 0; index < Tags.Length; index++)
+        ArchetypeState<TWorld, TArchetype>.Generations = generations;
+        for (var index = 0; index < components.Length; index++)
         {
-            Tags[index].Publish(bits.Tags[index]);
-        }
-    }
-
-    private void EnsureFreeSlotCapacity(uint generation)
-    {
-        if (generation == uint.MaxValue)
-        {
-            return;
+            Components[index].Publish(components[index]);
         }
 
-        var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
-        if (count == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length)
+        ArchetypeState<TWorld, TArchetype>.AliveWords = alive;
+        ArchetypeState<TWorld, TArchetype>.ZeroWords = zero;
+        for (var index = 0; index < tags.Length; index++)
         {
-            Array.Resize(ref ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, count * 2));
+            Tags[index].Publish(tags[index]);
         }
-    }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private (int Slot, uint Generation) Spawn(bool resetSlot)
-    {
-        int slot;
-        uint generation;
-        if (ArchetypeState<TWorld, TArchetype>.FreeSlotCount != 0)
-        {
-            var freeSlot = ArchetypeState<TWorld, TArchetype>.FreeSlots[--ArchetypeState<TWorld, TArchetype>.FreeSlotCount];
-            slot = freeSlot.Slot;
-            generation = freeSlot.NextGeneration;
-        }
-        else
-        {
-            var history = ArchetypeState<TWorld, TArchetype>.GenerationHistory;
-            do
-            {
-                slot = ArchetypeState<TWorld, TArchetype>.UsedLength++;
-                generation = slot < history.Length ? unchecked(history[slot] + 1) : 1;
-            }
-            while (generation == 0);
-        }
-
-        if (resetSlot)
-        {
-            ResetSlot(slot);
-        }
-
-        Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], generation);
-        TagBits.SetUnsynchronized(ArchetypeState<TWorld, TArchetype>.AliveWords, slot);
-        ArchetypeState<TWorld, TArchetype>.ActiveCount++;
-        return (slot, generation);
     }
 
     private void ResetSlot(int slot)
@@ -501,58 +400,59 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
 }
 
 /// <summary>
-/// One component's arrays in one world, indexed by runtime archetype id (D29). An entry is the archetype's current array when the archetype has the
-/// component and null otherwise. Storage updates an entry wherever it publishes or clears that array, so <see cref="Entity{TWorld}"/> needs no lookup.
+/// One member's arrays in one world, indexed by runtime archetype id (D29): a component's elements, or a tag's bits (entity tags spec P14). An entry is the
+/// archetype's current array when the archetype has the member and null otherwise. Storage updates an entry wherever it publishes or clears that array, so
+/// <see cref="Entity{TWorld}"/> needs no lookup. <typeparamref name="TMember"/> only keys the table; <typeparamref name="TItem"/> is the array's element.
 /// </summary>
-internal static class ComponentTable<TWorld, TComponent> where TWorld : struct, IWorld where TComponent : struct
+internal static class ArchetypeTable<TWorld, TMember, TItem> where TWorld : struct, IWorld where TMember : struct
 {
-    private static TComponent[]?[] _arrays = [];
+    private static TItem[]?[] _arrays = [];
 
-    internal static TComponent[]? Find(int archetypeId)
+    internal static TItem[]? Find(int archetypeId)
     {
         var arrays = _arrays;
         return (uint)archetypeId < (uint)arrays.Length ? arrays[archetypeId] : null;
     }
 
-    /// <summary>Marks the archetype as having the component when its world's storage is created. A schema with a different archetype count gets a new table.</summary>
-    internal static void Attach(int archetypeId, int archetypeCount, TComponent[] items)
+    /// <summary>Marks the archetype as having the member when its world's storage is created. A schema with a different archetype count gets a new table.</summary>
+    internal static void Attach(int archetypeId, int archetypeCount, TItem[] items)
     {
         if (_arrays.Length != archetypeCount)
         {
-            _arrays = new TComponent[]?[archetypeCount];
+            _arrays = new TItem[]?[archetypeCount];
         }
 
         _arrays[archetypeId] = items;
     }
 
-    internal static void Publish(int archetypeId, TComponent[]? items) => _arrays[archetypeId] = items;
+    internal static void Publish(int archetypeId, TItem[]? items) => _arrays[archetypeId] = items;
 }
 
 /// <summary>
-/// One component's arrays in every world, indexed by world id times the archetype count plus archetype id, for the plain <see cref="Entity"/>. Storage
-/// keeps it in step with the per-world <see cref="ComponentTable{TWorld, TComponent}"/>, so a plain handle pays one more array read than a world handle.
+/// One member's arrays in every world, indexed by world id times the archetype count plus archetype id, for the plain <see cref="Entity"/>. Storage keeps
+/// it in step with the per-world <see cref="ArchetypeTable{TWorld, TMember, TItem}"/>, so a plain handle pays one more array read than a world handle.
 /// </summary>
-internal static class ComponentTable<TComponent> where TComponent : struct
+internal static class ArchetypeTable<TMember, TItem> where TMember : struct
 {
     private static readonly Lock Sync = new();
     private static Table _table = new([], 0);
 
-    internal static TComponent[]? Find(int worldId, int archetypeId)
+    internal static TItem[]? Find(int worldId, int archetypeId)
     {
         Table table = Volatile.Read(ref _table);
         int index = worldId * table.ArchetypeCount + archetypeId;
         return (uint)index < (uint)table.Arrays.Length ? table.Arrays[index] : null;
     }
 
-    /// <summary>Marks the archetype as having the component when a world's storage is created. A schema with different counts gets a new table, which only happens while no world is active.</summary>
-    internal static void Attach(int worldId, int archetypeId, int worldCount, int archetypeCount, TComponent[] items)
+    /// <summary>Marks the archetype as having the member when a world's storage is created. A schema with different counts gets a new table, which only happens while no world is active.</summary>
+    internal static void Attach(int worldId, int archetypeId, int worldCount, int archetypeCount, TItem[] items)
     {
         lock (Sync)
         {
             Table table = _table;
             if (table.ArchetypeCount != archetypeCount || table.Arrays.Length != worldCount * archetypeCount)
             {
-                table = new Table(new TComponent[]?[worldCount * archetypeCount], archetypeCount);
+                table = new Table(new TItem[]?[worldCount * archetypeCount], archetypeCount);
                 Volatile.Write(ref _table, table);
             }
 
@@ -560,11 +460,11 @@ internal static class ComponentTable<TComponent> where TComponent : struct
         }
     }
 
-    internal static void Publish(int worldId, int archetypeId, TComponent[]? items)
+    internal static void Publish(int worldId, int archetypeId, TItem[]? items)
     {
         Table table = Volatile.Read(ref _table);
         table.Arrays[worldId * table.ArchetypeCount + archetypeId] = items;
     }
 
-    private sealed record Table(TComponent[]?[] Arrays, int ArchetypeCount);
+    private sealed record Table(TItem[]?[] Arrays, int ArchetypeCount);
 }

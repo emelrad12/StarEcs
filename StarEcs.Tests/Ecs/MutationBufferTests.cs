@@ -107,7 +107,7 @@ public sealed class MutationBufferTests
 
         Assert.IsTrue(first.Resolve().IsAlive);
         Assert.IsTrue(second.Resolve().IsAlive);
-        Assert.AreEqual(0, buffer.Count);
+        buffer.ThrowIfNotEmpty();
     }
 
     [TestMethod]
@@ -116,26 +116,26 @@ public sealed class MutationBufferTests
         using var world = global::StarEcs.Ecs.CreateWorld<ValidationWorld>();
         var first = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>();
         var second = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>();
-        var duplicate = MutationCommand.ForDestroy(first);
+        var duplicate = ReplayCommands.Destroy(first);
 
-        Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<ValidationWorld>([MutationCommand.ForDestroy(second), duplicate, duplicate]));
+        Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<ValidationWorld>([ReplayCommands.Destroy(second), duplicate, duplicate]));
         Assert.IsTrue(first.IsAlive);
         Assert.IsTrue(second.IsAlive);
 
         global::StarEcs.Ecs.Destroy(first);
         var replacement = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>();
-        Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<ValidationWorld>([MutationCommand.ForDestroy(first)]));
+        Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<ValidationWorld>([ReplayCommands.Destroy(first)]));
         Assert.IsTrue(replacement.IsAlive);
         global::StarEcs.Ecs.Destroy(replacement);
-        Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<ValidationWorld>([MutationCommand.ForDestroy(replacement)]));
+        Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<ValidationWorld>([ReplayCommands.Destroy(replacement)]));
         Assert.IsTrue(second.IsAlive);
         Assert.ThrowsExactly<InvalidEntityException>(() =>
-            MutationReplay.Execute<ValidationWorld>([MutationCommand.ForDestroy(new Entity<ValidationWorld, StorageArchetype>(int.MaxValue, 1))]));
+            MutationReplay.Execute<ValidationWorld>([ReplayCommands.Destroy(new Entity<ValidationWorld, StorageArchetype>(int.MaxValue, 1))]));
         Assert.IsTrue(second.IsAlive);
     }
 
     [TestMethod]
-    public void Complete_snapshot_capacity_is_prepared_before_fifo_commit()
+    public void Replay_grows_capacity_and_spawns_in_fifo_order()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<CapacityWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<CapacityWorld>();
@@ -166,6 +166,12 @@ public sealed class MutationBufferTests
         buffer.Replay();
 
         Assert.AreEqual(2, ArchetypeState<ReuseWorld, StorageArchetype>.ActiveCount);
-        Assert.AreEqual(0, buffer.Count);
+        buffer.ThrowIfNotEmpty();
     }
+}
+
+/// <summary>Builds the destroy command a buffer records for a handle, so a replay can run without a buffer that would keep a failed command.</summary>
+file static class ReplayCommands
+{
+    internal static MutationCommand Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity => MutationCommand.ForDestroy(entity.ArchetypeId, entity.Slot, entity.Generation);
 }

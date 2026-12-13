@@ -150,18 +150,7 @@ public static unsafe partial class Scheduler
             throw;
         }
 
-        try
-        {
-            engine.PublishRange(start, end, &ExecuteRange, unchecked((nint)state.Id), granularity);
-        }
-        catch (Exception exception)
-        {
-            state.RecordFailure(exception);
-            state.CompleteRange(null);
-            new JobHandle(state).Complete();
-            throw;
-        }
-
+        engine.PublishRange(start, end, &ExecuteRange, unchecked((nint)state.Id), granularity);
         state.CompleteRange(null);
         return new JobHandle(state);
     }

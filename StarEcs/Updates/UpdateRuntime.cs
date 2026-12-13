@@ -78,8 +78,7 @@ public sealed class UpdateRuntime : IDisposable
             var byStage = stages.ToDictionary(stage => stage, _ => new List<Action<UpdateContext>>());
             foreach (var (manager, method, stage) in methods)
             {
-                try { byStage[stage].Add(method.CreateDelegate<Action<UpdateContext>>(bag.Get(manager))); }
-                catch (Exception exception) { throw new InvalidOperationException($"Cannot bind update method {manager}.{method.Name}.", exception); }
+                byStage[stage].Add(method.CreateDelegate<Action<UpdateContext>>(bag.Get(manager)));
             }
 
             var framePlans = new Dictionary<UpdatesRules, FramePlan>();

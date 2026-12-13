@@ -158,10 +158,12 @@ public sealed class StorageLifetimeTests
     }
 
     [TestMethod]
-    public void Program_disposal_guard_rejects_a_nonzero_active_world_count()
+    public void Program_disposal_rejects_a_nonzero_active_world_count()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<GuardWorld>();
-        Assert.ThrowsExactly<InvalidOperationException>(ProgramState.ThrowIfWorldsActive);
+
+        // On the owner thread, so the active world is the only reason to refuse.
+        Assert.ThrowsExactly<InvalidOperationException>(() => EcsTestHost.RunOnOwner(() => { global::StarEcs.Ecs.Dispose(); return 0; }));
     }
 
     [TestMethod]

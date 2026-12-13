@@ -91,49 +91,14 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "private readonly struct " + stateName + "<TWorld> : " + jobInterface + " where TWorld : struct, global::StarEcs.IWorld");
         AppendLine(source, indent, "{");
         indent++;
+        var fields = new List<(string Type, string Name)>();
         if (!query.IsStatic)
         {
-            AppendLine(source, indent, "private readonly " + query.TargetType + " _target;");
+            fields.Add((query.TargetType, "target"));
         }
 
-        for (var index = 0; index < uniforms.Length; index++)
-        {
-            AppendLine(source, indent, "private readonly " + uniforms[index].Type + " _uniform" + index + ";");
-        }
-
-        if (!query.IsStatic || uniforms.Length != 0)
-        {
-            source.AppendLine();
-        }
-
-        var constructorParameters = new List<string>();
-        if (!query.IsStatic)
-        {
-            constructorParameters.Add(query.TargetType + " target");
-        }
-
-        for (var index = 0; index < uniforms.Length; index++)
-        {
-            constructorParameters.Add(uniforms[index].Type + " uniform" + index);
-        }
-
-        if (constructorParameters.Count != 0)
-        {
-            AppendLine(source, indent, "internal " + stateName + "(" + string.Join(", ", constructorParameters) + ")");
-            AppendLine(source, indent, "{");
-            if (!query.IsStatic)
-            {
-                AppendLine(source, indent + 1, "_target = target;");
-            }
-
-            for (var index = 0; index < uniforms.Length; index++)
-            {
-                AppendLine(source, indent + 1, "_uniform" + index + " = uniform" + index + ";");
-            }
-
-            AppendLine(source, indent, "}");
-            source.AppendLine();
-        }
+        fields.AddRange(uniforms.Select(static (uniform, index) => (uniform.Type, "uniform" + index)));
+        EmitFieldsAndConstructor(source, indent, stateName, fields);
 
         // Ranges count batches of BatchSize entities (batched queries spec C2). The walk gets them as slots and combines the alive and filter words in aligned
         // 256-slot blocks. It calls the visitor for each visited slot, or for a vectorized query for each piece of VectorSize slots with a match (C3, C4).
@@ -177,6 +142,31 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     private static string VisitorName(QueryModel query) => "__StarEcs" + query.MethodName + "Visitor";
 
+    /// <summary>A readonly <c>_name</c> field per entry, then a constructor taking each as <c>name</c>, each followed by a blank line; nothing without fields.</summary>
+    private static void EmitFieldsAndConstructor(StringBuilder source, int indent, string typeName, List<(string Type, string Name)> fields)
+    {
+        foreach (var (type, name) in fields)
+        {
+            AppendLine(source, indent, "private readonly " + type + " _" + name + ";");
+        }
+
+        if (fields.Count == 0)
+        {
+            return;
+        }
+
+        source.AppendLine();
+        AppendLine(source, indent, "internal " + typeName + "(" + string.Join(", ", fields.Select(static field => field.Type + " " + field.Name)) + ")");
+        AppendLine(source, indent, "{");
+        foreach (var (_, name) in fields)
+        {
+            AppendLine(source, indent + 1, "_" + name + " = " + name + ";");
+        }
+
+        AppendLine(source, indent, "}");
+        source.AppendLine();
+    }
+
     /// <summary>The filter tags' words for the walk, as a collection expression; an excluded tag the archetype lacks reads its all-zero words (P16).</summary>
     private static string TagWordsList(EquatableArray<string> tags, string archetype) =>
         "[" + string.Join(", ", tags.Select(tag => "global::StarEcs.GeneratedQuery.GetTagWords<TWorld, " + archetype + ", " + tag + ">()")) + "]";
@@ -212,24 +202,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "private readonly struct " + name + "<TWorld> : " + visitorInterface + " where TWorld : struct, global::StarEcs.IWorld");
         AppendLine(source, indent, "{");
         indent++;
-        foreach (var (type, fieldName) in fields)
-        {
-            AppendLine(source, indent, "private readonly " + type + " _" + fieldName + ";");
-        }
-
-        if (fields.Count != 0)
-        {
-            source.AppendLine();
-            AppendLine(source, indent, "internal " + name + "(" + string.Join(", ", fields.Select(static field => field.Type + " " + field.Name)) + ")");
-            AppendLine(source, indent, "{");
-            foreach (var (_, fieldName) in fields)
-            {
-                AppendLine(source, indent + 1, "_" + fieldName + " = " + fieldName + ";");
-            }
-
-            AppendLine(source, indent, "}");
-            source.AppendLine();
-        }
+        EmitFieldsAndConstructor(source, indent, name, fields);
 
         // The size is a constant of the visitor type, so the walk and the inlined callback are compiled for it (batched queries spec C4).
         if (query.IsVectorized)

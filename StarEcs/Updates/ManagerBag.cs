@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Runtime.ExceptionServices;
 
 namespace StarEcs;
 
@@ -71,12 +70,7 @@ public sealed class ManagerBag : IDisposable
             {
                 bag._constructing = type;
                 object instance;
-                try { instance = constructors[type].Invoke([bag]); }
-                catch (TargetInvocationException exception) when (exception.InnerException is not null)
-                {
-                    ExceptionDispatchInfo.Capture(exception.InnerException).Throw();
-                    throw;
-                }
+                try { instance = constructors[type].Invoke(BindingFlags.DoNotWrapExceptions, binder: null, [bag], culture: null); }
                 finally { bag._constructing = null; }
 
                 bag._instances.Add(type, instance);

@@ -28,9 +28,8 @@ internal static unsafe class SchedulerAffinityDetector
 {
     private const int RelationCache = 2;
     private const int RelationProcessorCore = 0;
-    private const int CacheRelationshipOffset = 8;
+    private const int RelationshipBodyOffset = 8;
     private const int CacheRelationshipMinimumSize = 48;
-    private const int ProcessorRelationshipOffset = 8;
     private const int ProcessorRelationshipMinimumSize = 40;
     private const int GroupAffinitySize = 16;
     private const int ErrorInsufficientBuffer = 122;
@@ -165,105 +164,51 @@ internal static unsafe class SchedulerAffinityDetector
         return new(target.Group, (nuint)processorMask);
     }
 
-    private static L3CacheTarget[] ReadL3Caches()
+    private static L3CacheTarget[] ReadL3Caches() => ReadRelationships<L3CacheTarget>(RelationCache, CacheRelationshipMinimumSize, &ReadCacheRelationship);
+
+    private static ProcessorCoreTarget[] ReadProcessorCores() =>
+        ReadRelationships<ProcessorCoreTarget>(RelationProcessorCore, ProcessorRelationshipMinimumSize, &ReadProcessorRelationship);
+
+    /// <summary>
+    /// Every entry of <paramref name="relationship"/> that Windows reports, each read by <paramref name="read"/> from its body. An entry shorter than
+    /// <paramref name="minimumSize"/>, or any failure to read the list, yields none.
+    /// </summary>
+    private static T[] ReadRelationships<T>(int relationship, int minimumSize, delegate*<byte*, List<T>, void> read)
     {
         uint bufferLength = 0;
-        if (NativeMethods.GetLogicalProcessorInformationEx(RelationCache, null, ref bufferLength) ||
-            Marshal.GetLastWin32Error() != ErrorInsufficientBuffer ||
-            bufferLength == 0)
+        if (NativeMethods.GetLogicalProcessorInformationEx(relationship, null, ref bufferLength) || Marshal.GetLastWin32Error() != ErrorInsufficientBuffer || bufferLength == 0)
         {
             return [];
         }
 
         var buffer = (byte*)NativeMemory.Alloc(bufferLength);
-        if (buffer == null)
-        {
-            throw new OutOfMemoryException("Could not allocate the processor-topology buffer.");
-        }
-
         try
         {
-            if (!NativeMethods.GetLogicalProcessorInformationEx(RelationCache, buffer, ref bufferLength))
+            if (!NativeMethods.GetLogicalProcessorInformationEx(relationship, buffer, ref bufferLength))
             {
                 return [];
             }
 
-            var caches = new List<L3CacheTarget>();
+            var entries = new List<T>();
             nuint offset = 0;
-
-            while (offset + CacheRelationshipOffset + CacheRelationshipMinimumSize <= bufferLength)
+            while (offset + RelationshipBodyOffset + (uint)minimumSize <= bufferLength)
             {
                 var entry = buffer + offset;
-                var relationship = Unsafe.ReadUnaligned<int>(entry);
                 var entrySize = Unsafe.ReadUnaligned<uint>(entry + sizeof(int));
-
-                if (entrySize < CacheRelationshipOffset + CacheRelationshipMinimumSize || offset + entrySize > bufferLength)
+                if (entrySize < RelationshipBodyOffset + minimumSize || offset + entrySize > bufferLength)
                 {
                     return [];
                 }
 
-                if (relationship == RelationCache)
+                if (Unsafe.ReadUnaligned<int>(entry) == relationship)
                 {
-                    ReadCacheRelationship(entry + CacheRelationshipOffset, caches);
+                    read(entry + RelationshipBodyOffset, entries);
                 }
 
                 offset += entrySize;
             }
 
-            return caches.ToArray();
-        }
-        finally
-        {
-            NativeMemory.Free(buffer);
-        }
-    }
-
-    private static ProcessorCoreTarget[] ReadProcessorCores()
-    {
-        uint bufferLength = 0;
-        if (NativeMethods.GetLogicalProcessorInformationEx(RelationProcessorCore, null, ref bufferLength) ||
-            Marshal.GetLastWin32Error() != ErrorInsufficientBuffer ||
-            bufferLength == 0)
-        {
-            return [];
-        }
-
-        var buffer = (byte*)NativeMemory.Alloc(bufferLength);
-        if (buffer == null)
-        {
-            throw new OutOfMemoryException("Could not allocate the processor-core topology buffer.");
-        }
-
-        try
-        {
-            if (!NativeMethods.GetLogicalProcessorInformationEx(RelationProcessorCore, buffer, ref bufferLength))
-            {
-                return [];
-            }
-
-            var cores = new List<ProcessorCoreTarget>();
-            nuint offset = 0;
-
-            while (offset + ProcessorRelationshipOffset + ProcessorRelationshipMinimumSize <= bufferLength)
-            {
-                var entry = buffer + offset;
-                var relationship = Unsafe.ReadUnaligned<int>(entry);
-                var entrySize = Unsafe.ReadUnaligned<uint>(entry + sizeof(int));
-
-                if (entrySize < ProcessorRelationshipOffset + ProcessorRelationshipMinimumSize || offset + entrySize > bufferLength)
-                {
-                    return [];
-                }
-
-                if (relationship == RelationProcessorCore)
-                {
-                    ReadProcessorRelationship(entry + ProcessorRelationshipOffset, cores);
-                }
-
-                offset += entrySize;
-            }
-
-            return cores.ToArray();
+            return entries.ToArray();
         }
         finally
         {
@@ -339,16 +284,6 @@ internal static unsafe class SchedulerAffinityDetector
 
 internal static class SchedulerAffinity
 {
-    internal static WindowsGroupAffinity GetCurrentThreadAffinity()
-    {
-        if (!NativeMethods.GetThreadGroupAffinity(NativeMethods.GetCurrentThread(), out var affinity))
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not read the current thread's processor affinity.");
-        }
-
-        return affinity;
-    }
-
     internal static WindowsGroupAffinity ApplyToCurrentThread(ThreadAffinityTarget target)
     {
         var requestedAffinity = new WindowsGroupAffinity(target.ProcessorMask, target.Group);
@@ -400,12 +335,6 @@ internal static class SchedulerAffinity
     {
         [DllImport("kernel32.dll")]
         internal static extern nint GetCurrentThread();
-
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetThreadGroupAffinity(
-            nint thread,
-            out WindowsGroupAffinity groupAffinity);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

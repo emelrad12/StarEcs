@@ -1,4 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
 using StarEcs.Scheduling;
 using ProductionScheduler = StarEcs.Scheduling.SchedulerEngine;
 
@@ -110,13 +112,14 @@ public sealed class SchedulerAffinityTests
     public void DirectWorkersAreCappedOnlyWhenA3dCacheDomainIsDetected()
     {
         var requestedWorkerCount = Environment.ProcessorCount;
-        using var scheduler = new ProductionScheduler(SchedulerThreadingMode.MultiThreaded, requestedWorkerCount);
+        var plan = SchedulerAffinityDetector.DetectPlan();
+        using var scheduler = new ProductionScheduler(SchedulerThreadingMode.MultiThreaded);
 
-        if (scheduler.Is3dCacheRestricted)
+        if (plan is { } restricted)
         {
-            Assert.AreEqual(scheduler.DirectAffinityLogicalProcessorCount, scheduler.DirectWorkerCount);
+            Assert.AreEqual(restricted.DirectWorkerTarget.LogicalProcessorCount, scheduler.DirectWorkerCount);
             Assert.IsLessThanOrEqualTo(requestedWorkerCount, scheduler.DirectWorkerCount);
-            Assert.AreEqual((nuint)0, scheduler.MainAffinityProcessorMask & scheduler.DirectAffinityProcessorMask);
+            Assert.AreEqual((nuint)0, restricted.MainThreadTarget.ProcessorMask & restricted.DirectWorkerTarget.ProcessorMask);
         }
         else
         {
@@ -132,16 +135,17 @@ public sealed class SchedulerAffinityTests
             return;
         }
 
-        var affinityBefore = SchedulerAffinity.GetCurrentThreadAffinity();
-        var scheduler = new ProductionScheduler(SchedulerThreadingMode.MultiThreaded, Environment.ProcessorCount);
+        var plan = SchedulerAffinityDetector.DetectPlan();
+        var affinityBefore = CurrentThreadAffinity.Read();
+        var scheduler = new ProductionScheduler(SchedulerThreadingMode.MultiThreaded);
 
         try
         {
-            if (scheduler.Is3dCacheRestricted)
+            if (plan is { } restricted)
             {
-                var affinityDuring = SchedulerAffinity.GetCurrentThreadAffinity();
-                Assert.AreEqual(scheduler.MainAffinityProcessorMask, affinityDuring.Mask);
-                Assert.AreEqual(scheduler.MainAffinityProcessorGroup, affinityDuring.Group);
+                var affinityDuring = CurrentThreadAffinity.Read();
+                Assert.AreEqual(restricted.MainThreadTarget.ProcessorMask, affinityDuring.Mask);
+                Assert.AreEqual(restricted.MainThreadTarget.Group, affinityDuring.Group);
             }
         }
         finally
@@ -149,8 +153,29 @@ public sealed class SchedulerAffinityTests
             scheduler.Dispose();
         }
 
-        var affinityAfter = SchedulerAffinity.GetCurrentThreadAffinity();
+        var affinityAfter = CurrentThreadAffinity.Read();
         Assert.AreEqual(affinityBefore.Mask, affinityAfter.Mask);
         Assert.AreEqual(affinityBefore.Group, affinityAfter.Group);
     }
+}
+
+/// <summary>Reads the calling thread's processor affinity, which the scheduler only ever sets.</summary>
+file static class CurrentThreadAffinity
+{
+    internal static SchedulerAffinity.WindowsGroupAffinity Read()
+    {
+        if (!GetThreadGroupAffinity(GetCurrentThread(), out var affinity))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not read the current thread's processor affinity.");
+        }
+
+        return affinity;
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern nint GetCurrentThread();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetThreadGroupAffinity(nint thread, out SchedulerAffinity.WindowsGroupAffinity groupAffinity);
 }

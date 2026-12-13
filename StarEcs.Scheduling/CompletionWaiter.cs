@@ -21,7 +21,7 @@ internal struct CompletionWaiter
     {
         if (Scheduler.CurrentEngine is { } engine)
         {
-            if (engine.TryExecuteConcurrentForCompletion())
+            if (engine.TryExecuteConcurrent())
             {
                 _idle = false;
                 _yielding = false;

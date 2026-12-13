@@ -401,7 +401,7 @@ internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeSto
 /// <summary>A cross-archetype query's archetype ids, resolved once per world type and query, and again only when the program's schema changes.</summary>
 internal static class QueryArchetypes<TJob>
 {
-    private static Cache? _cache;
+    private static SchemaCache<int[]>? _cache;
 
     internal static int[] Match(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) => Resolve(schema =>
     {
@@ -429,18 +429,5 @@ internal static class QueryArchetypes<TJob>
         ? id
         : throw new InvalidOperationException($"Query {query} names archetype {archetype}, which is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies."))]);
 
-    private static int[] Resolve(Func<RuntimeSchema, int[]> resolve)
-    {
-        RuntimeSchema schema = ProgramState.Schema;
-        Cache? cache = Volatile.Read(ref _cache);
-        if (cache is null || !ReferenceEquals(cache.Schema, schema))
-        {
-            cache = new Cache(schema, resolve(schema));
-            Volatile.Write(ref _cache, cache);
-        }
-
-        return cache.ArchetypeIds;
-    }
-
-    private sealed record Cache(RuntimeSchema Schema, int[] ArchetypeIds);
+    private static int[] Resolve(Func<RuntimeSchema, int[]> resolve) => SchemaCache<int[]>.Get(ref _cache, ProgramState.Schema, resolve);
 }
