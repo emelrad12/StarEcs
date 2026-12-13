@@ -13,12 +13,40 @@ internal enum QueryParameterKind
     Read,
     Write,
     Uniform,
+
+    /// <summary>A vectorized query's <c>ReadOnlySpan&lt;T&gt;</c> component (batched queries spec C1).</summary>
+    ReadSpan,
+
+    /// <summary>A vectorized query's <c>Span&lt;T&gt;</c> component.</summary>
+    WriteSpan,
+
+    /// <summary>A vectorized query's plain <c>QueryBatch</c>, without entity handles (D14).</summary>
+    Batch,
+
+    /// <summary>A vectorized query's <c>QueryBatch&lt;TWorld&gt;</c>, with world handles.</summary>
+    WorldBatch,
+
+    /// <summary>A vectorized query's <c>QueryBatch&lt;TWorld, TArchetype&gt;</c>, with typed handles.</summary>
+    TypedBatch,
 }
 
 /// <summary>A query read from its method, still as symbols. <see cref="QueryReader"/> creates one only for a query whose shape is valid.</summary>
-internal sealed class QueryDeclaration(IMethodSymbol method, INamedTypeSymbol[] archetypes, INamedTypeSymbol[] without, TagFilters tagFilters, QueryParameterDeclaration[] parameters)
+internal sealed class QueryDeclaration(
+    IMethodSymbol method,
+    INamedTypeSymbol[] archetypes,
+    INamedTypeSymbol[] without,
+    TagFilters tagFilters,
+    QueryParameterDeclaration[] parameters,
+    int batchSize,
+    int vectorSize)
 {
     internal IMethodSymbol Method { get; } = method;
+
+    /// <summary>The entities the query is scheduled and walked in, from <c>[Query(BatchSize = …)]</c> or 256 (batched queries spec C1, D5).</summary>
+    internal int BatchSize { get; } = batchSize;
+
+    /// <summary>The entities one callback call receives, from <c>[Query(VectorSize = …)]</c>, or 0 for a per-entity query (batched queries spec C1, D3).</summary>
+    internal int VectorSize { get; } = vectorSize;
 
     /// <summary>The named archetypes: none for an argument-free query, which matches at runtime.</summary>
     internal INamedTypeSymbol[] Archetypes { get; } = archetypes;
@@ -42,11 +70,14 @@ internal sealed class TagFilters(INamedTypeSymbol[] ifTags, INamedTypeSymbol[] i
     internal INamedTypeSymbol[] IfNotTags { get; } = ifNotTags;
 }
 
-internal sealed class QueryParameterDeclaration(IParameterSymbol parameter, QueryParameterKind kind)
+internal sealed class QueryParameterDeclaration(IParameterSymbol parameter, QueryParameterKind kind, ITypeSymbol? component = null)
 {
     internal IParameterSymbol Parameter { get; } = parameter;
 
     internal QueryParameterKind Kind { get; } = kind;
+
+    /// <summary>The component a parameter binds: its own type for <c>in</c> and <c>ref</c>, the element type for a span; null for any other parameter.</summary>
+    internal ITypeSymbol? Component { get; } = component;
 }
 
 /// <summary>
@@ -66,6 +97,27 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         if (declarationViolation is not null)
         {
             Report(Diagnostics.InvalidQuery, GetLocation(method), method.ToDisplayString(), declarationViolation);
+            return null;
+        }
+
+        var batchSize = GetIntArgument(attribute, "BatchSize", DefaultBatchSize);
+        if (!IsBatchSize(batchSize))
+        {
+            Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), $"BatchSize must be a power of two from 1 to {MaximumBatchSize}, not {batchSize}");
+            return null;
+        }
+
+        var vectorized = HasNamedArgument(attribute, "VectorSize");
+        var vectorSize = vectorized ? GetIntArgument(attribute, "VectorSize", 0) : 0;
+        if (vectorized && !IsBatchSize(vectorSize))
+        {
+            Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), $"VectorSize must be a power of two from 1 to {MaximumBatchSize}, not {vectorSize}");
+            return null;
+        }
+
+        if (vectorSize > batchSize)
+        {
+            Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), $"VectorSize must not be larger than BatchSize, but {vectorSize} is larger than {batchSize}");
             return null;
         }
 
@@ -90,9 +142,58 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         var parameters = new List<QueryParameterDeclaration>(method.Parameters.Length);
         var components = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
         var hasEntity = false;
+        var hasBatch = false;
         var isValid = true;
         foreach (var parameter in method.Parameters)
         {
+            if (StarEcsSymbols.IsQueryBatch(parameter.Type))
+            {
+                var batch = ReadBatch(method, parameter, archetypes, vectorized, hasBatch);
+                hasBatch = true;
+                if (batch is null)
+                {
+                    isValid = false;
+                    continue;
+                }
+
+                parameters.Add(batch);
+                continue;
+            }
+
+            if (StarEcsSymbols.IsSpan(parameter.Type) && parameter.RefKind == RefKind.None)
+            {
+                if (!vectorized)
+                {
+                    ReportInvalidQueryParameter(method, parameter, "span components need [Query(VectorSize = …)]");
+                    isValid = false;
+                    continue;
+                }
+
+                var element = ((INamedTypeSymbol)parameter.Type).TypeArguments[0];
+                if (!ReadComponent(method, parameter, element, archetypes, without, components))
+                {
+                    isValid = false;
+                    continue;
+                }
+
+                parameters.Add(new(parameter, StarEcsSymbols.IsReadOnlySpan(parameter.Type) ? QueryParameterKind.ReadSpan : QueryParameterKind.WriteSpan, element));
+                continue;
+            }
+
+            if (vectorized && (StarEcsSymbols.IsTypedEntity(parameter.Type) || StarEcsSymbols.IsWorldEntity(parameter.Type)))
+            {
+                ReportInvalidQueryParameter(method, parameter, "a vectorized query gets entity handles from its QueryBatch");
+                isValid = false;
+                continue;
+            }
+
+            if (vectorized && parameter.RefKind is RefKind.In or RefKind.Ref)
+            {
+                ReportInvalidQueryParameter(method, parameter, "a vectorized query takes components as Span<T> or ReadOnlySpan<T>");
+                isValid = false;
+                continue;
+            }
+
             if (StarEcsSymbols.IsTypedEntity(parameter.Type) || StarEcsSymbols.IsWorldEntity(parameter.Type))
             {
                 var entity = (INamedTypeSymbol)parameter.Type;
@@ -117,34 +218,13 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
             if (parameter.RefKind is RefKind.In or RefKind.Ref)
             {
-                if (parameter.Type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } component)
-                {
-                    ReportInvalidQueryParameter(method, parameter, $"component '{parameter.Type.ToDisplayString()}' must be a struct");
-                    isValid = false;
-                    continue;
-                }
-
-                if (!ProveQueryComponent(method, parameter, component, archetypes))
+                if (!ReadComponent(method, parameter, parameter.Type, archetypes, without, components))
                 {
                     isValid = false;
                     continue;
                 }
 
-                if (!components.Add(component))
-                {
-                    Report(Diagnostics.DuplicateQueryComponent, GetLocation(parameter), method.ToDisplayString(), component.ToDisplayString());
-                    isValid = false;
-                    continue;
-                }
-
-                if (without.Contains(component, SymbolEqualityComparer.Default))
-                {
-                    Report(Diagnostics.InvalidWithout, GetLocation(parameter), method.ToDisplayString(), $"'{component.ToDisplayString()}' is also a queried component");
-                    isValid = false;
-                    continue;
-                }
-
-                parameters.Add(new(parameter, parameter.RefKind == RefKind.In ? QueryParameterKind.Read : QueryParameterKind.Write));
+                parameters.Add(new(parameter, parameter.RefKind == RefKind.In ? QueryParameterKind.Read : QueryParameterKind.Write, parameter.Type));
                 continue;
             }
 
@@ -166,13 +246,114 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             parameters.Add(new(parameter, QueryParameterKind.Uniform));
         }
 
+        if (isValid && vectorized && !hasBatch)
+        {
+            Report(Diagnostics.InvalidQuery, GetLocation(method), method.ToDisplayString(), "a vectorized query takes one QueryBatch parameter");
+            return null;
+        }
+
         if (isValid && archetypes.Length == 0 && components.Count == 0)
         {
             Report(Diagnostics.InvalidQuery, GetLocation(method), method.ToDisplayString(), "an argument-free query needs at least one in or ref component");
             return null;
         }
 
-        return isValid ? new(method, archetypes, without, tagFilters, parameters.ToArray()) : null;
+        return isValid ? new(method, archetypes, without, tagFilters, parameters.ToArray(), batchSize, vectorSize) : null;
+    }
+
+    /// <summary>
+    /// A component parameter's component, checked as every query checks it: a struct, provably in every named archetype, bound once, and not excluded by
+    /// <c>[Without]</c>. Adds it to <paramref name="components"/> when valid.
+    /// </summary>
+    private bool ReadComponent(IMethodSymbol method, IParameterSymbol parameter, ITypeSymbol type, INamedTypeSymbol[] archetypes, INamedTypeSymbol[] without,
+        HashSet<ITypeSymbol> components)
+    {
+        if (type is not INamedTypeSymbol { TypeKind: TypeKind.Struct } component)
+        {
+            ReportInvalidQueryParameter(method, parameter, $"component '{type.ToDisplayString()}' must be a struct");
+            return false;
+        }
+
+        if (!ProveQueryComponent(method, parameter, component, archetypes))
+        {
+            return false;
+        }
+
+        if (!components.Add(component))
+        {
+            Report(Diagnostics.DuplicateQueryComponent, GetLocation(parameter), method.ToDisplayString(), component.ToDisplayString());
+            return false;
+        }
+
+        if (without.Contains(component, SymbolEqualityComparer.Default))
+        {
+            Report(Diagnostics.InvalidWithout, GetLocation(parameter), method.ToDisplayString(), $"'{component.ToDisplayString()}' is also a queried component");
+            return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// A vectorized query's one <c>QueryBatch</c> (batched queries spec D14), mirroring the entity parameter: <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> for
+    /// one archetype, <c>QueryBatch&lt;TWorld&gt;</c> otherwise, or the plain <c>QueryBatch</c> for either. Null after reporting a violation.
+    /// </summary>
+    private QueryParameterDeclaration? ReadBatch(IMethodSymbol method, IParameterSymbol parameter, INamedTypeSymbol[] archetypes, bool vectorized, bool hasBatch)
+    {
+        if (!vectorized)
+        {
+            ReportInvalidQueryParameter(method, parameter, "a QueryBatch needs [Query(VectorSize = …)]");
+            return null;
+        }
+
+        if (hasBatch)
+        {
+            ReportInvalidQueryParameter(method, parameter, "a vectorized query takes one QueryBatch parameter");
+            return null;
+        }
+
+        var batch = (INamedTypeSymbol)parameter.Type;
+        if (parameter.RefKind == RefKind.None && batch.Arity == 0)
+        {
+            return new(parameter, QueryParameterKind.Batch);
+        }
+
+        var valid = parameter.RefKind == RefKind.None && method.Arity == 1 && SymbolEqualityComparer.Default.Equals(batch.TypeArguments[0], method.TypeParameters[0]) &&
+            (archetypes.Length == 1 ? batch.Arity == 2 && SymbolEqualityComparer.Default.Equals(batch.TypeArguments[1], archetypes[0]) : batch.Arity == 1);
+        if (!valid)
+        {
+            ReportInvalidQueryParameter(method, parameter, archetypes.Length == 1
+                ? "the batch must be QueryBatch<TWorld, TArchetype> or QueryBatch for this query"
+                : "the batch must be QueryBatch<TWorld> or QueryBatch for a query that does not name exactly one archetype");
+            return null;
+        }
+
+        return new(parameter, batch.Arity == 2 ? QueryParameterKind.TypedBatch : QueryParameterKind.WorldBatch);
+    }
+
+    /// <summary>The batch a query is scheduled in when it sets none (batched queries spec D5).</summary>
+    private const int DefaultBatchSize = 256;
+
+    /// <summary>The largest batch: one aligned 256-slot block, whose mask is one AVX2 operation (batched queries spec D1).</summary>
+    private const int MaximumBatchSize = 256;
+
+    /// <summary>Whether <paramref name="size"/> is a power of two from 1 to 256, as batch and vector sizes must be (batched queries spec D1).</summary>
+    private static bool IsBatchSize(int size) => size is > 0 and <= MaximumBatchSize && (size & (size - 1)) == 0;
+
+    private static bool HasNamedArgument(AttributeData attribute, string name) => attribute.NamedArguments.Any(argument => argument.Key == name);
+
+    /// <summary>The attribute's named int argument, or <paramref name="fallback"/> when it is not set.</summary>
+    private static int GetIntArgument(AttributeData attribute, string name, int fallback)
+    {
+        foreach (var argument in attribute.NamedArguments)
+        {
+            if (argument.Key == name && argument.Value.Value is int value)
+            {
+                return value;
+            }
+        }
+
+        return fallback;
     }
 
     /// <summary>

@@ -27,29 +27,40 @@ public class JobGranularityTest
     }
 
     [TestClass]
-    public sealed class ForQueryWords
+    public sealed class ForQueryBatches
     {
         [TestMethod]
-        [DataRow(JobWeightHint.Tiny)]
-        [DataRow(JobWeightHint.Small)]
-        [DataRow(JobWeightHint.Medium)]
-        [DataRow(JobWeightHint.Large)]
-        [DataRow(JobWeightHint.Huge)]
-        public void ForQueryWords_AnyHint_DividesTheMinimumRangeIntoWordsAndKeepsAtLeastOne(JobWeightHint weight) =>
-            Assert.AreEqual(Math.Max(1, JobGranularity.For(weight).MinimumRangeLength / 64), JobGranularity.ForQueryWords(weight).MinimumRangeLength);
+        [DataRow(JobWeightHint.Tiny, 256)]
+        [DataRow(JobWeightHint.Small, 64)]
+        [DataRow(JobWeightHint.Medium, 8)]
+        [DataRow(JobWeightHint.Large, 256)]
+        [DataRow(JobWeightHint.Huge, 1)]
+        [DataRow(JobWeightHint.Tiny, 1)]
+        public void ForQueryBatches_AnyHintAndBatchSize_DividesTheMinimumRangeIntoBatchesAndKeepsAtLeastOne(JobWeightHint weight, int batchSize) =>
+            Assert.AreEqual(Math.Max(1, JobGranularity.For(weight).MinimumRangeLength / batchSize), JobGranularity.ForQueryBatches(weight, batchSize).MinimumRangeLength);
 
         [TestMethod]
-        [DataRow(JobWeightHint.Tiny)]
-        [DataRow(JobWeightHint.Small)]
-        [DataRow(JobWeightHint.Medium)]
-        [DataRow(JobWeightHint.Large)]
-        [DataRow(JobWeightHint.Huge)]
-        public void ForQueryWords_AnyHint_PollsNoMoreOftenThanEvery32Words(JobWeightHint weight)
+        [DataRow(JobWeightHint.Tiny, 256)]
+        [DataRow(JobWeightHint.Medium, 64)]
+        [DataRow(JobWeightHint.Huge, 8)]
+        [DataRow(JobWeightHint.Huge, 1)]
+        public void ForQueryBatches_AnyHintAndBatchSize_PollsNoMoreOftenThanEvery2048Entities(JobWeightHint weight, int batchSize)
         {
-            var words = JobGranularity.ForQueryWords(weight);
+            var batches = JobGranularity.ForQueryBatches(weight, batchSize);
 
-            Assert.AreEqual(Math.Max(JobGranularity.MinimumQueryBlockWords, JobGranularity.For(weight).BlockSize / 64), words.BlockSize);
-            Assert.IsGreaterThanOrEqualTo(32, words.BlockSize);
+            Assert.AreEqual(Math.Max(JobGranularity.MinimumQueryBlockEntities, JobGranularity.For(weight).BlockSize) / batchSize, batches.BlockSize);
+            Assert.IsGreaterThanOrEqualTo(2_048, batches.BlockSize * batchSize);
         }
+
+        [TestMethod]
+        public void ForQueryBatches_HugeAtBatchSizeOne_LetsEveryEntityBeItsOwnRange() => Assert.AreEqual(1, JobGranularity.ForQueryBatches(JobWeightHint.Huge, 1).MinimumRangeLength);
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(3)]
+        [DataRow(512)]
+        [DataRow(-8)]
+        public void ForQueryBatches_BatchSizeNotAPowerOfTwoUpTo256_ThrowsArgumentOutOfRange(int batchSize) =>
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => JobGranularity.ForQueryBatches(JobWeightHint.Medium, batchSize));
     }
 }

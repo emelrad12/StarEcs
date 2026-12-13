@@ -127,8 +127,8 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
 
     internal abstract int UsedLength { get; }
 
-    /// <summary>The 64-slot words a query over this archetype walks: <c>ceil(UsedLength / 64)</c> (entity tags spec P15).</summary>
-    internal abstract int UsedWords { get; }
+    /// <summary>The batches a query of <paramref name="batchSize"/> schedules over this archetype: <c>ceil(UsedLength / batchSize)</c> (batched queries spec C2).</summary>
+    internal int GetBatchCount(int batchSize) => StorageArrays.GetBatchCount(UsedLength, batchSize);
 
     internal abstract int FreeSlotCount { get; }
 
@@ -162,8 +162,6 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
     internal override int ActiveCount => ArchetypeState<TWorld, TArchetype>.ActiveCount;
 
     internal override int UsedLength => ArchetypeState<TWorld, TArchetype>.UsedLength;
-
-    internal override int UsedWords => (ArchetypeState<TWorld, TArchetype>.UsedLength + 63) >> 6;
 
     internal override void ExecuteRange<TJob>(TJob job, int start, int end) => job.ExecuteRange<TArchetype>(Id, start, end);
 
@@ -421,9 +419,9 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             return 0;
         }
 
-        if (requiredCapacity <= 16)
+        if (requiredCapacity <= StorageArrays.MinimumCapacity)
         {
-            return 16;
+            return StorageArrays.MinimumCapacity;
         }
 
         var capacity = BitOperations.RoundUpToPowerOf2((uint)requiredCapacity);
@@ -438,6 +436,16 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
 internal static class StorageArrays
 {
+    /// <summary>
+    /// An archetype's first capacity. Capacities are powers of two from here, so every capacity is a multiple of the largest query batch (batched queries
+    /// spec D7), and every batch and vector piece lies inside the arrays.
+    /// </summary>
+    internal const int MinimumCapacity = 256;
+
+    /// <summary><c>ceil(usedLength / batchSize)</c>: the batches covering the used slots. The batch size is a power of two from 1 to 256 (batched queries spec D1).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int GetBatchCount(int usedLength, int batchSize) => (int)(((long)usedLength + batchSize - 1) / batchSize);
+
     internal static T[] Copy<T>(T[] source, int capacity)
     {
         var replacement = new T[capacity];

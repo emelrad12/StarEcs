@@ -45,6 +45,16 @@ internal static class StarEcsSymbols
 
     internal static bool IsWorldEntity(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Entity", Arity: 1 } entity && entity.ContainingNamespace.ToDisplayString() == "StarEcs";
 
+    /// <summary>Whether the type is <c>QueryBatch</c>, <c>QueryBatch&lt;TWorld&gt;</c> or <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> (batched queries spec D14).</summary>
+    internal static bool IsQueryBatch(ITypeSymbol type) => type is INamedTypeSymbol { Name: "QueryBatch", Arity: <= 2, ContainingType: null } batch &&
+        batch.ContainingNamespace.ToDisplayString() == "StarEcs";
+
+    /// <summary>Whether the type is <c>System.Span&lt;T&gt;</c> or <c>System.ReadOnlySpan&lt;T&gt;</c>, a vectorized query's component (batched queries spec C1).</summary>
+    internal static bool IsSpan(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Span" or "ReadOnlySpan", Arity: 1, ContainingType: null } span &&
+        span.ContainingNamespace.ToDisplayString() == "System";
+
+    internal static bool IsReadOnlySpan(ITypeSymbol type) => IsSpan(type) && type.Name == "ReadOnlySpan";
+
     internal static bool IsInGenericType(INamedTypeSymbol type)
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)

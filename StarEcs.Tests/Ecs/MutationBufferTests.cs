@@ -139,7 +139,7 @@ public sealed class MutationBufferTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<CapacityWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<CapacityWorld>();
-        var pending = new PendingEntity<CapacityWorld, StorageArchetype>[17];
+        var pending = new PendingEntity<CapacityWorld, StorageArchetype>[257];
         for (var index = 0; index < pending.Length; index++)
         {
             buffer.Spawn<StorageArchetype>(out pending[index]);
@@ -147,7 +147,7 @@ public sealed class MutationBufferTests
 
         buffer.Replay();
 
-        Assert.HasCount(32, ArchetypeState<CapacityWorld, StorageArchetype>.Generations);
+        Assert.HasCount(512, ArchetypeState<CapacityWorld, StorageArchetype>.Generations);
         for (var index = 0; index < pending.Length; index++)
         {
             Assert.AreEqual(index, pending[index].Resolve().Slot);

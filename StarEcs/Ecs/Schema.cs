@@ -54,6 +54,22 @@ public sealed class QueryAttribute(params Type[] archetypes) : Attribute
 
     /// <summary>How heavy the query's work is per entity, which sets how it is cut up between threads (lock-free job completion spec C11). Medium when not set.</summary>
     public JobWeightHint Weight { get; set; } = JobWeightHint.Medium;
+
+    /// <summary>
+    /// The entities the query is scheduled and walked in: a power of two from 1 to 256, and 256 when not set (batched queries spec C1, C2, D5). A batch is
+    /// never split between threads, so a heavy query over few entities sets a small batch to spread them out.
+    /// </summary>
+    public int BatchSize { get; set; } = DefaultBatchSize;
+
+    /// <summary>The batch a query is scheduled in when it sets none: one aligned 256-slot block (batched queries spec D5).</summary>
+    public const int DefaultBatchSize = 256;
+
+    /// <summary>
+    /// Makes the query vectorized: each callback call receives a <see cref="QueryBatch"/> piece of this many entities and its components as
+    /// <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> (batched queries spec C1, D3). A power of two from 1 to 256, and at most <see cref="BatchSize"/>,
+    /// which is split into pieces of this size. Not set, the query calls its callback once per entity.
+    /// </summary>
+    public int VectorSize { get; set; }
 }
 
 /// <summary>Excludes archetypes that have any of the named components from an argument-free <see cref="QueryAttribute"/>.</summary>

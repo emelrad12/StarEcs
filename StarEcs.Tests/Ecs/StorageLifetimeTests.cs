@@ -26,7 +26,7 @@ public sealed class StorageLifetimeTests
 
         Assert.AreEqual(1, ArchetypeState<FirstIsolatedWorld, StorageArchetype>.ActiveCount);
         Assert.AreEqual(0, ArchetypeState<SecondIsolatedWorld, StorageArchetype>.ActiveCount);
-        Assert.HasCount(16, ComponentArray<FirstIsolatedWorld, StorageArchetype, ScalarComponent>.Items);
+        Assert.HasCount(256, ComponentArray<FirstIsolatedWorld, StorageArchetype, ScalarComponent>.Items);
         Assert.IsEmpty(ComponentArray<SecondIsolatedWorld, StorageArchetype, ScalarComponent>.Items);
     }
 

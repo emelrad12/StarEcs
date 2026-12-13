@@ -3,27 +3,29 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// The runtime walk every generated query calls per range (entity tags spec C20, P15): it combines alive, required and excluded words 256 slots at a time,
-/// handles the words at range edges one by one, and visits each remaining set bit once, in ascending slot order.
+/// The runtime walk every generated query calls per range (batched queries spec C3, D2): it combines alive, required and excluded words in aligned 256-slot
+/// blocks, clips the blocks at the range's edges, and visits each remaining set bit once, in ascending slot order. Ranges are whole batches, so they start
+/// and end on multiples of the query's batch size.
 /// </summary>
 public partial class GeneratedQueryTest
 {
     [TestClass]
-    public class WalkWords
+    public class WalkSlots
     {
         private const int Words = 8;
 
         [TestMethod]
-        [DataRow(0, 8, DisplayName = "whole blocks")]
-        [DataRow(1, 8, DisplayName = "head of three words")]
-        [DataRow(0, 7, DisplayName = "tail of three words")]
-        [DataRow(3, 5, DisplayName = "across one block edge")]
-        [DataRow(2, 6, DisplayName = "head and tail")]
-        [DataRow(5, 7, DisplayName = "inside one block")]
-        [DataRow(4, 8, DisplayName = "second block only")]
-        [DataRow(7, 8, DisplayName = "last word only")]
-        [DataRow(3, 3, DisplayName = "empty range")]
-        public void WalkWords_AnyWordRange_VisitsEachSetBitInItOnceInOrder(int start, int end)
+        [DataRow(0, 512, DisplayName = "two whole blocks, batch 256")]
+        [DataRow(256, 512, DisplayName = "second block only, batch 256")]
+        [DataRow(64, 448, DisplayName = "head and tail words, batch 64")]
+        [DataRow(128, 192, DisplayName = "one word inside a block, batch 64")]
+        [DataRow(8, 40, DisplayName = "inside one word, batch 8")]
+        [DataRow(248, 264, DisplayName = "across a block edge, batch 8")]
+        [DataRow(1, 2, DisplayName = "one slot, batch 1")]
+        [DataRow(255, 257, DisplayName = "two slots across a block edge, batch 1")]
+        [DataRow(511, 512, DisplayName = "last slot, batch 1")]
+        [DataRow(96, 96, DisplayName = "empty range")]
+        public void WalkSlots_AnySlotRange_VisitsEachSetBitInItOnceInOrder(int start, int end)
         {
             ulong[] alive = RandomWords(1);
 
@@ -33,9 +35,9 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        [DataRow(0, 8)]
-        [DataRow(1, 7)]
-        public void WalkWords_RequiredAndExcludedWords_VisitsOnlyAliveRequiredAndNotExcludedBits(int start, int end)
+        [DataRow(0, 512)]
+        [DataRow(8, 504)]
+        public void WalkSlots_RequiredAndExcludedWords_VisitsOnlyAliveRequiredAndNotExcludedBits(int start, int end)
         {
             ulong[] alive = RandomWords(1);
             ulong[] first = RandomWords(2);
@@ -53,33 +55,35 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void WalkWords_FullWord_VisitsAll64Slots()
+        public void WalkSlots_FullWord_VisitsAll64Slots()
         {
             var alive = new ulong[Words];
             alive[5] = ulong.MaxValue;
 
-            int[] visited = Walk(alive, [], [], 0, Words);
+            int[] visited = Walk(alive, [], [], 0, Words * 64);
 
             CollectionAssert.AreEqual(Enumerable.Range(5 * 64, 64).ToArray(), visited);
         }
 
         [TestMethod]
-        public void WalkWords_ZeroWordsExcluded_VisitsEveryAliveBit()
+        public void WalkSlots_ZeroWordsExcluded_VisitsEveryAliveBit()
         {
             ulong[] alive = RandomWords(1);
 
-            int[] visited = Walk(alive, [], [new ulong[Words]], 0, Words);
+            int[] visited = Walk(alive, [], [new ulong[Words]], 0, Words * 64);
 
-            CollectionAssert.AreEqual(SetSlots(alive, 0, Words), visited);
+            CollectionAssert.AreEqual(SetSlots(alive, 0, Words * 64), visited);
         }
 
         [TestMethod]
-        [DataRow(0, 12, DisplayName = "range past the alive words")]
-        [DataRow(0, 8, DisplayName = "a shorter filter array")]
-        public void WalkWords_ArraysNotCoveringTheRange_Throws(int start, int end)
+        [DataRow(0, 768, DisplayName = "range past the alive words")]
+        [DataRow(0, 512, DisplayName = "a shorter filter array")]
+        [DataRow(64, 32, DisplayName = "end before start")]
+        [DataRow(-8, 32, DisplayName = "negative start")]
+        public void WalkSlots_InvalidRangeOrArraysNotCoveringIt_Throws(int start, int end)
         {
             ulong[] alive = RandomWords(1);
-            ulong[] filter = end > Words ? RandomWords(2) : new ulong[4];
+            ulong[] filter = end > Words * 64 ? RandomWords(2) : new ulong[4];
 
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => Walk(alive, [filter], [], start, end));
         }
@@ -87,7 +91,7 @@ public partial class GeneratedQueryTest
         private static int[] Walk(ulong[] alive, ulong[][] required, ulong[][] excluded, int start, int end)
         {
             var visitor = new Recorder([]);
-            global::StarEcs.GeneratedQuery.WalkWords(ref visitor, alive, required, excluded, start, end);
+            global::StarEcs.GeneratedQuery.WalkSlots(ref visitor, alive, required, excluded, start, end);
             return [.. visitor.Slots];
         }
 
@@ -104,7 +108,7 @@ public partial class GeneratedQueryTest
         }
 
         private static int[] SetSlots(ulong[] words, int start, int end) =>
-            [.. Enumerable.Range(start * 64, (end - start) * 64).Where(slot => (words[slot >> 6] & (1UL << slot)) != 0)];
+            [.. Enumerable.Range(start, end - start).Where(slot => (words[slot >> 6] & (1UL << slot)) != 0)];
 
         private readonly struct Recorder(List<int> slots) : global::StarEcs.ISlotVisitor
         {

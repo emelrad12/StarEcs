@@ -32,14 +32,14 @@ public partial class EcsGeneratorTest
         }
 
         [TestMethod]
-        public void Generate_UnfilteredQuery_WalksTheAliveWords()
+        public void Generate_UnfilteredQuery_WalksTheAliveBits()
         {
             var result = GeneratorTestHost.Run(Snippet("[Query(typeof(Ship))]"));
 
             GeneratorAssert.NoCompilationErrors(result);
             StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, global::Game.Ship>()");
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.WalkWords(");
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetUsedWords<");
+            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.WalkSlots(");
+            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetBatchCount<");
             Assert.DoesNotContain("for (var slot", result.GeneratedSource);
             Assert.DoesNotContain("GetGenerations", result.GeneratedSource);
         }
@@ -57,7 +57,7 @@ public partial class EcsGeneratorTest
             string source = result.GeneratedSource;
             StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Dead>()]");
             StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Hidden>()]");
-            StringAssert.Contains(source, "global::StarEcs.GeneratedQuery.WalkWords(");
+            StringAssert.Contains(source, "global::StarEcs.GeneratedQuery.WalkSlots(");
         }
 
         [TestMethod]
@@ -67,7 +67,7 @@ public partial class EcsGeneratorTest
 
             StringAssert.Contains(result.GeneratedSource,
                 "ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, \"Game.QuerySystem.Move\", __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
-                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, global::StarEcs.Scheduling.JobWeightHint.Medium);");
+                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, 256, global::StarEcs.Scheduling.JobWeightHint.Medium);");
         }
 
         [TestMethod]

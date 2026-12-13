@@ -41,9 +41,13 @@ public static class GeneratedQuery
     public static uint[] GetGenerations<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         ArchetypeState<TWorld, TArchetype>.Generations;
 
-    /// <summary>The number of 64-slot words a query over the archetype schedules: <c>ceil(UsedLength / 64)</c> (entity tags spec P15).</summary>
+    /// <summary>
+    /// The number of batches a query over the archetype schedules: <c>ceil(UsedLength / batchSize)</c> (batched queries spec C2). Capacity is a multiple of
+    /// every batch size (D7), so the last batch lies inside the arrays.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int GetUsedWords<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype => (ArchetypeState<TWorld, TArchetype>.UsedLength + 63) >> 6;
+    public static int GetBatchCount<TWorld, TArchetype>(int batchSize) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
+        StorageArrays.GetBatchCount(ArchetypeState<TWorld, TArchetype>.UsedLength, batchSize);
 
     /// <summary>The archetype's alive bits, which every generated query walks (C15).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -55,69 +59,206 @@ public static class GeneratedQuery
         TagArray<TWorld, TArchetype, TTag>.Words ?? ArchetypeState<TWorld, TArchetype>.ZeroWords;
 
     /// <summary>
-    /// Visits every slot in words <paramref name="startWord"/> to <paramref name="endWord"/> whose bit is set in <paramref name="alive"/> and in every
-    /// <paramref name="required"/> array and clear in every <paramref name="excluded"/> array, in ascending order (entity tags spec C17, C20, P15). Whole
-    /// 4-word blocks are combined with AVX2 and skipped when empty; words at the range edges are combined one at a time. A full word visits its 64 slots
-    /// directly, and any other is walked by its set bits.
+    /// Visits every slot from <paramref name="startSlot"/> to <paramref name="endSlot"/> whose bit is set in <paramref name="alive"/> and in every
+    /// <paramref name="required"/> array and clear in every <paramref name="excluded"/> array, in ascending order (batched queries spec C3, C4; entity tags
+    /// spec C17, C20). The range is walked in aligned 256-slot blocks, each combined with AVX2 and skipped when empty; the blocks at the range's edges are
+    /// clipped to it. A full word visits its 64 slots directly, and any other is walked by its set bits.
     /// </summary>
     // Optimized from the first call: a query's range runs one call, so tiering would leave short ranges in unoptimized code (2026-12-12 measurement).
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
-    public static void WalkWords<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startWord, int endWord)
+    public static void WalkSlots<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
         where TVisitor : struct, ISlotVisitor
     {
-        // The block loads below skip bounds checks, so every array must cover the range rounded up to its last 4-word block, as the padded storage does.
-        var blockEnd = (endWord + 3) & ~3;
-        if ((uint)startWord > (uint)endWord || alive.Length < blockEnd)
-        {
-            throw new ArgumentOutOfRangeException(nameof(endWord), $"Words {startWord} to {endWord} are outside the alive words.");
-        }
-
-        ThrowIfShort(required, blockEnd);
-        ThrowIfShort(excluded, blockEnd);
+        var firstBlock = startSlot >> BlockShift;
+        var endBlock = GetEndBlock(alive, required, excluded, startSlot, endSlot);
 
         // A local copy lets the JIT keep the visitor's arrays in registers; through the reference it reloads them for every slot, since the callback's
         // writes could alias it. The copy is written back, so a visitor that keeps state still sees its own updates.
         var local = visitor;
-        var word = startWord;
-        for (; word < endWord && (word & 3) != 0; word++)
+        for (var block = firstBlock; block < endBlock; block++)
         {
-            VisitWord(ref local, CombineWord(alive, required, excluded, word), word);
-        }
-
-        for (; word + 4 <= endWord; word += 4)
-        {
-            var block = LoadBlock(alive, word);
-            foreach (var words in required)
-            {
-                block &= LoadBlock(words, word);
-            }
-
-            foreach (var words in excluded)
-            {
-                block = Vector256.AndNot(block, LoadBlock(words, word));
-            }
-
-            if (Avx.TestZ(block, block))
+            var bits = CombineBlock(alive, required, excluded, block, startSlot, endSlot);
+            if (Avx.TestZ(bits, bits))
             {
                 continue;
             }
 
+            var word = block << 2;
             for (var lane = 0; lane < 4; lane++)
             {
-                var bits = block.GetElement(lane);
-                if (bits != 0)
+                var laneBits = bits.GetElement(lane);
+                if (laneBits != 0)
                 {
-                    VisitWord(ref local, bits, word + lane);
+                    VisitWord(ref local, laneBits, word + lane);
                 }
             }
         }
 
-        for (; word < endWord; word++)
+        visitor = local;
+    }
+
+    /// <summary>
+    /// Delivers every piece of <c>TVisitor.VectorSize</c> slots from <paramref name="startSlot"/> to <paramref name="endSlot"/> that has a match, in ascending
+    /// order (batched queries spec C3, C4). The blocks are combined and clipped as in <see cref="WalkSlots{TVisitor}"/>, then stored to a stack buffer and
+    /// split; a piece's mask is a slice of that buffer, or for a piece of fewer than 64 slots its bits moved down into a word of its own. The range starts and
+    /// ends on multiples of the query's batch size, which the vector size divides, so no piece straddles the range's edges. The vector size is a constant of
+    /// the visitor type, so the JIT compiles this walk once per size, with its piece loops unrolled.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
+    public static void WalkBatches<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
+        where TVisitor : struct, IBatchVisitor
+    {
+        if (TVisitor.VectorSize <= 0 || TVisitor.VectorSize > BlockSlots || !int.IsPow2(TVisitor.VectorSize))
         {
-            VisitWord(ref local, CombineWord(alive, required, excluded, word), word);
+            throw new ArgumentOutOfRangeException(nameof(visitor), TVisitor.VectorSize, "A vector size is a power of two from 1 to 256.");
+        }
+
+        var firstBlock = startSlot >> BlockShift;
+        var endBlock = GetEndBlock(alive, required, excluded, startSlot, endSlot);
+        Span<ulong> words = stackalloc ulong[4];
+        Span<ulong> piece = stackalloc ulong[1];
+        var local = visitor;
+        for (var block = firstBlock; block < endBlock; block++)
+        {
+            var bits = CombineBlock(alive, required, excluded, block, startSlot, endSlot);
+            if (Avx.TestZ(bits, bits))
+            {
+                continue;
+            }
+
+            bits.CopyTo(words);
+            var blockStart = block << BlockShift;
+            if (TVisitor.VectorSize >= 64)
+            {
+                VisitWholeWordPieces(ref local, words, blockStart);
+            }
+            else
+            {
+                VisitSubWordPieces(ref local, words, piece, blockStart);
+            }
         }
 
         visitor = local;
+    }
+
+    /// <summary>Pieces of one or more whole words: each is a slice of the block's words.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void VisitWholeWordPieces<TVisitor>(ref TVisitor visitor, Span<ulong> words, int blockStart) where TVisitor : struct, IBatchVisitor
+    {
+        var wordsPerPiece = TVisitor.VectorSize >> 6;
+        for (var first = 0; first < 4; first += wordsPerPiece)
+        {
+            var mask = words.Slice(first, wordsPerPiece);
+            var any = 0UL;
+            var all = ulong.MaxValue;
+            foreach (var word in mask)
+            {
+                any |= word;
+                all &= word;
+            }
+
+            if (any != 0)
+            {
+                visitor.Visit(new QueryBatch(mask, blockStart + (first << 6), TVisitor.VectorSize, all == ulong.MaxValue));
+            }
+        }
+    }
+
+    /// <summary>Pieces of fewer than 64 slots: each gets its bits moved down into <paramref name="piece"/>, a word of its own.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void VisitSubWordPieces<TVisitor>(ref TVisitor visitor, Span<ulong> words, Span<ulong> piece, int blockStart) where TVisitor : struct, IBatchVisitor
+    {
+        var pieceBits = (1UL << TVisitor.VectorSize) - 1;
+        for (var lane = 0; lane < 4; lane++)
+        {
+            var word = words[lane];
+            for (var offset = 0; word != 0; offset += TVisitor.VectorSize, word >>= TVisitor.VectorSize)
+            {
+                var bits = word & pieceBits;
+                if (bits == 0)
+                {
+                    continue;
+                }
+
+                piece[0] = bits;
+                visitor.Visit(new QueryBatch(piece, blockStart + (lane << 6) + offset, TVisitor.VectorSize, bits == pieceBits));
+            }
+        }
+    }
+
+    /// <summary>Slots in one aligned block, whose mask is one <see cref="Vector256{T}"/> of four words (batched queries spec D1).</summary>
+    internal const int BlockSlots = 256;
+
+    private const int BlockShift = 8;
+
+    /// <summary>
+    /// The block after the range's last, once the range and the arrays are checked. Every array must cover the range rounded up to its last 256-slot block,
+    /// because the block loads skip bounds checks; the padded storage always does (D7).
+    /// </summary>
+    private static int GetEndBlock(ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
+    {
+        if (startSlot < 0 || startSlot > endSlot)
+        {
+            throw new ArgumentOutOfRangeException(nameof(startSlot), $"Slots {startSlot} to {endSlot} are not a range.");
+        }
+
+        var endBlock = (int)(((long)endSlot + BlockSlots - 1) >> BlockShift);
+        var endWord = (long)endBlock << 2;
+        if (alive.Length < endWord)
+        {
+            throw new ArgumentOutOfRangeException(nameof(endSlot), $"Slots {startSlot} to {endSlot} are outside the alive words.");
+        }
+
+        ThrowIfShort(required, endWord);
+        ThrowIfShort(excluded, endWord);
+        return endBlock;
+    }
+
+    /// <summary>One block's alive, required and not-excluded bits, clipped to the range when the block reaches past either of its edges.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<ulong> CombineBlock(ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int block, int startSlot, int endSlot)
+    {
+        var word = block << 2;
+        var bits = LoadBlock(alive, word);
+        foreach (var words in required)
+        {
+            bits &= LoadBlock(words, word);
+        }
+
+        foreach (var words in excluded)
+        {
+            bits = Vector256.AndNot(bits, LoadBlock(words, word));
+        }
+
+        var blockStart = block << BlockShift;
+        if (blockStart < startSlot || blockStart + BlockSlots > endSlot)
+        {
+            bits &= RangeMask(blockStart, startSlot, endSlot);
+        }
+
+        return bits;
+    }
+
+    /// <summary>The bits of the block starting at <paramref name="blockStart"/> that lie in the slot range.</summary>
+    private static Vector256<ulong> RangeMask(int blockStart, int startSlot, int endSlot) => Vector256.Create(
+        WordRangeMask(startSlot - blockStart, endSlot - blockStart),
+        WordRangeMask(startSlot - blockStart - 64, endSlot - blockStart - 64),
+        WordRangeMask(startSlot - blockStart - 128, endSlot - blockStart - 128),
+        WordRangeMask(startSlot - blockStart - 192, endSlot - blockStart - 192));
+
+    /// <summary>The bits <paramref name="low"/> to <paramref name="high"/> of one word, each bound clamped to 0..64.</summary>
+    private static ulong WordRangeMask(int low, int high)
+    {
+        low = Math.Clamp(low, 0, 64);
+        high = Math.Clamp(high, 0, 64);
+        if (high <= low)
+        {
+            return 0;
+        }
+
+        var upTo = high == 64 ? ulong.MaxValue : (1UL << high) - 1;
+        var below = (1UL << low) - 1;
+        return upTo & ~below;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -133,38 +274,55 @@ public static class GeneratedQuery
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Entity<TWorld> CreateEntity<TWorld>(int archetypeId, int slot, uint generation) where TWorld : struct, IWorld => new(archetypeId, slot, generation);
 
-    public static JobHandle Schedule<TWorld, TJob>(TJob job, int end, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
-        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, end, JobGranularity.ForQueryWords(weight));
+    /// <summary>The typed-handle batch a single-archetype vectorized callback receives (batched queries spec D14).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static QueryBatch<TWorld, TArchetype> CreateBatch<TWorld, TArchetype>(QueryBatch batch, uint[] generations)
+        where TWorld : struct, IWorld
+        where TArchetype : struct, IArchetype => new(batch, generations);
+
+    /// <summary>The world-handle batch a cross-archetype vectorized callback receives (batched queries spec D14).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static QueryBatch<TWorld> CreateBatch<TWorld>(QueryBatch batch, uint[] generations, int archetypeId) where TWorld : struct, IWorld => new(batch, generations, archetypeId);
+
+    /// <summary>Schedules a single-archetype query over its <paramref name="batchCount"/> batches of <paramref name="batchSize"/> entities (batched queries spec C2).</summary>
+    public static JobHandle Schedule<TWorld, TJob>(TJob job, int batchCount, int batchSize, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
+        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, batchCount, JobGranularity.ForQueryBatches(weight, batchSize));
 
     /// <summary>
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
     /// as one job. Matching archetypes are resolved once per world type and query, then cached.
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, JobWeightHint weight)
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, int batchSize, JobWeightHint weight)
         where TWorld : struct, IWorld
-        where TJob : struct, IArchetypeRangeJob => ScheduleMatching<TWorld, TJob>(job, query, components, without, [], [], weight);
+        where TJob : struct, IArchetypeRangeJob => ScheduleMatching<TWorld, TJob>(job, query, components, without, [], [], batchSize, weight);
 
     /// <summary>
     /// Schedules an argument-free query with tag filters. An archetype that lacks an <paramref name="ifTags"/> tag cannot match and is skipped; one that lacks
     /// an <paramref name="ifNotTags"/> tag matches with every entity untagged. A filter tag no archetype in the schema has throws (entity tags spec C11).
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, JobWeightHint weight)
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, int batchSize, JobWeightHint weight)
         where TWorld : struct, IWorld
         where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags), weight);
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags), batchSize, weight);
     }
 
     /// <summary>Schedules a query over exactly the named archetypes, as one job. A named archetype outside the schema throws.</summary>
-    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
+    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes, int batchSize, JobWeightHint weight)
+        where TWorld : struct, IWorld
+        where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Name(query, archetypes), weight);
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Name(query, archetypes), batchSize, weight);
     }
 
-    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
+    /// <summary>Schedules one job over the concatenated batch ranges of the archetypes with live entities, as batches of <paramref name="batchSize"/>.</summary>
+    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds, int batchSize, JobWeightHint weight)
+        where TWorld : struct, IWorld
+        where TJob : struct, IArchetypeRangeJob
     {
+        var granularity = JobGranularity.ForQueryBatches(weight, batchSize);
         var storages = new List<ArchetypeStorage<TWorld>>(archetypeIds.Length);
         var starts = new List<int>(archetypeIds.Length + 1);
         var total = 0;
@@ -178,7 +336,7 @@ public static class GeneratedQuery
 
             storages.Add(storage);
             starts.Add(total);
-            total = checked(total + storage.UsedWords);
+            total = checked(total + storage.GetBatchCount(batchSize));
         }
 
         if (storages.Count == 0)
@@ -187,27 +345,11 @@ public static class GeneratedQuery
         }
 
         starts.Add(total);
-        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, [.. storages], [.. starts]), 0, total, JobGranularity.ForQueryWords(weight));
+        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, [.. storages], [.. starts]), 0, total, granularity);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<ulong> LoadBlock(ulong[] words, int word) => Vector256.LoadUnsafe(ref MemoryMarshal.GetArrayDataReference(words), (nuint)word);
-
-    private static ulong CombineWord(ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int word)
-    {
-        var bits = alive[word];
-        foreach (var words in required)
-        {
-            bits &= words[word];
-        }
-
-        foreach (var words in excluded)
-        {
-            bits &= ~words[word];
-        }
-
-        return bits;
-    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void VisitWord<TVisitor>(ref TVisitor visitor, ulong bits, int word) where TVisitor : struct, ISlotVisitor
@@ -230,11 +372,11 @@ public static class GeneratedQuery
         }
     }
 
-    private static void ThrowIfShort(ReadOnlySpan<ulong[]> arrays, int blockEnd)
+    private static void ThrowIfShort(ReadOnlySpan<ulong[]> arrays, long endWord)
     {
         foreach (var words in arrays)
         {
-            if (words.Length < blockEnd)
+            if (words.Length < endWord)
             {
                 throw new ArgumentOutOfRangeException(nameof(arrays), "A filter's words do not cover the range.");
             }
@@ -242,7 +384,7 @@ public static class GeneratedQuery
     }
 }
 
-/// <summary>Runs one job over the concatenated word ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
+/// <summary>Runs one job over the concatenated batch ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
 internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeStorage<TWorld>[] storages, int[] starts) : IRangeJob where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
 {
     public void ExecuteRange(int start, int end)

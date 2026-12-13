@@ -27,6 +27,57 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
+        [DataRow(1)]
+        [DataRow(8)]
+        [DataRow(64)]
+        public void Query_SmallerBatchSize_VisitsEveryLiveEntityOnceAroundBatchAndBlockBoundaries(int batchSize)
+        {
+            switch (batchSize)
+            {
+                case 1:
+                    VerifyBatches<BatchOneWorld>(CollectShipsOneQuery<BatchOneWorld>);
+                    break;
+                case 8:
+                    VerifyBatches<BatchEightWorld>(CollectShipsEightQuery<BatchEightWorld>);
+                    break;
+                default:
+                    VerifyBatches<BatchWordWorld>(CollectShipsWordQuery<BatchWordWorld>);
+                    break;
+            }
+        }
+
+        private static void VerifyBatches<TWorld>(Func<ConcurrentBag<int>, JobHandle> query) where TWorld : struct, IWorld
+        {
+            foreach (var count in new[] { 1, 7, 8, 9, 63, 64, 65, 255, 256, 257, 1000 })
+            {
+                using var world = global::StarEcs.Ecs.CreateWorld<TWorld>();
+                var ships = SpawnShips<TWorld>(count);
+                var kept = new List<int>();
+                for (var index = 0; index < ships.Length; index++)
+                {
+                    if (index % 5 == 3) global::StarEcs.Ecs.Destroy(ships[index]);
+                    else kept.Add(index + 1);
+                }
+
+                CollectionAssert.AreEqual(kept, Visit<TWorld>(query), $"{count} entities");
+            }
+        }
+
+        [TestMethod]
+        public void Query_CrossArchetypeBatchesOfEight_VisitEachArchetypesEntitiesOnce()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<CrossBatchWorld>();
+            SpawnShips<CrossBatchWorld>(130);
+            for (var index = 0; index < 70; index++)
+            {
+                global::StarEcs.Ecs.Spawn<CrossBatchWorld, GameWall>().Get<LibraryPosition>().X = 10_001 + index;
+            }
+
+            int[] expected = [.. Enumerable.Range(1, 130), .. Enumerable.Range(10_001, 70)];
+            CollectionAssert.AreEqual(expected, Visit<CrossBatchWorld>(CollectShipsAndWallsEightQuery<CrossBatchWorld>));
+        }
+
+        [TestMethod]
         public void Query_DestroyedSlots_AreNeverVisited()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<HolesWorld>();
@@ -153,6 +204,18 @@ public partial class GeneratedQueryTest
         [Query(typeof(GameShip), typeof(GameWall))]
         private static void CollectShipsAndWalls<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
 
+        [Query(typeof(GameShip), BatchSize = 1, Weight = JobWeightHint.Huge)]
+        private static void CollectShipsOne<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+
+        [Query(typeof(GameShip), BatchSize = 8, Weight = JobWeightHint.Large)]
+        private static void CollectShipsEight<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+
+        [Query(typeof(GameShip), BatchSize = 64, Weight = JobWeightHint.Huge)]
+        private static void CollectShipsWord<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+
+        [Query(typeof(GameShip), typeof(GameWall), BatchSize = 8, Weight = JobWeightHint.Huge)]
+        private static void CollectShipsAndWallsEight<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+
         [Query(typeof(GameShip))]
         private static void CollectEntities<TWorld>(Entity<TWorld, GameShip> entity, in LibraryPosition position, ConcurrentBag<object> entities) where TWorld : struct, IWorld =>
             entities.Add(entity);
@@ -173,5 +236,13 @@ public partial class GeneratedQueryTest
         private readonly struct GenerationWorld : IWorld;
 
         private readonly struct TaglessWorld : IWorld;
+
+        private readonly struct BatchOneWorld : IWorld;
+
+        private readonly struct BatchEightWorld : IWorld;
+
+        private readonly struct BatchWordWorld : IWorld;
+
+        private readonly struct CrossBatchWorld : IWorld;
     }
 }

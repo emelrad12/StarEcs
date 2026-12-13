@@ -18,6 +18,8 @@ namespace StarEcs.Generators;
 /// <param name="DisplayName">The declaring type and method, as runtime query errors name the query.</param>
 /// <param name="Signature">The method's display signature, which orders the queries of one file.</param>
 /// <param name="Weight">The <c>JobWeightHint</c> member the schedule call passes, from <c>[Query(Weight = …)]</c>, or Medium (lock-free job completion spec C11).</param>
+/// <param name="BatchSize">The entities the query is scheduled and walked in, from <c>[Query(BatchSize = …)]</c> or 256 (batched queries spec C1, D5).</param>
+/// <param name="VectorSize">The entities one callback call receives, from <c>[Query(VectorSize = …)]</c>, or 0 for a per-entity query (batched queries spec C1, D3).</param>
 internal sealed record QueryModel(
     string TypeName,
     string Namespace,
@@ -33,13 +35,25 @@ internal sealed record QueryModel(
     EquatableArray<string> IfTags,
     EquatableArray<string> IfNotTags,
     EquatableArray<QueryParameterModel> Parameters,
-    string Weight)
+    string Weight,
+    int BatchSize,
+    int VectorSize)
 {
     /// <summary>A query over exactly one archetype keeps the direct single-archetype job and typed entity.</summary>
     internal bool HasSingleArchetype => Archetypes.Length == 1;
 
     /// <summary>Whether the query filters entities by tag. A query without filters emits no tag code (entity tags spec P10).</summary>
     internal bool HasTagFilters => IfTags.Length != 0 || IfNotTags.Length != 0;
+
+    /// <summary>Whether the callback receives pieces of <see cref="VectorSize"/> entities instead of one entity per call (batched queries spec D3).</summary>
+    internal bool IsVectorized => VectorSize != 0;
+
+    /// <summary>The parameters that bind components, by reference or as spans, in declaration order; their types are the components.</summary>
+    internal QueryParameterModel[] Components => Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write or
+        QueryParameterKind.ReadSpan or QueryParameterKind.WriteSpan).ToArray();
+
+    /// <summary>Whether the generated visitor reads generations: for the entity parameter, or for a batch that hands out entity handles (D10, D14).</summary>
+    internal bool ReadsGenerations => Parameters.Any(static parameter => parameter.Kind is QueryParameterKind.Entity or QueryParameterKind.WorldBatch or QueryParameterKind.TypedBatch);
 
     /// <summary>The model of a query whose shape is valid, or null. Membership is not proven here: the analyzer reports it (I2).</summary>
     internal static QueryModel? Create(IMethodSymbol method)
@@ -71,8 +85,11 @@ internal sealed record QueryModel(
             new(declaration.Without.Select(FullyQualified).ToArray()),
             new(declaration.IfTags.Select(FullyQualified).ToArray()),
             new(declaration.IfNotTags.Select(FullyQualified).ToArray()),
-            new(declaration.Parameters.Select(static parameter => new QueryParameterModel(parameter.Kind, FullyQualified(parameter.Parameter.Type), parameter.Parameter.Name)).ToArray()),
-            GetWeight(method.GetAttributes().First(StarEcsSymbols.IsQueryAttribute)));
+            new(declaration.Parameters.Select(static parameter => new QueryParameterModel(parameter.Kind, FullyQualified(parameter.Component ?? parameter.Parameter.Type),
+                parameter.Parameter.Name)).ToArray()),
+            GetWeight(method.GetAttributes().First(StarEcsSymbols.IsQueryAttribute)),
+            declaration.BatchSize,
+            declaration.VectorSize);
     }
 
     /// <summary>The weight hint from the attribute's <c>Weight</c> property as a member access, or a cast for a value the enum does not name.</summary>

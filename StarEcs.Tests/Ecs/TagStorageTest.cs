@@ -24,7 +24,7 @@ public class TagStorageTest
 
             global::StarEcs.Ecs.Spawn<FirstWorld, GameShip>();
 
-            Assert.HasCount(16, ArchetypeState<FirstWorld, GameShip>.Generations);
+            Assert.HasCount(256, ArchetypeState<FirstWorld, GameShip>.Generations);
             Assert.HasCount(4, ArchetypeState<FirstWorld, GameShip>.AliveWords);
             Assert.HasCount(4, ArchetypeState<FirstWorld, GameShip>.ZeroWords);
             Assert.HasCount(4, TagArray<FirstWorld, GameShip, GameDocked>.Words!);

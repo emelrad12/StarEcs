@@ -34,21 +34,21 @@ public sealed class StorageLayoutTests
     }
 
     [TestMethod]
-    public void First_spawn_allocates_sixteen_slots_and_seventeenth_spawn_doubles_capacity()
+    public void First_spawn_allocates_256_slots_and_spawn_257_doubles_capacity()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
 
         global::StarEcs.Ecs.Spawn<GrowthWorld, StorageArchetype>();
-        AssertStorageCapacity<GrowthWorld>(16);
+        AssertStorageCapacity<GrowthWorld>(256);
 
-        for (var index = 1; index < 17; index++)
+        for (var index = 1; index < 257; index++)
         {
             global::StarEcs.Ecs.Spawn<GrowthWorld, StorageArchetype>();
         }
 
-        AssertStorageCapacity<GrowthWorld>(32);
-        Assert.AreEqual(17, ArchetypeState<GrowthWorld, StorageArchetype>.ActiveCount);
-        Assert.AreEqual(17, ArchetypeState<GrowthWorld, StorageArchetype>.UsedLength);
+        AssertStorageCapacity<GrowthWorld>(512);
+        Assert.AreEqual(257, ArchetypeState<GrowthWorld, StorageArchetype>.ActiveCount);
+        Assert.AreEqual(257, ArchetypeState<GrowthWorld, StorageArchetype>.UsedLength);
     }
 
     [TestMethod]
@@ -72,7 +72,7 @@ public sealed class StorageLayoutTests
     public void Destroyed_managed_reference_slot_is_reset_and_immediately_reused_after_growth()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ResetWorld>();
-        for (var index = 0; index < 16; index++)
+        for (var index = 0; index < 256; index++)
         {
             global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
         }

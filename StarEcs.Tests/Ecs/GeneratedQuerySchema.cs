@@ -36,7 +36,9 @@ public static partial class StaticQuerySystem
         first.Value += second.Value * multiplier;
     }
 
-    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    // The hold queries block slot 0 on a worker while the test acts. Batches of 64 cut the tests' two words of entities into two ranges, so the query runs on
+    // workers instead of inline on the calling thread (batched queries spec C2).
+    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
     private static void HoldFirstRead<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, in FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
         where TWorld : struct, IWorld
     {
@@ -47,7 +49,7 @@ public static partial class StaticQuerySystem
         }
     }
 
-    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
     private static void HoldFirstWrite<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
         where TWorld : struct, IWorld
     {
@@ -58,7 +60,7 @@ public static partial class StaticQuerySystem
         }
     }
 
-    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
     private static void HoldSecondWrite<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref SecondQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
         where TWorld : struct, IWorld
     {
@@ -97,7 +99,7 @@ public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualRe
 {
     public int Calls;
 
-    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
+    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
     private void Hold<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent first) where TWorld : struct, IWorld
     {
         if (entity.Slot == 0)

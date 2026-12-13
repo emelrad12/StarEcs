@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using BenchmarkDotNet.Attributes;
 using StarEcs.Scheduling;
 
@@ -16,6 +19,7 @@ public class QueryWalkBenchmarks
     private const int Small = 10_000;
     private const int ContendedEntities = 4096;
     private const int ContendedPairs = 500_000;
+    private const int HeavyEntities = 25;
     private const int Seed = 20261212;
 
     private readonly List<IDisposable> _worlds = [];
@@ -34,6 +38,8 @@ public class QueryWalkBenchmarks
         SchedulerMode.Validate(Scheduler.Engine);
         Populate<DenseSmallWorld>(Small, alive: 1.0, WalkQueries.AddQuery<DenseSmallWorld>);
         Populate<DenseLargeWorld>(Large, alive: 1.0, WalkQueries.AddQuery<DenseLargeWorld>);
+        Check<DenseLargeWorld>(WalkQueries.AddVector8Query<DenseLargeWorld>, Large);
+        Check<DenseLargeWorld>(WalkQueries.AddVector64Query<DenseLargeWorld>, Large);
         Populate<SparseWorld>(Large, alive: 0.1, WalkQueries.AddQuery<SparseWorld>);
         TagFraction<IfTag1ScatteredWorld>(0.01, clustered: false);
         TagFraction<IfTag1ClusteredWorld>(0.01, clustered: true);
@@ -43,6 +49,8 @@ public class QueryWalkBenchmarks
         TagFraction<IfTag90ClusteredWorld>(0.9, clustered: true);
         TwoTags();
         Contended();
+        Spawn<HeavyDefaultWorld>(HeavyEntities);
+        Spawn<HeavyBatchOneWorld>(HeavyEntities);
     }
 
     [Benchmark]
@@ -50,6 +58,14 @@ public class QueryWalkBenchmarks
 
     [Benchmark]
     public void Dense1M() => WalkQueries.AddQuery<DenseLargeWorld>().Complete();
+
+    /// <summary>Dense1M through a vectorized query: pieces of 8 entities, added four lanes at a time (batched queries spec C11, D13).</summary>
+    [Benchmark]
+    public void Dense1MVector8() => WalkQueries.AddVector8Query<DenseLargeWorld>().Complete();
+
+    /// <summary>Dense1M in pieces of 64 entities.</summary>
+    [Benchmark]
+    public void Dense1MVector64() => WalkQueries.AddVector64Query<DenseLargeWorld>().Complete();
 
     [Benchmark]
     public void Alive10Percent() => WalkQueries.AddQuery<SparseWorld>().Complete();
@@ -63,6 +79,14 @@ public class QueryWalkBenchmarks
     [Benchmark]
     public void IfTag50Scattered() => WalkQueries.AddAQuery<IfTag50ScatteredWorld>().Complete();
 
+    /// <summary>IfTag50Scattered through a vectorized query in pieces of 8, blending the half of the lanes the filter skips (batched queries spec C11).</summary>
+    [Benchmark]
+    public void IfTag50ScatteredVector8() => WalkQueries.AddAVector8Query<IfTag50ScatteredWorld>().Complete();
+
+    /// <summary>IfTag50Scattered in pieces of 64.</summary>
+    [Benchmark]
+    public void IfTag50ScatteredVector64() => WalkQueries.AddAVector64Query<IfTag50ScatteredWorld>().Complete();
+
     [Benchmark]
     public void IfTag50Clustered() => WalkQueries.AddAQuery<IfTag50ClusteredWorld>().Complete();
 
@@ -74,6 +98,14 @@ public class QueryWalkBenchmarks
 
     [Benchmark]
     public void IfTagAndIfNotTag25() => WalkQueries.AddANotBQuery<TwoTagsWorld>().Complete();
+
+    /// <summary>25 entities whose callback costs about 20 µs each, in the default batch of 256: one batch, so one thread (batched queries spec D13).</summary>
+    [Benchmark]
+    public void HeavyFewDefaultBatch() => WalkQueries.HeavyQuery<HeavyDefaultWorld>().Complete();
+
+    /// <summary>The same 25 entities in batches of one, which the Huge weight spreads over the workers (D13).</summary>
+    [Benchmark]
+    public void HeavyFewBatchOne() => WalkQueries.HeavyBatchOneQuery<HeavyBatchOneWorld>().Complete();
 
     /// <summary>1,000,000 operations: each pair sets and clears one tag of one of 4,096 neighbouring entities, which share 64 tag words.</summary>
     [Benchmark]
@@ -143,6 +175,8 @@ public class QueryWalkBenchmarks
         }
 
         Check<TWorld>(WalkQueries.AddAQuery<TWorld>, visits);
+        Check<TWorld>(WalkQueries.AddAVector8Query<TWorld>, visits);
+        Check<TWorld>(WalkQueries.AddAVector64Query<TWorld>, visits);
     }
 
     private void TwoTags()
@@ -230,6 +264,10 @@ public class QueryWalkBenchmarks
     private readonly struct TwoTagsWorld : IWorld;
 
     private readonly struct ContendedWorld : IWorld;
+
+    private readonly struct HeavyDefaultWorld : IWorld;
+
+    private readonly struct HeavyBatchOneWorld : IWorld;
 }
 
 public struct WalkEntity : IArchetype;
@@ -262,4 +300,55 @@ public static partial class WalkQueries
 
     [Query(typeof(WalkEntity), Weight = JobWeightHint.Tiny), IfTag(typeof(WalkTagA)), IfNotTag(typeof(WalkTagB))]
     private static void AddANotB(ref WalkValue value, in WalkStep step) => value.Value += step.Value;
+
+    [Query(typeof(WalkEntity), VectorSize = 8, Weight = JobWeightHint.Tiny)]
+    private static void AddVector8(QueryBatch batch, Span<WalkValue> values, ReadOnlySpan<WalkStep> steps) => AddLanes(batch, values, steps);
+
+    [Query(typeof(WalkEntity), VectorSize = 64, Weight = JobWeightHint.Tiny)]
+    private static void AddVector64(QueryBatch batch, Span<WalkValue> values, ReadOnlySpan<WalkStep> steps) => AddLanes(batch, values, steps);
+
+    [Query(typeof(WalkEntity), VectorSize = 8, Weight = JobWeightHint.Tiny), IfTag(typeof(WalkTagA))]
+    private static void AddAVector8(QueryBatch batch, Span<WalkValue> values, ReadOnlySpan<WalkStep> steps) => AddLanes(batch, values, steps);
+
+    [Query(typeof(WalkEntity), VectorSize = 64, Weight = JobWeightHint.Tiny), IfTag(typeof(WalkTagA))]
+    private static void AddAVector64(QueryBatch batch, Span<WalkValue> values, ReadOnlySpan<WalkStep> steps) => AddLanes(batch, values, steps);
+
+    /// <summary><see cref="Add"/> four lanes at a time, blending where a vector is only partly matched (batched queries spec C7).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddLanes(QueryBatch batch, Span<WalkValue> values, ReadOnlySpan<WalkStep> steps)
+    {
+        var sums = MemoryMarshal.Cast<WalkValue, long>(values);
+        var addends = MemoryMarshal.Cast<WalkStep, long>(steps);
+        for (var index = 0; index < batch.Length; index += Vector256<long>.Count)
+        {
+            var original = Vector256.Create<long>(sums.Slice(index, Vector256<long>.Count));
+            var updated = original + Vector256.Create<long>(addends.Slice(index, Vector256<long>.Count));
+            if (!batch.IsFull)
+            {
+                updated = Vector256.ConditionalSelect(batch.LaneMask<long>(index), updated, original);
+            }
+
+            updated.CopyTo(sums.Slice(index, Vector256<long>.Count));
+        }
+    }
+
+    [Query(typeof(WalkEntity), Weight = JobWeightHint.Huge)]
+    private static void Heavy(ref WalkValue value) => value.Value = Spin(value.Value);
+
+    [Query(typeof(WalkEntity), BatchSize = 1, Weight = JobWeightHint.Huge)]
+    private static void HeavyBatchOne(ref WalkValue value) => value.Value = Spin(value.Value);
+
+    /// <summary>About 20 µs of dependent integer work, stored so the JIT keeps it.</summary>
+    private static long Spin(long seed)
+    {
+        var state = (ulong)seed | 1;
+        for (var step = 0; step < 20_000; step++)
+        {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+        }
+
+        return (long)state;
+    }
 }
