@@ -15,6 +15,8 @@ internal static class Program
             BenchmarkValidator.ValidateAll();
             return;
         }
+        var fast = args.Contains("--fast");
+        args = [.. args.Where(arg => arg != "--fast")];
         if (args.Length == 0)
         {
             args = ["--filter", "*"];
@@ -30,6 +32,11 @@ internal static class Program
             .HideColumns("Job", "OutlierMode")
             .WithSummaryStyle(SummaryStyle.Default.WithRatioStyle(RatioStyle.Trend))
             .WithOptions(ConfigOptions.JoinSummary | ConfigOptions.DisableLogFile);
+        if (fast)
+        {
+            config.AddJob(BenchmarkJobs.FastMutator);
+        }
+
         var summary = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args, config).Single();
         if (summary.HasCriticalValidationErrors)
         {

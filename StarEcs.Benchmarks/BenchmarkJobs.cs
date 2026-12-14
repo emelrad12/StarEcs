@@ -1,6 +1,8 @@
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Jobs;
+using BenchmarkDotNet.Toolchains.InProcess.Emit;
+using Perfolizer.Horology;
 
 namespace StarEcs.Benchmarks;
 
@@ -10,10 +12,23 @@ namespace StarEcs.Benchmarks;
 /// </summary>
 /// <remarks>
 /// BenchmarkDotNet measures in a child process that runs its own generated project, which does not get this project's runtimeconfig settings, so the
-/// settings travel as environment variables. The project file sets the first two as well, for <c>--validate-workloads</c>, which runs in this process.
+/// settings travel as environment variables. The project file sets the first two as well, for <c>--validate-workloads</c> and <c>--fast</c>, which run in
+/// this process.
 /// </remarks>
 internal static class BenchmarkJobs
 {
+    /// <summary>
+    /// What <c>--fast</c> applies to every class's job: measure in this process, so BenchmarkDotNet builds and starts no child project, at the quick job's
+    /// counts with short iterations. Rough numbers in seconds: earlier cases warm this process's JIT and GC, framework code keeps its ReadyToRun images, and a
+    /// steady-state class measures two 100 ms iterations instead of fifteen.
+    /// </summary>
+    internal static Job FastMutator { get; } = Job.Default
+        .WithToolchain(InProcessEmitToolchain.Instance)
+        .WithWarmupCount(1)
+        .WithIterationCount(2)
+        .WithIterationTime(TimeInterval.FromMilliseconds(100))
+        .AsMutator();
+
     internal static Job WithFixedCodeGeneration(this Job job) => job.WithEnvironmentVariables(
         // No profile-guided recompilation.
         new EnvironmentVariable("DOTNET_TieredPGO", "0"),
