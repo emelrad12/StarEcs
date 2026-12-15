@@ -63,7 +63,7 @@ public sealed class SchedulerLifecycleTests
             var group = Scheduler.CreateJobGroup();
             using var started = new ManualResetEventSlim();
             using var release = new ManualResetEventSlim();
-            var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release), 0, 2, JobWeightHint.Huge);
+            var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release, Environment.CurrentManagedThreadId), 0, 2, JobWeightHint.Huge);
             Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
             var closing = Task.Run(group.CompleteAndClose);
             Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(20)));
@@ -80,10 +80,16 @@ public sealed class SchedulerLifecycleTests
         public void ExecuteRange(int start, int end) { }
     }
 
-    private readonly record struct BlockingJob(ManualResetEventSlim Started, ManualResetEventSlim Release) : IRangeJob
+    /// <summary>Holds every range a worker runs until released; the scheduling thread's own range (runtime weight hints spec C5) passes.</summary>
+    private readonly record struct BlockingJob(ManualResetEventSlim Started, ManualResetEventSlim Release, int Owner) : IRangeJob
     {
         public void ExecuteRange(int start, int end)
         {
+            if (Environment.CurrentManagedThreadId == Owner)
+            {
+                return;
+            }
+
             Started.Set();
             Release.Wait();
         }

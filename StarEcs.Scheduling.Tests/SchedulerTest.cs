@@ -50,7 +50,8 @@ public class SchedulerTest
         {
             var workerCount = Scheduler.Engine.WorkerCount;
             using var gate = new JobGate();
-            var blocker = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, workerCount, JobWeightHint.Huge);
+            // One range more than the workers: this thread runs one through the gate, and every worker is held by another.
+            var blocker = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, workerCount + 1, JobWeightHint.Huge);
             var jobLength = workerCount * 2;
             var jobCount = (SchedulerEngine.ConcurrentQueueCapacity / workerCount) + 8;
             var visits = new int[jobCount * jobLength];
@@ -79,7 +80,8 @@ public class SchedulerTest
                 handle.Complete();
             }
 
-            Assert.IsGreaterThan(0, publisher.RangesRun);
+            // Its own first range of each job is two indices; anything beyond that it ran because the queue was full.
+            Assert.IsGreaterThan(jobCount * 2, publisher.Visits);
             CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
         });
 
@@ -107,17 +109,80 @@ public class SchedulerTest
         });
 
         [TestMethod]
-        public void ScheduleRange_JobWithSeveralInitialRanges_RunsThemOnWorkers() => SchedulerScenario.Run(group =>
+        public void ScheduleRange_HugeJobOverMoreIndicesThanThreads_RunsOneRangeHereAndOneOnEveryWorker() => SchedulerScenario.Run(group =>
         {
             using var gate = new JobGate();
-            var length = Scheduler.Engine.WorkerCount;
+            var workerCount = Scheduler.Engine.WorkerCount;
 
-            var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, length, JobWeightHint.Huge);
+            var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, 10 * (workerCount + 1), JobWeightHint.Huge);
 
-            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == length, SchedulerScenario.Timeout), "The ranges did not all start on workers.");
+            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The ranges did not all start on workers.");
+            Assert.IsFalse(SpinWait.SpinUntil(() => gate.Entered > workerCount, TimeSpan.FromMilliseconds(50)), "More ranges started than there are workers.");
             Assert.IsFalse(handle.IsCompleted);
             gate.Open();
             handle.Complete();
+        });
+
+        [TestMethod]
+        public void ScheduleRange_NoWeight_IsSplitAsHuge() => SchedulerScenario.Run(group =>
+        {
+            using var gate = new JobGate();
+            var workerCount = Scheduler.Engine.WorkerCount;
+
+            var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, 10 * (workerCount + 1));
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "Not every worker got a range.");
+            gate.Open();
+            handle.Complete();
+        });
+
+        [TestMethod]
+        public void ScheduleRange_SplitJob_RunsItsFirstRangeOnTheCallingThreadBeforeReturning() => SchedulerScenario.Run(group =>
+        {
+            var caller = Environment.CurrentManagedThreadId;
+            var visits = new int[1_000];
+            var visitors = new int[visits.Length];
+
+            var handle = Scheduler.ScheduleRange(group, new VisitorJob(visits, visitors), 0, visits.Length, JobWeightHint.Huge);
+
+            Assert.AreEqual(caller, Volatile.Read(ref visitors[0]), "The calling thread did not run the first index before returning.");
+            handle.Complete();
+            CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+        });
+
+        [TestMethod]
+        public void Complete_RangesInTheMailboxesOfBusyWorkers_RunOnTheWaitingSchedulingThread() => SchedulerScenario.Run(group =>
+        {
+            var workerCount = Scheduler.Engine.WorkerCount;
+            if (Scheduler.Engine.DirectWorkerCount < 3)
+            {
+                Assert.Inconclusive("This machine has fewer than three direct workers.");
+            }
+
+            using var gate = new JobGate();
+            var blocker = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, workerCount + 1, JobWeightHint.Huge);
+            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The workers did not all reach the gate.");
+            var visits = new int[4];
+            var watchdogFired = false;
+            using var completed = new ManualResetEventSlim();
+            var watchdog = Task.Run(() =>
+            {
+                if (!completed.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    Volatile.Write(ref watchdogFired, true);
+                    gate.Open();
+                }
+            });
+
+            // Four ranges: this thread runs the first, and the other three go to the mailboxes of workers held at the gate.
+            Scheduler.ScheduleRange(group, new CountJob(visits), 0, visits.Length, JobWeightHint.Huge).Complete();
+            completed.Set();
+            watchdog.Wait();
+            gate.Open();
+            blocker.Complete();
+
+            Assert.IsFalse(Volatile.Read(ref watchdogFired), "The waiting thread left the mailbox ranges to the held workers.");
+            CollectionAssert.AreEqual(new[] { 1, 1, 1, 1 }, visits);
         });
 
         [TestMethod]
@@ -133,6 +198,7 @@ public class SchedulerTest
         {
             internal int ThreadId;
             internal int RangesRun;
+            internal int Visits;
         }
 
         /// <summary>Counts the visits of its own slice of <paramref name="Visits"/>, and the ranges its publishing thread ran.</summary>
@@ -143,11 +209,25 @@ public class SchedulerTest
                 if (Environment.CurrentManagedThreadId == Volatile.Read(ref Publisher.ThreadId))
                 {
                     Interlocked.Increment(ref Publisher.RangesRun);
+                    Interlocked.Add(ref Publisher.Visits, end - start);
                 }
 
                 for (var index = start; index < end; index++)
                 {
                     Interlocked.Increment(ref Visits[Offset + index]);
+                }
+            }
+        }
+
+        /// <summary>Counts each index's visits and records the thread that visited it.</summary>
+        private readonly record struct VisitorJob(int[] Visits, int[] Visitors) : IRangeJob
+        {
+            public void ExecuteRange(int start, int end)
+            {
+                for (var index = start; index < end; index++)
+                {
+                    Interlocked.Increment(ref Visits[index]);
+                    Volatile.Write(ref Visitors[index], Environment.CurrentManagedThreadId);
                 }
             }
         }
@@ -167,6 +247,19 @@ public class SchedulerTest
     public sealed class ParallelForAsync
     {
         [TestMethod]
+        public void ParallelForAsync_NoWeight_IsSplitAsHuge() => SchedulerScenario.Run(() =>
+        {
+            using var gate = new JobGate();
+            var workerCount = Scheduler.Engine.WorkerCount;
+
+            var handle = Scheduler.ParallelForAsync(0, 10 * (workerCount + 1), _ => gate.Enter());
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered >= workerCount, SchedulerScenario.Timeout), "Not every worker got a range.");
+            gate.Open();
+            handle.Complete();
+        });
+
+        [TestMethod]
         public void ParallelForAsync_TinyWeightOverFewIndices_RunsOnTheCallingThreadBeforeReturning() => SchedulerScenario.Run(() =>
         {
             var caller = Environment.CurrentManagedThreadId;
@@ -183,17 +276,22 @@ public class SchedulerTest
     public sealed class ParallelForEachAsync
     {
         [TestMethod]
-        public void ParallelForEachAsync_LazyEnumerableWithTinyWeight_StillRunsOnWorkers() => SchedulerScenario.Run(() =>
+        public void ParallelForEachAsync_LazyEnumerableWithTinyWeight_RunsOnTheCallingThreadBeforeReturning() => SchedulerScenario.Run(() =>
         {
-            using var gate = new JobGate();
+            var caller = Environment.CurrentManagedThreadId;
+            var elsewhere = 0;
+            var visits = 0;
             var items = Enumerable.Range(0, 4).Where(static _ => true);
 
-            var handle = Scheduler.ParallelForEachAsync(items, _ => gate.Enter(), JobWeightHint.Tiny);
+            var handle = Scheduler.ParallelForEachAsync(items, _ =>
+            {
+                Interlocked.Increment(ref visits);
+                Interlocked.Add(ref elsewhere, Environment.CurrentManagedThreadId == caller ? 0 : 1);
+            }, JobWeightHint.Tiny);
 
-            Assert.IsFalse(handle.IsCompleted);
-            gate.Open();
-            handle.Complete();
-            Assert.AreEqual(4, gate.Entered);
+            Assert.IsTrue(handle.IsCompleted);
+            Assert.AreEqual(4, visits);
+            Assert.AreEqual(0, elsewhere);
         });
     }
 

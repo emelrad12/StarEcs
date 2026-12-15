@@ -1,11 +1,13 @@
 using BenchmarkDotNet.Attributes;
+using StarEcs.Scheduling;
 
 namespace StarEcs.Benchmarks;
 
 /// <summary>
 /// A frame of 100 systems that each do almost nothing, run one after another as a game's update runs them: every system schedules its query and completes it
 /// before the next starts. Each query touches 64 entities per archetype, so the frame measures per-query overhead (resolving archetypes, scheduling,
-/// completing) rather than the walk. The cross-archetype chain matches three archetypes; the single-archetype chain names one.
+/// completing) rather than the walk. The cross-archetype chain matches three archetypes; the single-archetype chain names one. Every system is declared Tiny,
+/// as its work is, so the scheduler runs it on the calling thread (runtime weight hints spec C3).
 /// </summary>
 [Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
@@ -207,205 +209,205 @@ public static partial class CrossArchetypeChain
         System99Query<ChainWorld>().Complete();
     }
 
-    [Query] private static void System00(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System00(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System01(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System01(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System02(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System02(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System03(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System03(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System04(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System04(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System05(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System05(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System06(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System06(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System07(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System07(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System08(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System08(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System09(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System09(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System10(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System10(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System11(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System11(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System12(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System12(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System13(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System13(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System14(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System14(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System15(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System15(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System16(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System16(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System17(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System17(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System18(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System18(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System19(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System19(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System20(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System20(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System21(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System21(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System22(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System22(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System23(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System23(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System24(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System24(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System25(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System25(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System26(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System26(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System27(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System27(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System28(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System28(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System29(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System29(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System30(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System30(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System31(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System31(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System32(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System32(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System33(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System33(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System34(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System34(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System35(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System35(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System36(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System36(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System37(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System37(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System38(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System38(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System39(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System39(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System40(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System40(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System41(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System41(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System42(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System42(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System43(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System43(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System44(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System44(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System45(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System45(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System46(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System46(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System47(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System47(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System48(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System48(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System49(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System49(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System50(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System50(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System51(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System51(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System52(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System52(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System53(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System53(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System54(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System54(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System55(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System55(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System56(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System56(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System57(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System57(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System58(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System58(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System59(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System59(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System60(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System60(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System61(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System61(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System62(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System62(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System63(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System63(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System64(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System64(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System65(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System65(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System66(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System66(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System67(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System67(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System68(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System68(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System69(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System69(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System70(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System70(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System71(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System71(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System72(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System72(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System73(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System73(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System74(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System74(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System75(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System75(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System76(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System76(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System77(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System77(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System78(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System78(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System79(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System79(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System80(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System80(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System81(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System81(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System82(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System82(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System83(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System83(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System84(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System84(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System85(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System85(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System86(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System86(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System87(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System87(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System88(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System88(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System89(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System89(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System90(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System90(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System91(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System91(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System92(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System92(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System93(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System93(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System94(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System94(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System95(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System95(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System96(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System96(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System97(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System97(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System98(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System98(ref ChainCounter counter) => counter.Value++;
 
-    [Query] private static void System99(ref ChainCounter counter) => counter.Value++;
+    [Query(Weight = JobWeightHint.Tiny)] private static void System99(ref ChainCounter counter) => counter.Value++;
 }
 
 /// <summary>100 systems, each a query over the ship archetype only.</summary>
@@ -515,203 +517,203 @@ public static partial class SingleArchetypeChain
         System99Query<ChainWorld>().Complete();
     }
 
-    [Query(typeof(ChainShip))] private static void System00(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System00(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System01(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System01(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System02(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System02(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System03(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System03(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System04(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System04(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System05(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System05(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System06(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System06(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System07(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System07(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System08(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System08(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System09(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System09(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System10(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System10(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System11(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System11(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System12(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System12(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System13(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System13(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System14(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System14(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System15(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System15(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System16(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System16(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System17(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System17(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System18(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System18(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System19(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System19(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System20(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System20(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System21(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System21(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System22(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System22(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System23(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System23(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System24(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System24(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System25(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System25(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System26(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System26(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System27(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System27(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System28(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System28(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System29(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System29(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System30(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System30(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System31(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System31(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System32(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System32(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System33(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System33(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System34(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System34(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System35(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System35(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System36(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System36(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System37(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System37(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System38(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System38(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System39(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System39(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System40(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System40(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System41(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System41(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System42(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System42(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System43(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System43(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System44(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System44(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System45(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System45(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System46(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System46(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System47(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System47(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System48(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System48(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System49(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System49(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System50(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System50(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System51(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System51(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System52(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System52(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System53(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System53(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System54(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System54(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System55(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System55(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System56(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System56(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System57(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System57(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System58(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System58(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System59(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System59(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System60(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System60(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System61(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System61(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System62(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System62(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System63(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System63(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System64(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System64(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System65(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System65(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System66(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System66(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System67(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System67(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System68(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System68(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System69(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System69(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System70(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System70(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System71(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System71(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System72(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System72(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System73(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System73(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System74(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System74(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System75(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System75(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System76(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System76(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System77(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System77(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System78(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System78(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System79(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System79(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System80(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System80(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System81(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System81(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System82(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System82(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System83(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System83(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System84(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System84(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System85(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System85(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System86(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System86(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System87(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System87(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System88(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System88(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System89(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System89(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System90(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System90(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System91(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System91(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System92(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System92(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System93(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System93(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System94(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System94(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System95(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System95(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System96(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System96(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System97(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System97(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System98(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System98(ref ChainCounter counter) => counter.Value++;
 
-    [Query(typeof(ChainShip))] private static void System99(ref ChainCounter counter) => counter.Value++;
+    [Query(typeof(ChainShip), Weight = JobWeightHint.Tiny)] private static void System99(ref ChainCounter counter) => counter.Value++;
 }

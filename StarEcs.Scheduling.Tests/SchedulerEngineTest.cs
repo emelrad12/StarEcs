@@ -6,12 +6,35 @@ namespace StarEcs.Scheduling.Tests;
 public sealed class SchedulerEngineTest
 {
     [TestMethod]
-    [DataRow(1L, 1, 32, 1, DisplayName = "one index")]
-    [DataRow(10L, 25, 32, 1, DisplayName = "fewer indices than one range's minimum")]
-    [DataRow(50L, 25, 32, 2, DisplayName = "two ranges' worth")]
-    [DataRow(10_000L, 1_000, 32, 10, DisplayName = "fewer ranges than workers")]
-    [DataRow(1_000_000L, 25, 32, 32, DisplayName = "capped at the worker count")]
-    [DataRow(64L, 1, 32, 32, DisplayName = "one index per range")]
-    public void GetInitialRangeCount_LengthAndMinimum_ClampsBetweenOneAndTheWorkerCount(long length, int minimumRangeLength, int workerCount, int expected) =>
-        Assert.AreEqual(expected, SchedulerEngine.GetInitialRangeCount(length, minimumRangeLength, workerCount));
+    public void AvailableThreads_OnTheSchedulingThread_CountsEveryWorkerAndItself() => SchedulerScenario.Run(() =>
+        Assert.AreEqual(Scheduler.Engine.WorkerCount + 1, Scheduler.Engine.AvailableThreads));
+
+    [TestMethod]
+    public void AvailableThreads_OnAWorker_CountsOnlyTheWorkers() => SchedulerScenario.Run(group =>
+    {
+        var seen = new int[1];
+        Scheduler.ScheduleRange(group, new AvailableThreadsJob(seen, Environment.CurrentManagedThreadId), 0, 2, JobWeightHint.Huge).Complete();
+
+        Assert.AreEqual(Scheduler.Engine.WorkerCount, seen[0]);
+    });
+
+    [TestMethod]
+    public void AvailableThreads_SingleThreaded_IsOne() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, () =>
+        Assert.AreEqual(1, Scheduler.Engine.AvailableThreads));
+
+    /// <summary>A worker running one of its ranges records what it sees; the caller's own range waits for that, so the caller cannot reclaim the worker's range first.</summary>
+    private readonly record struct AvailableThreadsJob(int[] Seen, int Caller) : IRangeJob
+    {
+        public void ExecuteRange(int start, int end)
+        {
+            var seen = Seen;
+            if (Environment.CurrentManagedThreadId != Caller)
+            {
+                Volatile.Write(ref seen[0], Scheduler.Engine.AvailableThreads);
+                return;
+            }
+
+            Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref seen[0]) != 0, SchedulerScenario.Timeout), "No worker ran a range.");
+        }
+    }
 }

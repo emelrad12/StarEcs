@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.Scheduling;
 using StarEcs.SchemaFixtures.Game;
 using StarEcs.SchemaFixtures.Library;
 
@@ -26,27 +27,28 @@ public partial class GeneratedQueryTest
             }
         }
 
+        /// <summary>A per-entity query's ranges may be cut at any slot (runtime weight hints spec C7); heavier weights cut more ranges, mid-word.</summary>
         [TestMethod]
-        [DataRow(1)]
-        [DataRow(8)]
-        [DataRow(64)]
-        public void Query_SmallerBatchSize_VisitsEveryLiveEntityOnceAroundBatchAndBlockBoundaries(int batchSize)
+        [DataRow(JobWeightHint.Small)]
+        [DataRow(JobWeightHint.Medium)]
+        [DataRow(JobWeightHint.Huge)]
+        public void Query_RangesCutAtAnySlot_VisitEveryLiveEntityOnce(JobWeightHint weight)
         {
-            switch (batchSize)
+            switch (weight)
             {
-                case 1:
-                    VerifyBatches<BatchOneWorld>(CollectShipsOneQuery<BatchOneWorld>);
+                case JobWeightHint.Small:
+                    VerifyRanges<SmallRangesWorld>(CollectShipsSmallQuery<SmallRangesWorld>);
                     break;
-                case 8:
-                    VerifyBatches<BatchEightWorld>(CollectShipsEightQuery<BatchEightWorld>);
+                case JobWeightHint.Medium:
+                    VerifyRanges<MediumRangesWorld>(CollectShipsMediumQuery<MediumRangesWorld>);
                     break;
                 default:
-                    VerifyBatches<BatchWordWorld>(CollectShipsWordQuery<BatchWordWorld>);
+                    VerifyRanges<HugeRangesWorld>(CollectShipsHugeQuery<HugeRangesWorld>);
                     break;
             }
         }
 
-        private static void VerifyBatches<TWorld>(Func<ConcurrentBag<int>, JobHandle> query) where TWorld : struct, IWorld
+        private static void VerifyRanges<TWorld>(Func<ConcurrentBag<int>, JobHandle> query) where TWorld : struct, IWorld
         {
             foreach (var count in new[] { 1, 7, 8, 9, 63, 64, 65, 255, 256, 257, 1000 })
             {
@@ -64,17 +66,36 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void Query_CrossArchetypeBatchesOfEight_VisitEachArchetypesEntitiesOnce()
+        public void Query_CrossArchetypeRangesCutAtAnySlot_VisitEachArchetypesEntitiesOnce()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<CrossBatchWorld>();
-            SpawnShips<CrossBatchWorld>(130);
+            using var world = global::StarEcs.Ecs.CreateWorld<CrossRangesWorld>();
+            SpawnShips<CrossRangesWorld>(130);
             for (var index = 0; index < 70; index++)
             {
-                global::StarEcs.Ecs.Spawn<CrossBatchWorld, GameWall>().Get<LibraryPosition>().X = 10_001 + index;
+                global::StarEcs.Ecs.Spawn<CrossRangesWorld, GameWall>().Get<LibraryPosition>().X = 10_001 + index;
             }
 
             int[] expected = [.. Enumerable.Range(1, 130), .. Enumerable.Range(10_001, 70)];
-            CollectionAssert.AreEqual(expected, Visit<CrossBatchWorld>(CollectShipsAndWallsEightQuery<CrossBatchWorld>));
+            CollectionAssert.AreEqual(expected, Visit<CrossRangesWorld>(CollectShipsAndWallsHugeQuery<CrossRangesWorld>));
+        }
+
+        /// <summary>Neighbouring ranges share tag words when cut mid-word; tag writes are atomic, so none is lost (runtime weight hints spec C7).</summary>
+        [TestMethod]
+        public void Query_RangesCutMidWordWithTagWrites_SetEveryEntitysTag()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<TagWritesWorld>();
+            var ships = SpawnShips<TagWritesWorld>(1_000);
+            for (var run = 0; run < 20; run++)
+            {
+                foreach (var ship in ships)
+                {
+                    ship.ClearTag<GameDocked>();
+                }
+
+                DockQuery<TagWritesWorld>().Complete();
+
+                Assert.AreEqual(ships.Length, ships.Count(static ship => ship.HasTag<GameDocked>()), $"run {run}");
+            }
         }
 
         [TestMethod]
@@ -204,17 +225,20 @@ public partial class GeneratedQueryTest
         [Query(typeof(GameShip), typeof(GameWall))]
         private static void CollectShipsAndWalls<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
 
-        [Query(typeof(GameShip), BatchSize = 1, Weight = JobWeightHint.Huge)]
-        private static void CollectShipsOne<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+        [Query(typeof(GameShip), Weight = JobWeightHint.Small)]
+        private static void CollectShipsSmall<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
 
-        [Query(typeof(GameShip), BatchSize = 8, Weight = JobWeightHint.Large)]
-        private static void CollectShipsEight<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+        [Query(typeof(GameShip), Weight = JobWeightHint.Medium)]
+        private static void CollectShipsMedium<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
 
-        [Query(typeof(GameShip), BatchSize = 64, Weight = JobWeightHint.Huge)]
-        private static void CollectShipsWord<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+        [Query(typeof(GameShip), Weight = JobWeightHint.Huge)]
+        private static void CollectShipsHuge<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
 
-        [Query(typeof(GameShip), typeof(GameWall), BatchSize = 8, Weight = JobWeightHint.Huge)]
-        private static void CollectShipsAndWallsEight<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+        [Query(typeof(GameShip), typeof(GameWall), Weight = JobWeightHint.Huge)]
+        private static void CollectShipsAndWallsHuge<TWorld>(in LibraryPosition position, ConcurrentBag<int> visited) where TWorld : struct, IWorld => visited.Add(position.X);
+
+        [Query(typeof(GameShip), Weight = JobWeightHint.Huge)]
+        private static void Dock<TWorld>(Entity<TWorld, GameShip> entity, in LibraryPosition position) where TWorld : struct, IWorld => entity.SetTag<GameDocked>();
 
         [Query(typeof(GameShip))]
         private static void CollectEntities<TWorld>(Entity<TWorld, GameShip> entity, in LibraryPosition position, ConcurrentBag<object> entities) where TWorld : struct, IWorld =>
@@ -237,12 +261,14 @@ public partial class GeneratedQueryTest
 
         private readonly struct TaglessWorld : IWorld;
 
-        private readonly struct BatchOneWorld : IWorld;
+        private readonly struct SmallRangesWorld : IWorld;
 
-        private readonly struct BatchEightWorld : IWorld;
+        private readonly struct MediumRangesWorld : IWorld;
 
-        private readonly struct BatchWordWorld : IWorld;
+        private readonly struct HugeRangesWorld : IWorld;
 
-        private readonly struct CrossBatchWorld : IWorld;
+        private readonly struct TagWritesWorld : IWorld;
+
+        private readonly struct CrossRangesWorld : IWorld;
     }
 }

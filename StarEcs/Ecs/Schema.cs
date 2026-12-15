@@ -43,8 +43,9 @@ public sealed class PartOfAttribute(params Type[] archetypes) : Attribute
 }
 
 /// <summary>
-/// Generates a query. Without arguments it runs over every archetype that has all of the queried components, however they arrived. With archetypes named, it
-/// runs over exactly those archetypes. Either form returns one job handle.
+/// Generates a query whose callback runs once per entity. Without arguments it runs over every archetype that has all of the queried components, however
+/// they arrived. With archetypes named, it runs over exactly those archetypes. Either form returns one job handle. The scheduler may cut its ranges at any
+/// entity, so even a few heavy entities spread over threads (runtime weight hints spec C7).
 /// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
@@ -52,23 +53,28 @@ public sealed class QueryAttribute(params Type[] archetypes) : Attribute
 {
     public IReadOnlyList<Type> Archetypes { get; } = archetypes;
 
-    /// <summary>How heavy the query's work is per entity, which sets how it is cut up between threads (lock-free job completion spec C11). Medium when not set.</summary>
-    public JobWeightHint Weight { get; set; } = JobWeightHint.Medium;
-
     /// <summary>
-    /// The entities the query is scheduled and walked in: a power of two from 1 to 256, and 256 when not set (batched queries spec C1, C2, D5). A batch is
-    /// never split between threads, so a heavy query over few entities sets a small batch to spread them out.
+    /// How long the whole query takes on one thread, which sets how it is cut up between threads (runtime weight hints spec D1). <see cref="JobWeightHint.Huge"/>
+    /// when not set (D3): a quick query says <see cref="JobWeightHint.Tiny"/> to run on the calling thread.
     /// </summary>
-    public int BatchSize { get; set; } = DefaultBatchSize;
+    public JobWeightHint Weight { get; set; } = JobWeightHint.Huge;
+}
 
-    /// <summary>The batch a query is scheduled in when it sets none: one aligned 256-slot block (batched queries spec D5).</summary>
-    public const int DefaultBatchSize = 256;
+/// <summary>
+/// Generates a vectorized query: each callback call receives a <see cref="QueryBatch"/> piece of <see cref="VectorSize"/> entities and its components as
+/// <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> (batched queries spec C1; runtime weight hints spec D8). It selects archetypes as
+/// <see cref="QueryAttribute"/> does, and its ranges are cut only between pieces.
+/// </summary>
+[MeansImplicitUse(ImplicitUseKindFlags.Access)]
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+public sealed class VectorizedQueryAttribute(params Type[] archetypes) : Attribute
+{
+    public IReadOnlyList<Type> Archetypes { get; } = archetypes;
 
-    /// <summary>
-    /// Makes the query vectorized: each callback call receives a <see cref="QueryBatch"/> piece of this many entities and its components as
-    /// <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> (batched queries spec C1, D3). A power of two from 1 to 256, and at most <see cref="BatchSize"/>,
-    /// which is split into pieces of this size. Not set, the query calls its callback once per entity.
-    /// </summary>
+    /// <summary>As <see cref="QueryAttribute.Weight"/>: the whole query's single-threaded runtime, <see cref="JobWeightHint.Huge"/> when not set.</summary>
+    public JobWeightHint Weight { get; set; } = JobWeightHint.Huge;
+
+    /// <summary>The entities one callback call receives: a power of two from 1 to 256. Required; the analyzer reports a query that does not set it.</summary>
     public int VectorSize { get; set; }
 }
 

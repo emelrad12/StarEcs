@@ -10,7 +10,7 @@ You write a function that handles one entity. A source generator turns it into a
 - **Component access checked at compile time.** A bundled analyzer proves that an archetype has every component a query or typed entity handle uses. An impossible access fails the build, so the hot path reads arrays without runtime checks.
 - **Declarative schema.** Archetypes, components, tags and reusable component groups are declared with attributes. Startup checks the whole schema and reports every problem in one exception.
 - **Moddable.** Any assembly can add components, tags or whole groups to an existing archetype with `[PartOf(...)]`. Queries that match by component pick up modded archetypes automatically.
-- **Vectorized queries.** With `VectorSize`, a callback receives `Span<T>` slices of consecutive entities plus a match mask, ready for AVX2.
+- **Vectorized queries.** A `[VectorizedQuery]` callback receives `Span<T>` slices of consecutive entities plus a match mask, ready for AVX2.
 - **Bitset tags.** Tags are per-entity on/off flags stored as one bit per entity, and parallel jobs can set them. Queries filter on tags 256 entities at a time, so skipping an entity costs almost nothing.
 - **Direct and buffered mutation.** Spawn and destroy entities immediately, or record those changes from any thread and replay them later as one validated transaction.
 - **Component destructors.** A component can run cleanup when its entity is destroyed, such as destroying linked entities.
@@ -115,20 +115,20 @@ Ecs.Replay<MainWorld>();                               // apply the queued destr
 
 - `[Query(typeof(A), typeof(B))]` runs over the named archetypes. `[Query]` with no arguments runs over every archetype that has the queried components, and `[Without(...)]` excludes some of them.
 - `[IfTag(...)]` and `[IfNotTag(...)]` filter entities by their tags.
-- `Weight = JobWeightHint.Tiny` through `Huge` tells the scheduler how much work one entity takes. The scheduler uses it to decide how finely to split the job.
+- `Weight = JobWeightHint.Tiny` through `Huge` tells the scheduler how long the whole query takes on one thread, from about 0.5 µs (`Tiny`) to 5 ms (`Huge`). The scheduler uses it to decide how many threads share the query; a `Tiny` query runs on the calling thread. Without a weight, a query is treated as `Huge` and spread over every thread, so declare quick queries.
 - Instance methods on classes work too: `manager.MoveQuery<MainWorld>(dt)`.
 - If a callback throws, `Complete()` reports the exception in an `AggregateException`. If you never call `Complete()`, the next operation on the world reports it.
 
 ### Vectorized queries
 
-With `VectorSize`, the callback receives spans of that many consecutive entities. The spans include entities that did not match, so write only to matched lanes. When `batch.IsFull` is false, blend your results with the lane mask:
+`[VectorizedQuery]` takes the same archetype arguments and `Weight` as `[Query]`, plus a required `VectorSize`: the callback receives spans of that many consecutive entities. The spans include entities that did not match, so write only to matched lanes. When `batch.IsFull` is false, blend your results with the lane mask:
 
 ```csharp
 [Component] public struct Heat { public float Value; }
 [Component] public struct Cooling { public float Rate; }
 [WithComponent(typeof(Heat), typeof(Cooling))] public struct Reactor : IArchetype;
 
-[Query(typeof(Reactor), VectorSize = 8)]
+[VectorizedQuery(typeof(Reactor), VectorSize = 8)]
 private static void Cool(QueryBatch batch, Span<Heat> heat, ReadOnlySpan<Cooling> cooling)
 {
     var values = MemoryMarshal.Cast<Heat, float>(heat);

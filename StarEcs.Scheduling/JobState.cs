@@ -45,6 +45,7 @@ internal readonly unsafe struct JobState(ulong id)
         ref var data = ref SlotPool<JobRecord>.Get(index);
         data.PayloadIndex = payloadIndex;
         data.RemainingRanges = 1;
+        data.DirectCount = 0;
         data.Execute = &ExecutePayload<TJob>;
         data.CompletePayload = &CompletePayload<TJob>;
         data.ReleasePayload = &ReleasePayload<TJob>;
@@ -54,6 +55,14 @@ internal readonly unsafe struct JobState(ulong id)
     }
 
     internal void RetainRange() => Interlocked.Increment(ref Data.RemainingRanges);
+
+    /// <summary>Remembers the mailbox positions the producer tried for the job's ranges, so it can run unstarted ones while it waits (runtime weight hints spec C5).</summary>
+    internal void RecordDirectRanges(int firstPosition, int count)
+    {
+        ref var data = ref Data;
+        data.DirectPosition = firstPosition;
+        data.DirectCount = count;
+    }
 
     internal void ExecuteRange(int start, int end)
     {
@@ -120,6 +129,12 @@ internal readonly unsafe struct JobState(ulong id)
     /// </summary>
     internal AggregateException? Complete()
     {
+        if (Scheduler.CurrentEngine is { } engine)
+        {
+            ref var data = ref Data;
+            engine.RunUnstartedDirectRanges(this, data.DirectPosition, data.DirectCount);
+        }
+
         ref var status = ref Data.Status;
         var waiter = CompletionWaiter.Create();
         while (true)
@@ -216,6 +231,11 @@ internal unsafe struct JobRecord
     internal int RemainingRanges;
 
     internal int PayloadIndex;
+
+    /// <summary>The first mailbox position the producer tried for the job's ranges, and how many it tried (runtime weight hints spec C5).</summary>
+    internal int DirectPosition;
+
+    internal int DirectCount;
 
     /// <summary>A lock-free stack of the exceptions the job's ranges threw.</summary>
     internal JobFailure? Failures;

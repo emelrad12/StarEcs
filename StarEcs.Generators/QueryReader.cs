@@ -37,15 +37,11 @@ internal sealed class QueryDeclaration(
     INamedTypeSymbol[] without,
     TagFilters tagFilters,
     QueryParameterDeclaration[] parameters,
-    int batchSize,
     int vectorSize)
 {
     internal IMethodSymbol Method { get; } = method;
 
-    /// <summary>The entities the query is scheduled and walked in, from <c>[Query(BatchSize = …)]</c> or 256 (batched queries spec C1, D5).</summary>
-    internal int BatchSize { get; } = batchSize;
-
-    /// <summary>The entities one callback call receives, from <c>[Query(VectorSize = …)]</c>, or 0 for a per-entity query (batched queries spec C1, D3).</summary>
+    /// <summary>The entities one callback call receives, from <c>[VectorizedQuery(VectorSize = …)]</c>, or 0 for a per-entity <c>[Query]</c> (runtime weight hints spec D8).</summary>
     internal int VectorSize { get; } = vectorSize;
 
     /// <summary>The named archetypes: none for an argument-free query, which matches at runtime.</summary>
@@ -92,7 +88,14 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     /// </summary>
     internal QueryDeclaration? Read(IMethodSymbol method)
     {
-        var attribute = method.GetAttributes().First(StarEcsSymbols.IsQueryAttribute);
+        var queryAttributes = method.GetAttributes().Where(StarEcsSymbols.IsAnyQueryAttribute).ToArray();
+        var attribute = queryAttributes[0];
+        if (queryAttributes.Length > 1)
+        {
+            Report(Diagnostics.InvalidQuery, GetLocation(method), method.ToDisplayString(), "it may have [Query] or [VectorizedQuery], not both");
+            return null;
+        }
+
         var declarationViolation = GetQueryDeclarationViolation(method);
         if (declarationViolation is not null)
         {
@@ -100,25 +103,23 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return null;
         }
 
-        var batchSize = GetIntArgument(attribute, "BatchSize", DefaultBatchSize);
-        if (!IsBatchSize(batchSize))
+        // Only a [VectorizedQuery] has a vector size, and it must state one (runtime weight hints spec D8).
+        var vectorized = StarEcsSymbols.IsVectorizedQueryAttribute(attribute);
+        var vectorSize = 0;
+        if (vectorized)
         {
-            Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), $"BatchSize must be a power of two from 1 to {MaximumBatchSize}, not {batchSize}");
-            return null;
-        }
+            if (!HasNamedArgument(attribute, "VectorSize"))
+            {
+                Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), "a [VectorizedQuery] needs a VectorSize");
+                return null;
+            }
 
-        var vectorized = HasNamedArgument(attribute, "VectorSize");
-        var vectorSize = vectorized ? GetIntArgument(attribute, "VectorSize", 0) : 0;
-        if (vectorized && !IsBatchSize(vectorSize))
-        {
-            Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), $"VectorSize must be a power of two from 1 to {MaximumBatchSize}, not {vectorSize}");
-            return null;
-        }
-
-        if (vectorSize > batchSize)
-        {
-            Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), $"VectorSize must not be larger than BatchSize, but {vectorSize} is larger than {batchSize}");
-            return null;
+            vectorSize = GetIntArgument(attribute, "VectorSize", 0);
+            if (!IsVectorSize(vectorSize))
+            {
+                Report(Diagnostics.InvalidQuery, GetLocation(attribute, method), method.ToDisplayString(), $"VectorSize must be a power of two from 1 to {MaximumVectorSize}, not {vectorSize}");
+                return null;
+            }
         }
 
         var archetypes = ReadQueryArchetypes(method, attribute);
@@ -164,7 +165,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             {
                 if (!vectorized)
                 {
-                    ReportInvalidQueryParameter(method, parameter, "span components need [Query(VectorSize = …)]");
+                    ReportInvalidQueryParameter(method, parameter, "span components need [VectorizedQuery]");
                     isValid = false;
                     continue;
                 }
@@ -258,7 +259,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return null;
         }
 
-        return isValid ? new(method, archetypes, without, tagFilters, parameters.ToArray(), batchSize, vectorSize) : null;
+        return isValid ? new(method, archetypes, without, tagFilters, parameters.ToArray(), vectorSize) : null;
     }
 
     /// <summary>
@@ -302,7 +303,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     {
         if (!vectorized)
         {
-            ReportInvalidQueryParameter(method, parameter, "a QueryBatch needs [Query(VectorSize = …)]");
+            ReportInvalidQueryParameter(method, parameter, "a QueryBatch needs [VectorizedQuery]");
             return null;
         }
 
@@ -331,14 +332,11 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         return new(parameter, batch.Arity == 2 ? QueryParameterKind.TypedBatch : QueryParameterKind.WorldBatch);
     }
 
-    /// <summary>The batch a query is scheduled in when it sets none (batched queries spec D5).</summary>
-    private const int DefaultBatchSize = 256;
+    /// <summary>The largest vector: one aligned 256-slot block, whose mask is one AVX2 operation (batched queries spec D1).</summary>
+    private const int MaximumVectorSize = 256;
 
-    /// <summary>The largest batch: one aligned 256-slot block, whose mask is one AVX2 operation (batched queries spec D1).</summary>
-    private const int MaximumBatchSize = 256;
-
-    /// <summary>Whether <paramref name="size"/> is a power of two from 1 to 256, as batch and vector sizes must be (batched queries spec D1).</summary>
-    private static bool IsBatchSize(int size) => size is > 0 and <= MaximumBatchSize && (size & (size - 1)) == 0;
+    /// <summary>Whether <paramref name="size"/> is a power of two from 1 to 256, as vector sizes must be (batched queries spec D1).</summary>
+    private static bool IsVectorSize(int size) => size is > 0 and <= MaximumVectorSize && (size & (size - 1)) == 0;
 
     private static bool HasNamedArgument(AttributeData attribute, string name) => attribute.NamedArguments.Any(argument => argument.Key == name);
 
@@ -578,7 +576,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             }
         }
 
-        if (method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>().Count(static member => member.GetAttributes().Any(StarEcsSymbols.IsQueryAttribute)) > 1)
+        if (method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>().Count(static member => member.GetAttributes().Any(StarEcsSymbols.IsAnyQueryAttribute)) > 1)
         {
             return "it must not share its name with another query callback in this type";
         }

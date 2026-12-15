@@ -122,39 +122,73 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     internal int ConcurrentOnlyWorkerCount { get; }
 
     /// <summary>
-    /// Publishes a job's indices as <see cref="GetInitialRangeCount"/> initial ranges, sized by <paramref name="granularity"/>. A job left with one range runs
-    /// here, on the calling thread, without stealing, so it has finished when this returns (lock-free job completion spec C11, D10), as every job does in
-    /// single-threaded mode (C9). <see cref="Scheduler.ScheduleRange{TJob}(JobGroup, TJob, int, int, JobGranularity)"/> has checked the range and that this
-    /// engine is running.
+    /// The threads that can run a job scheduled from the calling thread: every worker, plus the calling thread unless it is a worker itself (runtime weight
+    /// hints spec C3, D10). One in single-threaded mode.
     /// </summary>
-    internal void PublishRange(int start, int end, delegate* managed<int, int, nint, void> execute, nint context, JobGranularity granularity)
+    internal int AvailableThreads => _workers.Length + (SchedulerWorker.IsWorkerOf(this) ? 0 : 1);
+
+    /// <summary>
+    /// Publishes a job's indices as <see cref="JobSplit.GetRangeCount"/> ranges for <paramref name="nanoseconds"/> of work (runtime weight hints spec C3).
+    /// The calling thread runs the first range before this returns and publishes the rest first, so the workers start meanwhile (C5). A job left with one
+    /// range runs that way without stealing, so it has finished when this returns (lock-free job completion spec D10), as every job does in single-threaded
+    /// mode (C9). <see cref="Scheduler.ScheduleRange{TJob}(JobGroup, TJob, int, int, long)"/> has checked the range and that this engine is running.
+    /// </summary>
+    internal void PublishRange(int start, int end, delegate* managed<int, int, nint, void> execute, nint context, long nanoseconds)
     {
         var rangeLength = (long)end - start;
-        var initialRangeCount = _workers.Length == 0 ? 1 : GetInitialRangeCount(rangeLength, granularity.MinimumRangeLength, _workers.Length);
-        if (initialRangeCount == 1)
+        var rangeCount = JobSplit.GetRangeCount(rangeLength, nanoseconds, AvailableThreads);
+        var job = new JobState(unchecked((ulong)context));
+        if (rangeCount == 1)
         {
-            new JobState(unchecked((ulong)context)).RetainRange();
+            job.RetainRange();
             Execute(new SchedulerWorkItem(start, end, execute, context));
             return;
         }
 
-        var rangeSize = rangeLength / initialRangeCount;
-        var largerRangeCount = rangeLength % initialRangeCount;
+        var pollInterval = JobSplit.GetStealPollInterval(rangeLength, nanoseconds);
+        var rangeSize = rangeLength / rangeCount;
+        var largerRangeCount = rangeLength % rangeCount;
+        var firstEnd = start + rangeSize + (largerRangeCount > 0 ? 1 : 0);
         var useDirectQueues = Environment.CurrentManagedThreadId == _producerThreadId;
-        long nextStart = start;
+        if (useDirectQueues && _directDispatcher is { } dispatcher)
+        {
+            job.RecordDirectRanges(dispatcher.NextPosition, Math.Min(rangeCount - 1, DirectWorkerCount));
+        }
 
-        for (var rangeIndex = 0; rangeIndex < initialRangeCount; rangeIndex++)
+        var nextStart = firstEnd;
+        for (var rangeIndex = 1; rangeIndex < rangeCount; rangeIndex++)
         {
             var nextEnd = nextStart + rangeSize + (rangeIndex < largerRangeCount ? 1 : 0);
-            var item = new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, granularity.BlockSize);
-            new JobState(unchecked((ulong)context)).RetainRange();
-            SchedulePublishedRange(item, rangeIndex, useDirectQueues);
+            job.RetainRange();
+            SchedulePublishedRange(new SchedulerWorkItem((int)nextStart, (int)nextEnd, execute, context, pollInterval), rangeIndex - 1, useDirectQueues);
             nextStart = nextEnd;
         }
+
+        job.RetainRange();
+        Execute(new SchedulerWorkItem(start, (int)firstEnd, execute, context, pollInterval));
     }
 
-    /// <summary>How many ranges a job of <paramref name="length"/> indices starts with: one per <paramref name="minimumRangeLength"/>, from one up to one per worker.</summary>
-    internal static int GetInitialRangeCount(long length, int minimumRangeLength, int workerCount) => (int)Math.Clamp(length / minimumRangeLength, 1, workerCount);
+    /// <summary>
+    /// Runs the ranges of <paramref name="job"/> that this producer put in worker mailboxes and no worker has started, while it waits for the job (runtime
+    /// weight hints spec C5, D10). Only the producer publishes to mailboxes, and it is busy here, so no slot changes hands except by a claim; a slot holding
+    /// another job's range, from a later rental of the same record, is left alone.
+    /// </summary>
+    internal void RunUnstartedDirectRanges(JobState job, int firstPosition, int count)
+    {
+        if (count == 0 || _directDispatcher is not { } dispatcher || Environment.CurrentManagedThreadId != _producerThreadId)
+        {
+            return;
+        }
+
+        var context = unchecked((nint)job.Id);
+        for (var offset = 0; offset < count; offset++)
+        {
+            if (dispatcher.SlotAt(firstPosition, offset)->TryClaim(context, out var item))
+            {
+                Execute(item);
+            }
+        }
+    }
 
     public void Dispose()
     {
@@ -251,11 +285,15 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Gives half of this range's remaining indices to a steal request, but only when at least two poll intervals remain: a smaller tail would hand over less
+    /// than a poll interval of work, about what the handoff itself costs (runtime weight hints spec D14). The request stays set for a range that can give more.
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void DonateTail(SchedulerWorkItem item, int start, ref int end)
     {
         var remainingLength = (long)end - start;
-        if (remainingLength < 2)
+        if (remainingLength < 2L * item.StealPollInterval)
         {
             return;
         }

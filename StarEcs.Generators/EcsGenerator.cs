@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -18,17 +19,23 @@ public sealed class EcsGenerator : IIncrementalGenerator
 {
     private const string QueryAttributeName = "StarEcs.QueryAttribute";
 
+    private const string VectorizedQueryAttributeName = "StarEcs.VectorizedQueryAttribute";
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        var files = context.SyntaxProvider.ForAttributeWithMetadataName(QueryAttributeName, static (node, _) => node is MethodDeclarationSyntax,
-                static (attributeContext, _) => QueryModel.Create((IMethodSymbol)attributeContext.TargetSymbol))
-            .Where(static query => query is not null)
-            .Select(static (query, _) => query!)
-            .Collect()
-            .SelectMany(static (queries, _) => QueryFileModel.Group(queries));
+        // A method with both attributes reads as invalid from either, so it produces no model (runtime weight hints spec C6).
+        var files = Queries(context, QueryAttributeName).Combine(Queries(context, VectorizedQueryAttributeName))
+            .SelectMany(static (queries, _) => QueryFileModel.Group(queries.Left.AddRange(queries.Right)));
 
         context.RegisterSourceOutput(files, static (productionContext, file) => productionContext.AddSource(file.HintName, SourceText.From(EmitFile(file), Encoding.UTF8)));
     }
+
+    private static IncrementalValueProvider<ImmutableArray<QueryModel>> Queries(IncrementalGeneratorInitializationContext context, string attributeName) =>
+        context.SyntaxProvider.ForAttributeWithMetadataName(attributeName, static (node, _) => node is MethodDeclarationSyntax,
+                static (attributeContext, _) => QueryModel.Create((IMethodSymbol)attributeContext.TargetSymbol))
+            .Where(static query => query is not null)
+            .Select(static (query, _) => query!)
+            .Collect();
 
     internal static string EscapeIdentifier(string identifier) => SyntaxFacts.GetKeywordKind(identifier) != SyntaxKind.None ||
         SyntaxFacts.GetContextualKeywordKind(identifier) != SyntaxKind.None
@@ -100,8 +107,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
         fields.AddRange(uniforms.Select(static (uniform, index) => (uniform.Type, "uniform" + index)));
         EmitFieldsAndConstructor(source, indent, stateName, fields);
 
-        // Ranges count batches of BatchSize entities (batched queries spec C2). The walk gets them as slots and combines the alive and filter words in aligned
-        // 256-slot blocks. It calls the visitor for each visited slot, or for a vectorized query for each piece of VectorSize slots with a match (C3, C4).
+        // Ranges count slots, or for a vectorized query pieces of VectorSize slots (runtime weight hints spec C7). The walk gets them as slots and combines the
+        // alive and filter words in aligned 256-slot blocks. It calls the visitor for each visited slot, or for each piece with a match (batched queries spec C3, C4).
         AppendLine(source, indent, query.HasSingleArchetype
             ? "public void ExecuteRange(int start, int end)"
             : "public void ExecuteRange<__StarEcsArchetype>(int __starEcsArchetypeId, int start, int end) where __StarEcsArchetype : struct, global::StarEcs.IArchetype");
@@ -130,8 +137,9 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, " + archetype + ">(),");
         AppendLine(source, indent + 1, TagWordsList(query.IfTags, archetype) + ",");
         AppendLine(source, indent + 1, TagWordsList(query.IfNotTags, archetype) + ",");
-        AppendLine(source, indent + 1, "start * " + query.BatchSize + ",");
-        AppendLine(source, indent + 1, "end * " + query.BatchSize + ");");
+        var slotsPerIndex = query.SlotsPerIndex == 1 ? string.Empty : " * " + query.SlotsPerIndex;
+        AppendLine(source, indent + 1, "start" + slotsPerIndex + ",");
+        AppendLine(source, indent + 1, "end" + slotsPerIndex + ");");
         indent--;
         AppendLine(source, indent, "}");
         indent--;
@@ -379,7 +387,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var uniformArguments = uniforms.Select(static parameter => EscapeIdentifier(parameter.Name)).ToArray();
         var occupiedNames = new HashSet<string>(uniforms.Select(static parameter => parameter.Name), StringComparer.Ordinal);
         var worldTypeName = GetGeneratedName("__StarEcsWorld", occupiedNames);
-        var batchCountName = GetGeneratedName("__starEcsBatchCount", occupiedNames);
+        var indexCountName = GetGeneratedName("__starEcsIndexCount", occupiedNames);
         var stateVariableName = GetGeneratedName("__starEcsState", occupiedNames);
         var stateArguments = new List<string>();
         if (!query.IsStatic)
@@ -407,16 +415,16 @@ public sealed class EcsGenerator : IIncrementalGenerator
             AppendLine(source, indent + 1, "return default;");
             AppendLine(source, indent, "}");
             source.AppendLine();
-            AppendLine(source, indent, "var " + batchCountName + " = global::StarEcs.GeneratedQuery.GetBatchCount<" + worldTypeName + ", " + archetype + ">(" + query.BatchSize + ");");
+            AppendLine(source, indent, "var " + indexCountName + " = global::StarEcs.GeneratedQuery.GetIndexCount<" + worldTypeName + ", " + archetype + ">(" + query.SlotsPerIndex + ");");
             AppendLine(source, indent, "var " + stateVariableName + " = new " + state + "(" + string.Join(", ", stateArguments) + ");");
-            AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + batchCountName + ", " +
-                query.BatchSize + ", " + query.Weight + ");");
+            AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + indexCountName + ", " +
+                query.Weight + ");");
         }
         else
         {
             var queryName = "\"" + query.DisplayName + "\"";
             var tagLists = query.HasTagFilters ? ", " + stateName + "IfTags, " + stateName + "IfNotTags" : string.Empty;
-            var sizes = ", " + query.BatchSize + ", " + query.Weight + ");";
+            var sizes = ", " + query.SlotsPerIndex + ", " + query.Weight + ");";
             var schedule = query.Archetypes.Length == 0
                 ? "ScheduleMatching<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Components, " + stateName + "Without" +
                     tagLists + sizes

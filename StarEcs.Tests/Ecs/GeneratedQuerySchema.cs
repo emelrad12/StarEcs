@@ -36,35 +36,39 @@ public static partial class StaticQuerySystem
         first.Value += second.Value * multiplier;
     }
 
-    // The hold queries block slot 0 on a worker while the test acts. Batches of 64 cut the tests' two words of entities into two ranges, so the query runs on
-    // workers instead of inline on the calling thread (batched queries spec C2).
-    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
+    /// <summary>
+    /// The slot the hold queries block at while the test acts: the last of the tests' entities. A Huge query over them is cut into ranges, and the calling thread
+    /// runs the first one, at slot 0, before the query method returns; the last range runs on a worker (runtime weight hints spec C3, C5).
+    /// </summary>
+    internal const int HeldSlot = 64;
+
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
     private static void HoldFirstRead<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, in FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
         where TWorld : struct, IWorld
     {
-        if (entity.Slot == 0)
+        if (entity.Slot == HeldSlot)
         {
             entered.Signal();
             release.Wait();
         }
     }
 
-    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
     private static void HoldFirstWrite<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
         where TWorld : struct, IWorld
     {
-        if (entity.Slot == 0)
+        if (entity.Slot == HeldSlot)
         {
             entered.Signal();
             release.Wait();
         }
     }
 
-    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
     private static void HoldSecondWrite<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref SecondQueryComponent _, CountdownEvent entered, ManualResetEventSlim release)
         where TWorld : struct, IWorld
     {
-        if (entity.Slot == 0)
+        if (entity.Slot == HeldSlot)
         {
             entered.Signal();
             release.Wait();
@@ -99,10 +103,10 @@ public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualRe
 {
     public int Calls;
 
-    [Query(typeof(EntityWithQueryComponents), BatchSize = 64, Weight = JobWeightHint.Huge)]
+    [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
     private void Hold<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent first) where TWorld : struct, IWorld
     {
-        if (entity.Slot == 0)
+        if (entity.Slot == StaticQuerySystem.HeldSlot)
         {
             entered.Signal();
             release.Wait();

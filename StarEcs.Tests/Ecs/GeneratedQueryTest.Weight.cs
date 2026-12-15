@@ -8,7 +8,11 @@ namespace StarEcs.Tests.Ecs;
 
 public partial class GeneratedQueryTest
 {
-    /// <summary>A query's weight hint sets how it is cut up; a query left with one range runs on the calling thread (lock-free job completion spec C11, D10).</summary>
+    /// <summary>
+    /// A query's weight is its whole single-threaded runtime, which sets how it is cut up; the calling thread runs one range before the query method returns,
+    /// so a query left with one range has finished by then (runtime weight hints spec D1, C3, C5). The holding queries let the calling thread's own range
+    /// through, so they hold only the ranges other threads run.
+    /// </summary>
     [TestClass]
     public partial class Weight
     {
@@ -27,17 +31,18 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void Weight_HugeQueryOverSeveralBatches_RunsOnWorkers()
+        public void Weight_HugeQueryOverManyEntities_RunsOnWorkers()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<WorkerWorld>();
             Spawn<WorkerWorld>(1_024);
             using var release = new ManualResetEventSlim();
-            var visits = new int[1];
+            var counts = new int[2];
 
-            var handle = HoldQuery<WorkerWorld>(release, visits);
+            var handle = HoldQuery<WorkerWorld>(release, counts, Environment.CurrentManagedThreadId);
             try
             {
                 Assert.IsFalse(handle.IsCompleted);
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref counts[0]) >= 1, TimeSpan.FromSeconds(10)), "No worker ran a range.");
             }
             finally
             {
@@ -45,22 +50,22 @@ public partial class GeneratedQueryTest
             }
 
             handle.Complete();
-            Assert.AreEqual(1_024, visits[0]);
+            Assert.AreEqual(1_024, counts[1]);
         }
 
         [TestMethod]
-        public void Weight_HugeQueryWithBatchSizeOneOverFewEntities_RunsOnSeveralThreadsAtOnce()
+        public void Weight_HugeQueryOverFewEntities_RunsOnSeveralWorkersAtOnce()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<FewWorld>();
             Spawn<FewWorld>(25);
             using var release = new ManualResetEventSlim();
             var counts = new int[2];
 
-            var handle = HoldEachQuery<FewWorld>(release, counts);
+            var handle = HoldQuery<FewWorld>(release, counts, Environment.CurrentManagedThreadId);
             try
             {
                 Assert.IsFalse(handle.IsCompleted);
-                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref counts[0]) >= 2, TimeSpan.FromSeconds(10)), "Two entities never ran at once.");
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref counts[0]) >= 2, TimeSpan.FromSeconds(10)), "Two entities never ran at once on workers.");
             }
             finally
             {
@@ -72,17 +77,25 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void Weight_QueryOverFewerEntitiesThanTheDefaultBatch_RunsOnTheCallingThreadWhateverItsWeight()
+        public void Weight_NotSet_SplitsAsHuge()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<DefaultBatchWorld>();
-            Spawn<DefaultBatchWorld>(200);
-            var threads = new ConcurrentBag<int>();
+            using var world = global::StarEcs.Ecs.CreateWorld<DefaultWeightWorld>();
+            Spawn<DefaultWeightWorld>(25);
+            using var release = new ManualResetEventSlim();
+            var counts = new int[2];
 
-            var handle = RecordHugeThreadQuery<DefaultBatchWorld>(threads);
+            var handle = HoldUnweightedQuery<DefaultWeightWorld>(release, counts, Environment.CurrentManagedThreadId);
+            try
+            {
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref counts[0]) >= 2, TimeSpan.FromSeconds(10)), "Two entities never ran at once on workers.");
+            }
+            finally
+            {
+                release.Set();
+            }
 
-            Assert.IsTrue(handle.IsCompleted);
-            Assert.HasCount(200, threads);
-            Assert.IsTrue(threads.All(static thread => thread == Environment.CurrentManagedThreadId));
+            handle.Complete();
+            Assert.AreEqual(25, counts[1]);
         }
 
         private static void Spawn<TWorld>(int count) where TWorld : struct, IWorld
@@ -93,29 +106,32 @@ public partial class GeneratedQueryTest
             }
         }
 
+        /// <summary>
+        /// Counts, in <c>counts[0]</c>, entities other threads hold at once until <paramref name="release"/>, and every finished entity in <c>counts[1]</c>. The
+        /// <paramref name="owner"/>'s own range is not held.
+        /// </summary>
+        private static void HoldUnlessOwner(ManualResetEventSlim release, int[] counts, int owner)
+        {
+            if (Environment.CurrentManagedThreadId != owner)
+            {
+                Interlocked.Increment(ref counts[0]);
+                release.Wait();
+            }
+
+            Interlocked.Increment(ref counts[1]);
+        }
+
         [Query(typeof(GameShip), Weight = JobWeightHint.Tiny)]
         private static void RecordThread<TWorld>(in LibraryPosition position, ConcurrentBag<int> threads) where TWorld : struct, IWorld =>
             threads.Add(Environment.CurrentManagedThreadId);
 
         [Query(typeof(GameShip), Weight = JobWeightHint.Huge)]
-        private static void Hold<TWorld>(in LibraryPosition position, ManualResetEventSlim release, int[] visits) where TWorld : struct, IWorld
-        {
-            release.Wait();
-            Interlocked.Increment(ref visits[0]);
-        }
+        private static void Hold<TWorld>(in LibraryPosition position, ManualResetEventSlim release, int[] counts, int owner) where TWorld : struct, IWorld =>
+            HoldUnlessOwner(release, counts, owner);
 
-        /// <summary>Counts entities inside the callback at once in <c>counts[0]</c> and finished entities in <c>counts[1]</c>.</summary>
-        [Query(typeof(GameShip), BatchSize = 1, Weight = JobWeightHint.Huge)]
-        private static void HoldEach<TWorld>(in LibraryPosition position, ManualResetEventSlim release, int[] counts) where TWorld : struct, IWorld
-        {
-            Interlocked.Increment(ref counts[0]);
-            release.Wait();
-            Interlocked.Increment(ref counts[1]);
-        }
-
-        [Query(typeof(GameShip), Weight = JobWeightHint.Huge)]
-        private static void RecordHugeThread<TWorld>(in LibraryPosition position, ConcurrentBag<int> threads) where TWorld : struct, IWorld =>
-            threads.Add(Environment.CurrentManagedThreadId);
+        [Query(typeof(GameShip))]
+        private static void HoldUnweighted<TWorld>(in LibraryPosition position, ManualResetEventSlim release, int[] counts, int owner) where TWorld : struct, IWorld =>
+            HoldUnlessOwner(release, counts, owner);
 
         private readonly struct InlineWorld : IWorld;
 
@@ -123,6 +139,6 @@ public partial class GeneratedQueryTest
 
         private readonly struct FewWorld : IWorld;
 
-        private readonly struct DefaultBatchWorld : IWorld;
+        private readonly struct DefaultWeightWorld : IWorld;
     }
 }

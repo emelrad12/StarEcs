@@ -33,7 +33,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
     private static void AnalyzeQuery(SymbolAnalysisContext context, MembershipIndex memberships)
     {
         var method = (IMethodSymbol)context.Symbol;
-        if (method.GetAttributes().Any(StarEcsSymbols.IsQueryAttribute))
+        if (method.GetAttributes().Any(StarEcsSymbols.IsAnyQueryAttribute))
         {
             new QueryReader(context.ReportDiagnostic, memberships).Read(method);
             return;
@@ -43,7 +43,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         foreach (var filter in method.GetAttributes().Where(StarEcsSymbols.IsTagFilterAttribute))
         {
             var location = filter.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation() ?? method.Locations.FirstOrDefault() ?? Location.None;
-            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidTagFilter, location, method.ToDisplayString(), "[IfTag] and [IfNotTag] are allowed only on a [Query]"));
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidTagFilter, location, method.ToDisplayString(), "[IfTag] and [IfNotTag] are allowed only on a [Query] or [VectorizedQuery]"));
         }
     }
 

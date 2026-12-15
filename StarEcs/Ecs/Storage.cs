@@ -112,8 +112,8 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
 
     internal abstract int UsedLength { get; }
 
-    /// <summary>The batches a query of <paramref name="batchSize"/> schedules over this archetype: <c>ceil(UsedLength / batchSize)</c> (batched queries spec C2).</summary>
-    internal int GetBatchCount(int batchSize) => StorageArrays.GetBatchCount(UsedLength, batchSize);
+    /// <summary>The indices a query of <paramref name="slotsPerIndex"/> schedules over this archetype: <c>ceil(UsedLength / slotsPerIndex)</c> (runtime weight hints spec C7).</summary>
+    internal int GetIndexCount(int slotsPerIndex) => StorageArrays.GetIndexCount(UsedLength, slotsPerIndex);
 
     /// <summary>Runs a cross-archetype query's loop over this archetype's slots, with the archetype's type closed for the loop.</summary>
     internal abstract void ExecuteRange<TJob>(TJob job, int start, int end) where TJob : struct, IArchetypeRangeJob;
@@ -341,9 +341,12 @@ internal static class StorageArrays
     /// </summary>
     internal const int MinimumCapacity = 256;
 
-    /// <summary><c>ceil(usedLength / batchSize)</c>: the batches covering the used slots. The batch size is a power of two from 1 to 256 (batched queries spec D1).</summary>
+    /// <summary>
+    /// <c>ceil(usedLength / slotsPerIndex)</c>: the indices covering the used slots, one slot each for a per-entity query or one vector piece each, a power of two
+    /// from 1 to 256, for a vectorized one (runtime weight hints spec C7).
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int GetBatchCount(int usedLength, int batchSize) => (int)(((long)usedLength + batchSize - 1) / batchSize);
+    internal static int GetIndexCount(int usedLength, int slotsPerIndex) => (int)(((long)usedLength + slotsPerIndex - 1) / slotsPerIndex);
 
     internal static T[] Copy<T>(T[] source, int capacity)
     {

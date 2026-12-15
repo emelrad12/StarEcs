@@ -336,11 +336,10 @@ public sealed class GeneratedQueryTests
         Assert.IsTrue(global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().IsAlive);
     }
 
-    /// <summary>The fewest entities that fill two 64-entity words, so a Huge query has two ranges and is published to workers instead of running on the caller (lock-free
-    /// job completion spec D10).</summary>
-    private const int TwoWords = 65;
+    /// <summary>The entities the hold tests spawn, across two 64-entity words, so the last, where the hold queries wait, sits in a range a worker runs.</summary>
+    private const int TwoWords = StaticQuerySystem.HeldSlot + 1;
 
-    /// <summary>Spawns <see cref="TwoWords"/> entities and returns the first, at slot 0, where the hold queries wait.</summary>
+    /// <summary>Spawns <see cref="TwoWords"/> entities and returns the first, at slot 0, which the calling thread visits before the query method returns.</summary>
     private static Entity<TWorld, EntityWithQueryComponents> SpawnAcrossTwoWords<TWorld>() where TWorld : struct, IWorld
     {
         var first = global::StarEcs.Ecs.Spawn<TWorld, EntityWithQueryComponents>();

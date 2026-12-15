@@ -39,7 +39,7 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoCompilationErrors(result);
             StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, global::Game.Ship>()");
             StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.WalkSlots(");
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetBatchCount<");
+            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetIndexCount<");
             Assert.DoesNotContain("for (var slot", result.GeneratedSource);
             Assert.DoesNotContain("GetGenerations", result.GeneratedSource);
         }
@@ -67,7 +67,7 @@ public partial class EcsGeneratorTest
 
             StringAssert.Contains(result.GeneratedSource,
                 "ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, \"Game.QuerySystem.Move\", __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
-                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, 256, global::StarEcs.Scheduling.JobWeightHint.Medium);");
+                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, 1, global::StarEcs.Scheduling.JobWeightHint.Huge);");
         }
 
         [TestMethod]

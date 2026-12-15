@@ -1,5 +1,6 @@
 using BenchmarkDotNet.Attributes;
 using Perfolizer.Mathematics.OutlierDetection;
+using StarEcs.Scheduling;
 
 namespace StarEcs.Benchmarks;
 
@@ -205,16 +206,18 @@ public partial class GenericBenchmarkSystem
 
     internal void Reset() => _helper.Reset();
 
-    [Query(typeof(BenchmarkEntity))]
+    // Each query declares the weight nearest its single-threaded runtime over 65,536 entities (runtime weight hints spec D1): the two loads, about 50 ns an
+    // entity, are Huge; combining, about a nanosecond, Medium; the contended add, a few nanoseconds, Large.
+    [Query(typeof(BenchmarkEntity), Weight = JobWeightHint.Huge)]
     private static void FixedLoad(in SeedComponent seed, ref FixedResultComponent result) => BenchmarkHelper.FixedLoad(seed.Value, ref result.Value);
 
-    [Query(typeof(BenchmarkEntity))]
+    [Query(typeof(BenchmarkEntity), Weight = JobWeightHint.Huge)]
     private static void UnevenLoad(in SeedComponent seed, ref UnevenResultComponent result) => BenchmarkHelper.UnevenLoad(seed.Value, ref result.Value);
 
-    [Query(typeof(BenchmarkEntity))]
+    [Query(typeof(BenchmarkEntity), Weight = JobWeightHint.Medium)]
     private static void Combine(in FixedResultComponent first, in UnevenResultComponent second, ref CombinedResultComponent result) =>
         BenchmarkHelper.Combine(first.Value, second.Value, ref result.Value);
 
-    [Query(typeof(BenchmarkEntity))]
+    [Query(typeof(BenchmarkEntity), Weight = JobWeightHint.Large)]
     private void InterlockedFighting(in CombinedResultComponent result) => _helper.InterlockedFighting(result.Value);
 }

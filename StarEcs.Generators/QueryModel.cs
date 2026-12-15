@@ -17,9 +17,8 @@ namespace StarEcs.Generators;
 /// <param name="TargetType">The declaring type, for static calls and the retained instance target.</param>
 /// <param name="DisplayName">The declaring type and method, as runtime query errors name the query.</param>
 /// <param name="Signature">The method's display signature, which orders the queries of one file.</param>
-/// <param name="Weight">The <c>JobWeightHint</c> member the schedule call passes, from <c>[Query(Weight = …)]</c>, or Medium (lock-free job completion spec C11).</param>
-/// <param name="BatchSize">The entities the query is scheduled and walked in, from <c>[Query(BatchSize = …)]</c> or 256 (batched queries spec C1, D5).</param>
-/// <param name="VectorSize">The entities one callback call receives, from <c>[Query(VectorSize = …)]</c>, or 0 for a per-entity query (batched queries spec C1, D3).</param>
+/// <param name="Weight">The <c>JobWeightHint</c> member the schedule call passes, from the attribute's <c>Weight</c>, or Huge (runtime weight hints spec C6, D3).</param>
+/// <param name="VectorSize">The entities one callback call receives, from <c>[VectorizedQuery(VectorSize = …)]</c>, or 0 for a per-entity <c>[Query]</c> (D8).</param>
 internal sealed record QueryModel(
     string TypeName,
     string Namespace,
@@ -36,7 +35,6 @@ internal sealed record QueryModel(
     EquatableArray<string> IfNotTags,
     EquatableArray<QueryParameterModel> Parameters,
     string Weight,
-    int BatchSize,
     int VectorSize)
 {
     /// <summary>A query over exactly one archetype keeps the direct single-archetype job and typed entity.</summary>
@@ -47,6 +45,9 @@ internal sealed record QueryModel(
 
     /// <summary>Whether the callback receives pieces of <see cref="VectorSize"/> entities instead of one entity per call (batched queries spec D3).</summary>
     internal bool IsVectorized => VectorSize != 0;
+
+    /// <summary>The slots one scheduled index covers: one for a per-entity query, whose ranges may be cut at any entity; a vector for a vectorized one (C7).</summary>
+    internal int SlotsPerIndex => IsVectorized ? VectorSize : 1;
 
     /// <summary>The parameters that bind components, by reference or as spans, in declaration order; their types are the components.</summary>
     internal QueryParameterModel[] Components => Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write or
@@ -87,8 +88,7 @@ internal sealed record QueryModel(
             new(declaration.IfNotTags.Select(FullyQualified).ToArray()),
             new(declaration.Parameters.Select(static parameter => new QueryParameterModel(parameter.Kind, FullyQualified(parameter.Component ?? parameter.Parameter.Type),
                 parameter.Parameter.Name)).ToArray()),
-            GetWeight(method.GetAttributes().First(StarEcsSymbols.IsQueryAttribute)),
-            declaration.BatchSize,
+            GetWeight(method.GetAttributes().First(StarEcsSymbols.IsAnyQueryAttribute)),
             declaration.VectorSize);
     }
 
@@ -107,7 +107,7 @@ internal sealed record QueryModel(
             return member is null ? "(" + hint + ")(" + value + ")" : hint + "." + member.Name;
         }
 
-        return hint + ".Medium";
+        return hint + ".Huge";
     }
 
     private static string FullyQualified(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);

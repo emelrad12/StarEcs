@@ -12,6 +12,11 @@ internal static class StarEcsSymbols
 
     internal static bool IsQueryAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "QueryAttribute");
 
+    internal static bool IsVectorizedQueryAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "VectorizedQueryAttribute");
+
+    /// <summary>Whether the attribute declares a query: <c>[Query]</c> or <c>[VectorizedQuery]</c> (runtime weight hints spec D8).</summary>
+    internal static bool IsAnyQueryAttribute(AttributeData attribute) => IsQueryAttribute(attribute) || IsVectorizedQueryAttribute(attribute);
+
     internal static bool IsPartOfAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "PartOfAttribute");
 
     /// <summary>Whether the attribute is <c>[IfTag]</c> or <c>[IfNotTag]</c>, a query's tag filter.</summary>

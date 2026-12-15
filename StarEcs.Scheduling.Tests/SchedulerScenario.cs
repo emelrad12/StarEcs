@@ -128,17 +128,28 @@ internal readonly record struct ThrowJob : IRangeJob
     public void ExecuteRange(int start, int end) => throw new InvalidOperationException("Expected job failure.");
 }
 
-/// <summary>A gate that holds a job's ranges until it opens, and then lets them finish or throw.</summary>
+/// <summary>
+/// A gate that holds a job's ranges until it opens, and then lets them finish or throw. The thread that created it passes straight through, uncounted: it is
+/// the thread that schedules the gated jobs, which runs one range of each before the schedule call returns (runtime weight hints spec C5), and it opens the
+/// gate afterwards.
+/// </summary>
 internal sealed class JobGate : IDisposable
 {
     private readonly ManualResetEventSlim _open = new();
+    private readonly int _owner = Environment.CurrentManagedThreadId;
     private int _entered;
     private volatile bool _fail;
 
+    /// <summary>The ranges other threads have run into the gate.</summary>
     internal int Entered => Volatile.Read(ref _entered);
 
     internal void Enter()
     {
+        if (Environment.CurrentManagedThreadId == _owner)
+        {
+            return;
+        }
+
         Interlocked.Increment(ref _entered);
         _open.Wait();
         if (_fail)

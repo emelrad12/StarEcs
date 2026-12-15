@@ -10,7 +10,8 @@ namespace StarEcs.Tests.Ecs;
 
 /// <summary>
 /// Vectorized queries receive pieces of their vector size: a <see cref="QueryBatch"/> and spans over the piece's components (batched queries spec C4–C7,
-/// D10, D14). Each ship's position X is unique, so the X values a query reads through its masks show exactly which entities it matched.
+/// D10, D14). Each ship's position X is unique, so the X values a query reads through its masks show exactly which entities it matched. Huge queries are cut
+/// into many ranges, only ever between pieces (runtime weight hints spec C7), so a piece cut in two would show as a short span or an entity read twice.
 /// </summary>
 public partial class GeneratedQueryTest
 {
@@ -18,10 +19,10 @@ public partial class GeneratedQueryTest
     public partial class Vectorized
     {
         [TestMethod]
-        [DataRow(1, DisplayName = "vector 1, batch 1")]
-        [DataRow(8, DisplayName = "vector 8, batch 64")]
-        [DataRow(64, DisplayName = "vector 64, batch 256")]
-        [DataRow(256, DisplayName = "vector 256, batch 256")]
+        [DataRow(1, DisplayName = "vector 1")]
+        [DataRow(8, DisplayName = "vector 8")]
+        [DataRow(64, DisplayName = "vector 64")]
+        [DataRow(256, DisplayName = "vector 256")]
         public void Query_AnyVectorSize_DeliversEveryLiveEntityOnceThroughFullLengthSpans(int vectorSize)
         {
             switch (vectorSize)
@@ -194,24 +195,24 @@ public partial class GeneratedQueryTest
             }
         }
 
-        [Query(typeof(GameShip), BatchSize = 1, VectorSize = 1, Weight = JobWeightHint.Huge)]
+        [VectorizedQuery(typeof(GameShip), VectorSize = 1, Weight = JobWeightHint.Huge)]
         private static void CollectOne<TWorld>(QueryBatch batch, ReadOnlySpan<LibraryPosition> positions, ConcurrentBag<int> visited, int[] wrongLengths)
             where TWorld : struct, IWorld => Collect(batch, positions, 1, visited, wrongLengths);
 
-        [Query(typeof(GameShip), BatchSize = 64, VectorSize = 8, Weight = JobWeightHint.Huge)]
+        [VectorizedQuery(typeof(GameShip), VectorSize = 8, Weight = JobWeightHint.Huge)]
         private static void CollectEight<TWorld>(QueryBatch batch, ReadOnlySpan<LibraryPosition> positions, ConcurrentBag<int> visited, int[] wrongLengths)
             where TWorld : struct, IWorld => Collect(batch, positions, 8, visited, wrongLengths);
 
-        [Query(typeof(GameShip), VectorSize = 64, Weight = JobWeightHint.Huge)]
+        [VectorizedQuery(typeof(GameShip), VectorSize = 64, Weight = JobWeightHint.Huge)]
         private static void CollectWord<TWorld>(QueryBatch batch, ReadOnlySpan<LibraryPosition> positions, ConcurrentBag<int> visited, int[] wrongLengths)
             where TWorld : struct, IWorld => Collect(batch, positions, 64, visited, wrongLengths);
 
-        [Query(typeof(GameShip), VectorSize = 256, Weight = JobWeightHint.Huge)]
+        [VectorizedQuery(typeof(GameShip), VectorSize = 256, Weight = JobWeightHint.Huge)]
         private static void CollectBlock<TWorld>(QueryBatch batch, ReadOnlySpan<LibraryPosition> positions, ConcurrentBag<int> visited, int[] wrongLengths)
             where TWorld : struct, IWorld => Collect(batch, positions, 256, visited, wrongLengths);
 
         /// <summary>Adds one to every matched health with whole vectors, blending where a vector is only partly matched (C7).</summary>
-        [Query(typeof(GameShip), VectorSize = 64), IfNotTag(typeof(GameDocked))]
+        [VectorizedQuery(typeof(GameShip), VectorSize = 64), IfNotTag(typeof(GameDocked))]
         private static void AddOneToUndocked<TWorld>(QueryBatch<TWorld, GameShip> batch, Span<GameHealth> healths) where TWorld : struct, IWorld
         {
             Span<int> values = MemoryMarshal.Cast<GameHealth, int>(healths);
@@ -224,7 +225,7 @@ public partial class GeneratedQueryTest
             }
         }
 
-        [Query(typeof(GameShip), BatchSize = 64, VectorSize = 8), IfTag(typeof(GameDocked)), IfNotTag(typeof(ModTargeted))]
+        [VectorizedQuery(typeof(GameShip), VectorSize = 8), IfTag(typeof(GameDocked)), IfNotTag(typeof(ModTargeted))]
         private static void AddOneToDockedUntargeted<TWorld>(QueryBatch<TWorld, GameShip> batch, Span<GameHealth> healths, ConcurrentBag<object> selected)
             where TWorld : struct, IWorld
         {
@@ -241,7 +242,7 @@ public partial class GeneratedQueryTest
             }
         }
 
-        [Query(typeof(GameShip), VectorSize = 8)]
+        [VectorizedQuery(typeof(GameShip), VectorSize = 8)]
         private static void CollectTypedEntities<TWorld>(QueryBatch<TWorld, GameShip> batch, ReadOnlySpan<GameHealth> healths, ConcurrentBag<object> entities)
             where TWorld : struct, IWorld
         {
@@ -254,7 +255,7 @@ public partial class GeneratedQueryTest
             }
         }
 
-        [Query(typeof(GameShip), typeof(GameWall), VectorSize = 32)]
+        [VectorizedQuery(typeof(GameShip), typeof(GameWall), VectorSize = 32)]
         private static void CollectWorldEntities<TWorld>(QueryBatch<TWorld> batch, ReadOnlySpan<LibraryPosition> positions, ConcurrentBag<object> entities)
             where TWorld : struct, IWorld
         {
@@ -267,7 +268,7 @@ public partial class GeneratedQueryTest
             }
         }
 
-        [Query(VectorSize = 16)]
+        [VectorizedQuery(VectorSize = 16)]
         private static void SumPositions<TWorld>(QueryBatch batch, ReadOnlySpan<LibraryPosition> positions, int[] totals) where TWorld : struct, IWorld
         {
             var sum = 0;

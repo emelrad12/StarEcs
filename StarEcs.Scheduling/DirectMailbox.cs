@@ -111,6 +111,11 @@ internal unsafe struct DirectMailboxSlice
     }
 }
 
+/// <summary>
+/// One mailbox slot. Only the producer thread publishes (<see cref="SchedulerEngine"/> sends to mailboxes only from it), and the slot's worker or that producer
+/// takes the item by swapping its context, the job's id, back to zero (runtime weight hints spec C5). A job puts at most one range in a slot, so a context
+/// names one publication and a stale claim cannot take a later one.
+/// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 40)]
 internal unsafe struct DirectJobSlot
 {
@@ -123,6 +128,7 @@ internal unsafe struct DirectJobSlot
     [FieldOffset(8)]
     private nint _execute;
 
+    /// <summary>The job's id while the slot holds one of its ranges; zero while it is empty. Job ids are never zero.</summary>
     [FieldOffset(16)]
     private nint _context;
 
@@ -132,89 +138,88 @@ internal unsafe struct DirectJobSlot
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryPublish(SchedulerWorkItem item)
     {
-        if (Volatile.Read(ref _execute) != 0)
+        if (Volatile.Read(ref _context) != 0)
         {
             return false;
         }
 
         _start = item.Start;
         _end = item.End;
-        _context = item.Context;
+        _execute = (nint)item.ExecutePointer;
         _stealPollInterval = item.StealPollInterval;
-        Volatile.Write(ref _execute, (nint)item.ExecutePointer);
+        Volatile.Write(ref _context, item.Context);
         return true;
     }
 
+    /// <summary>Takes whatever range the slot holds; the slot's worker calls it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TryTake(out SchedulerWorkItem item)
+    internal bool TryTake(out SchedulerWorkItem item) => TryClaim(Volatile.Read(ref _context), out item);
+
+    /// <summary>Takes the slot's range if it belongs to the job <paramref name="context"/> and nobody has taken it yet.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryClaim(nint context, out SchedulerWorkItem item)
     {
-        var execute = Volatile.Read(ref _execute);
-        if (execute == 0)
+        // Read before the claim: once the context is zero, the producer may publish over these fields. Until then nobody writes them, so a successful
+        // claim of this context means they are the ones published with it.
+        if (context == 0 || Volatile.Read(ref _context) != context)
         {
             item = default;
             return false;
         }
 
-        item = new(
-            _start,
-            _end,
-            (delegate* managed<int, int, nint, void>)execute,
-            _context,
-            _stealPollInterval);
-        Volatile.Write(ref _execute, 0);
+        item = new(_start, _end, (delegate* managed<int, int, nint, void>)_execute, context, _stealPollInterval);
+        if (Interlocked.CompareExchange(ref _context, 0, context) != context)
+        {
+            item = default;
+            return false;
+        }
+
         return true;
     }
 }
 
+/// <summary>
+/// Hands the producer's ranges to the direct workers in turn, one slot further each time. Positions count every slot it has tried, so a job can find the
+/// slots it published to again (runtime weight hints spec C5).
+/// </summary>
 internal sealed unsafe class DirectRoundRobinDispatcher
 {
     private readonly DirectJobSlot* _firstSlot;
-    private readonly int _queueCapacityMask;
+    private readonly int _positionCount;
     private readonly int _workerCount;
     private readonly nuint _workerStrideInBytes;
-    private DirectJobSlot* _nextSlot;
-    private int _nextSlotOffset;
-    private int _nextWorkerIndex;
 
     internal DirectRoundRobinDispatcher(DirectMailboxStorage storage)
     {
         _firstSlot = storage.FirstSlot;
-        _nextSlot = _firstSlot;
-        _queueCapacityMask = storage.QueueCapacity - 1;
         _workerCount = storage.WorkerCount;
+        _positionCount = storage.QueueCapacity * _workerCount;
         _workerStrideInBytes = storage.WorkerStrideInBytes;
     }
+
+    /// <summary>The position <see cref="TryEnqueue"/> tries next.</summary>
+    internal int NextPosition { get; private set; }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryEnqueue(SchedulerWorkItem item, out int acceptedWorkerIndex)
     {
-        var slot = _nextSlot;
-        var workerIndex = _nextWorkerIndex;
-        Advance(slot, workerIndex);
-
-        if (!slot->TryPublish(item))
+        var position = NextPosition;
+        NextPosition = position + 1 == _positionCount ? 0 : position + 1;
+        if (!SlotAt(position)->TryPublish(item))
         {
             acceptedWorkerIndex = -1;
             return false;
         }
 
-        acceptedWorkerIndex = workerIndex;
+        acceptedWorkerIndex = position % _workerCount;
         return true;
     }
 
+    /// <summary>The slot <paramref name="offset"/> positions after <paramref name="first"/>: worker <c>position % workers</c>, slot <c>position / workers</c>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void Advance(DirectJobSlot* currentSlot, int currentWorkerIndex)
+    internal DirectJobSlot* SlotAt(int first, int offset = 0)
     {
-        var nextWorkerIndex = currentWorkerIndex + 1;
-        if (nextWorkerIndex != _workerCount)
-        {
-            _nextWorkerIndex = nextWorkerIndex;
-            _nextSlot = (DirectJobSlot*)((byte*)currentSlot + _workerStrideInBytes);
-            return;
-        }
-
-        _nextWorkerIndex = 0;
-        _nextSlotOffset = (_nextSlotOffset + 1) & _queueCapacityMask;
-        _nextSlot = _firstSlot + _nextSlotOffset;
+        var position = (first + offset) % _positionCount;
+        return (DirectJobSlot*)((byte*)(_firstSlot + (position / _workerCount)) + ((nuint)(position % _workerCount) * _workerStrideInBytes));
     }
 }

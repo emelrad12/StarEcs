@@ -6,6 +6,10 @@ namespace StarEcs.Scheduling;
 
 internal sealed unsafe class SchedulerWorker
 {
+    /// <summary>The engine whose worker this thread is, or null on any other thread.</summary>
+    [ThreadStatic]
+    private static SchedulerEngine? t_engine;
+
     private readonly ThreadAffinityTarget? _affinityTarget;
     private DirectMailboxSlice _directQueue;
     private readonly bool _hasDirectQueue;
@@ -54,6 +58,9 @@ internal sealed unsafe class SchedulerWorker
         }
     }
 
+    /// <summary>Whether the calling thread is a worker of <paramref name="engine"/>.</summary>
+    internal static bool IsWorkerOf(SchedulerEngine engine) => ReferenceEquals(t_engine, engine);
+
     internal void SignalIfWaiting()
     {
         if (Volatile.Read(ref _isWaiting) == 0)
@@ -94,6 +101,7 @@ internal sealed unsafe class SchedulerWorker
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void RunScheduler()
     {
+        t_engine = _scheduler;
         var idleBackoff = WorkerIdleBackoff.CreateForCurrentPlatform();
         idleBackoff.Begin(Stopwatch.GetTimestamp());
 

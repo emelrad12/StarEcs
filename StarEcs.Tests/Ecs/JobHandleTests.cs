@@ -253,9 +253,10 @@ public sealed class JobHandleTests
         using var world = global::StarEcs.Ecs.CreateWorld<LastRangeWorld>();
         using var blockedRangeStarted = new ManualResetEventSlim(false);
         using var releaseBlockedRange = new ManualResetEventSlim(false);
-        var state = new CallbackJob<LastRangeWorld>((start, _) =>
+        // The calling thread runs the first range before scheduling returns, so the range that blocks is the last, which a worker runs (runtime weight hints spec C5).
+        var state = new CallbackJob<LastRangeWorld>((_, end) =>
         {
-            if (start == 0)
+            if (end == 4_096)
             {
                 blockedRangeStarted.Set();
                 releaseBlockedRange.Wait();
@@ -286,18 +287,25 @@ public sealed class JobHandleTests
 
     [TestMethod]
     [DoNotParallelize]
-    public void Complete_executes_work_from_the_global_concurrent_queue()
+    public void Complete_executes_unstarted_ranges_while_the_workers_are_busy()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<HelpingWorld>();
         var workerCount = Scheduler.Engine.WorkerCount;
+        var schedulingThread = Environment.CurrentManagedThreadId;
         using var workersBlocked = new CountdownEvent(workerCount);
         using var releaseWorkers = new ManualResetEventSlim(false);
+        // One range for the calling thread, which passes, and one for each worker, which blocks (runtime weight hints spec C3, C5).
         var blocker = new CallbackJob<HelpingWorld>((_, _) =>
         {
+            if (Environment.CurrentManagedThreadId == schedulingThread)
+            {
+                return;
+            }
+
             workersBlocked.Signal();
             releaseWorkers.Wait();
         });
-        var blockerHandle = Scheduler.ScheduleRange(WorldState<HelpingWorld>.Jobs, blocker, 0, workerCount, JobWeightHint.Huge);
+        var blockerHandle = Scheduler.ScheduleRange(WorldState<HelpingWorld>.Jobs, blocker, 0, workerCount + 1, JobWeightHint.Huge);
 
         try
         {
@@ -351,7 +359,9 @@ public sealed class JobHandleTests
                 processed.TryAdd(index, 0);
             }
         });
-        var handle = Schedule(state, 0, itemCount);
+        // Medium cuts the items into ranges of a few hundred, each run in steal-poll chunks of dozens (runtime weight hints spec C3, C4): a Huge job over them
+        // would poll after every item, leaving no item of the throwing chunk to skip.
+        var handle = Schedule(state, 0, itemCount, JobWeightHint.Medium);
 
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
         var skippedEnd = Volatile.Read(ref failedRangeEnd);
@@ -668,17 +678,17 @@ public sealed class JobHandleTests
         return weak;
     }
 
-    private static JobHandle Schedule<TWorld>(CallbackJob<TWorld> job, int start, int end) where TWorld : struct, IWorld =>
-        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, start, end);
+    private static JobHandle Schedule<TWorld>(CallbackJob<TWorld> job, int start, int end, JobWeightHint weight = JobWeightHint.Huge) where TWorld : struct, IWorld =>
+        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, start, end, weight);
 
     /// <summary>
-    /// Schedules <paramref name="callback"/> as a job of two indices with the Huge hint, so that it is published to the workers instead of running on the caller, as a
-    /// job with one range does (lock-free job completion spec D10). Only the range at index 0 runs the callback; the other finishes at once.
+    /// Schedules <paramref name="callback"/> as a job of two indices with the Huge hint, so that it is cut into two ranges: the calling thread runs the one at index 0
+    /// before scheduling returns, and the one at index 1, which alone runs the callback, is published to the workers (runtime weight hints spec C3, C5).
     /// </summary>
     private static JobHandle ScheduleOnWorker<TWorld>(Action callback) where TWorld : struct, IWorld =>
         Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new CallbackJob<TWorld>((start, _) =>
         {
-            if (start == 0)
+            if (start == 1)
             {
                 callback();
             }

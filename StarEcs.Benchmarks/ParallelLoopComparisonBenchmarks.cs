@@ -11,10 +11,19 @@ public enum LoopWork
     Heavy,
 }
 
-/// <summary>The weight hint each kind of loop work declares (lock-free job completion spec C11): light work is Tiny, heavy work the default, Medium.</summary>
+/// <summary>
+/// The weight a loop declares: the one nearest its single-threaded runtime (runtime weight hints spec D1). Light work costs about a nanosecond an element and
+/// heavy work about 50, so ten thousand light elements are Small, a million Large; ten thousand heavy elements are Large, a million Huge.
+/// </summary>
 internal static class LoopWorkWeights
 {
-    internal static JobWeightHint Of(LoopWork work) => work == LoopWork.Light ? JobWeightHint.Tiny : JobWeightHint.Medium;
+    internal static JobWeightHint Of(LoopWork work, int count) => (work, count <= 10_000) switch
+    {
+        (LoopWork.Light, true) => JobWeightHint.Small,
+        (LoopWork.Light, false) => JobWeightHint.Large,
+        (_, true) => JobWeightHint.Large,
+        _ => JobWeightHint.Huge,
+    };
 }
 
 /// <summary>
@@ -80,21 +89,21 @@ public class ParallelLoopComparisonBenchmarks
     [Benchmark]
     public uint SchedulerParallelFor()
     {
-        Scheduler.ParallelFor(0, Count, _arrays.Body, LoopWorkWeights.Of(Work));
+        Scheduler.ParallelFor(0, Count, _arrays.Body, LoopWorkWeights.Of(Work, Count));
         return _arrays.Result;
     }
 
     [Benchmark]
     public uint SchedulerRangeJob()
     {
-        Scheduler.ScheduleRange(_group!, new LoopRangeJob(_arrays), 0, Count, LoopWorkWeights.Of(Work)).Complete();
+        Scheduler.ScheduleRange(_group!, new LoopRangeJob(_arrays), 0, Count, LoopWorkWeights.Of(Work, Count)).Complete();
         return _arrays.Result;
     }
 
     [Benchmark]
     public uint EcsQuery()
     {
-        (Work == LoopWork.Light ? LoopComparisonQueries.LightQuery<LoopComparisonWorld>() : LoopComparisonQueries.HeavyQuery<LoopComparisonWorld>()).Complete();
+        LoopComparisonQueries.Schedule(Work, Count).Complete();
         var output = GeneratedQuery.GetComponents<LoopComparisonWorld, SimpleJobEntity, SimpleJobOutput>();
         return output[0].Value + output[Count - 1].Value;
     }
@@ -131,8 +140,8 @@ public class ParallelLoopComparisonBenchmarks
                     var group = Scheduler.CreateJobGroup();
                     try
                     {
-                        Check("Scheduler.ParallelFor", work, count, expected, arrays => Scheduler.ParallelFor(0, count, arrays.Body, LoopWorkWeights.Of(work)));
-                        Check("scheduler range job", work, count, expected, arrays => Scheduler.ScheduleRange(group, new LoopRangeJob(arrays), 0, count, LoopWorkWeights.Of(work)).Complete());
+                        Check("Scheduler.ParallelFor", work, count, expected, arrays => Scheduler.ParallelFor(0, count, arrays.Body, LoopWorkWeights.Of(work, count)));
+                        Check("scheduler range job", work, count, expected, arrays => Scheduler.ScheduleRange(group, new LoopRangeJob(arrays), 0, count, LoopWorkWeights.Of(work, count)).Complete());
                     }
                     finally { group.CompleteAndClose(); }
                 }
@@ -160,7 +169,7 @@ public class ParallelLoopComparisonBenchmarks
         {
             using var world = Ecs.CreateWorld<LoopComparisonWorld>();
             EcsJobWorkload.Populate<LoopComparisonWorld>(count);
-            (work == LoopWork.Light ? LoopComparisonQueries.LightQuery<LoopComparisonWorld>() : LoopComparisonQueries.HeavyQuery<LoopComparisonWorld>()).Complete();
+            LoopComparisonQueries.Schedule(work, count).Complete();
             var output = GeneratedQuery.GetComponents<LoopComparisonWorld, SimpleJobEntity, SimpleJobOutput>();
             ulong checksum = 0;
             for (var index = 0; index < count; index++)
@@ -256,11 +265,26 @@ internal readonly struct LoopRangeJob(LoopArrays arrays) : IRangeJob
 
 public readonly struct LoopComparisonWorld : IWorld;
 
+/// <summary>The loop work as queries, one per weight <see cref="LoopWorkWeights"/> gives it, since a query's weight is a constant of its attribute.</summary>
 public static partial class LoopComparisonQueries
 {
-    [Query(typeof(SimpleJobEntity), Weight = JobWeightHint.Tiny)]
-    private static void Light(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = input.Value + 1;
+    internal static JobHandle Schedule(LoopWork work, int count) => LoopWorkWeights.Of(work, count) switch
+    {
+        JobWeightHint.Small => LightSmallQuery<LoopComparisonWorld>(),
+        JobWeightHint.Large when work == LoopWork.Light => LightLargeQuery<LoopComparisonWorld>(),
+        JobWeightHint.Large => HeavyLargeQuery<LoopComparisonWorld>(),
+        _ => HeavyHugeQuery<LoopComparisonWorld>(),
+    };
 
-    [Query(typeof(SimpleJobEntity))]
-    private static void Heavy(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = BenchmarkHelper.FixedLoad(input.Value);
+    [Query(typeof(SimpleJobEntity), Weight = JobWeightHint.Small)]
+    private static void LightSmall(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = input.Value + 1;
+
+    [Query(typeof(SimpleJobEntity), Weight = JobWeightHint.Large)]
+    private static void LightLarge(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = input.Value + 1;
+
+    [Query(typeof(SimpleJobEntity), Weight = JobWeightHint.Large)]
+    private static void HeavyLarge(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = BenchmarkHelper.FixedLoad(input.Value);
+
+    [Query(typeof(SimpleJobEntity), Weight = JobWeightHint.Huge)]
+    private static void HeavyHuge(in SimpleJobInput input, ref SimpleJobOutput output) => output.Value = BenchmarkHelper.FixedLoad(input.Value);
 }

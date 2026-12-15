@@ -46,12 +46,12 @@ public static class GeneratedQuery
         ArchetypeState<TWorld, TArchetype>.Generations;
 
     /// <summary>
-    /// The number of batches a query over the archetype schedules: <c>ceil(UsedLength / batchSize)</c> (batched queries spec C2). Capacity is a multiple of
-    /// every batch size (D7), so the last batch lies inside the arrays.
+    /// The indices a query over the archetype schedules: <c>ceil(UsedLength / slotsPerIndex)</c>, slots for a per-entity query and vector pieces for a
+    /// vectorized one (runtime weight hints spec C7). Capacity is a multiple of every vector size (batched queries spec D7), so the last piece lies inside the arrays.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static int GetBatchCount<TWorld, TArchetype>(int batchSize) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
-        StorageArrays.GetBatchCount(ArchetypeState<TWorld, TArchetype>.UsedLength, batchSize);
+    public static int GetIndexCount<TWorld, TArchetype>(int slotsPerIndex) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
+        StorageArrays.GetIndexCount(ArchetypeState<TWorld, TArchetype>.UsedLength, slotsPerIndex);
 
     /// <summary>The archetype's alive bits, which every generated query walks (C15).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -118,7 +118,7 @@ public static class GeneratedQuery
     /// Delivers every piece of <c>TVisitor.VectorSize</c> slots from <paramref name="startSlot"/> to <paramref name="endSlot"/> that has a match, in ascending
     /// order (batched queries spec C3, C4). The blocks are combined and clipped as in <see cref="WalkSlots{TVisitor}"/>, then stored to a stack buffer and
     /// split; a piece's mask is a slice of that buffer, or for a piece of fewer than 64 slots its bits moved down into a word of its own. The range starts and
-    /// ends on multiples of the query's batch size, which the vector size divides, so no piece straddles the range's edges. The vector size is a constant of
+    /// ends on multiples of the vector size (runtime weight hints spec C7), so no piece straddles the range's edges. The vector size is a constant of
     /// the visitor type, so the JIT compiles this walk once per size, with its piece loops unrolled.
     /// </summary>
     // Optimized from the first call and never inlined, as WalkSlots is.
@@ -257,26 +257,20 @@ public static class GeneratedQuery
         return bits;
     }
 
-    /// <summary>The bits of the block starting at <paramref name="blockStart"/> that lie in the slot range.</summary>
-    private static Vector256<ulong> RangeMask(int blockStart, int startSlot, int endSlot) => Vector256.Create(
-        WordRangeMask(startSlot - blockStart, endSlot - blockStart),
-        WordRangeMask(startSlot - blockStart - 64, endSlot - blockStart - 64),
-        WordRangeMask(startSlot - blockStart - 128, endSlot - blockStart - 128),
-        WordRangeMask(startSlot - blockStart - 192, endSlot - blockStart - 192));
-
-    /// <summary>The bits <paramref name="low"/> to <paramref name="high"/> of one word, each bound clamped to 0..64.</summary>
-    private static ulong WordRangeMask(int low, int high)
+    /// <summary>
+    /// The bits of the block starting at <paramref name="blockStart"/> that lie in the slot range. Each word keeps all-ones shifted left by its lane's clamped start,
+    /// less all-ones shifted left by its clamped end; a shift by 64 clears a word, so no bound needs a branch. Ranges are cut at any slot (runtime weight hints
+    /// spec C7), so most ranges clip their last block.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<ulong> RangeMask(int blockStart, int startSlot, int endSlot)
     {
-        low = Math.Clamp(low, 0, 64);
-        high = Math.Clamp(high, 0, 64);
-        if (high <= low)
-        {
-            return 0;
-        }
-
-        var upTo = high == 64 ? ulong.MaxValue : (1UL << high) - 1;
-        var below = (1UL << low) - 1;
-        return upTo & ~below;
+        var laneStarts = Vector128.Create(blockStart) + Vector128.Create(0, 64, 128, 192);
+        var low = Vector128.Clamp(Vector128.Create(startSlot) - laneStarts, Vector128<int>.Zero, Vector128.Create(64));
+        var high = Vector128.Clamp(Vector128.Create(endSlot) - laneStarts, Vector128<int>.Zero, Vector128.Create(64));
+        var fromLow = Avx2.ShiftLeftLogicalVariable(Vector256<ulong>.AllBitsSet, Avx2.ConvertToVector256Int64(low).AsUInt64());
+        var fromHigh = Avx2.ShiftLeftLogicalVariable(Vector256<ulong>.AllBitsSet, Avx2.ConvertToVector256Int64(high).AsUInt64());
+        return Vector256.AndNot(fromLow, fromHigh);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -302,51 +296,51 @@ public static class GeneratedQuery
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static QueryBatch<TWorld> CreateBatch<TWorld>(QueryBatch batch, uint[] generations, int archetypeId) where TWorld : struct, IWorld => new(batch, generations, archetypeId);
 
-    /// <summary>Schedules a single-archetype query over its <paramref name="batchCount"/> batches of <paramref name="batchSize"/> entities (batched queries spec C2).</summary>
-    public static JobHandle Schedule<TWorld, TJob>(TJob job, int batchCount, int batchSize, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
-        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, batchCount, JobGranularity.ForQueryBatches(weight, batchSize));
+    /// <summary>Schedules a single-archetype query over its <paramref name="indexCount"/> slots or vector pieces (runtime weight hints spec C7).</summary>
+    public static JobHandle Schedule<TWorld, TJob>(TJob job, int indexCount, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
+        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, indexCount, weight);
 
     /// <summary>
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
     /// as one job. Matching archetypes are resolved once per world type and query, then cached.
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, int batchSize, JobWeightHint weight)
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, int slotsPerIndex, JobWeightHint weight)
         where TWorld : struct, IWorld
-        where TJob : struct, IArchetypeRangeJob => ScheduleMatching<TWorld, TJob>(job, query, components, without, [], [], batchSize, weight);
+        where TJob : struct, IArchetypeRangeJob => ScheduleMatching<TWorld, TJob>(job, query, components, without, [], [], slotsPerIndex, weight);
 
     /// <summary>
     /// Schedules an argument-free query with tag filters. An archetype that lacks an <paramref name="ifTags"/> tag cannot match and is skipped; one that lacks
     /// an <paramref name="ifNotTags"/> tag matches with every entity untagged. A filter tag no archetype in the schema has throws (entity tags spec C11).
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, int batchSize, JobWeightHint weight)
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, int slotsPerIndex, JobWeightHint weight)
         where TWorld : struct, IWorld
         where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags), batchSize, weight);
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags), slotsPerIndex, weight);
     }
 
     /// <summary>Schedules a query over exactly the named archetypes, as one job. A named archetype outside the schema throws.</summary>
-    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes, int batchSize, JobWeightHint weight)
+    public static JobHandle ScheduleNamed<TWorld, TJob>(TJob job, string query, Type[] archetypes, int slotsPerIndex, JobWeightHint weight)
         where TWorld : struct, IWorld
         where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Name(query, archetypes), batchSize, weight);
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Name(query, archetypes), slotsPerIndex, weight);
     }
 
-    /// <summary>Schedules one job over the concatenated batch ranges of the archetypes with live entities, as batches of <paramref name="batchSize"/>.</summary>
-    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds, int batchSize, JobWeightHint weight)
+    /// <summary>Schedules one job over the concatenated index ranges of the archetypes with live entities, each index <paramref name="slotsPerIndex"/> slots.</summary>
+    private static JobHandle ScheduleArchetypes<TWorld, TJob>(TJob job, int[] archetypeIds, int slotsPerIndex, JobWeightHint weight)
         where TWorld : struct, IWorld
         where TJob : struct, IArchetypeRangeJob
     {
-        var ranges = QueryRanges<TWorld, TJob>.Get(archetypeIds, batchSize);
+        var ranges = QueryRanges<TWorld, TJob>.Get(archetypeIds, slotsPerIndex);
         if (ranges.Total == 0)
         {
             return default;
         }
 
-        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, ranges), 0, ranges.Total, JobGranularity.ForQueryBatches(weight, batchSize));
+        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, ranges), 0, ranges.Total, weight);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -364,7 +358,7 @@ public static class GeneratedQuery
     }
 }
 
-/// <summary>Runs one job over the concatenated batch ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
+/// <summary>Runs one job over the concatenated index ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
 internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeRanges<TWorld> ranges) : IRangeJob where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
 {
     public void ExecuteRange(int start, int end)
@@ -384,29 +378,30 @@ internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeRan
 }
 
 /// <summary>
-/// The archetypes a cross-archetype query runs over in its world: those it matches that have live entities, each with where its batches start in the job's
+/// The archetypes a cross-archetype query runs over in its world: those it matches that have live entities, each with where its indices start in the job's
 /// range. A query reuses its ranges while they still describe the world, so scheduling it allocates nothing until a matched archetype gains its first entity,
-/// loses its last or grows past a batch, or the world is recreated. Built ranges never change, so a job still running keeps its own.
+/// loses its last, uses a slot past its last index (or vector piece), or the world is recreated. Built ranges never change, so a job still running keeps its
+/// own.
 /// </summary>
 internal sealed class ArchetypeRanges<TWorld> where TWorld : struct, IWorld
 {
-    private readonly int _batchSize;
+    private readonly int _slotsPerIndex;
 
-    private ArchetypeRanges(ArchetypeStorage<TWorld>[] storages, int[] starts, int batchSize)
+    private ArchetypeRanges(ArchetypeStorage<TWorld>[] storages, int[] starts, int slotsPerIndex)
     {
         Storages = storages;
         Starts = starts;
-        _batchSize = batchSize;
+        _slotsPerIndex = slotsPerIndex;
     }
 
     internal ArchetypeStorage<TWorld>[] Storages { get; }
 
-    /// <summary>Where each archetype's batches start in the job's range, followed by the total.</summary>
+    /// <summary>Where each archetype's indices start in the job's range, followed by the total.</summary>
     internal int[] Starts { get; }
 
     internal int Total => Starts[^1];
 
-    internal static ArchetypeRanges<TWorld> Build(int[] archetypeIds, int batchSize)
+    internal static ArchetypeRanges<TWorld> Build(int[] archetypeIds, int slotsPerIndex)
     {
         var storages = new List<ArchetypeStorage<TWorld>>(archetypeIds.Length);
         var starts = new List<int>(archetypeIds.Length + 1);
@@ -421,17 +416,17 @@ internal sealed class ArchetypeRanges<TWorld> where TWorld : struct, IWorld
 
             storages.Add(storage);
             starts.Add(total);
-            total = checked(total + storage.GetBatchCount(batchSize));
+            total = checked(total + storage.GetIndexCount(slotsPerIndex));
         }
 
         starts.Add(total);
-        return new([.. storages], [.. starts], batchSize);
+        return new([.. storages], [.. starts], slotsPerIndex);
     }
 
-    /// <summary>Whether these ranges are what <see cref="Build"/> would return now: the same storages with live entities, each with as many batches.</summary>
-    internal bool Describes(int[] archetypeIds, int batchSize)
+    /// <summary>Whether these ranges are what <see cref="Build"/> would return now: the same storages with live entities, each with as many indices.</summary>
+    internal bool Describes(int[] archetypeIds, int slotsPerIndex)
     {
-        if (batchSize != _batchSize)
+        if (slotsPerIndex != _slotsPerIndex)
         {
             return false;
         }
@@ -445,7 +440,7 @@ internal sealed class ArchetypeRanges<TWorld> where TWorld : struct, IWorld
                 continue;
             }
 
-            if (index == Storages.Length || !ReferenceEquals(Storages[index], storage) || Starts[index + 1] - Starts[index] != storage.GetBatchCount(batchSize))
+            if (index == Storages.Length || !ReferenceEquals(Storages[index], storage) || Starts[index + 1] - Starts[index] != storage.GetIndexCount(slotsPerIndex))
             {
                 return false;
             }
@@ -462,12 +457,12 @@ internal static class QueryRanges<TWorld, TJob> where TWorld : struct, IWorld
 {
     private static ArchetypeRanges<TWorld>? _ranges;
 
-    internal static ArchetypeRanges<TWorld> Get(int[] archetypeIds, int batchSize)
+    internal static ArchetypeRanges<TWorld> Get(int[] archetypeIds, int slotsPerIndex)
     {
         var ranges = Volatile.Read(ref _ranges);
-        if (ranges is null || !ranges.Describes(archetypeIds, batchSize))
+        if (ranges is null || !ranges.Describes(archetypeIds, slotsPerIndex))
         {
-            ranges = ArchetypeRanges<TWorld>.Build(archetypeIds, batchSize);
+            ranges = ArchetypeRanges<TWorld>.Build(archetypeIds, slotsPerIndex);
             Volatile.Write(ref _ranges, ranges);
         }
 

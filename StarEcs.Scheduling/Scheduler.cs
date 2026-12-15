@@ -118,19 +118,23 @@ public static unsafe partial class Scheduler
     }
 
     /// <summary>
-    /// Schedules <paramref name="job"/> over indices <paramref name="start"/> to <paramref name="end"/> in <paramref name="group"/>. <paramref name="weight"/> says how heavy one
-    /// index is, which sets how the job is cut up; a job left with one range runs on the calling thread before this returns (lock-free job completion spec C11).
+    /// Schedules <paramref name="job"/> over indices <paramref name="start"/> to <paramref name="end"/> in <paramref name="group"/>. <paramref name="weight"/> says how long the
+    /// whole job takes on one thread, which sets how it is cut up (runtime weight hints spec D1, C3). The calling thread runs one range before this returns, so a
+    /// job left with one range has finished by then (C5).
     /// </summary>
-    public static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, JobWeightHint weight = JobWeightHint.Medium) where TJob : struct, IRangeJob =>
-        ScheduleRange(group, job, start, end, JobGranularity.For(weight));
+    public static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, JobWeightHint weight = JobWeightHint.Huge) where TJob : struct, IRangeJob =>
+        ScheduleRange(group, job, start, end, JobSplit.Runtime(weight));
 
-    internal static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, JobGranularity granularity) where TJob : struct, IRangeJob
+    /// <summary>Schedules <paramref name="job"/> for an expected single-threaded runtime of <paramref name="nanoseconds"/> (runtime weight hints spec C2).</summary>
+    internal static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, long nanoseconds) where TJob : struct, IRangeJob
     {
         ArgumentNullException.ThrowIfNull(group);
         if (end <= start)
         {
             throw new ArgumentOutOfRangeException(nameof(end));
         }
+
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(nanoseconds);
 
         var engine = Engine;
         if (!ReferenceEquals(group.Engine, engine))
@@ -150,7 +154,7 @@ public static unsafe partial class Scheduler
             throw;
         }
 
-        engine.PublishRange(start, end, &ExecuteRange, unchecked((nint)state.Id), granularity);
+        engine.PublishRange(start, end, &ExecuteRange, unchecked((nint)state.Id), nanoseconds);
         state.CompleteRange(null);
         return new JobHandle(state);
     }
