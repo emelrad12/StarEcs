@@ -73,6 +73,73 @@ public partial class GeneratedQueryTest
             StringAssert.Contains(failure.Message, nameof(UnusedComponent));
         }
 
+        [TestMethod]
+        public void ScheduleMatching_RepeatedCall_AllocatesNothing()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<RepeatedMatchWorld>();
+            SpawnArena<RepeatedMatchWorld>();
+            var totals = new int[1];
+            SumPositionsQuery<RepeatedMatchWorld>(totals).Complete();
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var handle = SumPositionsQuery<RepeatedMatchWorld>(totals);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            handle.Complete();
+
+            Assert.AreEqual(0, allocated);
+            Assert.AreEqual(2 * (1 + 2 + 10), totals[0]);
+        }
+
+        [TestMethod]
+        public void ScheduleMatching_ArchetypeGainsEntitiesBetweenCalls_RunsOverIt()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<GainedArchetypeWorld>();
+            global::StarEcs.Ecs.Spawn<GainedArchetypeWorld, GameShip>().Get<LibraryPosition>().X = 1;
+            SumPositionsQuery<GainedArchetypeWorld>(new int[1]).Complete();
+            global::StarEcs.Ecs.Spawn<GainedArchetypeWorld, GameWall>().Get<LibraryPosition>().X = 10;
+
+            var totals = new int[1];
+            SumPositionsQuery<GainedArchetypeWorld>(totals).Complete();
+
+            Assert.AreEqual(1 + 10, totals[0]);
+        }
+
+        [TestMethod]
+        public void ScheduleMatching_ArchetypeGrowsPastItsBatchesBetweenCalls_RunsOverTheNewBatches()
+        {
+            const int ships = 5_000;
+            using var world = global::StarEcs.Ecs.CreateWorld<GrownArchetypeWorld>();
+            SpawnArena<GrownArchetypeWorld>();
+            SumPositionsQuery<GrownArchetypeWorld>(new int[1]).Complete();
+            for (var index = 0; index < ships; index++)
+            {
+                global::StarEcs.Ecs.Spawn<GrownArchetypeWorld, GameShip>().Get<LibraryPosition>().X = 1;
+            }
+
+            var totals = new int[1];
+            SumPositionsQuery<GrownArchetypeWorld>(totals).Complete();
+
+            Assert.AreEqual(1 + 2 + 10 + ships, totals[0]);
+        }
+
+        [TestMethod]
+        public void ScheduleMatching_NewWorldLifetime_RunsOverItsEntities()
+        {
+            using (global::StarEcs.Ecs.CreateWorld<RecreatedWorld>())
+            {
+                SpawnArena<RecreatedWorld>();
+                SumPositionsQuery<RecreatedWorld>(new int[1]).Complete();
+            }
+
+            using var world = global::StarEcs.Ecs.CreateWorld<RecreatedWorld>();
+            global::StarEcs.Ecs.Spawn<RecreatedWorld, GameWall>().Get<LibraryPosition>().X = 10;
+
+            var totals = new int[1];
+            SumPositionsQuery<RecreatedWorld>(totals).Complete();
+
+            Assert.AreEqual(10, totals[0]);
+        }
+
         [Query]
         private static void SumPositions<TWorld>(in LibraryPosition position, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], position.X);
 
@@ -94,6 +161,14 @@ public partial class GeneratedQueryTest
         private readonly struct EmptyWorld : IWorld;
 
         private readonly struct UnusedWithoutWorld : IWorld;
+
+        private readonly struct RepeatedMatchWorld : IWorld;
+
+        private readonly struct GainedArchetypeWorld : IWorld;
+
+        private readonly struct GrownArchetypeWorld : IWorld;
+
+        private readonly struct RecreatedWorld : IWorld;
     }
 
     [TestClass]
@@ -122,6 +197,23 @@ public partial class GeneratedQueryTest
             StringAssert.Contains(failure.Message, "not in the StarEcs schema");
         }
 
+        [TestMethod]
+        public void ScheduleNamed_RepeatedCall_AllocatesNothing()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<RepeatedNamedWorld>();
+            SpawnArena<RepeatedNamedWorld>();
+            var totals = new int[1];
+            SumShieldsQuery<RepeatedNamedWorld>(totals).Complete();
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var handle = SumShieldsQuery<RepeatedNamedWorld>(totals);
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            handle.Complete();
+
+            Assert.AreEqual(0, allocated);
+            Assert.AreEqual(2 * (5 + 6 + 7), totals[0]);
+        }
+
         [Query(typeof(GameShip), typeof(GameWall))]
         private static void SumShields<TWorld>(in ModShield shield, int[] totals) where TWorld : struct, IWorld => Interlocked.Add(ref totals[0], shield.Strength);
 
@@ -131,6 +223,8 @@ public partial class GeneratedQueryTest
         private readonly struct NamedWorld : IWorld;
 
         private readonly struct StrayWorld : IWorld;
+
+        private readonly struct RepeatedNamedWorld : IWorld;
     }
 
     /// <summary>Two ships at x 1 and 2 with shields 5 and 6, and one wall at x 10 with shield 7.</summary>

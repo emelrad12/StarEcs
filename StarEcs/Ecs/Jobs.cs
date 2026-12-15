@@ -340,30 +340,13 @@ public static class GeneratedQuery
         where TWorld : struct, IWorld
         where TJob : struct, IArchetypeRangeJob
     {
-        var granularity = JobGranularity.ForQueryBatches(weight, batchSize);
-        var storages = new List<ArchetypeStorage<TWorld>>(archetypeIds.Length);
-        var starts = new List<int>(archetypeIds.Length + 1);
-        var total = 0;
-        foreach (var archetypeId in archetypeIds)
-        {
-            var storage = WorldState<TWorld>.GetStorage(archetypeId);
-            if (storage.ActiveCount == 0)
-            {
-                continue;
-            }
-
-            storages.Add(storage);
-            starts.Add(total);
-            total = checked(total + storage.GetBatchCount(batchSize));
-        }
-
-        if (storages.Count == 0)
+        var ranges = QueryRanges<TWorld, TJob>.Get(archetypeIds, batchSize);
+        if (ranges.Total == 0)
         {
             return default;
         }
 
-        starts.Add(total);
-        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, [.. storages], [.. starts]), 0, total, granularity);
+        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, ranges), 0, ranges.Total, JobGranularity.ForQueryBatches(weight, batchSize));
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -382,10 +365,12 @@ public static class GeneratedQuery
 }
 
 /// <summary>Runs one job over the concatenated batch ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
-internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeStorage<TWorld>[] storages, int[] starts) : IRangeJob where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
+internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeRanges<TWorld> ranges) : IRangeJob where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
 {
     public void ExecuteRange(int start, int end)
     {
+        var storages = ranges.Storages;
+        var starts = ranges.Starts;
         for (var index = 0; index < storages.Length; index++)
         {
             var from = Math.Max(start, starts[index]);
@@ -398,12 +383,116 @@ internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeSto
     }
 }
 
+/// <summary>
+/// The archetypes a cross-archetype query runs over in its world: those it matches that have live entities, each with where its batches start in the job's
+/// range. A query reuses its ranges while they still describe the world, so scheduling it allocates nothing until a matched archetype gains its first entity,
+/// loses its last or grows past a batch, or the world is recreated. Built ranges never change, so a job still running keeps its own.
+/// </summary>
+internal sealed class ArchetypeRanges<TWorld> where TWorld : struct, IWorld
+{
+    private readonly int _batchSize;
+
+    private ArchetypeRanges(ArchetypeStorage<TWorld>[] storages, int[] starts, int batchSize)
+    {
+        Storages = storages;
+        Starts = starts;
+        _batchSize = batchSize;
+    }
+
+    internal ArchetypeStorage<TWorld>[] Storages { get; }
+
+    /// <summary>Where each archetype's batches start in the job's range, followed by the total.</summary>
+    internal int[] Starts { get; }
+
+    internal int Total => Starts[^1];
+
+    internal static ArchetypeRanges<TWorld> Build(int[] archetypeIds, int batchSize)
+    {
+        var storages = new List<ArchetypeStorage<TWorld>>(archetypeIds.Length);
+        var starts = new List<int>(archetypeIds.Length + 1);
+        var total = 0;
+        foreach (var archetypeId in archetypeIds)
+        {
+            var storage = WorldState<TWorld>.GetStorage(archetypeId);
+            if (storage.ActiveCount == 0)
+            {
+                continue;
+            }
+
+            storages.Add(storage);
+            starts.Add(total);
+            total = checked(total + storage.GetBatchCount(batchSize));
+        }
+
+        starts.Add(total);
+        return new([.. storages], [.. starts], batchSize);
+    }
+
+    /// <summary>Whether these ranges are what <see cref="Build"/> would return now: the same storages with live entities, each with as many batches.</summary>
+    internal bool Describes(int[] archetypeIds, int batchSize)
+    {
+        if (batchSize != _batchSize)
+        {
+            return false;
+        }
+
+        var index = 0;
+        foreach (var archetypeId in archetypeIds)
+        {
+            var storage = WorldState<TWorld>.GetStorage(archetypeId);
+            if (storage.ActiveCount == 0)
+            {
+                continue;
+            }
+
+            if (index == Storages.Length || !ReferenceEquals(Storages[index], storage) || Starts[index + 1] - Starts[index] != storage.GetBatchCount(batchSize))
+            {
+                return false;
+            }
+
+            index++;
+        }
+
+        return index == Storages.Length;
+    }
+}
+
+/// <summary>A cross-archetype query's last ranges in one world type. Threads scheduling it at once may each build ranges; the last one written is kept.</summary>
+internal static class QueryRanges<TWorld, TJob> where TWorld : struct, IWorld
+{
+    private static ArchetypeRanges<TWorld>? _ranges;
+
+    internal static ArchetypeRanges<TWorld> Get(int[] archetypeIds, int batchSize)
+    {
+        var ranges = Volatile.Read(ref _ranges);
+        if (ranges is null || !ranges.Describes(archetypeIds, batchSize))
+        {
+            ranges = ArchetypeRanges<TWorld>.Build(archetypeIds, batchSize);
+            Volatile.Write(ref _ranges, ranges);
+        }
+
+        return ranges;
+    }
+}
+
 /// <summary>A cross-archetype query's archetype ids, resolved once per world type and query, and again only when the program's schema changes.</summary>
 internal static class QueryArchetypes<TJob>
 {
     private static SchemaCache<int[]>? _cache;
 
-    internal static int[] Match(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) => Resolve(schema =>
+    // The cached ids return before the resolvers' lambdas, which capture the arguments, so a cached call allocates no closure.
+    internal static int[] Match(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) =>
+        Cached() ?? ResolveMatch(query, components, without, ifTags, ifNotTags);
+
+    internal static int[] Name(string query, Type[] archetypes) => Cached() ?? ResolveName(query, archetypes);
+
+    private static int[]? Cached()
+    {
+        var cache = Volatile.Read(ref _cache);
+        return cache is not null && ReferenceEquals(cache.Schema, ProgramState.Schema) ? cache.Value : null;
+    }
+
+    private static int[] ResolveMatch(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) => Resolve(schema =>
     {
         foreach (Type excluded in without)
         {
@@ -425,7 +514,7 @@ internal static class QueryArchetypes<TJob>
             ifTags.All(tag => archetype.GetTagIndex(tag) >= 0)).Select(archetype => archetype.Id)];
     });
 
-    internal static int[] Name(string query, Type[] archetypes) => Resolve(schema => [.. archetypes.Select(archetype => schema.GetId(archetype) is var id and >= 0
+    private static int[] ResolveName(string query, Type[] archetypes) => Resolve(schema => [.. archetypes.Select(archetype => schema.GetId(archetype) is var id and >= 0
         ? id
         : throw new InvalidOperationException($"Query {query} names archetype {archetype}, which is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies."))]);
 

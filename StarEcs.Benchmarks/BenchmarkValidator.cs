@@ -28,6 +28,14 @@ internal static class BenchmarkValidator
             throw new InvalidOperationException($"ECS validation observed {parallelEcs.LiveCount} live entities and {parallelEcs.ReplacedCount} replacements.");
         }
 
+        var singleThreadedChain = SystemChainScenario.RunValidation(BenchmarkSchedulerMode.SingleThreaded);
+        var parallelChain = SystemChainScenario.RunValidation(BenchmarkSchedulerMode.Parallel);
+        var expectedChain = (long)SystemChainScenario.Systems * SystemChainScenario.EntitiesPerArchetype * 4;
+        if (singleThreadedChain != expectedChain || parallelChain != expectedChain)
+        {
+            throw new InvalidOperationException($"System chain validation counted {singleThreadedChain} and {parallelChain}, expected {expectedChain}.");
+        }
+
         Console.WriteLine($"Validated scheduler checksum {parallelScheduler} and ECS checksum {parallelEcs} in both scheduler modes.");
     }
 
