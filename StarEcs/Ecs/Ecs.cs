@@ -171,7 +171,17 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static MutationBuffer<TWorld>? _defaultBuffer;
     private static HashSet<MutationBuffer<TWorld>>? _explicitBuffers;
     private static ArchetypeStorage<TWorld>[]? _archetypes;
+    // The pending ids reserved so far, across every lifetime of the world, which keeps them unique however long a thread holds an unused block.
+    private const int PendingIdBlock = 256;
     private static long _nextPendingId;
+
+    // The calling thread's block: the next id it hands out, and the id after its block's last. Both start at 0, so the first tracked spawn reserves a block.
+    [ThreadStatic]
+    private static long t_nextPendingId;
+
+    [ThreadStatic]
+    private static long t_pendingIdLimit;
+
     private static Dictionary<long, PendingResult>? _pendingResults;
     private static int _worldId;
 
@@ -314,13 +324,30 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         }
     }
 
+    /// <summary>
+    /// A pending id unique across the world's lifetimes. Each thread takes its ids from a block it reserves from the shared counter, so tracked spawns
+    /// recorded by a parallel query neither take the world lock nor contend on the counter. Ids left in a block are never used, which a long counter affords.
+    /// </summary>
     internal static long AllocatePendingId()
     {
-        lock (Sync)
+        ThrowIfUnavailable();
+        var id = t_nextPendingId;
+        if (id == t_pendingIdLimit)
         {
-            ThrowIfUnavailable();
-            return ++_nextPendingId;
+            id = ReservePendingIds();
         }
+
+        t_nextPendingId = id + 1;
+        return id;
+    }
+
+    /// <summary>Reserves the calling thread's next block of pending ids and returns its first.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long ReservePendingIds()
+    {
+        var last = Interlocked.Add(ref _nextPendingId, PendingIdBlock);
+        t_pendingIdLimit = last + 1;
+        return last - PendingIdBlock + 1;
     }
 
     /// <summary>Makes a replay's tracked spawns resolvable through their <see cref="PendingEntity{TWorld, TArchetype}"/> receipts.</summary>

@@ -129,6 +129,23 @@ public sealed partial class EcsTest
         }
 
         [TestMethod]
+        public void Replay_DestructorRecordsIntoTheReplayingBuffer_KeepsItForTheNextReplay()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<RecordingWorld>();
+            var entity = Destructors.Spawn<RecordingWorld>((_, _) => global::StarEcs.Ecs.SpawnBuffered<RecordingWorld, PlainArchetype>());
+
+            // The spawn leaves room after it in this thread's commands, where the destructor's spawn must not land while the replay runs.
+            global::StarEcs.Ecs.SpawnBuffered<RecordingWorld, PlainArchetype>();
+            global::StarEcs.Ecs.DestroyBuffered(entity);
+            global::StarEcs.Ecs.Replay<RecordingWorld>();
+            var afterFirstReplay = ArchetypeState<RecordingWorld, PlainArchetype>.ActiveCount;
+            global::StarEcs.Ecs.Replay<RecordingWorld>();
+
+            Assert.AreEqual(1, afterFirstReplay);
+            Assert.AreEqual(2, ArchetypeState<RecordingWorld, PlainArchetype>.ActiveCount);
+        }
+
+        [TestMethod]
         public void Replay_DestructorSpawnsDirectly_Throws()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SpawnGuardWorld>();
@@ -156,5 +173,7 @@ public sealed partial class EcsTest
         private readonly struct CapacityWorld : IWorld;
 
         private readonly struct SpawnGuardWorld : IWorld;
+
+        private readonly struct RecordingWorld : IWorld;
     }
 }

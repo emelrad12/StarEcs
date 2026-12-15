@@ -55,7 +55,7 @@ public sealed class MutationBufferTest
             Entity<DiedWorld> entity = plain;
             global::StarEcs.Ecs.Destroy(plain);
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DiedWorld>([ReplayCommands.Destroy(entity)]));
+            Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<DiedWorld>([ReplayCommands.Destroy(entity)]));
         }
 
         [TestMethod]
@@ -65,7 +65,7 @@ public sealed class MutationBufferTest
             var plain = global::StarEcs.Ecs.Spawn<DuplicateWorld, PlainArchetype>();
             Entity<DuplicateWorld> entity = plain;
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<DuplicateWorld>([ReplayCommands.Destroy(plain), ReplayCommands.Destroy(entity)]));
+            Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<DuplicateWorld>([ReplayCommands.Destroy(plain)], [ReplayCommands.Destroy(entity)]));
             Assert.IsTrue(plain.IsAlive);
         }
 
@@ -74,7 +74,7 @@ public sealed class MutationBufferTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<NoneWorld>();
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => MutationReplay.Execute<NoneWorld>([ReplayCommands.Destroy(default(Entity).As<NoneWorld>())]));
+            Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<NoneWorld>([ReplayCommands.Destroy(default(Entity).As<NoneWorld>())]));
         }
 
         private readonly struct DiedWorld : IWorld;
@@ -89,4 +89,11 @@ public sealed class MutationBufferTest
 file static class ReplayCommands
 {
     internal static MutationCommand Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity => MutationCommand.ForDestroy(entity.ArchetypeId, entity.Slot, entity.Generation);
+
+    /// <summary>Validates and applies the commands as one run per array, as a buffer replays one run per chunk.</summary>
+    internal static void Execute<TWorld>(params MutationCommand[][] runs) where TWorld : struct, IWorld
+    {
+        ReadOnlySpan<ReadOnlyMemory<MutationCommand>> memories = [.. runs.Select(run => new ReadOnlyMemory<MutationCommand>(run))];
+        MutationReplay.Apply<TWorld>(memories, MutationReplay.Validate<TWorld>(memories));
+    }
 }
