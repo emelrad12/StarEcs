@@ -1,17 +1,18 @@
-using System.Collections.Concurrent;
 using System.Reflection;
 
 namespace StarEcs;
 
 public sealed class UpdateRuntime : IDisposable
 {
-    private readonly Dictionary<UpdatesRules, FramePlan> _profiles;
+    private readonly Dictionary<UpdatesRules, UpdateTick> _profiles;
+    private readonly ManualResetEventSlim _finished;
     private int _state;
 
-    private UpdateRuntime(ManagerBag managers, Dictionary<UpdatesRules, FramePlan> profiles)
+    private UpdateRuntime(ManagerBag managers, Dictionary<UpdatesRules, UpdateTick> profiles, ManualResetEventSlim finished)
     {
         Managers = managers;
         _profiles = profiles;
+        _finished = finished;
     }
 
     public ManagerBag Managers { get; }
@@ -81,14 +82,15 @@ public sealed class UpdateRuntime : IDisposable
                 byStage[stage].Add(method.CreateDelegate<Action<UpdateContext>>(bag.Get(manager)));
             }
 
-            var framePlans = new Dictionary<UpdatesRules, FramePlan>();
+            var finished = new ManualResetEventSlim(false);
+            var ticks = new Dictionary<UpdatesRules, UpdateTick>();
             foreach (var (rules, plan) in compiled)
             {
                 Action<UpdateContext>[][] callbacks = plan.StageTypes.Select(stage => byStage[stage].ToArray()).ToArray();
-                framePlans.Add(rules, new FramePlan(plan, callbacks));
+                ticks.Add(rules, new UpdateTick(plan, callbacks, finished));
             }
 
-            return new UpdateRuntime(bag, framePlans);
+            return new UpdateRuntime(bag, ticks, finished);
         }
         catch (Exception failure)
         {
@@ -112,99 +114,32 @@ public sealed class UpdateRuntime : IDisposable
         return (stages, [.. TypeHelper.GetAllTypesWithAttributeIn<IsManagerAttribute>(assemblies)]);
     }
 
-    public Task RunTickAsync(UpdatesRules rules, UpdateContext context)
+    /// <summary>
+    /// Runs one tick of a registered profile and returns once it has finished (update runtime tick spec D2). The calling thread runs update methods itself;
+    /// methods ready at the same time as one it runs go to the .NET thread pool (D1). If any method throws, methods already running finish, the rest are
+    /// skipped, this throws an <see cref="AggregateException"/> holding every failure, and the runtime refuses later ticks (D3).
+    /// </summary>
+    public void RunTick(UpdatesRules rules, UpdateContext context)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(context);
-        if (!_profiles.TryGetValue(rules, out FramePlan? plan)) throw new InvalidOperationException("This update profile was not registered at startup.");
+        if (!_profiles.TryGetValue(rules, out UpdateTick? tick)) throw new InvalidOperationException("This update profile was not registered at startup.");
         int state = Interlocked.CompareExchange(ref _state, 1, 0);
         if (state != 0) throw new InvalidOperationException(state == 1 ? "An update tick is already running." : "The update runtime is faulted or disposed.");
-        return RunTickCoreAsync(plan, context);
-    }
 
-    private async Task RunTickCoreAsync(FramePlan plan, UpdateContext context)
-    {
+        AggregateException? failure;
         try
         {
-            await ExecuteAsync(plan, context).ConfigureAwait(false);
-            Volatile.Write(ref _state, 0);
+            failure = tick.Run(context);
         }
         catch
         {
             Volatile.Write(ref _state, 2);
             throw;
         }
-    }
 
-    private static async Task ExecuteAsync(FramePlan frame, UpdateContext context)
-    {
-        StagePlan plan = frame.Plan;
-        var signals = Enumerable.Range(0, plan.Prerequisites.Length)
-            .Select(_ => new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
-        var failures = new ConcurrentQueue<Exception>();
-        var failureLock = new object();
-        bool failed = false;
-
-        Task WaitFor(int eventId) => Task.WhenAll(plan.Prerequisites[eventId].Select(predecessor => signals[predecessor].Task));
-
-        async Task RunStageAsync(int stageIndex)
-        {
-            int start = stageIndex * 3;
-            int updated = start + 1;
-            int finished = start + 2;
-            try
-            {
-                await WaitFor(start).ConfigureAwait(false);
-                lock (failureLock)
-                {
-                    if (failed) throw new OperationCanceledException("The update tick has failed.");
-                    signals[start].TrySetResult(true);
-                }
-
-                Task[] methods = frame.Callbacks[stageIndex].Select(callback => Task.Run(() =>
-                {
-                    lock (failureLock) { if (failed) return; }
-                    try { callback(context); }
-                    catch (Exception exception)
-                    {
-                        failures.Enqueue(exception);
-                        lock (failureLock) { failed = true; }
-                        throw;
-                    }
-                })).ToArray();
-                await Task.WhenAll(methods).ConfigureAwait(false);
-                lock (failureLock)
-                {
-                    if (failed) throw new OperationCanceledException("The update tick has failed.");
-                    signals[updated].TrySetResult(true);
-                }
-
-                await WaitFor(finished).ConfigureAwait(false);
-                lock (failureLock)
-                {
-                    if (failed) throw new OperationCanceledException("The update tick has failed.");
-                    signals[finished].TrySetResult(true);
-                }
-            }
-            catch (Exception exception)
-            {
-                lock (failureLock)
-                {
-                    if (!failed) failures.Enqueue(exception);
-                    failed = true;
-                }
-
-                signals[start].TrySetException(exception);
-                signals[updated].TrySetException(exception);
-                signals[finished].TrySetException(exception);
-            }
-        }
-
-        Task[] stages = Enumerable.Range(0, plan.StageTypes.Length).Select(RunStageAsync).ToArray();
-        await Task.WhenAll(stages).ConfigureAwait(false);
-        try { await Task.WhenAll(signals.Select(signal => signal.Task)).ConfigureAwait(false); }
-        catch { /* Callback failures are reported below; this observes all event-task failures. */ }
-        if (!failures.IsEmpty) throw new AggregateException("One or more update methods failed.", failures);
+        Volatile.Write(ref _state, failure is null ? 0 : 2);
+        if (failure is not null) throw failure;
     }
 
     public void Dispose()
@@ -217,8 +152,7 @@ public sealed class UpdateRuntime : IDisposable
             if (Interlocked.CompareExchange(ref _state, 3, state) == state) break;
         }
 
+        _finished.Dispose();
         Managers.Dispose();
     }
-
-    private sealed record FramePlan(StagePlan Plan, Action<UpdateContext>[][] Callbacks);
 }

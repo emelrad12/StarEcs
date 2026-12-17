@@ -8,7 +8,7 @@ namespace StarEcs.Tests.Updates;
 public sealed class UpdateRuntimeTests
 {
     [TestMethod]
-    public async Task Stage_phases_run_before_manager_in_and_after_in_order()
+    public void Stage_phases_run_before_manager_in_and_after_in_order()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         using var runtime = UpdateRuntime.CreateFromTypes(
@@ -16,7 +16,7 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<string>());
 
-        await runtime.RunTickAsync(rules, context);
+        runtime.RunTick(rules, context);
 
         CollectionAssert.AreEqual(new[] { "before", "base", "in", "after" }, context.Get<ConcurrentQueue<string>>().ToArray());
     }
@@ -30,7 +30,7 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(gate);
 
-        Task tick = runtime.RunTickAsync(rules, context);
+        Task tick = StartTick(runtime, rules, context);
         try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
         finally { gate.Release.Set(); }
         await tick;
@@ -45,10 +45,96 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(gate);
 
-        Task tick = runtime.RunTickAsync(rules, context);
+        Task tick = StartTick(runtime, rules, context);
         try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
         finally { gate.Release.Set(); }
         await tick;
+    }
+
+    [TestMethod]
+    public void RunTick_OneStage_RunsMethodOnCallingThread()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ThreadRecordingManager)], rules);
+        var context = new UpdateContext();
+        context.Set(new ConcurrentQueue<int>());
+
+        runtime.RunTick(rules, context);
+
+        CollectionAssert.AreEqual(new[] { Environment.CurrentManagedThreadId }, context.Get<ConcurrentQueue<int>>().ToArray());
+    }
+
+    [TestMethod]
+    public void RunTick_ChainedStages_RunEveryMethodOnCallingThread()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        using var runtime = UpdateRuntime.CreateFromTypes(
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseThreadManager)], rules);
+        var context = new UpdateContext();
+        context.Set(new ConcurrentQueue<int>());
+
+        runtime.RunTick(rules, context);
+
+        int caller = Environment.CurrentManagedThreadId;
+        CollectionAssert.AreEqual(new[] { caller, caller, caller, caller }, context.Get<ConcurrentQueue<int>>().ToArray());
+    }
+
+    [TestMethod]
+    public async Task RunTick_TwoMethodsInOneStage_CallingThreadRunsOneAndPoolRunsTheOther()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], rules);
+        using var gate = new UpdateGate(2);
+        var context = new UpdateContext();
+        context.Set(gate);
+        int caller = 0;
+
+        Task tick = Task.Run(() =>
+        {
+            caller = Environment.CurrentManagedThreadId;
+            runtime.RunTick(rules, context);
+        });
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        finally { gate.Release.Set(); }
+        await tick;
+
+        int[] threads = gate.Threads.ToArray();
+        Assert.HasCount(2, threads);
+        Assert.AreEqual(1, threads.Count(thread => thread == caller));
+        Assert.AreNotEqual(threads[0], threads[1]);
+    }
+
+    [TestMethod]
+    public void RunTick_SteadyState_AllocatesNothingOnCallingThread()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        using var runtime = UpdateRuntime.CreateFromTypes(
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(EmptyPhaseManager)], rules);
+        var context = new UpdateContext();
+        for (int tick = 0; tick < 100; tick++) runtime.RunTick(rules, context);
+
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int tick = 0; tick < 100; tick++) runtime.RunTick(rules, context);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.AreEqual(0L, allocated);
+    }
+
+    [TestMethod]
+    public async Task RunTick_TwoMethodsFail_ThrowsBothFailures()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(TwoFailuresManager)], rules);
+        using var gate = new UpdateGate(2);
+        var context = new UpdateContext();
+        context.Set(gate);
+
+        Task tick = StartTick(runtime, rules, context);
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        finally { gate.Release.Set(); }
+        AggregateException failure = await Assert.ThrowsExactlyAsync<AggregateException>(() => tick);
+
+        CollectionAssert.AreEquivalent(new[] { "first failed", "second failed" }, failure.InnerExceptions.Select(inner => inner.Message).ToArray());
     }
 
     [TestMethod]
@@ -61,14 +147,14 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(gate);
 
-        Task tick = runtime.RunTickAsync(rules, context);
+        Task tick = StartTick(runtime, rules, context);
         try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
         finally { gate.Release.Set(); }
         await tick;
     }
 
     [TestMethod]
-    public async Task Stage_with_two_relations_executes_once_after_both_bases()
+    public void Stage_with_two_relations_executes_once_after_both_bases()
     {
         var rules = new UpdatesRules(typeof(JoinBaseA), typeof(JoinBaseB));
         using var runtime = UpdateRuntime.CreateFromTypes(
@@ -76,7 +162,7 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<string>());
 
-        await runtime.RunTickAsync(rules, context);
+        runtime.RunTick(rules, context);
 
         CollectionAssert.AreEquivalent(new[] { "A", "B", "join" }, context.Get<ConcurrentQueue<string>>().ToArray());
         Assert.AreEqual("join", context.Get<ConcurrentQueue<string>>().Last());
@@ -157,11 +243,11 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(gate);
 
-        Task first = runtime.RunTickAsync(rules, context);
+        Task first = StartTick(runtime, rules, context);
         try
         {
             Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10)));
-            await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.RunTickAsync(rules, new UpdateContext()));
+            Assert.ThrowsExactly<InvalidOperationException>(() => runtime.RunTick(rules, new UpdateContext()));
         }
         finally { gate.Release.Set(); }
         await first;
@@ -176,7 +262,7 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(gate);
 
-        Task tick = runtime.RunTickAsync(rules, context);
+        Task tick = StartTick(runtime, rules, context);
         try
         {
             Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10)));
@@ -196,7 +282,7 @@ public sealed class UpdateRuntimeTests
         var context = new UpdateContext();
         context.Set(gate);
 
-        Task tick = runtime.RunTickAsync(rules, context);
+        Task tick = StartTick(runtime, rules, context);
         try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
         finally { gate.Release.Set(); }
 
@@ -206,7 +292,7 @@ public sealed class UpdateRuntimeTests
         Assert.IsNotNull(failure);
         Assert.AreEqual(1, gate.Finished);
         Assert.AreEqual(0, gate.InStageCalls);
-        await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => runtime.RunTickAsync(rules, new UpdateContext()));
+        Assert.ThrowsExactly<InvalidOperationException>(() => runtime.RunTick(rules, new UpdateContext()));
     }
 
     [TestMethod]
@@ -218,16 +304,19 @@ public sealed class UpdateRuntimeTests
     }
 
     [TestMethod]
-    public async Task Manager_from_another_assembly_runs_in_its_stage()
+    public void Manager_from_another_assembly_runs_in_its_stage()
     {
         var rules = new UpdatesRules(typeof(ModStage));
         using var runtime = UpdateRuntime.CreateFromTypes([typeof(ModStage)], [typeof(ModManager)], rules);
         var context = new UpdateContext();
 
-        await runtime.RunTickAsync(rules, context);
+        runtime.RunTick(rules, context);
 
         Assert.IsTrue(context.TryGet<ModMarker>(out _));
     }
+
+    /// <summary>Runs a tick on a thread of its own: the ticking thread runs a method itself, so a test that holds methods on a gate must not tick on its own thread.</summary>
+    private static Task StartTick(UpdateRuntime runtime, UpdatesRules rules, UpdateContext context) => Task.Run(() => runtime.RunTick(rules, context));
 
     [IsStage] private sealed class BaseStage;
     [IsStageThatUpdatesBefore(typeof(BaseStage))] private sealed class BeforeStage;
@@ -259,6 +348,54 @@ public sealed class UpdateRuntimeTests
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("base");
         [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("in");
         [UpdatesIn(typeof(AfterStage))] private void After(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("after");
+    }
+
+    [IsManager]
+    private sealed class PhaseThreadManager
+    {
+        public PhaseThreadManager(ManagerBag managers) { }
+        [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(AfterStage))] private void After(UpdateContext context) => Record(context);
+        private static void Record(UpdateContext context) => context.Get<ConcurrentQueue<int>>().Enqueue(Environment.CurrentManagedThreadId);
+    }
+
+    [IsManager]
+    private sealed class EmptyPhaseManager
+    {
+        public EmptyPhaseManager(ManagerBag managers) { }
+        [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) { }
+        [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) { }
+        [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) { }
+        [UpdatesIn(typeof(AfterStage))] private void After(UpdateContext context) { }
+    }
+
+    [IsManager]
+    private sealed class ThreadRecordingManager
+    {
+        public ThreadRecordingManager(ManagerBag managers) { }
+        [UpdatesIn(typeof(ConcurrentStage))] private void Update(UpdateContext context) => context.Get<ConcurrentQueue<int>>().Enqueue(Environment.CurrentManagedThreadId);
+    }
+
+    [IsManager]
+    private sealed class TwoFailuresManager
+    {
+        public TwoFailuresManager(ManagerBag managers) { }
+
+        [UpdatesIn(typeof(ConcurrentStage))]
+        private void First(UpdateContext context)
+        {
+            context.Get<UpdateGate>().EnterAndWait();
+            throw new InvalidOperationException("first failed");
+        }
+
+        [UpdatesIn(typeof(ConcurrentStage))]
+        private void Second(UpdateContext context)
+        {
+            context.Get<UpdateGate>().EnterAndWait();
+            throw new InvalidOperationException("second failed");
+        }
     }
 
     [IsManager]
@@ -362,9 +499,11 @@ public sealed class UpdateRuntimeTests
         public ManualResetEventSlim Release { get; } = new(false);
         public int Finished;
         public int InStageCalls;
+        public ConcurrentQueue<int> Threads { get; } = new();
 
         public void EnterAndWait()
         {
+            Threads.Enqueue(Environment.CurrentManagedThreadId);
             Entered.Signal();
             Release.Wait();
         }

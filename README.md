@@ -226,10 +226,10 @@ var rules = new UpdatesRules(typeof(SimulationStage));
 using var updates = UpdateRuntime.Create(rules);
 var context = new UpdateContext();
 context.Set(new FrameTime(1 / 60f));
-await updates.RunTickAsync(rules, context);
+updates.RunTick(rules, context);
 ```
 
-The methods in one stage run concurrently. Related stages run before, inside or after the stage they name, and stages unrelated to each other run in parallel.
+`RunTick` blocks until the tick has finished. The calling thread runs methods itself and hands the methods ready alongside them to the .NET thread pool, so a tick allocates nothing and a chain of stages never leaves one thread. The methods in one stage run concurrently. Related stages run before, inside or after the stage they name, and stages unrelated to each other run in parallel.
 
 ## Things to know
 
