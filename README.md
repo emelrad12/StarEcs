@@ -1,6 +1,6 @@
 # StarEcs
 
-StarEcs is a parallel entity component system for .NET 10, built to iterate over large, mostly stable entity populations as fast as possible.
+StarEcs is a parallel entity component system for .NET 11, built to iterate over large, mostly stable entity populations as fast as possible.
 
 You write a function that handles one entity. A source generator turns it into a job that runs across all cores on StarEcs's own work-stealing scheduler. The hot path has no reflection, boxing, virtual dispatch or per-entity allocation.
 
@@ -21,7 +21,7 @@ You write a function that handles one entity. A source generator turns it into a
 
 ## Requirements
 
-- .NET 10 on x64.
+- .NET 11 on x64.
 - A CPU that supports x86-64-v3, which includes AVX2, BMI1, BMI2, FMA, F16C, LZCNT and MOVBE. StarEcs uses these instructions directly, with no fallback, and refuses to start without them.
 
 ## Setup
