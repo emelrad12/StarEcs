@@ -17,14 +17,21 @@ internal sealed class RuntimeSchema
         Archetypes = archetypes;
         Worlds = worlds;
         _byType = archetypes.ToDictionary(archetype => archetype.Type);
+        ArchetypeTypes = [.. archetypes.Select(archetype => archetype.Type)];
         _worldIds = worlds.ToDictionary(world => world.Type, world => world.Id);
     }
 
     /// <summary>The archetypes, indexed by runtime id: the ordinal order of their full names.</summary>
     internal IReadOnlyList<ArchetypeDescriptor> Archetypes { get; }
 
+    /// <summary>The archetype types, indexed by runtime id.</summary>
+    internal IReadOnlyList<Type> ArchetypeTypes { get; }
+
     /// <summary>The worlds, indexed by runtime id: the ordinal order of their full names.</summary>
     internal IReadOnlyList<WorldDescriptor> Worlds { get; }
+
+    /// <summary>The archetype's descriptor, or null when it is not in the schema.</summary>
+    internal ArchetypeDescriptor? Find(Type archetype) => _byType.GetValueOrDefault(archetype);
 
     /// <summary>The archetype's runtime id, or -1 when it is not in the schema.</summary>
     internal int GetId(Type archetype) => _byType.TryGetValue(archetype, out ArchetypeDescriptor? descriptor) ? descriptor.Id : -1;

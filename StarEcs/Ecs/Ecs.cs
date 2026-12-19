@@ -42,6 +42,19 @@ public static class Ecs
 
     public static void Dispose() => ProgramState.Dispose();
 
+    /// <summary>Every archetype in the schema, in runtime id order: the ordinal order of their full names. Throws while StarEcs is not initialized.</summary>
+    public static IReadOnlyList<Type> Archetypes => ProgramState.Schema.ArchetypeTypes;
+
+    /// <summary>
+    /// The components of <paramref name="archetype"/> in the schema, however they arrived (directly, through groups or through <see cref="PartOfAttribute"/>),
+    /// in the ordinal order of their full names. Throws while StarEcs is not initialized, and for an archetype outside the schema.
+    /// </summary>
+    public static IReadOnlyList<Type> GetComponents(Type archetype)
+    {
+        ArgumentNullException.ThrowIfNull(archetype);
+        return (ProgramState.Schema.Find(archetype) ?? throw new ArgumentException($"{archetype.FullName} is not an archetype of the schema.", nameof(archetype))).Components;
+    }
+
     /// <summary>Creates the world. A world outside the schema throws before anything is created.</summary>
     public static WorldLifetime<TWorld> CreateWorld<TWorld>() where TWorld : struct, IWorld
     {
