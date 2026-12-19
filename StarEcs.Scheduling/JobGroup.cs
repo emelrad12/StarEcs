@@ -28,10 +28,7 @@ public sealed class JobGroup
         var state = Volatile.Read(ref _state);
         while (true)
         {
-            if ((state & ClosedBit) != 0)
-            {
-                throw new ObjectDisposedException(nameof(JobGroup));
-            }
+            ObjectDisposedException.ThrowIf((state & ClosedBit) != 0, this);
 
             var observed = Interlocked.CompareExchange(ref _state, state + 1, state);
             if (observed == state)
@@ -80,10 +77,7 @@ public sealed class JobGroup
     /// <summary>Closes the group to new jobs, waits for the jobs it has and reports their failures. Closing a closed group throws.</summary>
     public void CompleteAndClose()
     {
-        if ((Interlocked.Or(ref _state, ClosedBit) & ClosedBit) != 0)
-        {
-            throw new ObjectDisposedException(nameof(JobGroup));
-        }
+        ObjectDisposedException.ThrowIf((Interlocked.Or(ref _state, ClosedBit) & ClosedBit) != 0, this);
 
         try
         {

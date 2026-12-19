@@ -117,10 +117,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
 
     private void ThrowIfDisposed()
     {
-        if (_disposal.IsConsumed)
-        {
-            throw new ObjectDisposedException(nameof(MutationBuffer<TWorld>));
-        }
+        ObjectDisposedException.ThrowIf(_disposal.IsConsumed, this);
 
         if (Volatile.Read(ref _worldLifetimeEnded) != 0)
         {

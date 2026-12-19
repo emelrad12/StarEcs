@@ -417,9 +417,6 @@ internal sealed class OneShotDisposal
 
     internal void Consume()
     {
-        if (Interlocked.Exchange(ref _consumed, 1) != 0)
-        {
-            throw new ObjectDisposedException(nameof(OneShotDisposal));
-        }
+        ObjectDisposedException.ThrowIf(Interlocked.Exchange(ref _consumed, 1) != 0, this);
     }
 }

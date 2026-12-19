@@ -24,7 +24,7 @@ internal readonly record struct SchedulerAffinityPlan(
     ThreadAffinityTarget DirectWorkerTarget,
     ThreadAffinityTarget? ConcurrentWorkerTarget = null);
 
-internal static unsafe class SchedulerAffinityDetector
+internal static unsafe partial class SchedulerAffinityDetector
 {
     private const int RelationCache = 2;
     private const int RelationProcessorCore = 0;
@@ -271,18 +271,18 @@ internal static unsafe class SchedulerAffinityDetector
         return ebx == 0x68747541 && edx == 0x69746E65 && ecx == 0x444D4163;
     }
 
-    private static class NativeMethods
+    private static partial class NativeMethods
     {
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool GetLogicalProcessorInformationEx(
+        internal static partial bool GetLogicalProcessorInformationEx(
             int relationshipType,
             void* buffer,
             ref uint returnedLength);
     }
 }
 
-internal static class SchedulerAffinity
+internal static partial class SchedulerAffinity
 {
     internal static WindowsGroupAffinity ApplyToCurrentThread(ThreadAffinityTarget target)
     {
@@ -331,14 +331,14 @@ internal static class SchedulerAffinity
         private readonly ushort _reserved2;
     }
 
-    private static class NativeMethods
+    private static partial class NativeMethods
     {
-        [DllImport("kernel32.dll")]
-        internal static extern nint GetCurrentThread();
+        [LibraryImport("kernel32.dll")]
+        internal static partial nint GetCurrentThread();
 
-        [DllImport("kernel32.dll", SetLastError = true)]
+        [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static extern bool SetThreadGroupAffinity(
+        internal static partial bool SetThreadGroupAffinity(
             nint thread,
             in WindowsGroupAffinity groupAffinity,
             out WindowsGroupAffinity previousGroupAffinity);

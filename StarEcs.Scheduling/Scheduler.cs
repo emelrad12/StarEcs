@@ -137,10 +137,7 @@ public static unsafe partial class Scheduler
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(nanoseconds);
 
         var engine = Engine;
-        if (!ReferenceEquals(group.Engine, engine))
-        {
-            throw new ObjectDisposedException(nameof(JobGroup));
-        }
+        ObjectDisposedException.ThrowIf(!ReferenceEquals(group.Engine, engine), group);
 
         group.ThrowPendingFailures();
         var state = JobState.Rent(group, job);

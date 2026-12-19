@@ -91,7 +91,7 @@ public sealed class ManagerBag : IDisposable
 
     internal object Get(Type type)
     {
-        if (_disposed) throw new ObjectDisposedException(nameof(ManagerBag));
+        ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(type);
         if (_constructing is not null && !_dependencies[_constructing].Contains(type))
         {
