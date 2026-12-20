@@ -41,23 +41,42 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     public bool Has<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        return ArchetypeTable<TComponent, TComponent>.Find(_worldId, _archetypeId) is not null;
+        return Columnar<TComponent>.IsColumnar
+            ? ArchetypeTable<TComponent, ColumnSet>.Find(_worldId, _archetypeId) is not null
+            : ArchetypeTable<TComponent, TComponent[]>.Find(_worldId, _archetypeId) is not null;
     }
 
     /// <inheritdoc />
     public ref TComponent Get<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        TComponent[] items = ArchetypeTable<TComponent, TComponent>.Find(_worldId, _archetypeId) ??
+        if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
+        TComponent[] items = ArchetypeTable<TComponent, TComponent[]>.Find(_worldId, _archetypeId) ??
             throw new InvalidOperationException($"The entity's archetype has no {typeof(TComponent)} component.");
         return ref items[_slot];
     }
 
     /// <inheritdoc />
+    public void Set<TComponent>(in TComponent value) where TComponent : struct
+    {
+        if (Columnar<TComponent>.IsColumnar)
+        {
+            Columnar<TComponent>.Store(GeneratedColumns.Locate<TComponent>(this), value);
+            return;
+        }
+
+        Get<TComponent>() = value;
+    }
+
+    /// <inheritdoc />
+    public TComponent Read<TComponent>() where TComponent : struct =>
+        Columnar<TComponent>.IsColumnar ? Columnar<TComponent>.Load(GeneratedColumns.Locate<TComponent>(this)) : Get<TComponent>();
+
+    /// <inheritdoc />
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        return ArchetypeTable<TTag, ulong>.Find(_worldId, _archetypeId) is not null;
+        return ArchetypeTable<TTag, ulong[]>.Find(_worldId, _archetypeId) is not null;
     }
 
     /// <inheritdoc />
@@ -177,7 +196,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     private ref ulong TagWord<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        ulong[] words = ArchetypeTable<TTag, ulong>.Find(_worldId, _archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
+        ulong[] words = ArchetypeTable<TTag, ulong[]>.Find(_worldId, _archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
         return ref TagBits.Word(words, _slot);
     }
 
@@ -237,23 +256,42 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     public bool Has<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        return ArchetypeTable<TWorld, TComponent, TComponent>.Find(_archetypeId) is not null;
+        return Columnar<TComponent>.IsColumnar
+            ? ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(_archetypeId) is not null
+            : ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(_archetypeId) is not null;
     }
 
     /// <summary>The component's slot. Throws when the entity's archetype lacks <typeparamref name="TComponent"/>.</summary>
     public ref TComponent Get<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        TComponent[] items = ArchetypeTable<TWorld, TComponent, TComponent>.Find(_archetypeId) ??
+        if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
+        TComponent[] items = ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(_archetypeId) ??
             throw new InvalidOperationException($"The entity's archetype has no {typeof(TComponent)} component.");
         return ref items[_slot];
     }
 
     /// <inheritdoc />
+    public void Set<TComponent>(in TComponent value) where TComponent : struct
+    {
+        if (Columnar<TComponent>.IsColumnar)
+        {
+            Columnar<TComponent>.Store(GeneratedColumns.Locate<TWorld, TComponent>(this), value);
+            return;
+        }
+
+        Get<TComponent>() = value;
+    }
+
+    /// <inheritdoc />
+    public TComponent Read<TComponent>() where TComponent : struct =>
+        Columnar<TComponent>.IsColumnar ? Columnar<TComponent>.Load(GeneratedColumns.Locate<TWorld, TComponent>(this)) : Get<TComponent>();
+
+    /// <inheritdoc />
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        return ArchetypeTable<TWorld, TTag, ulong>.Find(_archetypeId) is not null;
+        return ArchetypeTable<TWorld, TTag, ulong[]>.Find(_archetypeId) is not null;
     }
 
     /// <inheritdoc />
@@ -320,7 +358,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     private ref ulong TagWord<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        ulong[] words = ArchetypeTable<TWorld, TTag, ulong>.Find(_archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
+        ulong[] words = ArchetypeTable<TWorld, TTag, ulong[]>.Find(_archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
         return ref TagBits.Word(words, _slot);
     }
 }
@@ -354,17 +392,41 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     public bool Has<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        return ArchetypeTable<TWorld, TComponent, TComponent>.Find(ArchetypeId<TArchetype>.Get()) is not null;
+        return Columnar<TComponent>.IsColumnar
+            ? ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(ArchetypeId<TArchetype>.Get()) is not null
+            : ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(ArchetypeId<TArchetype>.Get()) is not null;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ref TComponent Get<TComponent>() where TComponent : struct => ref ComponentArray<TWorld, TArchetype, TComponent>.GetUnchecked(_slot);
+    public ref TComponent Get<TComponent>() where TComponent : struct
+    {
+        if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
+        return ref ComponentArray<TWorld, TArchetype, TComponent>.GetUnchecked(_slot);
+    }
+
+    /// <summary>Writes the whole component, unchecked like <see cref="Get{TComponent}"/>: the analyzer proves the archetype has it (SECS005).</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Set<TComponent>(in TComponent value) where TComponent : struct
+    {
+        if (Columnar<TComponent>.IsColumnar)
+        {
+            Columnar<TComponent>.Store(GeneratedColumns.Locate<TWorld, TArchetype, TComponent>(this), value);
+            return;
+        }
+
+        Get<TComponent>() = value;
+    }
+
+    /// <summary>A copy of the whole component, unchecked like <see cref="Get{TComponent}"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public TComponent Read<TComponent>() where TComponent : struct =>
+        Columnar<TComponent>.IsColumnar ? Columnar<TComponent>.Load(GeneratedColumns.Locate<TWorld, TArchetype, TComponent>(this)) : Get<TComponent>();
 
     /// <summary>Whether <typeparamref name="TArchetype"/> declares <typeparamref name="TTag"/>. A none handle throws, as on every handle (C12).</summary>
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        return ArchetypeTable<TWorld, TTag, ulong>.Find(ArchetypeId<TArchetype>.Get()) is not null;
+        return ArchetypeTable<TWorld, TTag, ulong[]>.Find(ArchetypeId<TArchetype>.Get()) is not null;
     }
 
     /// <summary>

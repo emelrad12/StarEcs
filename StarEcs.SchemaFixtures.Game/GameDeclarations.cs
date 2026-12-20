@@ -17,7 +17,7 @@ public struct GameHealth
     public int Value;
 }
 
-[PartOf(typeof(GameShip))]
+[Component, PartOf(typeof(GameShip))]
 public struct GameCargo
 {
     public int Units;

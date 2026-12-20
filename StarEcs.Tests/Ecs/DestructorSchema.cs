@@ -9,7 +9,7 @@ public struct DestructibleArchetype : IArchetype;
 /// <summary>An archetype without destructors.</summary>
 public struct PlainArchetype : IArchetype;
 
-[PartOf(typeof(DestructibleArchetype))]
+[Component, PartOf(typeof(DestructibleArchetype))]
 public struct FirstDestructor : IComponentDestructor
 {
     public Delegate? Behavior;
@@ -18,7 +18,7 @@ public struct FirstDestructor : IComponentDestructor
         ((DestroyAction<TWorld>?)Behavior)?.Invoke(entity, context);
 }
 
-[PartOf(typeof(DestructibleArchetype))]
+[Component, PartOf(typeof(DestructibleArchetype))]
 public struct SecondDestructor : IComponentDestructor
 {
     public Delegate? Behavior;
@@ -27,7 +27,7 @@ public struct SecondDestructor : IComponentDestructor
         ((DestroyAction<TWorld>?)Behavior)?.Invoke(entity, context);
 }
 
-[PartOf(typeof(DestructibleArchetype), typeof(PlainArchetype))]
+[Component, PartOf(typeof(DestructibleArchetype), typeof(PlainArchetype))]
 public struct DestructorPayload
 {
     public int Value;

@@ -28,6 +28,18 @@ internal enum QueryParameterKind
 
     /// <summary>A vectorized query's <c>QueryBatch&lt;TWorld, TArchetype&gt;</c>, with typed handles.</summary>
     TypedBatch,
+
+    /// <summary>A per-entity query's columnar component as its writable <c>Ref</c> view (columnar components spec C5).</summary>
+    RefView,
+
+    /// <summary>A per-entity query's columnar component as its <c>ReadOnlyRef</c> view.</summary>
+    ReadOnlyRefView,
+
+    /// <summary>A vectorized query's columnar component as its writable <c>Columns</c> view.</summary>
+    ColumnsView,
+
+    /// <summary>A vectorized query's columnar component as its <c>ReadOnlyColumns</c> view.</summary>
+    ReadOnlyColumnsView,
 }
 
 /// <summary>A query read from its method, still as symbols. <see cref="QueryReader"/> creates one only for a query whose shape is valid.</summary>
@@ -72,7 +84,10 @@ internal sealed class QueryParameterDeclaration(IParameterSymbol parameter, Quer
 
     internal QueryParameterKind Kind { get; } = kind;
 
-    /// <summary>The component a parameter binds: its own type for <c>in</c> and <c>ref</c>, the element type for a span; null for any other parameter.</summary>
+    /// <summary>
+    /// The component a parameter binds: its own type for <c>in</c> and <c>ref</c>, the element type for a span, the columnar component for one of its views;
+    /// null for any other parameter.
+    /// </summary>
     internal ITypeSymbol? Component { get; } = component;
 }
 
@@ -147,6 +162,19 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         var isValid = true;
         foreach (var parameter in method.Parameters)
         {
+            if (StarEcsSymbols.GetColumnarView(parameter.Type) is { } view)
+            {
+                var kind = ReadView(method, parameter, view.Component, view.Name, vectorized);
+                if (kind is null || !ReadComponent(method, parameter, view.Component, archetypes, without, components))
+                {
+                    isValid = false;
+                    continue;
+                }
+
+                parameters.Add(new(parameter, kind.Value, view.Component));
+                continue;
+            }
+
             if (StarEcsSymbols.IsQueryBatch(parameter.Type))
             {
                 var batch = ReadBatch(method, parameter, archetypes, vectorized, hasBatch);
@@ -171,7 +199,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
                 }
 
                 var element = ((INamedTypeSymbol)parameter.Type).TypeArguments[0];
-                if (!ReadComponent(method, parameter, element, archetypes, without, components))
+                if (IsColumnarStructWay(method, parameter, element) || !ReadComponent(method, parameter, element, archetypes, without, components))
                 {
                     isValid = false;
                     continue;
@@ -219,7 +247,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
             if (parameter.RefKind is RefKind.In or RefKind.Ref)
             {
-                if (!ReadComponent(method, parameter, parameter.Type, archetypes, without, components))
+                if (IsColumnarStructWay(method, parameter, parameter.Type) || !ReadComponent(method, parameter, parameter.Type, archetypes, without, components))
                 {
                     isValid = false;
                     continue;
@@ -260,6 +288,49 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         }
 
         return isValid ? new(method, archetypes, without, tagFilters, parameters.ToArray(), vectorSize) : null;
+    }
+
+    /// <summary>
+    /// The kind of a columnar view parameter: by value, <c>Ref</c> or <c>ReadOnlyRef</c> in a per-entity query and <c>Columns</c> or <c>ReadOnlyColumns</c> in a
+    /// vectorized one (columnar components spec C5). Null after reporting a violation (SECS008, SECS019).
+    /// </summary>
+    private QueryParameterKind? ReadView(IMethodSymbol method, IParameterSymbol parameter, INamedTypeSymbol component, string view, bool vectorized)
+    {
+        if (parameter.RefKind != RefKind.None)
+        {
+            ReportInvalidQueryParameter(method, parameter, $"a columnar view is passed by value, as {component.Name}.{view}");
+            return null;
+        }
+
+        var isVectorView = view is "Columns" or "ReadOnlyColumns";
+        if (isVectorView != vectorized)
+        {
+            var expected = vectorized ? $"{component.Name}.Columns or {component.Name}.ReadOnlyColumns" : $"{component.Name}.Ref or {component.Name}.ReadOnlyRef";
+            Report(Diagnostics.ColumnarViewForm, GetLocation(parameter), method.ToDisplayString(), parameter.Name, $"{component.Name}.{view}",
+                vectorized ? "[VectorizedQuery]" : "[Query]", expected);
+            return null;
+        }
+
+        return view switch
+        {
+            "Ref" => QueryParameterKind.RefView,
+            "ReadOnlyRef" => QueryParameterKind.ReadOnlyRefView,
+            "Columns" => QueryParameterKind.ColumnsView,
+            _ => QueryParameterKind.ReadOnlyColumnsView,
+        };
+    }
+
+    /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c> or a span, which has no struct to bind (columnar components spec D6).</summary>
+    private bool IsColumnarStructWay(IMethodSymbol method, IParameterSymbol parameter, ITypeSymbol component)
+    {
+        if (!StarEcsSymbols.IsColumnar(component))
+        {
+            return false;
+        }
+
+        Report(Diagnostics.ColumnarStructWay, GetLocation(parameter), component.ToDisplayString(), "bind",
+            $"take {component.Name}.Ref or {component.Name}.ReadOnlyRef in a [Query], or {component.Name}.Columns or {component.Name}.ReadOnlyColumns in a [VectorizedQuery]");
+        return true;
     }
 
     /// <summary>
@@ -570,7 +641,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
         for (var containingType = method.ContainingType; containingType is not null; containingType = containingType.ContainingType)
         {
-            if (!IsPartial(containingType))
+            if (!StarEcsSymbols.IsPartial(containingType))
             {
                 return $"containing type '{containingType.ToDisplayString()}' must be declared partial";
             }
@@ -641,8 +712,6 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         return true;
     }
 
-    private static bool IsPartial(INamedTypeSymbol type) => type.DeclaringSyntaxReferences.All(static syntaxReference =>
-        syntaxReference.GetSyntax() is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
 
     private static Location GetLocation(ISymbol symbol) => symbol.Locations.FirstOrDefault(static location => location.IsInSource) ?? Location.None;
 

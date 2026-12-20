@@ -7,10 +7,17 @@ namespace StarEcs;
 [UsedImplicitly(ImplicitUseKindFlags.Access, ImplicitUseTargetFlags.WithInheritors)]
 public interface IArchetype;
 
-/// <summary>Marks a struct as a component that archetypes and groups may name in <see cref="WithComponentAttribute"/>.</summary>
+/// <summary>
+/// Marks a struct as a component, the one component role marker (columnar components spec D15): archetypes and groups name it in
+/// <see cref="WithComponentAttribute"/>, or it adds itself to archetypes with <see cref="PartOfAttribute"/> beside this attribute.
+/// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Struct, Inherited = false)]
-public sealed class ComponentAttribute : Attribute;
+public sealed class ComponentAttribute : Attribute
+{
+    /// <summary>How the component's fields are stored: whole structs by default, or one column per field (columnar components spec D1).</summary>
+    public ComponentLayout Layout { get; init; }
+}
 
 /// <summary>
 /// Marks a struct as a component group: a compile-time bundle of components and nested groups. A group only expands into its components where an
@@ -20,7 +27,7 @@ public sealed class ComponentAttribute : Attribute;
 [AttributeUsage(AttributeTargets.Struct, Inherited = false)]
 public sealed class ComponentGroupAttribute : Attribute;
 
-/// <summary>Adds the named components to the archetype or group. Each must be marked <see cref="ComponentAttribute"/> or carry a <see cref="PartOfAttribute"/>.</summary>
+/// <summary>Adds the named components to the archetype or group. Each must be marked <see cref="ComponentAttribute"/>.</summary>
 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
 public sealed class WithComponentAttribute(params Type[] components) : Attribute
 {
@@ -34,7 +41,10 @@ public sealed class WithGroupAttribute(params Type[] groups) : Attribute
     public IReadOnlyList<Type> Groups { get; } = groups;
 }
 
-/// <summary>Adds the component to each named archetype.</summary>
+/// <summary>
+/// Adds the component, group or tag to each named archetype. It only declares membership: the type also carries its role marker,
+/// <see cref="ComponentAttribute"/>, <see cref="ComponentGroupAttribute"/> or <see cref="TagAttribute"/>, and alone it is a schema error.
+/// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
 public sealed class PartOfAttribute(params Type[] archetypes) : Attribute
@@ -87,7 +97,7 @@ public sealed class WithoutAttribute(params Type[] components) : Attribute
 
 /// <summary>
 /// Marks a struct without instance fields as a tag: an on/off state each entity of an archetype that declares it can set and clear at runtime, without
-/// changing its archetype. Unlike <see cref="ComponentAttribute"/>, it is required even on a tag that carries <see cref="PartOfAttribute"/>.
+/// changing its archetype. A tag that adds itself to archetypes carries <see cref="PartOfAttribute"/> beside it.
 /// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Struct, Inherited = false)]

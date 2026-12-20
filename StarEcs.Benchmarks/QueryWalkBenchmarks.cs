@@ -272,13 +272,13 @@ public class QueryWalkBenchmarks
 
 public struct WalkEntity : IArchetype;
 
-[PartOf(typeof(WalkEntity))]
+[Component, PartOf(typeof(WalkEntity))]
 public struct WalkValue
 {
     public long Value;
 }
 
-[PartOf(typeof(WalkEntity))]
+[Component, PartOf(typeof(WalkEntity))]
 public struct WalkStep
 {
     public long Value;

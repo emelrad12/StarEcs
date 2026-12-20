@@ -130,6 +130,24 @@ public partial class EcsAnalyzerTest
 
             Assert.AreEqual(ComponentMembershipDiagnostic, result.AnalyzerDiagnostics.Single().Id);
         }
+
+        [TestMethod]
+        [DataRow("[PartOf(typeof(Ship))] public struct Cargo;", DisplayName = "[PartOf] alone")]
+        [DataRow("[ComponentGroup, PartOf(typeof(Ship)), WithComponent(typeof(Position))] public struct Cargo;", DisplayName = "group")]
+        public void Analyze_GetOfAPartOfTypeWithoutComponent_ReportsSecs005(string declaration)
+        {
+            var result = GeneratorTestHost.Run(TagSnippet("public struct Ship : IArchetype; " + declaration, "ship.Get<Cargo>(); return true;"));
+
+            Assert.AreEqual(ComponentMembershipDiagnostic, result.AnalyzerDiagnostics.Single().Id);
+        }
+
+        [TestMethod]
+        public void Analyze_GetOfAComponentCarryingPartOf_ReportsNothing()
+        {
+            var result = GeneratorTestHost.Run(TagSnippet("public struct Ship : IArchetype; [Component, PartOf(typeof(Ship))] public struct Cargo;", "ship.Get<Cargo>(); return true;"));
+
+            GeneratorAssert.NoStarEcsDiagnostics(result);
+        }
     }
 
     [TestClass]

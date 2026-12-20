@@ -19,7 +19,7 @@ internal enum MembershipProof
 /// Proves component and tag membership for one compilation snapshot (D17, entity tags spec P3). Tags follow the same paths through <c>[WithTag]</c>.
 /// An archetype has a component when:
 /// <list type="bullet">
-/// <item>the component's own <c>[PartOf]</c> names the archetype;</item>
+/// <item>the component is marked <c>[Component]</c> and its own <c>[PartOf]</c> names the archetype;</item>
 /// <item>the archetype's own <c>[WithComponent]</c> declarations, or its <c>[WithGroup]</c> declarations expanded, include it;</item>
 /// <item>a group whose <c>[PartOf]</c> names the archetype includes it, where such groups are found in the compiling assembly and in every referenced
 /// assembly that uses StarEcs.</item>
@@ -36,7 +36,7 @@ internal sealed class MembershipIndex(Compilation compilation)
     private readonly Dictionary<INamedTypeSymbol, Expansion> _expansions = new(SymbolEqualityComparer.Default);
     private Dictionary<string, List<INamedTypeSymbol>>? _groupsByTarget;
 
-    /// <summary>Proves that the archetype has the component. A <c>[Tag]</c> type is never a component, even when it carries <c>[PartOf]</c>.</summary>
+    /// <summary>Proves that the archetype has the component. A <c>[Tag]</c> type is never a component, and a <c>[PartOf]</c> type is one only when marked <c>[Component]</c>.</summary>
     internal MembershipProof Prove(INamedTypeSymbol archetype, INamedTypeSymbol component, out string? cycle) => ProveMember(archetype, component, isTag: false, out cycle);
 
     /// <summary>Proves that the archetype declares the tag, through the same paths as components (entity tags spec P3). A type not marked <c>[Tag]</c> is never a tag.</summary>
@@ -50,7 +50,8 @@ internal sealed class MembershipIndex(Compilation compilation)
             return MembershipProof.NotProven;
         }
 
-        if (member.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
+        // [PartOf] only declares membership; it makes a component only beside [Component] (columnar components spec D15, C9).
+        if ((isTag || StarEcsSymbols.IsComponent(member)) && member.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
             .Any(target => SymbolEqualityComparer.Default.Equals(target, archetype)))
         {
             return MembershipProof.Proven;

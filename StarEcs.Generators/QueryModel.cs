@@ -49,9 +49,9 @@ internal sealed record QueryModel(
     /// <summary>The slots one scheduled index covers: one for a per-entity query, whose ranges may be cut at any entity; a vector for a vectorized one (C7).</summary>
     internal int SlotsPerIndex => IsVectorized ? VectorSize : 1;
 
-    /// <summary>The parameters that bind components, by reference or as spans, in declaration order; their types are the components.</summary>
+    /// <summary>The parameters that bind components, by reference, as spans or as columnar views, in declaration order; their types are the components.</summary>
     internal QueryParameterModel[] Components => Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write or
-        QueryParameterKind.ReadSpan or QueryParameterKind.WriteSpan).ToArray();
+        QueryParameterKind.ReadSpan or QueryParameterKind.WriteSpan || parameter.IsColumnar).ToArray();
 
     /// <summary>Whether the generated visitor reads generations: for the entity parameter, or for a batch that hands out entity handles (D10, D14).</summary>
     internal bool ReadsGenerations => Parameters.Any(static parameter => parameter.Kind is QueryParameterKind.Entity or QueryParameterKind.WorldBatch or QueryParameterKind.TypedBatch);
@@ -112,7 +112,8 @@ internal sealed record QueryModel(
 
     private static string FullyQualified(ITypeSymbol type) => type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
 
-    private static string GetDeclaration(INamedTypeSymbol type)
+    /// <summary>The type's partial declaration line, as generated code reopens it: <c>public static partial class Outer</c>.</summary>
+    internal static string GetDeclaration(INamedTypeSymbol type)
     {
         var declaration = new StringBuilder();
         var accessibility = GetAccessibility(type.DeclaredAccessibility);
@@ -189,7 +190,11 @@ internal sealed record QueryModel(
     }
 }
 
-internal sealed record QueryParameterModel(QueryParameterKind Kind, string Type, string Name);
+internal sealed record QueryParameterModel(QueryParameterKind Kind, string Type, string Name)
+{
+    /// <summary>Whether the parameter is a columnar component's view, whose component is reached through its columns (columnar components spec C5).</summary>
+    internal bool IsColumnar => Kind is QueryParameterKind.RefView or QueryParameterKind.ReadOnlyRefView or QueryParameterKind.ColumnsView or QueryParameterKind.ReadOnlyColumnsView;
+}
 
 /// <summary>One generated file: the queries of one declaring type (I4).</summary>
 internal sealed record QueryFileModel(string HintName, string Namespace, EquatableArray<string> TypeDeclarations, EquatableArray<QueryModel> Queries)

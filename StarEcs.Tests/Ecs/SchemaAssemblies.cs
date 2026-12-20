@@ -8,7 +8,8 @@ namespace StarEcs.Tests.Ecs;
 
 /// <summary>
 /// Compiles schema declarations into assemblies loaded in their own context, so a runtime schema test sees only the declarations it compiled. Each source
-/// becomes one assembly that references the earlier ones, and every source starts with <c>using StarEcs;</c>.
+/// becomes one assembly that references the earlier ones, and every source starts with <c>using StarEcs;</c>. The StarEcs generator runs on each, as it does
+/// in a real build, so a columnar component gets its views (columnar components spec D3).
 /// </summary>
 internal static class SchemaAssemblies
 {
@@ -30,9 +31,11 @@ internal static class SchemaAssemblies
                 $"Schema{index}",
                 [CSharpSyntaxTree.ParseText("using StarEcs;\n" + sources[index], ParseOptions)],
                 references,
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable));
+            CSharpGeneratorDriver.Create([new global::StarEcs.Generators.EcsGenerator().AsSourceGenerator()], parseOptions: ParseOptions)
+                .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out _);
             using var image = new MemoryStream();
-            var emitted = compilation.Emit(image);
+            var emitted = generated.Emit(image);
             if (!emitted.Success)
             {
                 var errors = emitted.Diagnostics.Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error);

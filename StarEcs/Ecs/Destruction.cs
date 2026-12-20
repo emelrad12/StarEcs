@@ -16,6 +16,17 @@ internal sealed class DestructorInvoker<TWorld, TArchetype, TComponent> : Destru
         ComponentArray<TWorld, TArchetype, TComponent>.Items[entity.Slot].OnDestroy(entity, context);
 }
 
+/// <summary>Calls a columnar component's destructor with its view of the entity's slot (columnar components spec C8).</summary>
+internal sealed class ColumnarDestructorInvoker<TWorld, TArchetype, TComponent, TRef> : DestructorInvoker<TWorld>
+    where TWorld : struct, IWorld
+    where TArchetype : struct, IArchetype
+    where TComponent : struct, IColumnarComponent<TComponent, TRef>, IColumnarDestructor<TRef>
+    where TRef : allows ref struct
+{
+    internal override void Invoke(Entity<TWorld> entity, DestroyContext<TWorld> context) =>
+        TComponent.OnDestroy(TComponent.CreateRef(new ColumnSlot(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1)), entity, context);
+}
+
 /// <summary>
 /// One world's destroys with destructors. A destroy runs the entity's destructors while it is still alive, frees it, then destroys the entities they
 /// queued, first in, first out, until none are left (C2). While that runs, direct structural changes and disposal of this world throw (C5, C11);

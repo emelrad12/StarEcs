@@ -3,7 +3,7 @@ using StarEcs.SchemaFixtures.Game;
 namespace StarEcs.SchemaFixtures.Mod;
 
 /// <summary>A mod component that extends the game's ship through its own <see cref="PartOfAttribute"/>.</summary>
-[PartOf(typeof(GameShip))]
+[Component, PartOf(typeof(GameShip))]
 public struct ModFuel
 {
     public int Amount;

@@ -66,8 +66,8 @@ internal sealed class TagStorage<TWorld, TArchetype, TTag> : TagStorage<TWorld> 
         _archetypeId = archetypeId;
         ulong[] words = Array.Empty<ulong>();
         TagArray<TWorld, TArchetype, TTag>.Words = words;
-        ArchetypeTable<TWorld, TTag, ulong>.Attach(archetypeId, archetypeCount, words);
-        ArchetypeTable<TTag, ulong>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, words);
+        ArchetypeTable<TWorld, TTag, ulong[]>.Attach(archetypeId, archetypeCount, words);
+        ArchetypeTable<TTag, ulong[]>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, words);
     }
 
     internal override ulong[] Copy(int wordCount) => StorageArrays.Copy(TagArray<TWorld, TArchetype, TTag>.Words!, wordCount);
@@ -75,8 +75,8 @@ internal sealed class TagStorage<TWorld, TArchetype, TTag> : TagStorage<TWorld> 
     internal override void Publish(ulong[]? words)
     {
         TagArray<TWorld, TArchetype, TTag>.Words = words;
-        ArchetypeTable<TWorld, TTag, ulong>.Publish(_archetypeId, words);
-        ArchetypeTable<TTag, ulong>.Publish(_worldId, _archetypeId, words);
+        ArchetypeTable<TWorld, TTag, ulong[]>.Publish(_archetypeId, words);
+        ArchetypeTable<TTag, ulong[]>.Publish(_worldId, _archetypeId, words);
     }
 
     internal override void Reset(int slot) => TagBits.ClearUnsynchronized(TagArray<TWorld, TArchetype, TTag>.Words!, slot);

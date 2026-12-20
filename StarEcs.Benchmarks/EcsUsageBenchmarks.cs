@@ -174,25 +174,25 @@ internal readonly struct UsageWorld : IWorld;
 
 public partial struct BenchmarkEntity : IArchetype;
 
-[PartOf(typeof(BenchmarkEntity))]
+[Component, PartOf(typeof(BenchmarkEntity))]
 public struct SeedComponent
 {
     public uint Value;
 }
 
-[PartOf(typeof(BenchmarkEntity))]
+[Component, PartOf(typeof(BenchmarkEntity))]
 public struct FixedResultComponent
 {
     public uint Value;
 }
 
-[PartOf(typeof(BenchmarkEntity))]
+[Component, PartOf(typeof(BenchmarkEntity))]
 public struct UnevenResultComponent
 {
     public uint Value;
 }
 
-[PartOf(typeof(BenchmarkEntity))]
+[Component, PartOf(typeof(BenchmarkEntity))]
 public struct CombinedResultComponent
 {
     public uint Value;

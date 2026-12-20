@@ -57,8 +57,49 @@ public class QueryBatchTest
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new QueryBatch(Words, 0, 128, isFull: false).LaneMask<float>(index));
 
         [TestMethod]
-        public void LaneMask_TwoByteLanes_ThrowsNotSupported() =>
-            Assert.ThrowsExactly<NotSupportedException>(() => new QueryBatch(Words, 0, 128, isFull: false).LaneMask<short>(0));
+        [DataRow(0)]
+        [DataRow(32)]
+        [DataRow(64)]
+        [DataRow(96)]
+        public void LaneMask_OneByteLanes_AreAllOnesExactlyWhereTheirEntityMatched(int index)
+        {
+            var batch = new QueryBatch(Words, 0, 128, isFull: false);
+
+            AssertLanes(batch.LaneMask<byte>(index), index);
+            AssertLanes(batch.LaneMask<sbyte>(index).AsByte(), index);
+        }
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(16)]
+        [DataRow(48)]
+        [DataRow(64)]
+        [DataRow(112)]
+        public void LaneMask_TwoByteLanes_AreAllOnesExactlyWhereTheirEntityMatched(int index)
+        {
+            var batch = new QueryBatch(Words, 0, 128, isFull: false);
+
+            AssertLanes(batch.LaneMask<ushort>(index), index);
+            AssertLanes(batch.LaneMask<short>(index).AsUInt16(), index);
+        }
+
+        [TestMethod]
+        [DataRow(0)]
+        [DataRow(60)]
+        public void LaneMask_NativeIntegerLanes_AreAllOnesExactlyWhereTheirEntityMatched(int index)
+        {
+            var batch = new QueryBatch(Words, 0, 128, isFull: false);
+
+            AssertLanes(batch.LaneMask<nint>(index).As<nint, ulong>(), index);
+            AssertLanes(batch.LaneMask<nuint>(index).As<nuint, ulong>(), index);
+        }
+
+        [TestMethod]
+        public void LaneMask_TypeVector256DoesNotSupport_ThrowsNotSupported()
+        {
+            Assert.ThrowsExactly<NotSupportedException>(() => new QueryBatch(Words, 0, 128, isFull: false).LaneMask<char>(0));
+            Assert.ThrowsExactly<NotSupportedException>(() => new QueryBatch(Words, 0, 128, isFull: false).LaneMask<Half>(0));
+        }
 
         private static void AssertLanes<T>(Vector256<T> lanes, int index) where T : unmanaged, IEquatable<T>
         {

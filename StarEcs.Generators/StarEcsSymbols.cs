@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace StarEcs.Generators;
 
@@ -22,8 +24,47 @@ internal static class StarEcsSymbols
     /// <summary>Whether the attribute is <c>[IfTag]</c> or <c>[IfNotTag]</c>, a query's tag filter.</summary>
     internal static bool IsTagFilterAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "IfTagAttribute") || IsStarEcsAttribute(attribute, "IfNotTagAttribute");
 
-    /// <summary>Whether the type is marked <c>[Tag]</c>. A tag is never a component, even when it carries <c>[PartOf]</c>.</summary>
+    /// <summary>Whether the type is marked <c>[Tag]</c>. A tag is never a component.</summary>
     internal static bool IsTag(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "TagAttribute"));
+
+    /// <summary>Whether the type is marked <c>[Component]</c>, the one component role marker (columnar components spec D15).</summary>
+    internal static bool IsComponent(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "ComponentAttribute"));
+
+    /// <summary>
+    /// Whether the type is a columnar component: marked <c>[Component(Layout = ComponentLayout.Columns)]</c> (columnar components spec D1). The enum's
+    /// <c>Columns</c> member is 1.
+    /// </summary>
+    internal static bool IsColumnar(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "ComponentAttribute") &&
+        attribute.NamedArguments.Any(static argument => argument.Key == "Layout" && argument.Value.Value is 1));
+
+    /// <summary>
+    /// The columnar component and view name when the type is one of a columnar component's generated views: <c>Ref</c>, <c>ReadOnlyRef</c>, <c>Columns</c> or
+    /// <c>ReadOnlyColumns</c> (columnar components spec C3, C4). The generator reads queries without its own output, so there the view is an error type nested
+    /// in the component; the analyzer sees the generated ref struct.
+    /// </summary>
+    internal static (INamedTypeSymbol Component, string Name)? GetColumnarView(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Name: "Ref" or "ReadOnlyRef" or "Columns" or "ReadOnlyColumns", Arity: 0, ContainingType: { } component } view &&
+        (view.TypeKind == TypeKind.Error || view.IsRefLikeType) && IsColumnar(component)
+            ? (component, view.Name)
+            : null;
+
+    /// <summary>Whether every declaration of the type is marked <c>partial</c>.</summary>
+    internal static bool IsPartial(INamedTypeSymbol type) => type.DeclaringSyntaxReferences.All(static syntaxReference =>
+        syntaxReference.GetSyntax() is TypeDeclarationSyntax declaration && declaration.Modifiers.Any(SyntaxKind.PartialKeyword));
+
+    /// <summary>The first of the type and its containing types, innermost first, that is not declared partial, or null when all are.</summary>
+    internal static INamedTypeSymbol? FindNonPartial(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
+        {
+            if (!IsPartial(current))
+            {
+                return current;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>The types named by a StarEcs attribute's <c>params Type[]</c> argument. A null list reads as one null entry.</summary>
     internal static ImmutableArray<ITypeSymbol?> GetTypeArguments(AttributeData attribute)
@@ -49,6 +90,10 @@ internal static class StarEcsSymbols
     internal static bool IsTypedEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 2);
 
     internal static bool IsWorldEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 1);
+
+    /// <summary>Whether the type is one of the entity handles or the <c>IEntity</c> interface they share.</summary>
+    internal static bool IsEntityHandle(ITypeSymbol type) => type is INamedTypeSymbol { Arity: <= 2 } handle &&
+        (IsStarEcsType(handle, "Entity", handle.Arity) || IsStarEcsType(handle, "IEntity", 0));
 
     /// <summary>Whether the type is <c>QueryBatch</c>, <c>QueryBatch&lt;TWorld&gt;</c> or <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> (batched queries spec D14).</summary>
     internal static bool IsQueryBatch(ITypeSymbol type) => type is INamedTypeSymbol { Arity: <= 2 } batch && IsStarEcsType(batch, "QueryBatch", batch.Arity);

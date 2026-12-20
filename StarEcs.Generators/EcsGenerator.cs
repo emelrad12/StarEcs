@@ -11,7 +11,8 @@ using Microsoft.CodeAnalysis.Text;
 namespace StarEcs.Generators;
 
 /// <summary>
-/// Emits the query methods of every <c>[Query]</c> callback, one file per declaring type (I4). The pipeline carries only value-equal models (I3), so an
+/// Emits the query methods of every <c>[Query]</c> callback, one file per declaring type (I4), and the views of every columnar component, one file each
+/// (columnar components spec D3). The pipeline carries only value-equal models (I3), so an
 /// edit that leaves a type's queries unchanged does not regenerate its file. The generator reports nothing: <see cref="EcsAnalyzer"/> does (I1).
 /// </summary>
 [Generator(LanguageNames.CSharp)]
@@ -21,6 +22,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     private const string VectorizedQueryAttributeName = "StarEcs.VectorizedQueryAttribute";
 
+    private const string ComponentAttributeName = "StarEcs.ComponentAttribute";
+
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
         // A method with both attributes reads as invalid from either, so it produces no model (runtime weight hints spec C6).
@@ -28,6 +31,15 @@ public sealed class EcsGenerator : IIncrementalGenerator
             .SelectMany(static (queries, _) => QueryFileModel.Group(queries.Left.AddRange(queries.Right)));
 
         context.RegisterSourceOutput(files, static (productionContext, file) => productionContext.AddSource(file.HintName, SourceText.From(EmitFile(file), Encoding.UTF8)));
+
+        // Each columnar component gets its views and Of methods (columnar components spec D3, C3–C6).
+        var columnar = context.SyntaxProvider.ForAttributeWithMetadataName(ComponentAttributeName, static (node, _) => node is StructDeclarationSyntax,
+                static (attributeContext, _) => ColumnarModel.Create((INamedTypeSymbol)attributeContext.TargetSymbol))
+            .Where(static model => model is not null)
+            .Select(static (model, _) => model!)
+            .Collect()
+            .SelectMany(static (models, _) => ColumnarModel.WithUniqueHintNames(models));
+        context.RegisterSourceOutput(columnar, static (productionContext, model) => productionContext.AddSource(model.HintName, SourceText.From(model.Emit(), Encoding.UTF8)));
     }
 
     private static IncrementalValueProvider<ImmutableArray<QueryModel>> Queries(IncrementalGeneratorInitializationContext context, string attributeName) =>
@@ -129,7 +141,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
             }
         }
 
-        visitorArguments.AddRange(components.Select(component => "global::StarEcs.GeneratedQuery.GetComponents<TWorld, " + archetype + ", " + component.Type + ">()"));
+        visitorArguments.AddRange(components.Select(component => (component.IsColumnar ? "global::StarEcs.GeneratedColumns.GetColumns<TWorld, " : "global::StarEcs.GeneratedQuery.GetComponents<TWorld, ") +
+            archetype + ", " + component.Type + ">()"));
         visitorArguments.AddRange(uniforms.Select(static (_, index) => "_uniform" + index));
         AppendLine(source, indent, "var __starEcsVisitor = new " + VisitorName(query) + "<TWorld>(" + string.Join(", ", visitorArguments) + ");");
         AppendLine(source, indent, query.IsVectorized ? "global::StarEcs.GeneratedQuery.WalkBatches(" : "global::StarEcs.GeneratedQuery.WalkSlots(");
@@ -202,7 +215,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
             }
         }
 
-        fields.AddRange(components.Select(static (component, index) => (component.Type + "[]", "component" + index)));
+        fields.AddRange(components.Select(static (component, index) => (component.IsColumnar ? "global::StarEcs.ColumnSet" : component.Type + "[]", "component" + index)));
         fields.AddRange(uniforms.Select(static (uniform, index) => (uniform.Type, "uniform" + index)));
 
         var name = VisitorName(query);
@@ -224,7 +237,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         {
             AppendLine(source, indent, "public void Visit(global::StarEcs.QueryBatch batch)");
             AppendLine(source, indent, "{");
-            EmitCallbackInvocation(source, indent + 1, query, entity: string.Empty, component: null);
+            EmitCallbackInvocation(source, indent + 1, query, entity: string.Empty, component: null, offset: null);
             AppendLine(source, indent, "}");
         }
         else
@@ -269,8 +282,17 @@ public sealed class EcsGenerator : IIncrementalGenerator
     /// </summary>
     private static void EmitSlotRefs(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, int length)
     {
+        // A columnar component's view takes its columns once for the word, checked to hold its slots, and each callback offsets it (columnar components spec C5).
         for (var index = 0; index < components.Length; index++)
         {
+            if (components[index].IsColumnar)
+            {
+                var view = components[index].Kind == QueryParameterKind.RefView ? ".Ref" : ".ReadOnlyRef";
+                AppendLine(source, indent, "var __starEcsView" + index + " = new " + components[index].Type + view + "(global::StarEcs.GeneratedColumns.CreateSlot(_component" + index +
+                    ", first, " + length + "));");
+                continue;
+            }
+
             var span = components[index].Kind == QueryParameterKind.Write ? "global::System.Span<" : "global::System.ReadOnlySpan<";
             AppendLine(source, indent, "var __starEcsComponent" + index + " = new " + span + components[index].Type + ">(_component" + index + ", first, " + length + ");");
         }
@@ -282,6 +304,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
         for (var index = 0; index < components.Length; index++)
         {
+            if (components[index].IsColumnar)
+            {
+                continue;
+            }
+
             AppendLine(source, indent, "ref var __starEcsRef" + index + " = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent" + index + ");");
         }
 
@@ -316,14 +343,15 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var entity = archetype is null
             ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, " + slot + ", " + generation + ")"
             : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(" + slot + ", " + generation + ")";
-        EmitCallbackInvocation(source, indent, query, entity, component => "global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef" + component + ", " + offset + ")");
+        EmitCallbackInvocation(source, indent, query, entity, component => "global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef" + component + ", " + offset + ")", offset);
     }
 
     /// <summary>
     /// The callback call. A per-entity query passes references to the slot's components, each the expression <paramref name="component"/> gives for the
-    /// component's index, and the handle; a vectorized one passes its batch and spans over the piece (batched queries spec C4, D14).
+    /// component's index, its word's columnar views offset by <paramref name="offset"/>, and the handle; a vectorized one passes its batch, and spans and
+    /// columnar views over the piece (batched queries spec C4, D14; columnar components spec C5).
     /// </summary>
-    private static void EmitCallbackInvocation(StringBuilder source, int indent, QueryModel query, string entity, Func<int, string>? component)
+    private static void EmitCallbackInvocation(StringBuilder source, int indent, QueryModel query, string entity, Func<int, string>? component, string? offset)
     {
         var archetype = query.HasSingleArchetype ? query.Archetypes[0] : null;
         var arguments = new List<string>(query.Parameters.Length);
@@ -350,6 +378,16 @@ public sealed class EcsGenerator : IIncrementalGenerator
                     break;
                 case QueryParameterKind.WriteSpan:
                     arguments.Add("new global::System.Span<" + parameter.Type + ">(_component" + componentIndex++ + ", batch.FirstSlot, batch.Length)");
+                    break;
+                case QueryParameterKind.RefView:
+                case QueryParameterKind.ReadOnlyRefView:
+                    arguments.Add("__starEcsView" + componentIndex++ + ".__StarEcsOffset(" + offset + ")");
+                    break;
+                case QueryParameterKind.ColumnsView:
+                    arguments.Add("new " + parameter.Type + ".Columns(global::StarEcs.GeneratedColumns.CreatePiece(_component" + componentIndex++ + ", batch))");
+                    break;
+                case QueryParameterKind.ReadOnlyColumnsView:
+                    arguments.Add("new " + parameter.Type + ".ReadOnlyColumns(global::StarEcs.GeneratedColumns.CreatePiece(_component" + componentIndex++ + ", batch))");
                     break;
                 case QueryParameterKind.Batch:
                     arguments.Add("batch");

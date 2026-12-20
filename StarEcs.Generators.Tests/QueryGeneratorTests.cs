@@ -330,7 +330,7 @@ public sealed class QueryGeneratorTests
             using StarEcs;
             namespace Game;
             public partial struct EntityWithComponents : IArchetype;
-            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
+            [Component, PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
                 [Query(typeof(EntityWithComponents))]
@@ -349,7 +349,7 @@ public sealed class QueryGeneratorTests
             namespace Game;
             public readonly struct OtherWorld : IWorld;
             public partial struct EntityWithComponents : IArchetype;
-            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
+            [Component, PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
                 [Query(typeof(EntityWithComponents))]
@@ -378,7 +378,7 @@ public sealed class QueryGeneratorTests
             using StarEcs;
             namespace Game;
             public partial struct EntityWithComponents : IArchetype;
-            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
+            [Component, PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
                 [Query(typeof(EntityWithComponents))]
@@ -463,7 +463,7 @@ public sealed class QueryGeneratorTests
             using StarEcs;
             namespace Game;
             public partial struct EntityWithComponents : IArchetype;
-            [PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
+            [Component, PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
             public partial class QuerySystem
             {
                 [Query(typeof(EntityWithComponents))]

@@ -22,7 +22,7 @@ public sealed class GeneratorTests
             using StarEcs;
             namespace Game;
             public struct Ship : IArchetype;
-            [PartOf(typeof(Ship))] public struct Position { public float X; }
+            [Component, PartOf(typeof(Ship))] public struct Position { public float X; }
             """);
 
         AssertNoCompilationErrors(result);
@@ -52,7 +52,7 @@ public sealed class GeneratorTests
             using StarEcs;
             namespace Game;
             public struct Ship : IArchetype;
-            [PartOf(typeof(Ship))] public class ReferenceType;
+            [Component, PartOf(typeof(Ship))] public class ReferenceType;
             """);
 
         AssertHasDiagnostic(result, InvalidAttributeTargetDiagnostic);
@@ -65,7 +65,7 @@ public sealed class GeneratorTests
             using StarEcs;
             namespace Game;
             public struct EntityWithComponent : IArchetype;
-            [PartOf(typeof(EntityWithComponent))] public struct Position;
+            [Component, PartOf(typeof(EntityWithComponent))] public struct Position;
             public static class Access
             {
                 public static ref Position Get<TWorld>(ref Entity<TWorld, EntityWithComponent> entity) where TWorld : struct, IWorld => ref entity.Get<Position>();
@@ -83,7 +83,7 @@ public sealed class GeneratorTests
             namespace Game;
             public struct Asteroid : IArchetype;
             public struct Ship : IArchetype;
-            [PartOf(typeof(Asteroid), typeof(Ship))] public struct Position;
+            [Component, PartOf(typeof(Asteroid), typeof(Ship))] public struct Position;
             public static class Access
             {
                 public static ref Position Get<TWorld>(ref Entity<TWorld, Ship> entity) where TWorld : struct, IWorld => ref entity.Get<Position>();
@@ -143,7 +143,7 @@ public sealed class GeneratorTests
     }
 
     [TestMethod]
-    [DataRow("[PartOf(typeof(Game.Ship))] public struct Fuel;", DisplayName = "component naming the archetype")]
+    [DataRow("[Component, PartOf(typeof(Game.Ship))] public struct Fuel;", DisplayName = "component naming the archetype")]
     [DataRow("[Component] public struct Fuel; [ComponentGroup, PartOf(typeof(Game.Ship)), WithComponent(typeof(Fuel))] public struct ShipFuel;", DisplayName = "group naming the archetype")]
     public void Get_ComponentAModAddsToAReferencedArchetype_Compiles(string modDeclarations)
     {
@@ -225,7 +225,7 @@ public sealed class GeneratorTests
             using StarEcs;
             namespace Game;
             public struct Ship : IArchetype;
-            [PartOf(typeof(Ship))] public struct Position;
+            [Component, PartOf(typeof(Ship))] public struct Position;
             public struct MissingComponent;
             public delegate ref T Getter<T>();
             public static class Access
@@ -254,7 +254,7 @@ public sealed class GeneratorTests
             using StarEcs;
             namespace Game;
             public struct Ship : IArchetype;
-            [PartOf(typeof(Ship))] public struct Position;
+            [Component, PartOf(typeof(Ship))] public struct Position;
             public struct MissingComponent;
             public static class Access
             {
@@ -272,6 +272,47 @@ public sealed class GeneratorTests
             Assert.IsEmpty(result.RunResult.Diagnostics);
         }
     }
+
+    [TestMethod]
+    [DataRow("entity.Set(new MissingComponent())", DisplayName = "inferred Set")]
+    [DataRow("entity.Set<MissingComponent>(default)", DisplayName = "explicit Set")]
+    [DataRow("_ = entity.Read<MissingComponent>()", DisplayName = "Read")]
+    [DataRow("maybe?.Set(new MissingComponent())", DisplayName = "conditional Set")]
+    public void SetAndRead_ComponentTheArchetypeLacks_ReportsComponentMembership(string access)
+    {
+        var result = GeneratorTestHost.Run(ValueAccessSource(access));
+
+        AssertNoCompilationErrors(result);
+        AssertHasDiagnostic(result, ComponentMembershipDiagnostic);
+    }
+
+    [TestMethod]
+    [DataRow("entity.Set(new Position())", DisplayName = "inferred Set")]
+    [DataRow("entity.Set<Position>(default)", DisplayName = "explicit Set")]
+    [DataRow("_ = entity.Read<Position>()", DisplayName = "Read")]
+    public void SetAndRead_ComponentOfTheArchetype_ReportsNothing(string access)
+    {
+        var result = GeneratorTestHost.Run(ValueAccessSource(access));
+
+        AssertNoCompilationErrors(result);
+        Assert.IsEmpty(result.RunResult.Diagnostics);
+        Assert.IsFalse(result.AnalyzerDiagnostics.Any(), string.Join(", ", result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id)));
+    }
+
+    private static string ValueAccessSource(string access) => $$"""
+        using StarEcs;
+        namespace Game;
+        public struct Ship : IArchetype;
+        [Component, PartOf(typeof(Ship))] public struct Position;
+        public struct MissingComponent;
+        public static class Access
+        {
+            public static void Run<TWorld>(Entity<TWorld, Ship> entity, Entity<TWorld, Ship>? maybe) where TWorld : struct, IWorld
+            {
+                {{access}};
+            }
+        }
+        """;
 
     private static void AssertHasDiagnostic(GeneratorTestResult result, string diagnosticId)
     {

@@ -20,6 +20,7 @@
     <ProjectReference Include="..\StarEcs.UpdateFixtures\StarEcs.UpdateFixtures.csproj" />
     <ProjectReference Include="..\StarEcs.SchemaFixtures.Game\StarEcs.SchemaFixtures.Game.csproj" />
     <ProjectReference Include="..\StarEcs.SchemaFixtures.Mod\StarEcs.SchemaFixtures.Mod.csproj" />
-    <ProjectReference Include="..\StarEcs.Generators\StarEcs.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <!-- The generator runs on this project's code, and SchemaAssemblies also runs it on the schema sources it compiles. -->
+    <ProjectReference Include="..\StarEcs.Generators\StarEcs.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
   </ItemGroup>
 </Project>

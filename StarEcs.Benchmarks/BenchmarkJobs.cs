@@ -23,10 +23,11 @@ internal static class BenchmarkJobs
     /// steady-state class measures two 100 ms iterations instead of fifteen.
     /// </summary>
     internal static Job FastMutator { get; } = Job.Default
-        .WithToolchain(InProcessEmitToolchain.Instance)
+        .WithToolchain(InProcessEmitToolchain.Default)
         .WithWarmupCount(1)
         .WithIterationCount(2)
         .WithIterationTime(TimeInterval.FromMilliseconds(100))
+        .DontEnforcePowerPlan()
         .AsMutator();
 
     internal static Job WithFixedCodeGeneration(this Job job) => job.WithEnvironmentVariables(
@@ -51,11 +52,23 @@ public sealed class QuickJobConfig : ManualConfig
         .WithIterationCount(2)
         .WithInvocationCount(1)
         .WithUnrollFactor(1)
+        .DontEnforcePowerPlan()
         .WithFixedCodeGeneration());
+}
+
+/// <summary>
+/// A steady state measured in three processes, for benchmarks whose result depends on the process, such as where their arrays were allocated: one
+/// process can land on a slow layout and another on a fast one, so the mean covers both (columnar components spec, measurements).
+/// </summary>
+public sealed class MultiLaunchSteadyStateConfig : ManualConfig
+{
+    public MultiLaunchSteadyStateConfig() => AddJob(Job.Default.WithStrategy(RunStrategy.Throughput).WithLaunchCount(3).WithWarmupCount(3).WithIterationCount(10)
+        .WithIterationTime(TimeInterval.FromMilliseconds(100)).DontEnforcePowerPlan().WithFixedCodeGeneration());
 }
 
 /// <summary>Warms up to steady state and measures many invocations per iteration, for comparisons the quick job's two invocations cannot settle (C21).</summary>
 public sealed class SteadyStateConfig : ManualConfig
 {
-    public SteadyStateConfig() => AddJob(Job.Default.WithStrategy(RunStrategy.Throughput).WithWarmupCount(5).WithIterationCount(15).WithFixedCodeGeneration());
+    public SteadyStateConfig() => AddJob(Job.Default.WithStrategy(RunStrategy.Throughput).WithWarmupCount(5).WithIterationCount(15).DontEnforcePowerPlan()
+        .WithFixedCodeGeneration());
 }

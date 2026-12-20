@@ -152,9 +152,9 @@ internal sealed class RuntimeSchema
                 {
                     Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is a tag; name it in [WithTag].");
                 }
-                else if (!component.IsDefined(typeof(ComponentAttribute), false) && !component.IsDefined(typeof(PartOfAttribute), false))
+                else if (!component.IsDefined(typeof(ComponentAttribute), false))
                 {
-                    Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is not marked [Component] or [PartOf].");
+                    Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is not marked [Component].");
                 }
                 else if (IsValidComponent(component))
                 {
@@ -228,6 +228,16 @@ internal sealed class RuntimeSchema
         {
             if (_validComponents.TryGetValue(component, out bool valid)) return valid;
             string? violation = GetRoleViolation(component) ?? GetStructViolation(component);
+            if (violation is null && ColumnarLayout.IsColumnar(component) && string.Join("; ", ColumnarLayout.GetViolations(component)) is { Length: > 0 } columnar)
+            {
+                violation = columnar;
+            }
+
+            if (violation is null && !ColumnarLayout.IsColumnar(component) && ColumnarLayout.GetDestructorRefType(component) is not null)
+            {
+                violation = "only a columnar component implements IColumnarDestructor; a struct-layout component implements IComponentDestructor";
+            }
+
             if (violation is not null) Report($"Component {component} is invalid: {violation}.");
             _validComponents[component] = violation is null;
             return violation is null;
@@ -283,25 +293,27 @@ internal sealed class RuntimeSchema
         typeof(IArchetype).IsAssignableFrom(type) ? "Archetype" : type.IsDefined(typeof(ComponentGroupAttribute), false) ? "Group" : IsTag(type) ? "Tag" : "Component";
 
     /// <summary>
-    /// The A4 roles: a type is an archetype, a component, a tag or a group. Only archetypes and groups declare contents, and only components, tags and groups use
-    /// [PartOf]. A [PartOf] struct is a component unless it is marked [Tag] (entity tags spec P1).
+    /// The A4 roles, as amended by the columnar components spec (D15, C9): a type carries exactly one role marker, <see cref="IArchetype"/>,
+    /// <see cref="ComponentAttribute"/>, <see cref="ComponentGroupAttribute"/> or <see cref="TagAttribute"/>. [PartOf] only declares membership, so it needs
+    /// a component, group or tag marker beside it. Only archetypes and groups declare contents.
     /// </summary>
     private static string? GetRoleViolation(Type type)
     {
         bool isArchetype = typeof(IArchetype).IsAssignableFrom(type);
         bool isGroup = type.IsDefined(typeof(ComponentGroupAttribute), false);
-        bool isMarked = type.IsDefined(typeof(ComponentAttribute), false);
+        bool isComponent = type.IsDefined(typeof(ComponentAttribute), false);
         bool hasPartOf = type.IsDefined(typeof(PartOfAttribute), false);
         bool isTag = IsTag(type);
         bool declaresContents = type.IsDefined(typeof(WithComponentAttribute), false) || type.IsDefined(typeof(WithGroupAttribute), false) ||
             type.IsDefined(typeof(WithTagAttribute), false);
-        if ((isArchetype ? 1 : 0) + (isGroup ? 1 : 0) + (isTag ? 1 : 0) + (isMarked || (hasPartOf && !isGroup && !isTag) ? 1 : 0) > 1)
+        int markers = (isArchetype ? 1 : 0) + (isGroup ? 1 : 0) + (isTag ? 1 : 0) + (isComponent ? 1 : 0);
+        if (markers > 1)
         {
-            return "a type plays one schema role: archetype, component, tag or group";
+            return "a type carries exactly one role marker: IArchetype, [Component], [ComponentGroup] or [Tag]";
         }
 
         if (isArchetype && hasPartOf) return "an archetype cannot carry [PartOf]";
-        if (isMarked && hasPartOf) return "[Component] is redundant with [PartOf], which already marks the component";
+        if (hasPartOf && markers == 0) return "[PartOf] needs a role marker: mark a component [Component]";
         if (declaresContents && !isArchetype && !isGroup) return "only archetypes and groups may use [WithComponent], [WithGroup] and [WithTag]";
         return null;
     }
@@ -346,8 +358,9 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components, 
     /// <summary>The tag's id in this archetype, or -1 when the archetype does not declare it.</summary>
     internal int GetTagIndex(Type tag) => _tagIndices.TryGetValue(tag, out int index) ? index : -1;
 
-    /// <summary>The components that implement <see cref="IComponentDestructor"/>, in component order.</summary>
-    internal IReadOnlyList<Type> Destructors { get; } = [.. components.Where(typeof(IComponentDestructor).IsAssignableFrom)];
+    /// <summary>The components that implement <see cref="IComponentDestructor"/> or <see cref="IColumnarDestructor{TRef}"/>, in component order.</summary>
+    internal IReadOnlyList<Type> Destructors { get; } = [.. components.Where(static component =>
+        typeof(IComponentDestructor).IsAssignableFrom(component) || ColumnarLayout.GetDestructorRefType(component) is not null)];
 
     /// <summary>Creates this archetype's storage for <typeparamref name="TWorld"/>, closing its generic storage types once by reflection.</summary>
     internal ArchetypeStorage<TWorld> CreateStorage<TWorld>(int archetypeCount) where TWorld : struct, IWorld
@@ -355,13 +368,17 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components, 
         var storages = new ComponentStorage<TWorld>[Components.Count];
         for (var index = 0; index < storages.Length; index++)
         {
-            storages[index] = (ComponentStorage<TWorld>)Activator.CreateInstance(typeof(ComponentStorage<,,>).MakeGenericType(typeof(TWorld), Type, Components[index]), Id, archetypeCount)!;
+            Type storage = ColumnarLayout.IsColumnar(Components[index]) ? typeof(ColumnarComponentStorage<,,>) : typeof(ComponentStorage<,,>);
+            storages[index] = (ComponentStorage<TWorld>)Activator.CreateInstance(storage.MakeGenericType(typeof(TWorld), Type, Components[index]), Id, archetypeCount)!;
         }
 
         var destructors = new DestructorInvoker<TWorld>[Destructors.Count];
         for (var index = 0; index < destructors.Length; index++)
         {
-            destructors[index] = (DestructorInvoker<TWorld>)Activator.CreateInstance(typeof(DestructorInvoker<,,>).MakeGenericType(typeof(TWorld), Type, Destructors[index]))!;
+            Type invoker = ColumnarLayout.GetDestructorRefType(Destructors[index]) is { } refType
+                ? typeof(ColumnarDestructorInvoker<,,,>).MakeGenericType(typeof(TWorld), Type, Destructors[index], refType)
+                : typeof(DestructorInvoker<,,>).MakeGenericType(typeof(TWorld), Type, Destructors[index]);
+            destructors[index] = (DestructorInvoker<TWorld>)Activator.CreateInstance(invoker)!;
         }
 
         var tags = new TagStorage<TWorld>[Tags.Count];

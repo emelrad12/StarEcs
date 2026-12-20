@@ -96,7 +96,7 @@ public partial struct ChainRock : IArchetype;
 
 public partial struct ChainDebris : IArchetype;
 
-[PartOf(typeof(ChainShip), typeof(ChainRock), typeof(ChainDebris))]
+[Component, PartOf(typeof(ChainShip), typeof(ChainRock), typeof(ChainDebris))]
 public struct ChainCounter
 {
     public int Value;

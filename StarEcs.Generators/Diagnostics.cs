@@ -35,4 +35,13 @@ internal static class Diagnostics
 
     internal static readonly DiagnosticDescriptor InvalidTagFilter = new("SECS016", "Invalid tag filter", "'{0}' has an invalid tag filter: {1}", Category,
         DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ColumnarNotPartial = new("SECS017", "Columnar component is not partial",
+        "Columnar component '{0}' needs its generated views, so '{1}' must be declared partial", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ColumnarStructWay = new("SECS018", "Columnar component used as a struct",
+        "Columnar component '{0}' stores one column per field, so it has no single struct to {1}; {2}", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor ColumnarViewForm = new("SECS019", "Columnar view in the wrong query form",
+        "Parameter '{1}' on query callback '{0}' takes {2}, which a {3} cannot pass; take {4}", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

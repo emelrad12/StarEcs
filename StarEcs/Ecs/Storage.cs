@@ -40,12 +40,13 @@ internal static class TagArray<TWorld, TArchetype, TTag> where TWorld : struct, 
 
 internal readonly record struct FreeSlot(int Slot, uint NextGeneration);
 
-/// <summary>One component's array for one archetype in one world. Its archetype's storage calls it for every structural change.</summary>
+/// <summary>One component's array, or columns, for one archetype in one world. Its archetype's storage calls it for every structural change.</summary>
 internal abstract class ComponentStorage<TWorld> where TWorld : struct, IWorld
 {
-    internal abstract Array Copy(int capacity);
+    /// <summary>The component's storage grown to <paramref name="capacity"/>, allocated but not yet published, which <see cref="Publish"/> takes.</summary>
+    internal abstract object Copy(int capacity);
 
-    internal abstract void Publish(Array items);
+    internal abstract void Publish(object items);
 
     internal abstract void Reset(int slot);
 
@@ -66,18 +67,18 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
         _worldId = WorldId<TWorld>.Get();
         _archetypeId = archetypeId;
         TComponent[] items = ComponentArray<TWorld, TArchetype, TComponent>.Items;
-        ArchetypeTable<TWorld, TComponent, TComponent>.Attach(archetypeId, archetypeCount, items);
-        ArchetypeTable<TComponent, TComponent>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, items);
+        ArchetypeTable<TWorld, TComponent, TComponent[]>.Attach(archetypeId, archetypeCount, items);
+        ArchetypeTable<TComponent, TComponent[]>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, items);
     }
 
-    internal override Array Copy(int capacity) => StorageArrays.Copy(ComponentArray<TWorld, TArchetype, TComponent>.Items, capacity);
+    internal override object Copy(int capacity) => StorageArrays.Copy(ComponentArray<TWorld, TArchetype, TComponent>.Items, capacity);
 
-    internal override void Publish(Array items)
+    internal override void Publish(object items)
     {
         var typed = (TComponent[])items;
         ComponentArray<TWorld, TArchetype, TComponent>.Items = typed;
-        ArchetypeTable<TWorld, TComponent, TComponent>.Publish(_archetypeId, typed);
-        ArchetypeTable<TComponent, TComponent>.Publish(_worldId, _archetypeId, typed);
+        ArchetypeTable<TWorld, TComponent, TComponent[]>.Publish(_archetypeId, typed);
+        ArchetypeTable<TComponent, TComponent[]>.Publish(_worldId, _archetypeId, typed);
     }
 
     internal override void Reset(int slot) => ComponentArray<TWorld, TArchetype, TComponent>.Items[slot] = default;
@@ -86,8 +87,8 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
     internal override void Clear()
     {
         ComponentArray<TWorld, TArchetype, TComponent>.Items = Array.Empty<TComponent>();
-        ArchetypeTable<TWorld, TComponent, TComponent>.Publish(_archetypeId, null);
-        ArchetypeTable<TComponent, TComponent>.Publish(_worldId, _archetypeId, null);
+        ArchetypeTable<TWorld, TComponent, TComponent[]>.Publish(_archetypeId, null);
+        ArchetypeTable<TComponent, TComponent[]>.Publish(_worldId, _archetypeId, null);
     }
 }
 
@@ -258,7 +259,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
         // Every array is allocated before any is published, so a failed allocation publishes nothing (core design, atomic operations).
         var generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
-        var components = new Array[Components.Length];
+        var components = new object[Components.Length];
         for (var index = 0; index < components.Length; index++)
         {
             components[index] = Components[index].Copy(capacity);
@@ -403,71 +404,72 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
 }
 
 /// <summary>
-/// One member's arrays in one world, indexed by runtime archetype id (D29): a component's elements, or a tag's bits (entity tags spec P14). An entry is the
-/// archetype's current array when the archetype has the member and null otherwise. Storage updates an entry wherever it publishes or clears that array, so
-/// <see cref="Entity{TWorld}"/> needs no lookup. <typeparamref name="TMember"/> only keys the table; <typeparamref name="TItem"/> is the array's element.
+/// One member's storage in one world, indexed by runtime archetype id (D29): a component's array, a columnar component's <see cref="ColumnSet"/> (columnar
+/// components spec C2), or a tag's bits (entity tags spec P14). An entry is the archetype's current storage when the archetype has the member and null
+/// otherwise. Storage updates an entry wherever it publishes or clears that storage, so <see cref="Entity{TWorld}"/> needs no lookup.
+/// <typeparamref name="TMember"/> only keys the table; <typeparamref name="TEntry"/> is what an entry holds.
 /// </summary>
-internal static class ArchetypeTable<TWorld, TMember, TItem> where TWorld : struct, IWorld where TMember : struct
+internal static class ArchetypeTable<TWorld, TMember, TEntry> where TWorld : struct, IWorld where TMember : struct where TEntry : class
 {
-    private static TItem[]?[] _arrays = [];
+    private static TEntry?[] _entries = [];
 
-    internal static TItem[]? Find(int archetypeId)
+    internal static TEntry? Find(int archetypeId)
     {
-        var arrays = _arrays;
-        return (uint)archetypeId < (uint)arrays.Length ? arrays[archetypeId] : null;
+        var entries = _entries;
+        return (uint)archetypeId < (uint)entries.Length ? entries[archetypeId] : null;
     }
 
     /// <summary>Marks the archetype as having the member when its world's storage is created. A schema with a different archetype count gets a new table.</summary>
-    internal static void Attach(int archetypeId, int archetypeCount, TItem[] items)
+    internal static void Attach(int archetypeId, int archetypeCount, TEntry entry)
     {
-        if (_arrays.Length != archetypeCount)
+        if (_entries.Length != archetypeCount)
         {
-            _arrays = new TItem[]?[archetypeCount];
+            _entries = new TEntry?[archetypeCount];
         }
 
-        _arrays[archetypeId] = items;
+        _entries[archetypeId] = entry;
     }
 
-    internal static void Publish(int archetypeId, TItem[]? items) => _arrays[archetypeId] = items;
+    internal static void Publish(int archetypeId, TEntry? entry) => _entries[archetypeId] = entry;
 }
 
 /// <summary>
-/// One member's arrays in every world, indexed by world id times the archetype count plus archetype id, for the plain <see cref="Entity"/>. Storage keeps
-/// it in step with the per-world <see cref="ArchetypeTable{TWorld, TMember, TItem}"/>, so a plain handle pays one more array read than a world handle.
+/// One member's storage in every world, indexed by world id times the archetype count plus archetype id, for the plain <see cref="Entity"/>. Storage keeps
+/// it in step with the per-world <see cref="ArchetypeTable{TWorld, TMember, TEntry}"/>, so a plain handle pays one more array read than a world handle.
 /// </summary>
-internal static class ArchetypeTable<TMember, TItem> where TMember : struct
+internal static class ArchetypeTable<TMember, TEntry> where TMember : struct where TEntry : class
 {
     private static readonly Lock Sync = new();
     private static Table _table = new([], 0);
 
-    internal static TItem[]? Find(int worldId, int archetypeId)
+    internal static TEntry? Find(int worldId, int archetypeId)
     {
         Table table = Volatile.Read(ref _table);
         int index = worldId * table.ArchetypeCount + archetypeId;
-        return (uint)index < (uint)table.Arrays.Length ? table.Arrays[index] : null;
+        return (uint)index < (uint)table.Entries.Length ? table.Entries[index] : null;
     }
 
     /// <summary>Marks the archetype as having the member when a world's storage is created. A schema with different counts gets a new table, which only happens while no world is active.</summary>
-    internal static void Attach(int worldId, int archetypeId, int worldCount, int archetypeCount, TItem[] items)
+    internal static void Attach(int worldId, int archetypeId, int worldCount, int archetypeCount, TEntry entry)
     {
         lock (Sync)
         {
             Table table = _table;
-            if (table.ArchetypeCount != archetypeCount || table.Arrays.Length != worldCount * archetypeCount)
+            if (table.ArchetypeCount != archetypeCount || table.Entries.Length != worldCount * archetypeCount)
             {
-                table = new Table(new TItem[]?[worldCount * archetypeCount], archetypeCount);
+                table = new Table(new TEntry?[worldCount * archetypeCount], archetypeCount);
                 Volatile.Write(ref _table, table);
             }
 
-            table.Arrays[worldId * archetypeCount + archetypeId] = items;
+            table.Entries[worldId * archetypeCount + archetypeId] = entry;
         }
     }
 
-    internal static void Publish(int worldId, int archetypeId, TItem[]? items)
+    internal static void Publish(int worldId, int archetypeId, TEntry? entry)
     {
         Table table = Volatile.Read(ref _table);
-        table.Arrays[worldId * table.ArchetypeCount + archetypeId] = items;
+        table.Entries[worldId * table.ArchetypeCount + archetypeId] = entry;
     }
 
-    private sealed record Table(TItem[]?[] Arrays, int ArchetypeCount);
+    private sealed record Table(TEntry?[] Entries, int ArchetypeCount);
 }

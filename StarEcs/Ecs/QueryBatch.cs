@@ -1,7 +1,9 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs;
 
@@ -55,7 +57,8 @@ public readonly ref struct QueryBatch
     }
 
     /// <summary>
-    /// All-ones in lane <c>j</c> when entity <paramref name="index"/> + <c>j</c> of the piece matched, and zero otherwise, for 4- and 8-byte lanes (D9).
+    /// All-ones in lane <c>j</c> when entity <paramref name="index"/> + <c>j</c> of the piece matched, and zero otherwise, for every lane type
+    /// <c>Vector256&lt;T&gt;</c> supports: 1-, 2-, 4- and 8-byte lanes (batched queries spec D9, as amended by columnar components spec D8).
     /// <paramref name="index"/> must be a multiple of <c>Vector256&lt;T&gt;.Count</c> inside the piece.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -67,20 +70,7 @@ public readonly ref struct QueryBatch
             ThrowBadLaneIndex(index, lanes, Length);
         }
 
-        var bits = _mask[index >> 6] >> (index & 63);
-        if (Unsafe.SizeOf<T>() == sizeof(uint))
-        {
-            var laneBits = Vector256.Create(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u);
-            return Vector256.Equals(Vector256.Create((uint)bits) & laneBits, laneBits).As<uint, T>();
-        }
-
-        if (Unsafe.SizeOf<T>() == sizeof(ulong))
-        {
-            var laneBits = Vector256.Create(1ul, 2ul, 4ul, 8ul);
-            return Vector256.Equals(Vector256.Create(bits) & laneBits, laneBits).As<ulong, T>();
-        }
-
-        return ThrowUnsupportedLane<T>();
+        return LaneMasks.Create<T>(_mask, index);
     }
 
     // Throws live outside IsSelected and LaneMask, so they stay small enough to inline into the callback's loops.
@@ -91,10 +81,6 @@ public readonly ref struct QueryBatch
     [DoesNotReturn]
     private static void ThrowBadLaneIndex(int index, int lanes, int length) =>
         throw new ArgumentOutOfRangeException(nameof(index), index, $"A lane mask starts at a multiple of {lanes} inside the piece of {length}.");
-
-    [DoesNotReturn]
-    private static Vector256<T> ThrowUnsupportedLane<T>() where T : unmanaged =>
-        throw new NotSupportedException($"Lane masks are made for 4- and 8-byte lanes, not {typeof(T)}.");
 }
 
 /// <summary>A piece of a batch for a vectorized query over several archetypes, with world handles for its entities (batched queries spec D10, D14).</summary>
@@ -196,4 +182,49 @@ public interface IBatchVisitor
     static abstract int VectorSize { get; }
 
     void Visit(QueryBatch batch);
+}
+
+/// <summary>
+/// Lane masks from match bits, for <see cref="QueryBatch.LaneMask{T}"/> and a columnar component's masked store: all-ones in lane <c>j</c> when bit
+/// <c>index + j</c> of <c>mask</c> is set. Callers check that <c>index</c> is a multiple of the lane count inside the piece.
+/// </summary>
+internal static class LaneMasks
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Vector256<T> Create<T>(ReadOnlySpan<ulong> mask, int index) => Create<T>(mask[index >> 6] >> (index & 63));
+
+    /// <summary>The lanes of a vector whose first lane's entity is bit 0 of <paramref name="bits"/>: all ones where the bit is set.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Vector256<T> Create<T>(ulong bits)
+    {
+        if (Unsafe.SizeOf<T>() == sizeof(byte))
+        {
+            // Byte j of the lanes tests bit j: each lane takes the byte of the 32 bits that holds its bit, then its bit within that byte.
+            var byteOfLane = Vector256.Create((byte)0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3);
+            var bitOfLane = Vector256.Create((byte)1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128);
+            var spread = Avx2.Shuffle(Vector256.Create((uint)bits).AsByte(), byteOfLane);
+            return Unsafe.BitCast<Vector256<byte>, Vector256<T>>(Vector256.Equals(spread & bitOfLane, bitOfLane));
+        }
+
+        if (Unsafe.SizeOf<T>() == sizeof(ushort))
+        {
+            var laneBits = Vector256.Create((ushort)1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32768);
+            return Unsafe.BitCast<Vector256<ushort>, Vector256<T>>(Vector256.Equals(Vector256.Create((ushort)bits) & laneBits, laneBits));
+        }
+
+        if (Unsafe.SizeOf<T>() == sizeof(uint))
+        {
+            var laneBits = Vector256.Create(1u, 2u, 4u, 8u, 16u, 32u, 64u, 128u);
+            return Unsafe.BitCast<Vector256<uint>, Vector256<T>>(Vector256.Equals(Vector256.Create((uint)bits) & laneBits, laneBits));
+        }
+
+        if (Unsafe.SizeOf<T>() == sizeof(ulong))
+        {
+            var laneBits = Vector256.Create(1ul, 2ul, 4ul, 8ul);
+            return Unsafe.BitCast<Vector256<ulong>, Vector256<T>>(Vector256.Equals(Vector256.Create(bits) & laneBits, laneBits));
+        }
+
+        // Every type Vector256 supports has 1-, 2-, 4- or 8-byte lanes, and callers read Vector256<T>.Count first, which throws NotSupportedException for any other.
+        throw new UnreachableException();
+    }
 }

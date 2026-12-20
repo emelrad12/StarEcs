@@ -226,13 +226,13 @@ public readonly struct SimpleJobWorld100_000 : IWorld;
 
 public partial struct SimpleJobEntity : IArchetype;
 
-[PartOf(typeof(SimpleJobEntity))]
+[Component, PartOf(typeof(SimpleJobEntity))]
 public struct SimpleJobInput
 {
     public uint Value;
 }
 
-[PartOf(typeof(SimpleJobEntity))]
+[Component, PartOf(typeof(SimpleJobEntity))]
 public struct SimpleJobOutput
 {
     public uint Value;

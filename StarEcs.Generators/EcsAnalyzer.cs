@@ -16,7 +16,8 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Diagnostics.ComponentMembership, Diagnostics.InvalidQuery,
         Diagnostics.InvalidQueryTarget, Diagnostics.InvalidQueryParameter, Diagnostics.DuplicateQueryComponent, Diagnostics.RepeatedAttributeType, Diagnostics.GroupCycle,
-        Diagnostics.InvalidWithout, Diagnostics.TagMembership, Diagnostics.InvalidTagFilter);
+        Diagnostics.InvalidWithout, Diagnostics.TagMembership, Diagnostics.InvalidTagFilter, Diagnostics.ColumnarNotPartial, Diagnostics.ColumnarStructWay,
+        Diagnostics.ColumnarViewForm);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -26,7 +27,8 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         {
             var memberships = new MembershipIndex(start.Compilation);
             start.RegisterSymbolAction(symbolContext => AnalyzeQuery(symbolContext, memberships), SymbolKind.Method);
-            start.RegisterSyntaxNodeAction(nodeContext => AnalyzeTypedAccess(nodeContext, memberships), SyntaxKind.GenericName);
+            start.RegisterSymbolAction(AnalyzeColumnarDeclaration, SymbolKind.NamedType);
+            start.RegisterSyntaxNodeAction(nodeContext => AnalyzeTypedAccess(nodeContext, memberships), SyntaxKind.GenericName, SyntaxKind.IdentifierName);
         });
     }
 
@@ -47,17 +49,42 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>A columnar component gets its views only when it and every containing type are partial (columnar components spec R7).</summary>
+    private static void AnalyzeColumnarDeclaration(SymbolAnalysisContext context)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (type.TypeKind == TypeKind.Struct && StarEcsSymbols.IsColumnar(type) && StarEcsSymbols.FindNonPartial(type) is { } nonPartial)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ColumnarNotPartial, type.Locations.FirstOrDefault() ?? Location.None, type.ToDisplayString(),
+                nonPartial.ToDisplayString()));
+        }
+    }
+
     /// <summary>
-    /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c> and its <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including
-    /// method groups and conditional access. <c>ArchetypeHasTag</c> asks the question, so like <c>Has</c> it needs no proof.
+    /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c>, <c>Set</c> and <c>Read</c> (columnar components spec C7), and its
+    /// <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including method groups and conditional access. <c>Set</c> may infer its component from its argument,
+    /// so it is also read without type arguments. <c>ArchetypeHasTag</c> asks the question, so like <c>Has</c> it needs no proof.
     /// </summary>
     private static void AnalyzeTypedAccess(SyntaxNodeAnalysisContext context, MembershipIndex memberships)
     {
-        var name = (GenericNameSyntax)context.Node;
-        var isTag = name.Identifier.ValueText is "HasTag" or "SetTag" or "ClearTag";
-        if (!isTag && name.Identifier.ValueText != "Get" || name.TypeArgumentList.Arguments.Count != 1 ||
-            name.Parent is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax))
+        var name = (SimpleNameSyntax)context.Node;
+        var text = name.Identifier.ValueText;
+        var isTag = text is "HasTag" or "SetTag" or "ClearTag";
+        var isComponent = text is "Get" or "Set" or "Read";
+        var generic = name as GenericNameSyntax;
+        if (!isTag && !isComponent || generic is null && text != "Set" || generic is not null && generic.TypeArgumentList.Arguments.Count != 1 ||
+            name.Parent is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax) || name.Parent is MemberAccessExpressionSyntax { Name: var accessed } && accessed != name)
         {
+            return;
+        }
+
+        // Get on any handle has no element to return for a columnar component (columnar components spec D6, C7).
+        if (text == "Get" && generic is not null &&
+            context.SemanticModel.GetTypeInfo(generic.TypeArgumentList.Arguments[0], context.CancellationToken).Type is { } requested && StarEcsSymbols.IsColumnar(requested) &&
+            context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is IMethodSymbol { ContainingType: var handle } && StarEcsSymbols.IsEntityHandle(handle))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ColumnarStructWay, generic.TypeArgumentList.Arguments[0].GetLocation(), requested.ToDisplayString(),
+                "return a reference to", $"use Set, Read or {requested.Name}.Of(entity)"));
             return;
         }
 
@@ -80,9 +107,33 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        var componentSyntax = name.TypeArgumentList.Arguments[0];
         var archetype = entityType.TypeArguments[1];
-        var component = context.SemanticModel.GetTypeInfo(componentSyntax, context.CancellationToken).Type;
+        SyntaxNode componentSyntax;
+        ITypeSymbol? component;
+        if (generic is not null)
+        {
+            componentSyntax = generic.TypeArgumentList.Arguments[0];
+            component = context.SemanticModel.GetTypeInfo(componentSyntax, context.CancellationToken).Type;
+        }
+        else
+        {
+            componentSyntax = name;
+            var symbolInfo = context.SemanticModel.GetSymbolInfo(name, context.CancellationToken);
+            if (symbolInfo.Symbol is IMethodSymbol { TypeArguments.Length: 1 } resolved)
+            {
+                component = resolved.TypeArguments[0];
+            }
+            else if (symbolInfo.CandidateSymbols.FirstOrDefault() is IMethodSymbol { TypeArguments.Length: 1 } candidate &&
+                !SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], candidate.TypeParameters[0]))
+            {
+                component = candidate.TypeArguments[0];
+            }
+            else
+            {
+                return;
+            }
+        }
+
         if (component is INamedTypeSymbol namedComponent && archetype is INamedTypeSymbol namedArchetype)
         {
             var proof = isTag ? memberships.ProveTag(namedArchetype, namedComponent, out var cycle) : memberships.Prove(namedArchetype, namedComponent, out cycle);

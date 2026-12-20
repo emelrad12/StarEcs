@@ -15,6 +15,17 @@ public interface IComponentDestructor
 }
 
 /// <summary>
+/// A columnar component with a destructor (columnar components spec D13, R4, C8), which runs as <see cref="IComponentDestructor"/> does. A columnar component
+/// has no stored struct to call a method on, so it implements this with its own generated view: <c>public partial struct Body : IColumnarDestructor&lt;Body.Ref&gt;</c>.
+/// </summary>
+/// <typeparam name="TRef">The component's own generated <c>Ref</c> view; any other type is a schema error.</typeparam>
+public interface IColumnarDestructor<TRef> where TRef : allows ref struct
+{
+    /// <summary>Runs before <paramref name="entity"/> is destroyed, with <paramref name="component"/> viewing its columns; as <see cref="IComponentDestructor.OnDestroy"/>.</summary>
+    static abstract void OnDestroy<TWorld>(TRef component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld;
+}
+
+/// <summary>
 /// Queues destroys from inside a destructor. Queued entities are destroyed before the destroy, replay or disposal that ran the destructor returns.
 /// Queuing a dead entity, an entity already queued, or the entity being destroyed does nothing. Only the context a destructor receives works; a default
 /// one throws.

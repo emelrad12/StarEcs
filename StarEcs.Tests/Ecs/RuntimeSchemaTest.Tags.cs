@@ -76,7 +76,7 @@ public partial class RuntimeSchemaTest
             string failure = SchemaAssemblies.BuildFailure(source);
 
             StringAssert.Contains(failure, type);
-            StringAssert.Contains(failure, "one schema role");
+            StringAssert.Contains(failure, "exactly one role marker");
         }
 
         [TestMethod]
@@ -172,7 +172,7 @@ public partial class RuntimeSchemaTest
         [TestMethod]
         public void Build_TagAndComponentProblems_ReportsThemAllTogether()
         {
-            string failure = SchemaAssemblies.BuildFailure("[Tag] public struct Flag { public int Value; } [PartOf] public struct Position;");
+            string failure = SchemaAssemblies.BuildFailure("[Tag] public struct Flag { public int Value; } [Component, PartOf] public struct Position;");
 
             StringAssert.Contains(failure, "no instance fields");
             StringAssert.Contains(failure, "names no archetypes");

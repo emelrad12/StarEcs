@@ -26,6 +26,15 @@ public interface IEntity
     ref TComponent Get<TComponent>() where TComponent : struct;
 
     /// <summary>
+    /// Writes <paramref name="value"/> as the entity's whole <typeparamref name="TComponent"/>, for every component layout (columnar components spec D14, C7).
+    /// It is checked as <see cref="Get{TComponent}"/> is on each handle.
+    /// </summary>
+    void Set<TComponent>(in TComponent value) where TComponent : struct;
+
+    /// <summary>A copy of the entity's whole <typeparamref name="TComponent"/>, for every component layout. It is checked as <see cref="Get{TComponent}"/> is on each handle.</summary>
+    TComponent Read<TComponent>() where TComponent : struct;
+
+    /// <summary>
     /// Whether the entity's archetype declares <typeparamref name="TTag"/>; a type that is no tag anywhere answers false. Compare <see cref="Has{TComponent}"/>,
     /// whether the archetype has a component, and <see cref="HasTag{TTag}"/>, whether this entity's tag is set.
     /// </summary>

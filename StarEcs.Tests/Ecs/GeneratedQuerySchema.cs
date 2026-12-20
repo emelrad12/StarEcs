@@ -4,20 +4,20 @@ namespace StarEcs.Tests.Ecs.GeneratedQuery;
 
 public partial struct EntityWithQueryComponents : IArchetype;
 
-[PartOf(typeof(EntityWithQueryComponents))]
+[Component, PartOf(typeof(EntityWithQueryComponents))]
 public struct FirstQueryComponent
 {
     public int Id;
     public int Value;
 }
 
-[PartOf(typeof(EntityWithQueryComponents))]
+[Component, PartOf(typeof(EntityWithQueryComponents))]
 public struct SecondQueryComponent
 {
     public int Value;
 }
 
-[PartOf(typeof(EntityWithQueryComponents))]
+[Component, PartOf(typeof(EntityWithQueryComponents))]
 public struct ManagedQueryComponent
 {
     public string? Text;

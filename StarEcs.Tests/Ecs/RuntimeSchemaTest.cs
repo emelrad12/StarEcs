@@ -15,9 +15,9 @@ public partial class RuntimeSchemaTest
                 namespace Game;
                 public struct Ship : IArchetype;
                 public struct Station : IArchetype;
-                [PartOf(typeof(Ship), typeof(Station))] public struct Position;
-                [PartOf(typeof(Ship))] public struct Fuel;
-                [PartOf(typeof(Station))] public struct Inventory { public string? Name; public int[]? Values; }
+                [Component, PartOf(typeof(Ship), typeof(Station))] public struct Position;
+                [Component, PartOf(typeof(Ship))] public struct Fuel;
+                [Component, PartOf(typeof(Station))] public struct Inventory { public string? Name; public int[]? Values; }
                 """));
 
             CollectionAssert.AreEqual(new[] { "Game.Ship", "Game.Station" }, schema.Archetypes.Select(archetype => archetype.Type.FullName).ToArray());
@@ -46,7 +46,8 @@ public partial class RuntimeSchemaTest
         [DataRow("public class Outer { protected struct Ship : IArchetype; }", "Outer+Ship", "private", DisplayName = "protected")]
         [DataRow("public class Outer { private protected struct Ship : IArchetype; }", "Outer+Ship", "private", DisplayName = "private protected")]
         [DataRow("file struct Ship : IArchetype;", "Ship", "file-local", DisplayName = "file-local")]
-        [DataRow("public struct Ship : IArchetype; [PartOf(typeof(Ship))] public struct Both : IArchetype;", "Both", "one schema role", DisplayName = "also a component")]
+        [DataRow("[Component] public struct Both : IArchetype;", "Both", "exactly one role marker", DisplayName = "also a component")]
+        [DataRow("public struct Ship : IArchetype; [PartOf(typeof(Ship))] public struct Both : IArchetype;", "Both", "an archetype cannot carry [PartOf]", DisplayName = "part of another")]
         public void Build_InvalidArchetype_ReportsIt(string source, string type, string rule)
         {
             string failure = SchemaAssemblies.BuildFailure(source);
@@ -56,9 +57,9 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
-        [DataRow("[PartOf(typeof(Ship))] public struct Generic<T>;", "Generic`1", "non-generic", DisplayName = "generic")]
-        [DataRow("[PartOf(typeof(Ship))] public ref struct StackOnly;", "StackOnly", "ref struct", DisplayName = "ref struct")]
-        [DataRow("public class Outer { [PartOf(typeof(Ship))] private struct Position; }", "Outer+Position", "private", DisplayName = "private")]
+        [DataRow("[Component, PartOf(typeof(Ship))] public struct Generic<T>;", "Generic`1", "non-generic", DisplayName = "generic")]
+        [DataRow("[Component, PartOf(typeof(Ship))] public ref struct StackOnly;", "StackOnly", "ref struct", DisplayName = "ref struct")]
+        [DataRow("public class Outer { [Component, PartOf(typeof(Ship))] private struct Position; }", "Outer+Position", "private", DisplayName = "private")]
         public void Build_InvalidComponent_ReportsIt(string source, string type, string rule)
         {
             string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype;\n" + source);
@@ -68,12 +69,12 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
-        [DataRow("[PartOf(typeof(NotAnArchetype))]", "not an archetype in the schema", DisplayName = "non-archetype")]
-        [DataRow("[PartOf(null)]", "null archetype", DisplayName = "null list")]
-        [DataRow("[PartOf(typeof(Ship), null)]", "null archetype", DisplayName = "null entry")]
-        [DataRow("[PartOf]", "names no archetypes", DisplayName = "empty list")]
-        [DataRow("[PartOf(typeof(Ship), typeof(Ship))]", "more than once", DisplayName = "repeated in one attribute")]
-        [DataRow("[PartOf(typeof(Ship))][PartOf(typeof(Ship))]", "more than once", DisplayName = "repeated across attributes")]
+        [DataRow("[Component, PartOf(typeof(NotAnArchetype))]", "not an archetype in the schema", DisplayName = "non-archetype")]
+        [DataRow("[Component, PartOf(null)]", "null archetype", DisplayName = "null list")]
+        [DataRow("[Component, PartOf(typeof(Ship), null)]", "null archetype", DisplayName = "null entry")]
+        [DataRow("[Component, PartOf]", "names no archetypes", DisplayName = "empty list")]
+        [DataRow("[Component, PartOf(typeof(Ship), typeof(Ship))]", "more than once", DisplayName = "repeated in one attribute")]
+        [DataRow("[Component, PartOf(typeof(Ship))][PartOf(typeof(Ship))]", "more than once", DisplayName = "repeated across attributes")]
         public void Build_InvalidPartOf_ReportsIt(string attribute, string rule)
         {
             string failure = SchemaAssemblies.BuildFailure($"public struct Ship : IArchetype; public struct NotAnArchetype; {attribute} public struct Position;");
@@ -85,7 +86,7 @@ public partial class RuntimeSchemaTest
         [TestMethod]
         public void Build_PartOfNamingAnArchetypeOutsideTheListedAssemblies_ReportsIt()
         {
-            var assemblies = SchemaAssemblies.Load("namespace Core; public struct Ship : IArchetype;", "namespace Mod; [PartOf(typeof(Core.Ship))] public struct Fuel;");
+            var assemblies = SchemaAssemblies.Load("namespace Core; public struct Ship : IArchetype;", "namespace Mod; [Component, PartOf(typeof(Core.Ship))] public struct Fuel;");
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => RuntimeSchema.Build([assemblies[1]]));
             StringAssert.Contains(failure.Message, "Mod.Fuel");
@@ -104,8 +105,8 @@ public partial class RuntimeSchemaTest
         public void Build_ComponentsSharingAFullName_ReportsTheClash()
         {
             string failure = SchemaAssemblies.BuildFailure(
-                "namespace Core { public struct Ship : IArchetype; } namespace Shared { [PartOf(typeof(Core.Ship))] public struct Position; }",
-                "namespace Other { public struct Boat : IArchetype; } namespace Shared { [PartOf(typeof(Other.Boat))] public struct Position; }");
+                "namespace Core { public struct Ship : IArchetype; } namespace Shared { [Component, PartOf(typeof(Core.Ship))] public struct Position; }",
+                "namespace Other { public struct Boat : IArchetype; } namespace Shared { [Component, PartOf(typeof(Other.Boat))] public struct Position; }");
 
             StringAssert.Contains(failure, "share the full name Shared.Position");
         }
@@ -122,7 +123,7 @@ public partial class RuntimeSchemaTest
                 [ComponentGroup, WithComponent(typeof(Position), typeof(Velocity))] public struct Moving;
                 [ComponentGroup, WithGroup(typeof(Moving)), WithComponent(typeof(Collider))] public struct RigidBody;
                 [WithGroup(typeof(RigidBody)), WithComponent(typeof(Health))] public struct Ship : IArchetype;
-                [PartOf(typeof(Ship))] public struct Cargo;
+                [Component, PartOf(typeof(Ship))] public struct Cargo;
                 """));
 
             CollectionAssert.AreEqual(new[] { "Game.Cargo", "Game.Collider", "Game.Health", "Game.Position", "Game.Velocity" },
@@ -153,7 +154,7 @@ public partial class RuntimeSchemaTest
         [DataRow("[WithComponent(typeof(Position), typeof(Position))] public struct Ship : IArchetype;", DisplayName = "repeated in one attribute")]
         [DataRow("[ComponentGroup, WithComponent(typeof(Position))] public struct Body; [WithGroup(typeof(Body)), WithGroup(typeof(Body))] public struct Ship : IArchetype;",
             DisplayName = "group repeated")]
-        [DataRow("[WithComponent(typeof(Cargo))] public struct Ship : IArchetype; [PartOf(typeof(Ship))] public struct Cargo;", DisplayName = "direct and part of")]
+        [DataRow("[WithComponent(typeof(Cargo))] public struct Ship : IArchetype; [Component, PartOf(typeof(Ship))] public struct Cargo;", DisplayName = "direct and part of")]
         public void Build_ComponentReachingAnArchetypeTwice_ReportsEveryPath(string source)
         {
             string failure = SchemaAssemblies.BuildFailure("[Component] public struct Position;\n" + source);
@@ -162,13 +163,12 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
-        [DataRow("public struct Plain; [WithComponent(typeof(Plain))] public struct Ship : IArchetype;", "not marked [Component] or [PartOf]", DisplayName = "unmarked component")]
-        [DataRow("[ComponentGroup, WithComponent(typeof(Position))] public struct Body; [WithComponent(typeof(Body))] public struct Ship : IArchetype;", "not marked [Component] or [PartOf]",
+        [DataRow("public struct Plain; [WithComponent(typeof(Plain))] public struct Ship : IArchetype;", "which is not marked [Component].", DisplayName = "unmarked component")]
+        [DataRow("[ComponentGroup, WithComponent(typeof(Position))] public struct Body; [WithComponent(typeof(Body))] public struct Ship : IArchetype;", "which is not marked [Component].",
             DisplayName = "group named as a component")]
         [DataRow("[WithGroup(typeof(Position))] public struct Ship : IArchetype;", "not marked [ComponentGroup]", DisplayName = "component named as a group")]
-        [DataRow("[Component, PartOf(typeof(Ship))] public struct Cargo; public struct Ship : IArchetype;", "redundant", DisplayName = "component and part of")]
-        [DataRow("[ComponentGroup, Component, WithComponent(typeof(Position))] public struct Body;", "one schema role", DisplayName = "group and component")]
-        [DataRow("[ComponentGroup, WithComponent(typeof(Position))] public struct Body : IArchetype;", "one schema role", DisplayName = "group and archetype")]
+        [DataRow("[ComponentGroup, Component, WithComponent(typeof(Position))] public struct Body;", "exactly one role marker", DisplayName = "group and component")]
+        [DataRow("[ComponentGroup, WithComponent(typeof(Position))] public struct Body : IArchetype;", "exactly one role marker", DisplayName = "group and archetype")]
         [DataRow("[WithComponent(typeof(Position))] public struct Loose;", "only archetypes and groups", DisplayName = "contents without a role")]
         [DataRow("[ComponentGroup] public struct Empty; [WithGroup(typeof(Empty))] public struct Ship : IArchetype;", "names no components, tags or groups", DisplayName = "empty group")]
         [DataRow("[ComponentGroup] public struct Unused;", "names no components, tags or groups", DisplayName = "unused empty group")]
@@ -181,6 +181,28 @@ public partial class RuntimeSchemaTest
             string failure = SchemaAssemblies.BuildFailure("[Component] public struct Position;\n" + source);
 
             StringAssert.Contains(failure, rule);
+        }
+
+        [TestMethod]
+        public void Build_ComponentWithPartOf_AddsItToEachNamedArchetype()
+        {
+            RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(
+                "namespace Game; public struct Ship : IArchetype; public struct Station : IArchetype;",
+                "namespace Mod; [Component, PartOf(typeof(Game.Ship), typeof(Game.Station))] public struct Heat;"));
+
+            CollectionAssert.AreEqual(new[] { "Mod.Heat", "Mod.Heat" }, schema.Archetypes.SelectMany(archetype => archetype.Components).Select(component => component.FullName).ToArray());
+        }
+
+        [TestMethod]
+        [DataRow("[PartOf(typeof(Ship))] public struct Cargo;", DisplayName = "part of an archetype")]
+        [DataRow("[PartOf(typeof(Ship))] public struct Cargo; [WithComponent(typeof(Cargo))] public struct Station : IArchetype;", DisplayName = "also named by an archetype")]
+        public void Build_PartOfWithoutARoleMarker_ReportsTheTypeAndAsksForComponent(string source)
+        {
+            string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype;\n" + source);
+
+            StringAssert.Contains(failure, "Cargo");
+            StringAssert.Contains(failure, "[PartOf] needs a role marker: mark a component [Component]");
+            Assert.IsFalse(failure.Contains("reaches archetype"), failure);
         }
 
         [TestMethod]
@@ -228,7 +250,7 @@ public partial class RuntimeSchemaTest
         [TestMethod]
         public void Build_SeveralProblems_ReportsThemAllTogether()
         {
-            string failure = SchemaAssemblies.BuildFailure("public struct Generic<T> : IArchetype; [PartOf] public struct Position;");
+            string failure = SchemaAssemblies.BuildFailure("public struct Generic<T> : IArchetype; [Component, PartOf] public struct Position;");
 
             StringAssert.Contains(failure, "Generic`1");
             StringAssert.Contains(failure, "names no archetypes");

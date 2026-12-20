@@ -2,13 +2,13 @@ namespace StarEcs.Tests.Ecs.Storage;
 
 public partial struct StorageArchetype : IArchetype;
 
-[PartOf(typeof(StorageArchetype))]
+[Component, PartOf(typeof(StorageArchetype))]
 public struct ScalarComponent
 {
     public int Value;
 }
 
-[PartOf(typeof(StorageArchetype))]
+[Component, PartOf(typeof(StorageArchetype))]
 public struct ManagedReferenceComponent
 {
     public string? Text;
@@ -17,7 +17,7 @@ public struct ManagedReferenceComponent
 
 public partial struct OtherStorageArchetype : IArchetype;
 
-[PartOf(typeof(OtherStorageArchetype))]
+[Component, PartOf(typeof(OtherStorageArchetype))]
 public struct OtherScalarComponent
 {
     public int Value;

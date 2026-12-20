@@ -278,20 +278,20 @@ public partial struct EntityWithNumericComponents : IArchetype;
 
 public partial struct EntityWithManagedReference : IArchetype;
 
-[PartOf(typeof(EntityWithNumericComponents))]
+[Component, PartOf(typeof(EntityWithNumericComponents))]
 [PartOf(typeof(EntityWithManagedReference))]
 public struct AccumulatedComponent
 {
     public long Value;
 }
 
-[PartOf(typeof(EntityWithNumericComponents))]
+[Component, PartOf(typeof(EntityWithNumericComponents))]
 public struct AddedComponent
 {
     public long Value;
 }
 
-[PartOf(typeof(EntityWithManagedReference))]
+[Component, PartOf(typeof(EntityWithManagedReference))]
 public struct ManagedReferenceComponent
 {
     public string? Value;
