@@ -17,6 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\StarEcs\StarEcs.csproj" />
+    <ProjectReference Include="..\StarEcs.TestSupport\StarEcs.TestSupport.csproj" />
     <ProjectReference Include="..\StarEcs.UpdateFixtures\StarEcs.UpdateFixtures.csproj" />
     <ProjectReference Include="..\StarEcs.SchemaFixtures.Game\StarEcs.SchemaFixtures.Game.csproj" />
     <ProjectReference Include="..\StarEcs.SchemaFixtures.Mod\StarEcs.SchemaFixtures.Mod.csproj" />

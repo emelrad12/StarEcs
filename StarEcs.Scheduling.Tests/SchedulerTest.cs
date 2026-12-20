@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Scheduling.Tests;
@@ -414,5 +415,110 @@ public class SchedulerTest
                 Scheduler.Dispose();
             }
         });
+    }
+
+    [TestClass]
+    public sealed unsafe class QueueDetached
+    {
+        [TestMethod]
+        public void QueueDetached_MultiThreaded_RunsOnAWorkerThread() => SchedulerScenario.Run(() =>
+        {
+            var record = new DetachedRecord();
+            var handle = GCHandle.Alloc(record);
+            try
+            {
+                Scheduler.QueueDetached(&DetachedRecord.Run, GCHandle.ToIntPtr(handle));
+
+                Assert.IsTrue(SpinWait.SpinUntil(() => record.Runs == 1, SchedulerScenario.Timeout), "No thread ran the item.");
+                Assert.AreNotEqual(Environment.CurrentManagedThreadId, record.ThreadId);
+                Assert.IsTrue(record.OnWorker);
+            }
+            finally
+            {
+                handle.Free();
+            }
+        });
+
+        [TestMethod]
+        public void QueueDetached_SingleThreaded_RunsOnTheCallingThreadBeforeReturning() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, () =>
+        {
+            var record = new DetachedRecord();
+            var handle = GCHandle.Alloc(record);
+            try
+            {
+                Scheduler.QueueDetached(&DetachedRecord.Run, GCHandle.ToIntPtr(handle));
+
+                Assert.AreEqual(1, record.Runs);
+                Assert.AreEqual(Environment.CurrentManagedThreadId, record.ThreadId);
+            }
+            finally
+            {
+                handle.Free();
+            }
+        });
+
+        [TestMethod]
+        public void QueueDetached_QueueFull_RunsOnTheCallingThread() => SchedulerScenario.Run(group =>
+        {
+            var workerCount = Scheduler.Engine.WorkerCount;
+            using var gate = new JobGate();
+            // One range more than the workers: this thread runs one through the gate, and every worker is held by another.
+            var blocker = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, workerCount + 1, JobWeightHint.Huge);
+            var fillers = new DetachedRecord();
+            var record = new DetachedRecord();
+            var fillersHandle = GCHandle.Alloc(fillers);
+            var recordHandle = GCHandle.Alloc(record);
+            try
+            {
+                Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The workers did not all reach the gate.");
+                for (var item = 0; item < SchedulerEngine.ConcurrentQueueCapacity; item++)
+                {
+                    Scheduler.QueueDetached(&DetachedRecord.Run, GCHandle.ToIntPtr(fillersHandle));
+                }
+
+                Scheduler.QueueDetached(&DetachedRecord.Run, GCHandle.ToIntPtr(recordHandle));
+
+                Assert.AreEqual(1, record.Runs);
+                Assert.AreEqual(Environment.CurrentManagedThreadId, record.ThreadId);
+            }
+            finally
+            {
+                gate.Open();
+                blocker.Complete();
+                Assert.IsTrue(SpinWait.SpinUntil(() => fillers.Runs == SchedulerEngine.ConcurrentQueueCapacity, SchedulerScenario.Timeout), "Queued items did not all run.");
+                fillersHandle.Free();
+                recordHandle.Free();
+            }
+        });
+
+        [TestMethod]
+        public void QueueDetached_NotInitialized_Throws()
+        {
+            static void QueueWithoutScheduler() => Scheduler.QueueDetached(&DetachedRecord.Run, 0);
+
+            SchedulerScenario.OnOwnThread(() => Assert.ThrowsExactly<InvalidOperationException>(QueueWithoutScheduler));
+        }
+
+        /// <summary>Counts the runs of a detached item, and where the last one ran.</summary>
+        private sealed class DetachedRecord
+        {
+            private int _runs;
+            private int _threadId;
+            private int _onWorker;
+
+            internal int Runs => Volatile.Read(ref _runs);
+
+            internal int ThreadId => Volatile.Read(ref _threadId);
+
+            internal bool OnWorker => Volatile.Read(ref _onWorker) != 0;
+
+            internal static void Run(nint context)
+            {
+                var record = (DetachedRecord)GCHandle.FromIntPtr(context).Target!;
+                Volatile.Write(ref record._threadId, Environment.CurrentManagedThreadId);
+                Volatile.Write(ref record._onWorker, Scheduler.CurrentEngine is { } engine && SchedulerWorker.IsWorkerOf(engine) ? 1 : 0);
+                Interlocked.Increment(ref record._runs);
+            }
+        }
     }
 }

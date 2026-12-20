@@ -253,9 +253,31 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Queues a detached item for any thread (worker-only threading spec C4): to the shared queue, or on this thread when the queue is full or the engine is
+    /// single-threaded.
+    /// </summary>
+    internal void QueueDetached(delegate* managed<nint, void> run, nint context)
+    {
+        var item = SchedulerWorkItem.Detached(run, context);
+        if (_concurrentJobs is null)
+        {
+            item.ExecuteDetached();
+            return;
+        }
+
+        EnqueueConcurrentOrRun(item);
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(SchedulerWorkItem item)
     {
+        if (item.IsDetached)
+        {
+            item.ExecuteDetached();
+            return;
+        }
+
         Exception? failure = null;
         try
         {

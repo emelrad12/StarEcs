@@ -156,6 +156,12 @@ public static unsafe partial class Scheduler
         return new JobHandle(state);
     }
 
+    /// <summary>
+    /// Queues <paramref name="run"/> to run once with <paramref name="context"/> on any thread, with no job behind it (worker-only threading spec C4). It must not
+    /// throw: the caller owns its failures.
+    /// </summary>
+    internal static void QueueDetached(delegate* managed<nint, void> run, nint context) => Engine.QueueDetached(run, context);
+
     internal static SchedulerEngine Engine => Volatile.Read(ref _engine) ?? throw new InvalidOperationException("The scheduler is not initialized.");
 
     /// <summary>The running engine, or null while the scheduler is stopped or stopping; waiters use it to help with queued work.</summary>

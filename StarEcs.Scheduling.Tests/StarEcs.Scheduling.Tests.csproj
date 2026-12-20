@@ -16,5 +16,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\StarEcs.Scheduling\StarEcs.Scheduling.csproj" />
+    <ProjectReference Include="..\StarEcs.TestSupport\StarEcs.TestSupport.csproj" />
   </ItemGroup>
 </Project>
