@@ -1,0 +1,311 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
+
+namespace StarEcs.Physics;
+
+/// <summary>Called for each item a box query reaches.</summary>
+internal interface IBoxVisitor
+{
+    void Visit(int item);
+}
+
+/// <summary>Called for each item a ray query reaches. It returns how far along the ray is still of interest, so a hit shortens the search.</summary>
+internal interface IRayVisitor
+{
+    double Visit(int item, double latest);
+}
+
+/// <summary>
+/// A bounding volume hierarchy over axis-aligned boxes in doubles, four children to a node (physics spec C6, R5). The boxes are sorted along a space-filling
+/// curve, and the tree is implicit in that order: the items are level 0, and node <c>n</c> of each level above holds nodes <c>4n</c> to <c>4n + 3</c> of the
+/// level below. It is built from nothing each time and keeps its arrays, so building allocates only at a new peak.
+/// </summary>
+internal sealed class BoxTree
+{
+    private const int MaxLevels = 16;
+
+    // Every level's boxes, one array per bound, each level padded to a multiple of four with boxes nothing reaches.
+    private double[] _minX = [], _minY = [], _minZ = [], _maxX = [], _maxY = [], _maxZ = [];
+    private readonly int[] _levelStart = new int[MaxLevels];
+    private readonly int[] _levelCount = new int[MaxLevels];
+    private int _levels;
+
+    private int[] _itemAt = [];
+    private int[] _positionOf = [];
+    private int[] _scratch = [];
+    private ulong[] _keyHigh = [], _keyLow = [];
+    private readonly int[] _histogram = new int[1 << 16];
+
+    /// <summary>The number of items in the tree.</summary>
+    internal int Count { get; private set; }
+
+    /// <summary>
+    /// Builds the tree over <paramref name="count"/> boxes, item <c>i</c> having bounds <c>minX[i]</c> to <c>maxX[i]</c> and so on. Every bound must be finite.
+    /// </summary>
+    internal void Build(int count, ReadOnlySpan<double> minX, ReadOnlySpan<double> minY, ReadOnlySpan<double> minZ, ReadOnlySpan<double> maxX, ReadOnlySpan<double> maxY,
+        ReadOnlySpan<double> maxZ)
+    {
+        Count = count;
+        _levels = 0;
+        if (count == 0) return;
+
+        Reserve(count);
+        SortAlongCurve(count, minX, minY, minZ, maxX, maxY, maxZ);
+
+        int start = 0, levelCount = count;
+        _levelStart[0] = 0;
+        _levelCount[0] = count;
+        for (int position = 0; position < count; position++)
+        {
+            int item = _itemAt[position];
+            _positionOf[item] = position;
+            (_minX[position], _minY[position], _minZ[position]) = (minX[item], minY[item], minZ[item]);
+            (_maxX[position], _maxY[position], _maxZ[position]) = (maxX[item], maxY[item], maxZ[item]);
+        }
+
+        Pad(start + levelCount, start + Padded(levelCount));
+        _levels = 1;
+        while (levelCount > 1 || _levels == 1)
+        {
+            int childStart = start, childCount = levelCount;
+            start += Padded(levelCount);
+            levelCount = (levelCount + 3) / 4;
+            _levelStart[_levels] = start;
+            _levelCount[_levels] = levelCount;
+            for (int node = 0; node < levelCount; node++) Enclose(start + node, childStart + node * 4, Math.Min(4, childCount - node * 4));
+            Pad(start + levelCount, start + Padded(levelCount));
+            _levels++;
+        }
+    }
+
+    /// <summary>Grows the box of <paramref name="item"/>, and of every node above it, to hold the given bounds too.</summary>
+    internal void Extend(int item, double minX, double minY, double minZ, double maxX, double maxY, double maxZ)
+    {
+        int index = _positionOf[item];
+        for (int level = 0; level < _levels; level++)
+        {
+            int at = _levelStart[level] + index;
+            _minX[at] = Math.Min(_minX[at], minX);
+            _minY[at] = Math.Min(_minY[at], minY);
+            _minZ[at] = Math.Min(_minZ[at], minZ);
+            _maxX[at] = Math.Max(_maxX[at], maxX);
+            _maxY[at] = Math.Max(_maxY[at], maxY);
+            _maxZ[at] = Math.Max(_maxZ[at], maxZ);
+            index >>= 2;
+        }
+    }
+
+    /// <summary>Visits every item whose box overlaps the given box.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void QueryBox<TVisitor>(double minX, double minY, double minZ, double maxX, double maxY, double maxZ, ref TVisitor visitor) where TVisitor : struct, IBoxVisitor, allows ref struct
+    {
+        if (_levels == 0) return;
+        Vector256<double> queryMinX = Vector256.Create(minX), queryMinY = Vector256.Create(minY), queryMinZ = Vector256.Create(minZ);
+        Vector256<double> queryMaxX = Vector256.Create(maxX), queryMaxY = Vector256.Create(maxY), queryMaxZ = Vector256.Create(maxZ);
+        ref double nodeMinX = ref MemoryMarshal.GetArrayDataReference(_minX), nodeMinY = ref MemoryMarshal.GetArrayDataReference(_minY), nodeMinZ = ref MemoryMarshal.GetArrayDataReference(_minZ);
+        ref double nodeMaxX = ref MemoryMarshal.GetArrayDataReference(_maxX), nodeMaxY = ref MemoryMarshal.GetArrayDataReference(_maxY), nodeMaxZ = ref MemoryMarshal.GetArrayDataReference(_maxZ);
+
+        Span<int> stack = stackalloc int[MaxLevels * 4];
+        int depth = 0;
+        stack[depth++] = Pack(_levels - 1, 0);
+        while (depth > 0)
+        {
+            int packed = stack[--depth];
+            int level = packed >>> 27, node = packed & ((1 << 27) - 1);
+            int childLevel = level - 1, firstChild = node * 4;
+            nint at = _levelStart[childLevel] + firstChild;
+            Vector256<double> overlaps =
+                Vector256.LessThanOrEqual(Vector256.LoadUnsafe(ref nodeMinX, (nuint)at), queryMaxX) & Vector256.GreaterThanOrEqual(Vector256.LoadUnsafe(ref nodeMaxX, (nuint)at), queryMinX)
+                & Vector256.LessThanOrEqual(Vector256.LoadUnsafe(ref nodeMinY, (nuint)at), queryMaxY) & Vector256.GreaterThanOrEqual(Vector256.LoadUnsafe(ref nodeMaxY, (nuint)at), queryMinY)
+                & Vector256.LessThanOrEqual(Vector256.LoadUnsafe(ref nodeMinZ, (nuint)at), queryMaxZ) & Vector256.GreaterThanOrEqual(Vector256.LoadUnsafe(ref nodeMaxZ, (nuint)at), queryMinZ);
+            uint mask = overlaps.ExtractMostSignificantBits();
+            while (mask != 0)
+            {
+                int child = firstChild + (int)Bmi1.TrailingZeroCount(mask);
+                mask = Bmi1.ResetLowestSetBit(mask);
+                if (childLevel == 0) visitor.Visit(_itemAt[child]);
+                else stack[depth++] = Pack(childLevel, child);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Visits every item whose box, grown by <paramref name="radius"/>, the segment from the origin to <c>origin + direction</c> passes through no later than
+    /// the fraction the visitor last returned. <paramref name="latest"/> is the fraction to start from, usually 1.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void QueryRay<TVisitor>(double originX, double originY, double originZ, double directionX, double directionY, double directionZ, double radius, double latest,
+        ref TVisitor visitor) where TVisitor : struct, IRayVisitor, allows ref struct
+    {
+        if (_levels == 0) return;
+        Vector256<double> grow = Vector256.Create(radius);
+        Vector256<double> ox = Vector256.Create(originX), oy = Vector256.Create(originY), oz = Vector256.Create(originZ);
+        Vector256<double> ix = Vector256.Create(1 / Nonzero(directionX)), iy = Vector256.Create(1 / Nonzero(directionY)), iz = Vector256.Create(1 / Nonzero(directionZ));
+        ref double nodeMinX = ref MemoryMarshal.GetArrayDataReference(_minX), nodeMinY = ref MemoryMarshal.GetArrayDataReference(_minY), nodeMinZ = ref MemoryMarshal.GetArrayDataReference(_minZ);
+        ref double nodeMaxX = ref MemoryMarshal.GetArrayDataReference(_maxX), nodeMaxY = ref MemoryMarshal.GetArrayDataReference(_maxY), nodeMaxZ = ref MemoryMarshal.GetArrayDataReference(_maxZ);
+
+        Span<int> stack = stackalloc int[MaxLevels * 4];
+        int depth = 0;
+        stack[depth++] = Pack(_levels - 1, 0);
+        while (depth > 0)
+        {
+            int packed = stack[--depth];
+            int level = packed >>> 27, node = packed & ((1 << 27) - 1);
+            int childLevel = level - 1, firstChild = node * 4;
+            nint at = _levelStart[childLevel] + firstChild;
+
+            Vector256<double> nearX = (Vector256.LoadUnsafe(ref nodeMinX, (nuint)at) - grow - ox) * ix, farX = (Vector256.LoadUnsafe(ref nodeMaxX, (nuint)at) + grow - ox) * ix;
+            Vector256<double> nearY = (Vector256.LoadUnsafe(ref nodeMinY, (nuint)at) - grow - oy) * iy, farY = (Vector256.LoadUnsafe(ref nodeMaxY, (nuint)at) + grow - oy) * iy;
+            Vector256<double> nearZ = (Vector256.LoadUnsafe(ref nodeMinZ, (nuint)at) - grow - oz) * iz, farZ = (Vector256.LoadUnsafe(ref nodeMaxZ, (nuint)at) + grow - oz) * iz;
+            Vector256<double> enter = Vector256.Max(Vector256.Max(Vector256.Min(nearX, farX), Vector256.Min(nearY, farY)), Vector256.Min(nearZ, farZ));
+            Vector256<double> leave = Vector256.Min(Vector256.Min(Vector256.Max(nearX, farX), Vector256.Max(nearY, farY)), Vector256.Max(nearZ, farZ));
+            Vector256<double> reached = Vector256.LessThanOrEqual(enter, leave) & Vector256.GreaterThanOrEqual(leave, Vector256<double>.Zero) & Vector256.LessThanOrEqual(enter, Vector256.Create(latest));
+            uint mask = reached.ExtractMostSignificantBits();
+            while (mask != 0)
+            {
+                int child = firstChild + (int)Bmi1.TrailingZeroCount(mask);
+                mask = Bmi1.ResetLowestSetBit(mask);
+                if (childLevel == 0) latest = visitor.Visit(_itemAt[child], latest);
+                else stack[depth++] = Pack(childLevel, child);
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Pack(int level, int node) => (level << 27) | node;
+
+    /// <summary>A direction component that can be divided by: zero becomes a number too small to matter.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double Nonzero(double value) => value == 0 ? 1e-300 : value;
+
+    private static int Padded(int count) => (count + 3) & ~3;
+
+    private void Reserve(int count)
+    {
+        // Level sizes shrink by four each time, so all levels fit in under twice the items, plus padding per level.
+        int boxes = Padded(count) * 2 + MaxLevels * 4;
+        if (_minX.Length < boxes)
+        {
+            int capacity = Math.Max(boxes, _minX.Length * 2);
+            _minX = new double[capacity];
+            _minY = new double[capacity];
+            _minZ = new double[capacity];
+            _maxX = new double[capacity];
+            _maxY = new double[capacity];
+            _maxZ = new double[capacity];
+        }
+
+        if (_itemAt.Length < count)
+        {
+            int capacity = Math.Max(count, _itemAt.Length * 2);
+            _itemAt = new int[capacity];
+            _positionOf = new int[capacity];
+            _scratch = new int[capacity];
+            _keyHigh = new ulong[capacity];
+            _keyLow = new ulong[capacity];
+        }
+    }
+
+    /// <summary>Fills positions with boxes nothing reaches: a box query fails on their minimum and a ray query on entering them.</summary>
+    private void Pad(int from, int to)
+    {
+        for (int at = from; at < to; at++)
+        {
+            (_minX[at], _minY[at], _minZ[at]) = (double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+            (_maxX[at], _maxY[at], _maxZ[at]) = (double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity);
+        }
+    }
+
+    private void Enclose(int at, int firstChild, int children)
+    {
+        double minX = _minX[firstChild], minY = _minY[firstChild], minZ = _minZ[firstChild];
+        double maxX = _maxX[firstChild], maxY = _maxY[firstChild], maxZ = _maxZ[firstChild];
+        for (int child = firstChild + 1; child < firstChild + children; child++)
+        {
+            minX = Math.Min(minX, _minX[child]);
+            minY = Math.Min(minY, _minY[child]);
+            minZ = Math.Min(minZ, _minZ[child]);
+            maxX = Math.Max(maxX, _maxX[child]);
+            maxY = Math.Max(maxY, _maxY[child]);
+            maxZ = Math.Max(maxZ, _maxZ[child]);
+        }
+
+        (_minX[at], _minY[at], _minZ[at]) = (minX, minY, minZ);
+        (_maxX[at], _maxY[at], _maxZ[at]) = (maxX, maxY, maxZ);
+    }
+
+    /// <summary>
+    /// Orders the items by the Morton code of their box centres, 32 bits to an axis across the span of all centres, so items near each other in space are near
+    /// each other in the order whatever the scale of the scene. The 96-bit code is two 48-bit keys, sorted by a stable radix sort that skips a digit all
+    /// items share.
+    /// </summary>
+    private void SortAlongCurve(int count, ReadOnlySpan<double> minX, ReadOnlySpan<double> minY, ReadOnlySpan<double> minZ, ReadOnlySpan<double> maxX, ReadOnlySpan<double> maxY,
+        ReadOnlySpan<double> maxZ)
+    {
+        double lowX = double.PositiveInfinity, lowY = double.PositiveInfinity, lowZ = double.PositiveInfinity;
+        double highX = double.NegativeInfinity, highY = double.NegativeInfinity, highZ = double.NegativeInfinity;
+        for (int item = 0; item < count; item++)
+        {
+            double x = minX[item] + maxX[item], y = minY[item] + maxY[item], z = minZ[item] + maxZ[item];
+            lowX = Math.Min(lowX, x);
+            lowY = Math.Min(lowY, y);
+            lowZ = Math.Min(lowZ, z);
+            highX = Math.Max(highX, x);
+            highY = Math.Max(highY, y);
+            highZ = Math.Max(highZ, z);
+        }
+
+        double scaleX = Scale(lowX, highX), scaleY = Scale(lowY, highY), scaleZ = Scale(lowZ, highZ);
+        for (int item = 0; item < count; item++)
+        {
+            uint x = (uint)((minX[item] + maxX[item] - lowX) * scaleX), y = (uint)((minY[item] + maxY[item] - lowY) * scaleY), z = (uint)((minZ[item] + maxZ[item] - lowZ) * scaleZ);
+            _keyHigh[item] = Interleave(x >> 16, y >> 16, z >> 16);
+            _keyLow[item] = Interleave(x & 0xFFFF, y & 0xFFFF, z & 0xFFFF);
+            _itemAt[item] = item;
+        }
+
+        int[] from = _itemAt, to = _scratch;
+        for (int pass = 0; pass < 6; pass++)
+        {
+            ulong[] keys = pass < 3 ? _keyLow : _keyHigh;
+            int shift = pass % 3 * 16;
+            if (SortByDigit(count, keys, shift, from, to)) (from, to) = (to, from);
+        }
+
+        if (!ReferenceEquals(from, _itemAt)) (_itemAt, _scratch) = (_scratch, _itemAt);
+    }
+
+    private static double Scale(double low, double high) => high > low ? uint.MaxValue / (high - low) : 0;
+
+    /// <summary>Spreads the low 16 bits of each of three numbers three bits apart and combines them into one 48-bit Morton code.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong Interleave(uint x, uint y, uint z) =>
+        Bmi2.X64.ParallelBitDeposit(x, 0x0000_2492_4924_9249UL) | Bmi2.X64.ParallelBitDeposit(y, 0x0000_4924_9249_2492UL) | Bmi2.X64.ParallelBitDeposit(z, 0x0000_9249_2492_4924UL);
+
+    /// <summary>One stable counting pass on 16 bits of each item's key. Returns false, having moved nothing, when every item has the same digit.</summary>
+    private bool SortByDigit(int count, ulong[] keys, int shift, int[] from, int[] to)
+    {
+        Span<int> histogram = _histogram;
+        histogram.Clear();
+        for (int index = 0; index < count; index++) histogram[(int)(keys[from[index]] >> shift) & 0xFFFF]++;
+        if (histogram[(int)(keys[from[0]] >> shift) & 0xFFFF] == count) return false;
+
+        int total = 0;
+        for (int digit = 0; digit < histogram.Length; digit++)
+        {
+            int size = histogram[digit];
+            histogram[digit] = total;
+            total += size;
+        }
+
+        for (int index = 0; index < count; index++)
+        {
+            int item = from[index];
+            to[histogram[(int)(keys[item] >> shift) & 0xFFFF]++] = item;
+        }
+
+        return true;
+    }
+}

@@ -1,0 +1,271 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
+
+namespace StarEcs.Physics;
+
+/// <summary>
+/// The queries of the step calls of <see cref="PhysicsSpace"/>. Each is argument-free, so every archetype that includes a body group takes part, and each
+/// receives the space it works for as a per-job argument: StarEcs does not allow queries in generic types, and the space is not generic over its world.
+/// </summary>
+internal static partial class StepQueries
+{
+    /// <summary>Adds the number of rigid and immovable bodies, everything with a shape, to <see cref="PhysicsSpace.Counter"/>.</summary>
+    [VectorizedQuery(VectorSize = 64)]
+    private static void CountShaped(QueryBatch batch, ShapeComponent.ReadOnlyColumns shapes, PhysicsSpace space) =>
+        Interlocked.Add(ref space.Counter, BitOperations.PopCount(batch.Mask[0]));
+
+    /// <summary>
+    /// Moves the rigid bodies of a piece under their wrench and drag (physics spec C5), and writes an index entry for each, with its start pose, its path and
+    /// its bounds (C6).
+    /// </summary>
+    [VectorizedQuery(VectorSize = 64)]
+    private static void MoveRigid<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, RotationComponent.Columns rotations,
+        LinearVelocityComponent.Columns linear, AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses,
+        InertiaComponent.ReadOnlyColumns inertias, DragComponent.ReadOnlyColumns drags, ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters,
+        PhysicsSpace space) where TWorld : struct, IWorld
+    {
+        ulong mask = batch.Mask[0];
+        int count = BitOperations.PopCount(mask);
+        int first = Interlocked.Add(ref space.BodyCount, count) - count;
+        BodyEntry[] bodies = space.Bodies;
+
+        int entry = first;
+        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            ref BodyEntry body = ref bodies[entry++];
+            body.Entity = batch.GetEntity(lane);
+            (body.StartX, body.StartY, body.StartZ) = (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);
+            body.StartRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
+        }
+
+        for (int index = 0; index < batch.Length; index += 8)
+        {
+            if (((mask >> index) & 0xFF) != 0) RigidMotion.StepLanes(index, space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+        }
+
+        ShapeTable table = space.Table;
+        entry = first;
+        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            int index = entry++;
+            ref BodyEntry body = ref bodies[index];
+            body.Path = new Vector3((float)(positions.X.Span[lane] - body.StartX), (float)(positions.Y.Span[lane] - body.StartY), (float)(positions.Z.Span[lane] - body.StartZ));
+            body.EndRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
+            body.Linear = new Vector3(linear.X.Span[lane], linear.Y.Span[lane], linear.Z.Span[lane]);
+            body.Angular = new Vector3(angular.X.Span[lane], angular.Y.Span[lane], angular.Z.Span[lane]);
+            body.InverseMass = (float)(1 / masses.Kilograms.Span[lane]);
+            body.InverseInertia = Vector3.One / new Vector3(inertias.X.Span[lane], inertias.Y.Span[lane], inertias.Z.Span[lane]);
+            body.IsRigid = true;
+            FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
+        }
+    }
+
+    /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass (physics spec C6, D14).</summary>
+    [VectorizedQuery(VectorSize = 64), Without(typeof(LinearVelocityComponent))]
+    private static void GatherImmovable<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
+        ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld
+    {
+        ulong mask = batch.Mask[0];
+        int count = BitOperations.PopCount(mask);
+        int entry = Interlocked.Add(ref space.BodyCount, count) - count;
+        BodyEntry[] bodies = space.Bodies;
+        ShapeTable table = space.Table;
+        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            int index = entry++;
+            ref BodyEntry body = ref bodies[index];
+            body.Entity = batch.GetEntity(lane);
+            (body.StartX, body.StartY, body.StartZ) = (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);
+            body.StartRotation = body.EndRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
+            body.Path = body.Linear = body.Angular = body.InverseInertia = Vector3.Zero;
+            body.InverseMass = 0;
+            body.IsRigid = false;
+            FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
+        }
+    }
+
+    /// <summary>
+    /// Fills what rigid and immovable entries share, and records the entry's bounds. A shape id the table does not hold is recorded for
+    /// <see cref="PhysicsSpace.StepBodies{TWorld}"/> to throw on, and never indexes the table.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void FinishEntry(PhysicsSpace space, ShapeTable table, int index, ref BodyEntry body, int shape, uint layers, uint mask, uint group)
+    {
+        body.Shape = shape;
+        (body.Layers, body.Mask, body.Group) = (layers, mask, group);
+        body.ContactTime = float.PositiveInfinity;
+        body.Push = Vector3.Zero;
+        body.TouchedIn = 0;
+        float boundRadius = 0;
+        if (table.Contains(shape)) boundRadius = table.Shapes[shape].BoundRadius;
+        else if (Interlocked.CompareExchange(ref space.InvalidShapeFound, 1, 0) == 0) (space.InvalidShapeEntity, space.InvalidShapeId) = (body.Entity, shape);
+        space.SetBodyBounds(index, body, boundRadius);
+    }
+
+    /// <summary>Counts the interceptors into <see cref="PhysicsSpace.InterceptorCount"/> and gathers the layers their masks can hit.</summary>
+    [VectorizedQuery(VectorSize = 64), IfTag(typeof(Interceptor))]
+    private static void SurveyInterceptors(QueryBatch batch, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
+    {
+        ulong mask = batch.Mask[0];
+        uint layers = 0;
+        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits)) layers |= filters.Mask.Span[(int)Bmi1.X64.TrailingZeroCount(bits)];
+        Interlocked.Add(ref space.InterceptorCount, BitOperations.PopCount(mask));
+        Interlocked.Or(ref space.InterceptorMask, layers);
+    }
+
+    /// <summary>Adds the number of particles an interceptor may hit, those whose layers meet <paramref name="mask"/>, to <see cref="PhysicsSpace.Counter"/>.</summary>
+    [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Interceptor))]
+    private static void CountTargets(QueryBatch batch, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space, uint mask) =>
+        Interlocked.Add(ref space.Counter, BitOperations.PopCount(TargetLanes(batch.Mask[0], filters, mask)));
+
+    /// <summary>Writes a target entry, and its bounds, for each particle of a piece whose layers meet <paramref name="mask"/> (physics spec C9, D17).</summary>
+    [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Interceptor))]
+    private static void GatherTargets<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, LinearVelocityComponent.ReadOnlyColumns velocities,
+        MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space, uint mask)
+        where TWorld : struct, IWorld
+    {
+        ulong lanes = TargetLanes(batch.Mask[0], filters, mask);
+        int count = BitOperations.PopCount(lanes);
+        int entry = Interlocked.Add(ref space.TargetCount, count) - count;
+        TargetEntry[] targets = space.Targets;
+        for (ulong bits = lanes; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            int index = entry++;
+            ref TargetEntry target = ref targets[index];
+            target.Entity = batch.GetEntity(lane);
+            (target.X, target.Y, target.Z) = (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);
+            target.Linear = new Vector3(velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]);
+            target.InverseMass = (float)(1 / masses.Kilograms.Span[lane]);
+            (target.Radius, target.Restitution, target.Friction) = (particles.Radius.Span[lane], particles.Restitution.Span[lane], particles.Friction.Span[lane]);
+            (target.Layers, target.Mask, target.Group) = (filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
+            target.Touched = false;
+            space.SetTargetBounds(index, target);
+        }
+    }
+
+    /// <summary>The lanes of <paramref name="matched"/> whose layers meet <paramref name="mask"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong TargetLanes(ulong matched, CollisionFilterComponent.ReadOnlyColumns filters, uint mask)
+    {
+        ulong lanes = 0;
+        for (ulong bits = matched; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            if ((filters.Layers.Span[lane] & mask) != 0) lanes |= 1UL << lane;
+        }
+
+        return lanes;
+    }
+
+    /// <summary>Moves the interceptors of a piece, each to the first body or standing particle its path meets (physics spec C9, D17).</summary>
+    [VectorizedQuery(VectorSize = 64), IfTag(typeof(Interceptor))]
+    private static void CastInterceptors<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities,
+        MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
+        where TWorld : struct, IWorld =>
+        Cast(batch, positions, velocities, masses, particles, filters, space, hitsParticles: true);
+
+    /// <summary>Moves the other particles of a piece, each to the first body its path meets (physics spec C9).</summary>
+    [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Interceptor))]
+    private static void CastParticles<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities,
+        MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
+        where TWorld : struct, IWorld =>
+        Cast(batch, positions, velocities, masses, particles, filters, space, hitsParticles: false);
+
+    /// <summary>
+    /// Moves each particle of a piece along its velocity for the tick, as a ray cast through the body index, and, when <paramref name="hitsParticles"/>,
+    /// through the standing particles too. At its first hit it applies its own half of the response and continues with its new velocity for the rest of the
+    /// tick; the other half is recorded with the contact and applied once the phase's queries are done. A particle that hits nothing moves to the end of its
+    /// path.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Cast<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities, MassComponent.ReadOnlyColumns masses,
+        ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space, bool hitsParticles) where TWorld : struct, IWorld
+    {
+        float seconds = space.Seconds;
+        ContactBuffer? buffer = null;
+        for (ulong bits = batch.Mask[0]; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            double x = positions.X.Span[lane], y = positions.Y.Span[lane], z = positions.Z.Span[lane];
+            var velocity = new Vector3(velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]);
+            Vector3 path = velocity * seconds;
+            float radius = particles.Radius.Span[lane];
+            uint layers = filters.Layers.Span[lane], mask = filters.Mask.Span[lane], group = filters.Group.Span[lane];
+
+            var bodyCast = new BodyCast(space, x, y, z, path, radius, layers, mask, group, moving: true);
+            space.BodyTree.QueryRay(x, y, z, path.X, path.Y, path.Z, radius, 1, ref bodyCast);
+            bool found = bodyCast.Found, hitParticle = false;
+            int entryB = bodyCast.Entry;
+            SweepHit hit = bodyCast.Hit;
+            if (hitsParticles)
+            {
+                var targetCast = new TargetCast(space, x, y, z, path, radius, layers, mask, group);
+                space.TargetTree.QueryRay(x, y, z, path.X, path.Y, path.Z, radius, found ? hit.Time : 1, ref targetCast);
+                if (targetCast.Found && (!found || targetCast.Hit.Time < hit.Time))
+                {
+                    (found, hitParticle, entryB, hit) = (true, true, targetCast.Entry, targetCast.Hit);
+                }
+            }
+
+            if (!found)
+            {
+                (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (x + path.X, y + path.Y, z + path.Z);
+                continue;
+            }
+
+            var particle = new ImpulseBody { Linear = velocity, Rotation = Quaternion.Identity, InverseMass = (float)(1 / masses.Kilograms.Span[lane]) };
+            ImpulseBody other;
+            Vector3 leverB;
+            Entity entityB;
+            float restitution, friction;
+            if (hitParticle)
+            {
+                ref readonly TargetEntry target = ref space.Targets[entryB];
+                other = new ImpulseBody { Linear = target.Linear, Rotation = Quaternion.Identity, InverseMass = target.InverseMass };
+                leverB = hit.Point - (new Vector3((float)(target.X - x), (float)(target.Y - y), (float)(target.Z - z)) - path * hit.Time);
+                (entityB, restitution, friction) = (target.Entity, target.Restitution, target.Friction);
+            }
+            else
+            {
+                ref readonly BodyEntry body = ref space.Bodies[entryB];
+                other = body.ForImpulse;
+                var offset = new Vector3((float)(body.StartX - x), (float)(body.StartY - y), (float)(body.StartZ - z));
+                leverB = hit.Point - (offset + body.Path * hit.Time - path * hit.Time);
+                ref readonly ShapeData shape = ref space.Table.Shapes[body.Shape];
+                (entityB, restitution, friction) = (body.Entity, shape.Restitution, shape.Friction);
+            }
+
+            Response.Resolve(ref particle, ref other, hit.Point, leverB, hit.Normal, Response.CombineRestitution(particles.Restitution.Span[lane], restitution),
+                Response.CombineFriction(particles.Friction.Span[lane], friction), out float closingSpeed, out float normalImpulse, out Vector3 impulseOnB);
+
+            Vector3 moved = path * hit.Time + particle.Linear * (seconds * (1 - hit.Time)) - hit.Normal * hit.Depth;
+            (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (x + moved.X, y + moved.Y, z + moved.Z);
+            (velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]) = (particle.Linear.X, particle.Linear.Y, particle.Linear.Z);
+
+            Vector3 point = path * hit.Time + hit.Point;
+            buffer ??= space.ThreadContacts.Get();
+            buffer.Add(
+                new Contact
+                {
+                    A = batch.GetEntity(lane),
+                    B = entityB,
+                    PointX = x + point.X,
+                    PointY = y + point.Y,
+                    PointZ = z + point.Z,
+                    NormalX = hit.Normal.X,
+                    NormalY = hit.Normal.Y,
+                    NormalZ = hit.Normal.Z,
+                    Time = hit.Time,
+                    Depth = hit.Depth,
+                    ClosingSpeed = closingSpeed,
+                    NormalImpulse = normalImpulse,
+                },
+                new ContactExtra { EntryB = entryB, LeverB = leverB, ImpulseOnB = impulseOnB, HitParticle = hitParticle });
+        }
+    }
+}
