@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 

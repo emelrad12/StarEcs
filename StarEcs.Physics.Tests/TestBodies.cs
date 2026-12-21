@@ -1,0 +1,108 @@
+using System.Numerics;
+
+namespace StarEcs.Physics.Tests;
+
+/// <summary>Spawns test bodies with the values a test names and sensible values for the rest: unit mass and inertia, no drag, every layer.</summary>
+internal static class TestBodies
+{
+    internal const uint AllLayers = uint.MaxValue;
+
+    internal static Entity<TWorld, TestShip> Ship<TWorld>(int shape, Vector3D position = default, Vector3 velocity = default, double mass = 1, uint layers = AllLayers,
+        uint mask = AllLayers, uint group = 0, float inertia = 1) where TWorld : struct, IWorld
+    {
+        SpawnReservation<TWorld, TestShip> ship = Ecs.Spawn<TWorld, TestShip>();
+        ship.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
+        ship.Set(new RotationComponent { W = 1 });
+        ship.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
+        ship.Set(new MassComponent { Kilograms = mass });
+        ship.Set(new InertiaComponent { X = inertia, Y = inertia, Z = inertia });
+        ship.Set(new ShapeComponent { Id = shape });
+        ship.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
+        return ship.Commit();
+    }
+
+    internal static Entity<TWorld, TestRock> Rock<TWorld>(int shape, Vector3D position = default, uint layers = AllLayers, uint mask = AllLayers, uint group = 0)
+        where TWorld : struct, IWorld
+    {
+        SpawnReservation<TWorld, TestRock> rock = Ecs.Spawn<TWorld, TestRock>();
+        rock.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
+        rock.Set(new RotationComponent { W = 1 });
+        rock.Set(new ShapeComponent { Id = shape });
+        rock.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
+        return rock.Commit();
+    }
+
+    internal static Entity<TWorld, TestBullet> Bullet<TWorld>(Vector3D position = default, Vector3 velocity = default, float radius = 0, double mass = 1, uint layers = AllLayers,
+        uint mask = AllLayers, uint group = 0, bool interceptor = false, float restitution = 0, float friction = 0) where TWorld : struct, IWorld
+    {
+        SpawnReservation<TWorld, TestBullet> bullet = Ecs.Spawn<TWorld, TestBullet>();
+        bullet.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
+        bullet.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
+        bullet.Set(new MassComponent { Kilograms = mass });
+        bullet.Set(new ParticleComponent { Radius = radius, Restitution = restitution, Friction = friction });
+        bullet.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
+        if (interceptor) bullet.SetTag<Interceptor>();
+        return bullet.Commit();
+    }
+
+    /// <summary>Registers a capsule around the body origin, its segment along local <paramref name="axis"/>.</summary>
+    internal static int Capsule(this ShapeRegistry shapes, Vector3 axis, float halfLength, float radius, float restitution = 0, float friction = 0) =>
+        shapes.Register(new ShapeDefinition(new[] { Primitive.Capsule(-axis * halfLength, axis * halfLength, radius) }, restitution, friction));
+
+    /// <summary>Registers a box around the body origin.</summary>
+    internal static int Box(this ShapeRegistry shapes, Vector3 halfExtents, float restitution = 0, float friction = 0) =>
+        shapes.Register(new ShapeDefinition(new[] { Primitive.Box(Vector3.Zero, Quaternion.Identity, halfExtents) }, restitution, friction));
+
+    /// <summary>Every contact of the space's most recent step call, buffer after buffer.</summary>
+    internal static List<Contact> All(this ContactList contacts)
+    {
+        var all = new List<Contact>();
+        for (int buffer = 0; buffer < contacts.BufferCount; buffer++) all.AddRange(contacts.GetBuffer(buffer).ToArray());
+        return all;
+    }
+
+    internal static Vector3D Position<TEntity>(this TEntity body) where TEntity : struct, IEntity =>
+        body.Read<PositionComponent>() is var p ? new Vector3D(p.X, p.Y, p.Z) : default;
+
+    internal static Vector3 Linear<TEntity>(this TEntity body) where TEntity : struct, IEntity =>
+        body.Read<LinearVelocityComponent>() is var v ? new Vector3(v.X, v.Y, v.Z) : default;
+
+    internal static Vector3 Angular<TEntity>(this TEntity body) where TEntity : struct, IEntity =>
+        body.Read<AngularVelocityComponent>() is var w ? new Vector3(w.X, w.Y, w.Z) : default;
+
+    internal static Quaternion Rotation<TEntity>(this TEntity body) where TEntity : struct, IEntity =>
+        body.Read<RotationComponent>() is var q ? new Quaternion(q.X, q.Y, q.Z, q.W) : default;
+
+    /// <summary>
+    /// The gap between two single-primitive bodies where they stand, measured in a frame at <paramref name="a"/>'s origin: negative when they overlap. Two
+    /// boxes are measured as the depth of their overlap along the separating axes, negated, or zero when they do not overlap.
+    /// </summary>
+    internal static float Gap<TA, TB>(this PhysicsSpace space, TA a, TB b) where TA : struct, IEntity where TB : struct, IEntity
+    {
+        WorldPrimitive primitiveA = Placed(space, a, a.Position()), primitiveB = Placed(space, b, a.Position());
+        if (primitiveA.Kind == PrimitiveKind.Box && primitiveB.Kind == PrimitiveKind.Box)
+            return PrimitiveMath.SweepBoxes(primitiveA, primitiveB, Vector3.Zero, 1, 0, out SweepHit hit) ? -hit.Depth : 0;
+        return PrimitiveMath.Measure(primitiveA, primitiveB).Distance;
+    }
+
+    private static WorldPrimitive Placed<TEntity>(PhysicsSpace space, TEntity body, Vector3D origin) where TEntity : struct, IEntity
+    {
+        ShapeTable table = space.Shapes.Table;
+        PrimitiveData data = table.PrimitivesOf(table.Shapes[body.Read<ShapeComponent>().Id])[0];
+        Vector3D position = body.Position();
+        var offset = new Vector3((float)(position.X - origin.X), (float)(position.Y - origin.Y), (float)(position.Z - origin.Z));
+        return WorldPrimitive.Place(data, offset, body.Has<RotationComponent>() ? body.Rotation() : Quaternion.Identity);
+    }
+
+    /// <summary>Registers a sphere of <paramref name="radius"/> around the body origin.</summary>
+    internal static int Sphere(this ShapeRegistry shapes, float radius, float restitution = 0, float friction = 0) =>
+        shapes.Register(new ShapeDefinition(new[] { Primitive.Sphere(Vector3.Zero, radius) }, restitution, friction));
+}
+
+/// <summary>A world position in doubles, for test arguments.</summary>
+internal readonly record struct Vector3D(double X, double Y, double Z)
+{
+    public static Vector3D operator +(Vector3D a, Vector3 b) => new(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
+
+    public static Vector3 operator -(Vector3D a, Vector3D b) => new((float)(a.X - b.X), (float)(a.Y - b.Y), (float)(a.Z - b.Z));
+}

@@ -1,0 +1,893 @@
+using System.Numerics;
+using StarEcs.Scheduling;
+
+namespace StarEcs.Physics;
+
+/// <summary>A rigid or immovable body as the contact tests see it for one tick: one entry of the body index (physics spec C6).</summary>
+internal struct BodyEntry
+{
+    public Entity Entity;
+
+    /// <summary>Where the body was when the tick began.</summary>
+    public double StartX, StartY, StartZ;
+
+    /// <summary>How far the body's origin travels in the tick. Contacts change it to the path the body ends up taking.</summary>
+    public Vector3 Path;
+
+    /// <summary>The path the motion step gave a body that then had a contact, which it follows until that contact.</summary>
+    public Vector3 FirstPath;
+
+    /// <summary>The rotation contact tests use (physics spec D9), and the rotation the motion step left, which ray casts and range queries use.</summary>
+    public Quaternion StartRotation, EndRotation;
+
+    public Vector3 Linear;
+    public Vector3 Angular;
+    public Vector3 InverseInertia;
+    public float InverseMass;
+    public int Shape;
+    public uint Layers, Mask, Group;
+
+    /// <summary>When the body's first contact of the tick happened, or infinity. Later contacts found along its old path are dropped.</summary>
+    public float ContactTime;
+
+    /// <summary>When a second-leg hit stopped the body for the rest of the tick, or 1.</summary>
+    public float StopTime;
+
+    /// <summary>How far overlaps at the start of the tick push the body.</summary>
+    public Vector3 Push;
+
+    /// <summary>The step call in which a contact last changed the body, so each call writes a changed body back once.</summary>
+    public int TouchedIn;
+
+    public bool IsRigid;
+
+    /// <summary>Where a body with a contact stands when its second leg begins: at its first contact, pushed out of any overlap.</summary>
+    public readonly Vector3 AtContact => FirstPath * ContactTime + Push;
+
+    /// <summary>
+    /// Where the body's origin is, relative to its start, at <paramref name="time"/> in the tick. A body without a contact follows its path; one with a
+    /// contact follows its first path until then and goes straight on afterwards. Either stands still from the moment a second-leg hit stopped it.
+    /// </summary>
+    public readonly Vector3 OffsetAt(float time)
+    {
+        if (float.IsPositiveInfinity(ContactTime)) return StopTime > 0 ? Path * (MathF.Min(time, StopTime) / StopTime) : Path;
+        if (time < ContactTime) return FirstPath * time;
+        if (StopTime <= ContactTime) return Path;
+        Vector3 atContact = AtContact;
+        return atContact + (Path - atContact) * (MathF.Min(time - ContactTime, StopTime - ContactTime) / (StopTime - ContactTime));
+    }
+
+    /// <summary>
+    /// The body as an impulse sees it. Its angular velocity is the one the motion step ended with, in the body frame of the end rotation, so that rotation
+    /// turns it and the inertia into the world frame; any other would make a spinning body gain or lose angular momentum in a contact.
+    /// </summary>
+    public readonly ImpulseBody ForImpulse => new() { Linear = Linear, Angular = Angular, Rotation = EndRotation, InverseInertia = InverseInertia, InverseMass = InverseMass };
+}
+
+/// <summary>A particle an interceptor can hit, standing where it was when the interceptor phase began (physics spec D17).</summary>
+internal struct TargetEntry
+{
+    public Entity Entity;
+    public double X, Y, Z;
+    public Vector3 Linear;
+    public float Radius;
+    public float InverseMass;
+    public float Restitution, Friction;
+    public uint Layers, Mask, Group;
+    public bool Touched;
+}
+
+/// <summary>
+/// The physics of one world (physics spec C4). One tick is <see cref="StepBodies{TWorld}"/>, <see cref="StepInterceptors{TWorld}"/> and
+/// <see cref="StepParticles{TWorld}"/>, in that order; each blocks until its work is done and replaces <see cref="Contacts"/> with its own. Between calls the
+/// game reads the contacts and may spawn or destroy entities. Every archetype that includes <see cref="RigidBody"/>, <see cref="Particle"/> or
+/// <see cref="ImmovableBody"/> takes part. The step works only on StarEcs scheduler threads, and with the scheduler in single-threaded mode two runs from the
+/// same state give identical results.
+/// </summary>
+public sealed class PhysicsSpace
+{
+    /// <summary>The shortest and longest tick a step accepts, in seconds (physics spec D23).</summary>
+    public const double MinStepSeconds = 0.02, MaxStepSeconds = 0.2;
+
+    /// <summary>
+    /// The longest ray <see cref="RayCast"/> accepts, in metres: a million kilometres, far beyond any body's reach of the origin. The cast works on the ray's
+    /// path in floats, and the square of a much longer path is infinite.
+    /// </summary>
+    public const float MaxRayLength = 1e12f;
+
+    private enum Phase
+    {
+        /// <summary>No body step has completed, or the last one failed.</summary>
+        None,
+        Bodies,
+        Interceptors,
+        Particles,
+    }
+
+    private Phase _phase;
+    private Type? _world;
+    private SchemaSupport _support;
+    private int _stepping;
+    private int _call;
+
+    internal double Seconds;
+    internal ShapeTable Table = ShapeTable.Empty;
+
+    internal BodyEntry[] Bodies = [];
+    internal double[] BodyMinX = [], BodyMinY = [], BodyMinZ = [], BodyMaxX = [], BodyMaxY = [], BodyMaxZ = [];
+    internal int BodyCount;
+    internal readonly BoxTree BodyTree = new();
+
+    internal TargetEntry[] Targets = [];
+    internal double[] TargetMinX = [], TargetMinY = [], TargetMinZ = [], TargetMaxX = [], TargetMaxY = [], TargetMaxZ = [];
+    internal int TargetCount;
+    internal readonly BoxTree TargetTree = new();
+
+    /// <summary>What the counting queries add up, and what the interceptor survey finds.</summary>
+    internal int Counter;
+    internal int InterceptorCount;
+    internal uint InterceptorMask;
+
+    /// <summary>The first body found with a shape id the registry does not hold, if any.</summary>
+    internal int InvalidShapeFound;
+    internal Entity InvalidShapeEntity;
+    internal int InvalidShapeId;
+
+    internal readonly ContactChunks ThreadContacts = new();
+    private readonly ContactBuffer _pending = new(), _resolved = new();
+    private ContactOrder[] _order = [];
+    private int[] _touched = new int[16];
+    private int _touchedCount;
+    private int[] _touchedTargets = new int[16];
+    private int _touchedTargetCount;
+
+    /// <summary>The shapes bodies of this space refer to.</summary>
+    public ShapeRegistry Shapes { get; } = new();
+
+    /// <summary>The contacts of the most recent step call.</summary>
+    public ContactList Contacts { get; } = new();
+
+    /// <summary>
+    /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among rigid and immovable bodies
+    /// (physics spec C5–C8). Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
+    /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, or when a body's shape id
+    /// is not registered.
+    /// </summary>
+    public void StepBodies<TWorld>(double seconds) where TWorld : struct, IWorld
+    {
+        if (!(seconds >= MinStepSeconds && seconds <= MaxStepSeconds))
+            throw new ArgumentOutOfRangeException(nameof(seconds), seconds, $"A physics tick must be from {MinStepSeconds} to {MaxStepSeconds} seconds.");
+
+        BeginCall<TWorld>(nameof(StepBodies), _phase is Phase.None or Phase.Particles, "the first call of a tick, after StepParticles");
+        try
+        {
+            _phase = Phase.None;
+            Seconds = seconds;
+            Table = Shapes.Table;
+
+            Counter = 0;
+            InvalidShapeFound = 0;
+            StepQueries.CountShapedQuery<TWorld>(this).Complete();
+            if (InvalidShapeFound != 0)
+                throw new InvalidOperationException($"{InvalidShapeEntity} has shape id {InvalidShapeId}, which is not registered in this space's ShapeRegistry.");
+
+            ReserveBodies(Counter);
+            BodyCount = 0;
+            StepQueries.MoveRigidQuery<TWorld>(this).Complete();
+            if (_support.AnyLinearVelocity) StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
+            else StepQueries.GatherShapedQuery<TWorld>(this).Complete();
+
+            BodyTree.Build(BodyCount, BodyMinX, BodyMinY, BodyMinZ, BodyMaxX, BodyMaxY, BodyMaxZ);
+            if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
+            ResolveBodyContacts();
+            _phase = Phase.Bodies;
+        }
+        finally
+        {
+            EndCall();
+        }
+    }
+
+    /// <summary>
+    /// Moves every particle tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first thing each one hits: a rigid or immovable
+    /// body, or another particle standing where it is (physics spec C9, D16, D17).
+    /// </summary>
+    public void StepInterceptors<TWorld>() where TWorld : struct, IWorld
+    {
+        BeginCall<TWorld>(nameof(StepInterceptors), _phase == Phase.Bodies, "after StepBodies");
+        try
+        {
+            InterceptorCount = 0;
+            InterceptorMask = 0;
+            TargetCount = 0;
+            if (_support.AnyInterceptor) StepQueries.SurveyInterceptorsQuery<TWorld>(this).Complete();
+            if (InterceptorCount > 0)
+            {
+                Counter = 0;
+                StepQueries.CountTargetsQuery<TWorld>(this, InterceptorMask).Complete();
+                ReserveTargets(Counter);
+                StepQueries.GatherTargetsQuery<TWorld>(this, InterceptorMask).Complete();
+            }
+
+            TargetTree.Build(TargetCount, TargetMinX, TargetMinY, TargetMinZ, TargetMaxX, TargetMaxY, TargetMaxZ);
+            if (InterceptorCount > 0) StepQueries.CastInterceptorsQuery<TWorld>(this).Complete();
+            FinishParticleContacts();
+            _phase = Phase.Interceptors;
+        }
+        finally
+        {
+            EndCall();
+        }
+    }
+
+    /// <summary>
+    /// Moves every particle not tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first rigid or immovable body each one hits
+    /// (physics spec C9).
+    /// </summary>
+    public void StepParticles<TWorld>() where TWorld : struct, IWorld
+    {
+        BeginCall<TWorld>(nameof(StepParticles), _phase == Phase.Interceptors, "after StepInterceptors");
+        try
+        {
+            if (_support.AnyInterceptor) StepQueries.CastParticlesQuery<TWorld>(this).Complete();
+            else StepQueries.CastEveryParticleQuery<TWorld>(this).Complete();
+            FinishParticleContacts();
+            _phase = Phase.Particles;
+        }
+        finally
+        {
+            EndCall();
+        }
+    }
+
+    /// <summary>
+    /// Finds the closest rigid or immovable body along <paramref name="ray"/> (physics spec C14); of two at the same distance, the one with the lower index
+    /// entry, every time. Particles are not seen, and a body destroyed since the step is skipped. The ray is tested against each body only along the stretch within the body's reach, in
+    /// doubles, so a hit is as precise far along a long ray as near its start: within the touching tolerance of a body that size. The distance is a float,
+    /// so far along a long ray it is only as precise as a float of that size; the hit's point, in doubles, is not.
+    /// <para>
+    /// Bodies stand where the most recent <see cref="StepBodies{TWorld}"/> left them, so the answers hold from the end of one <see cref="StepBodies{TWorld}"/>
+    /// until the next one starts. The particle phases do not move bodies, so the answers are the same before and after them. A body that game code moves or
+    /// spawns in that time is seen where the step left it, or not at all, until the next <see cref="StepBodies{TWorld}"/>.
+    /// </para>
+    /// <para>
+    /// May be called from any number of threads at once, and allocates nothing. Calling it while a step call of this space runs on another thread is not
+    /// supported: the step rewrites what the cast reads, and the check that throws for it is a courtesy, not a lock.
+    /// </para>
+    /// Throws <see cref="InvalidOperationException"/> before the first <see cref="StepBodies{TWorld}"/>, <see cref="ArgumentException"/> for a ray with a
+    /// direction that is not a unit vector, a number that is not finite, or a negative length or radius, and <see cref="ArgumentOutOfRangeException"/> for a
+    /// ray longer than <see cref="MaxRayLength"/>.
+    /// </summary>
+    public bool RayCast(in Ray ray, out RayHit hit)
+    {
+        if (!(double.IsFinite(ray.OriginX) && double.IsFinite(ray.OriginY) && double.IsFinite(ray.OriginZ)))
+            throw new ArgumentException("The ray's origin is not finite.", nameof(ray));
+        if (!(MathF.Abs(ray.Direction.Length() - 1) <= 1e-4f)) throw new ArgumentException("The ray's direction is not a unit vector.", nameof(ray));
+        if (!(float.IsFinite(ray.Length) && ray.Length >= 0)) throw new ArgumentException("The ray's length is not a finite number of at least zero.", nameof(ray));
+        if (ray.Length > MaxRayLength) throw new ArgumentOutOfRangeException(nameof(ray), ray.Length, $"The ray is longer than MaxRayLength, {MaxRayLength} m.");
+        if (!(float.IsFinite(ray.Radius) && ray.Radius >= 0)) throw new ArgumentException("The ray's radius is not a finite number of at least zero.", nameof(ray));
+        EnsureQueryable(nameof(RayCast));
+
+        var origin = new Double3(ray.OriginX, ray.OriginY, ray.OriginZ);
+        Double3 path = Double3.Of(ray.Direction) * ray.Length;
+        var cast = new BodyCast(this, origin, path, 0, 1, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
+        BodyTree.QueryRay(origin.X, origin.Y, origin.Z, path.X, path.Y, path.Z, ray.Radius, 1, ref cast);
+        if (!cast.Found)
+        {
+            hit = default;
+            return false;
+        }
+
+        Double3 point = origin + path * cast.Time + cast.Hit.Point;
+        hit = new RayHit
+        {
+            Entity = Bodies[cast.Entry].Entity,
+            Distance = (float)(cast.Time * ray.Length),
+            PointX = point.X,
+            PointY = point.Y,
+            PointZ = point.Z,
+            NormalX = -cast.Hit.Normal.X,
+            NormalY = -cast.Hit.Normal.Y,
+            NormalZ = -cast.Hit.Normal.Z,
+        };
+        return true;
+    }
+
+    /// <summary>
+    /// Finds every rigid or immovable body whose shape, not its bounding sphere, comes within the query's radius of its centre (physics spec C15). A radius of
+    /// zero asks which bodies contain the centre. It writes as many hits as fit into <paramref name="hits"/> and returns the number of bodies found, which is
+    /// larger than <c>hits.Length</c> when the buffer was too small. Hits come in index order, not by distance; the same query on the same index gives the
+    /// same order.
+    /// <para>
+    /// It sees what <see cref="RayCast"/> sees, its answers hold for as long, and it may be called as <see cref="RayCast"/> may. Any finite radius works:
+    /// the index is searched in doubles and distances are measured in floats from each body's own position, so even <see cref="float.MaxValue"/> does not
+    /// overflow.
+    /// </para>
+    /// Throws <see cref="InvalidOperationException"/> before the first <see cref="StepBodies{TWorld}"/> and <see cref="ArgumentException"/> for a number that
+    /// is not finite or a negative radius.
+    /// </summary>
+    public int QueryRange(in RangeQuery query, Span<RangeHit> hits)
+    {
+        ValidateRange(query);
+        EnsureQueryable(nameof(QueryRange));
+        var visitor = new BodyRange(this, query, hits);
+        BodyTree.QueryBox(query.CentreX - query.Radius, query.CentreY - query.Radius, query.CentreZ - query.Radius, query.CentreX + query.Radius, query.CentreY + query.Radius,
+            query.CentreZ + query.Radius, ref visitor);
+        return visitor.Count;
+    }
+
+    /// <summary>
+    /// As <see cref="QueryRange"/>, for the particles the interceptor phase indexed (physics spec O6), where they stood when
+    /// <see cref="StepInterceptors{TWorld}"/> began. That is not every particle: only those not tagged <see cref="Interceptor"/> whose layers some
+    /// interceptor's mask covered this tick. A particle on a layer no interceptor aims at is never found, and in a tick without interceptors nothing is.
+    /// A target destroyed since the phase is skipped.
+    /// <para>
+    /// Callable only between <see cref="StepInterceptors{TWorld}"/> and <see cref="StepParticles{TWorld}"/>, from any number of threads at once; otherwise it
+    /// throws <see cref="InvalidOperationException"/>. As for <see cref="RayCast"/>, a call while a step call runs on another thread is not supported.
+    /// </para>
+    /// </summary>
+    public int QueryParticleRange(in RangeQuery query, Span<RangeHit> hits)
+    {
+        ValidateRange(query);
+        if (_phase != Phase.Interceptors || Volatile.Read(ref _stepping) != 0)
+            throw new InvalidOperationException("QueryParticleRange may be called only between StepInterceptors and StepParticles.");
+
+        var visitor = new TargetRange(this, query, hits);
+        TargetTree.QueryBox(query.CentreX - query.Radius, query.CentreY - query.Radius, query.CentreZ - query.Radius, query.CentreX + query.Radius, query.CentreY + query.Radius,
+            query.CentreZ + query.Radius, ref visitor);
+        return visitor.Count;
+    }
+
+    private static void ValidateRange(in RangeQuery query)
+    {
+        if (!(double.IsFinite(query.CentreX) && double.IsFinite(query.CentreY) && double.IsFinite(query.CentreZ)))
+            throw new ArgumentException("The range query's centre is not finite.", nameof(query));
+        if (!(float.IsFinite(query.Radius) && query.Radius >= 0)) throw new ArgumentException("The range query's radius is not a finite number of at least zero.", nameof(query));
+    }
+
+    private void EnsureQueryable(string call)
+    {
+        if (_phase == Phase.None) throw new InvalidOperationException($"{call} needs a completed StepBodies: bodies are seen where the most recent one left them.");
+        if (Volatile.Read(ref _stepping) != 0) throw new InvalidOperationException($"{call} may not be called while a step call is running.");
+    }
+
+    private void BeginCall<TWorld>(string call, bool inOrder, string place) where TWorld : struct, IWorld
+    {
+        if (Interlocked.CompareExchange(ref _stepping, 1, 0) != 0) throw new InvalidOperationException($"{call} was called while another step call of this space is running.");
+        try
+        {
+            if (!inOrder) throw new InvalidOperationException($"{call} was called out of order: its place is {place}.");
+            if (_world is null)
+            {
+                _support = SchemaSupport.OfSchema();
+                _world = typeof(TWorld);
+            }
+
+            if (_world != typeof(TWorld)) throw new InvalidOperationException($"This space steps world {_world}; it cannot also step {typeof(TWorld)}.");
+        }
+        catch
+        {
+            Volatile.Write(ref _stepping, 0);
+            throw;
+        }
+
+        _call++;
+        Contacts.Clear();
+        ThreadContacts.Reset();
+    }
+
+    private void EndCall() => Volatile.Write(ref _stepping, 0);
+
+    private void ReserveBodies(int count)
+    {
+        if (Bodies.Length >= count) return;
+        int capacity = Math.Max(count, Bodies.Length * 2);
+        Bodies = new BodyEntry[capacity];
+        (BodyMinX, BodyMinY, BodyMinZ) = (new double[capacity], new double[capacity], new double[capacity]);
+        (BodyMaxX, BodyMaxY, BodyMaxZ) = (new double[capacity], new double[capacity], new double[capacity]);
+    }
+
+    private void ReserveTargets(int count)
+    {
+        if (Targets.Length >= count) return;
+        int capacity = Math.Max(count, Targets.Length * 2);
+        Targets = new TargetEntry[capacity];
+        (TargetMinX, TargetMinY, TargetMinZ) = (new double[capacity], new double[capacity], new double[capacity]);
+        (TargetMaxX, TargetMaxY, TargetMaxZ) = (new double[capacity], new double[capacity], new double[capacity]);
+    }
+
+    /// <summary>Records the bounds of body entry <paramref name="index"/>: its shape's bounding sphere at both ends of its path (physics spec R6).</summary>
+    internal void SetBodyBounds(int index, in BodyEntry body, float boundRadius)
+    {
+        double endX = body.StartX + body.Path.X, endY = body.StartY + body.Path.Y, endZ = body.StartZ + body.Path.Z;
+        BodyMinX[index] = Math.Min(body.StartX, endX) - boundRadius;
+        BodyMinY[index] = Math.Min(body.StartY, endY) - boundRadius;
+        BodyMinZ[index] = Math.Min(body.StartZ, endZ) - boundRadius;
+        BodyMaxX[index] = Math.Max(body.StartX, endX) + boundRadius;
+        BodyMaxY[index] = Math.Max(body.StartY, endY) + boundRadius;
+        BodyMaxZ[index] = Math.Max(body.StartZ, endZ) + boundRadius;
+    }
+
+    /// <summary>Records the bounds of target entry <paramref name="index"/>: its sphere where it stands.</summary>
+    internal void SetTargetBounds(int index, in TargetEntry target)
+    {
+        TargetMinX[index] = target.X - target.Radius;
+        TargetMinY[index] = target.Y - target.Radius;
+        TargetMinZ[index] = target.Z - target.Radius;
+        TargetMaxX[index] = target.X + target.Radius;
+        TargetMaxY[index] = target.Y + target.Radius;
+        TargetMaxZ[index] = target.Z + target.Radius;
+    }
+
+    /// <summary>The pair search of one range of body entries: one job range.</summary>
+    private readonly struct PairJob(PhysicsSpace space) : IRangeJob
+    {
+        public void ExecuteRange(int start, int end) => space.FindPairs(start, end);
+    }
+
+    /// <summary>
+    /// Tests each rigid body of the range against the bodies whose bounds overlap its own (physics spec C7). Two rigid bodies are tested from the one with the
+    /// lower index, and an immovable body only from the rigid one.
+    /// </summary>
+    private void FindPairs(int start, int end)
+    {
+        for (int index = start; index < end; index++)
+        {
+            if (!Bodies[index].IsRigid) continue;
+            var visitor = new PairVisitor(this, index);
+            BodyTree.QueryBox(BodyMinX[index], BodyMinY[index], BodyMinZ[index], BodyMaxX[index], BodyMaxY[index], BodyMaxZ[index], ref visitor);
+        }
+    }
+
+    private readonly struct PairVisitor(PhysicsSpace space, int first) : IBoxVisitor
+    {
+        public void Visit(int second)
+        {
+            BodyEntry[] bodies = space.Bodies;
+            ref readonly BodyEntry a = ref bodies[first];
+            ref readonly BodyEntry b = ref bodies[second];
+            if (second == first || (b.IsRigid && second < first)) return;
+            if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return;
+
+            ShapeTable table = space.Table;
+            var offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ));
+            Vector3 motion = b.Path - a.Path;
+            if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
+
+            Vector3 fromA = a.Path * hit.Time + hit.Point;
+            space.ThreadContacts.Add(
+                new Contact
+                {
+                    A = a.Entity,
+                    B = b.Entity,
+                    PointX = a.StartX + fromA.X,
+                    PointY = a.StartY + fromA.Y,
+                    PointZ = a.StartZ + fromA.Z,
+                    NormalX = hit.Normal.X,
+                    NormalY = hit.Normal.Y,
+                    NormalZ = hit.Normal.Z,
+                    Time = hit.Time,
+                    Depth = hit.Depth,
+                },
+                new ContactExtra { EntryA = first, EntryB = second, LeverA = hit.Point, LeverB = hit.Point - (offset + motion * hit.Time) });
+        }
+    }
+
+    /// <summary>
+    /// Resolves the contacts the pair search found, in order of time (physics spec C8). A contact later than the first contact of either of its rigid bodies
+    /// was found along a path that body no longer takes, so it is dropped. A body with a contact follows its old path until then and its new velocity
+    /// afterwards.
+    /// </summary>
+    private void ResolveBodyContacts()
+    {
+        _pending.Count = 0;
+        foreach (ContactBuffer buffer in ThreadContacts.Used)
+        {
+            for (int index = 0; index < buffer.Count; index++) _pending.Add(buffer.Items[index], buffer.Extras[index]);
+        }
+
+        _resolved.Count = 0;
+        _touchedCount = 0;
+        int count = _pending.Count;
+        if (count == 0) return;
+
+        if (_order.Length < count) _order = new ContactOrder[Math.Max(count, _order.Length * 2)];
+        Span<ContactOrder> order = _order.AsSpan(0, count);
+        for (int index = 0; index < count; index++) order[index] = new ContactOrder(_pending.Items[index].Time, _pending.Extras[index].EntryA, _pending.Extras[index].EntryB, index);
+        order.Sort();
+
+        ShapeTable table = Table;
+        foreach (ContactOrder key in order)
+        {
+            int index = key.Index;
+            Contact contact = _pending.Items[index];
+            ContactExtra extra = _pending.Extras[index];
+            ref BodyEntry a = ref Bodies[extra.EntryA];
+            ref BodyEntry b = ref Bodies[extra.EntryB];
+            if (contact.Time > a.ContactTime || contact.Time > b.ContactTime) continue;
+
+            a.ContactTime = contact.Time;
+            Touch(extra.EntryA, ref a);
+            if (b.IsRigid)
+            {
+                b.ContactTime = contact.Time;
+                Touch(extra.EntryB, ref b);
+            }
+
+            ref readonly ShapeData shapeA = ref table.Shapes[a.Shape];
+            ref readonly ShapeData shapeB = ref table.Shapes[b.Shape];
+            var normal = new Vector3(contact.NormalX, contact.NormalY, contact.NormalZ);
+            ImpulseBody impulseA = a.ForImpulse, impulseB = b.ForImpulse;
+            Response.Resolve(ref impulseA, ref impulseB, extra.LeverA, extra.LeverB, normal, Response.CombineRestitution(shapeA.Restitution, shapeB.Restitution),
+                Response.CombineFriction(shapeA.Friction, shapeB.Friction), out contact.ClosingSpeed, out contact.NormalImpulse, out _);
+            (a.Linear, a.Angular) = (impulseA.Linear, impulseA.Angular);
+            (b.Linear, b.Angular) = (impulseB.Linear, impulseB.Angular);
+
+            if (contact.Depth > 0)
+            {
+                float shared = a.InverseMass + b.InverseMass;
+                a.Push -= normal * (contact.Depth * a.InverseMass / shared);
+                b.Push += normal * (contact.Depth * b.InverseMass / shared);
+            }
+
+            _resolved.Add(contact, extra);
+        }
+
+        // Every body with a contact goes on with its new velocity for the rest of the tick. All second legs are placed, and the index grown to hold them,
+        // before any is swept, so each sweep sees where every other body is going.
+        float seconds = (float)Seconds;
+        Span<int> touched = _touched.AsSpan(0, _touchedCount);
+        touched.Sort();
+        foreach (int entry in touched)
+        {
+            ref BodyEntry body = ref Bodies[entry];
+            body.FirstPath = body.Path;
+            Vector3 atContact = body.AtContact;
+            body.Path = atContact + body.Linear * (seconds * (1 - body.ContactTime));
+            ExtendBounds(entry, body, atContact, table.Shapes[body.Shape].BoundRadius);
+        }
+
+        foreach (int entry in touched) SweepSecondLeg(entry, table);
+
+        // A second-leg hit may have stopped bodies without a contact, which join the bodies written back.
+        for (int index = 0; index < _touchedCount; index++)
+        {
+            ref readonly BodyEntry body = ref Bodies[_touched[index]];
+            PositionComponent.Ref position = PositionComponent.Of(body.Entity);
+            (position.X, position.Y, position.Z) = (body.StartX + body.Path.X, body.StartY + body.Path.Y, body.StartZ + body.Path.Z);
+            WriteVelocities(body);
+        }
+
+        Contacts.Add(_resolved);
+    }
+
+    /// <summary>Grows a body's box in the index to hold its second leg: its bounding sphere where the leg begins and where it ends.</summary>
+    private void ExtendBounds(int entry, in BodyEntry body, Vector3 atContact, float boundRadius)
+    {
+        double fromX = body.StartX + atContact.X, fromY = body.StartY + atContact.Y, fromZ = body.StartZ + atContact.Z;
+        double toX = body.StartX + body.Path.X, toY = body.StartY + body.Path.Y, toZ = body.StartZ + body.Path.Z;
+        BodyTree.Extend(entry, Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
+            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius);
+    }
+
+    /// <summary>
+    /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. At the first
+    /// hit both bodies stop for the rest of the tick, with no impulse and no contact, so the next tick finds the pair touching at time 0. The other body stops
+    /// where it is at that moment: one without a contact on its path, one with a contact no later on its second leg. One whose contact comes later was
+    /// already resolved, and that cannot be undone: only the swept body stops.
+    /// </summary>
+    /// <remarks>
+    /// This is one pass in entry order, and it does not follow what a stop sets off. Each sweep sees the paths of the bodies before it as they were cut
+    /// short, but a stop also changes a path that other bodies were already swept against: a third body can still run into a body that stopped, which the
+    /// next tick finds as an overlap, or which goes unnoticed when the third body clears it within the tick. The other body's motion is the line from where
+    /// it is when the leg begins to where it is when the leg ends, exact except for a body whose contact comes later than the leg's start.
+    /// </remarks>
+    private void SweepSecondLeg(int entry, ShapeTable table)
+    {
+        ref BodyEntry body = ref Bodies[entry];
+        Vector3 from = body.AtContact, leg = body.Path - from;
+        if (leg == Vector3.Zero || body.StopTime <= body.ContactTime) return;
+
+        float boundRadius = table.Shapes[body.Shape].BoundRadius;
+        double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
+        double toX = body.StartX + body.Path.X, toY = body.StartY + body.Path.Y, toZ = body.StartZ + body.Path.Z;
+        var visitor = new LegVisitor(this, table, entry, from, leg);
+        BodyTree.QueryBox(Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
+            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref visitor);
+        if (!visitor.Found) return;
+
+        float stop = body.ContactTime + visitor.Time * (body.StopTime - body.ContactTime);
+        body.Path = from + leg * visitor.Time;
+        body.StopTime = stop;
+
+        ref BodyEntry other = ref Bodies[visitor.Other];
+        bool contactLater = !float.IsPositiveInfinity(other.ContactTime) && other.ContactTime > stop;
+        if (!other.IsRigid || contactLater || other.StopTime <= stop) return;
+        other.Path = other.OffsetAt(stop);
+        other.StopTime = stop;
+        Touch(visitor.Other, ref other);
+    }
+
+    /// <summary>
+    /// Tests one second leg against a body the index found. The other body's motion is taken as the straight line from where it is when the leg begins to
+    /// where it is when the leg ends. That is exact for a body without a contact, and for one whose contact came no later than the leg's; for a body whose
+    /// contact comes later, its turn is smoothed into one line, and the test is an approximation.
+    /// </summary>
+    private struct LegVisitor(PhysicsSpace space, ShapeTable table, int first, Vector3 from, Vector3 leg) : IBoxVisitor
+    {
+        public bool Found;
+        public float Time;
+        public float Depth;
+        public int Other;
+
+        public void Visit(int second)
+        {
+            if (second == first) return;
+            BodyEntry[] bodies = space.Bodies;
+            ref readonly BodyEntry a = ref bodies[first];
+            ref readonly BodyEntry b = ref bodies[second];
+            if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return;
+
+            Vector3 atStart = b.OffsetAt(a.ContactTime);
+            Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
+            Vector3 motion = b.OffsetAt(a.StopTime) - atStart - leg;
+            if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
+            if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);
+        }
+    }
+
+    /// <summary>
+    /// Finishes a particle phase. Each particle has already applied its own half of its contact; here the other halves land, in buffer order, on the bodies
+    /// and particles that were hit, and their new velocities are written back.
+    /// </summary>
+    private void FinishParticleContacts()
+    {
+        _touchedCount = 0;
+        _touchedTargetCount = 0;
+        Contacts.EnsureCapacity(ThreadContacts.Capacity);
+        foreach (ContactBuffer buffer in ThreadContacts.Used)
+        {
+            for (int index = 0; index < buffer.Count; index++)
+            {
+                ref readonly ContactExtra extra = ref buffer.Extras[index];
+                if (extra.HitParticle)
+                {
+                    ref TargetEntry target = ref Targets[extra.EntryB];
+                    target.Linear += extra.ImpulseOnB * target.InverseMass;
+                    if (target.Touched) continue;
+                    target.Touched = true;
+                    if (_touchedTargetCount == _touchedTargets.Length) Array.Resize(ref _touchedTargets, _touchedTargetCount * 2);
+                    _touchedTargets[_touchedTargetCount++] = extra.EntryB;
+                }
+                else
+                {
+                    ref BodyEntry body = ref Bodies[extra.EntryB];
+                    if (!body.IsRigid) continue;
+                    ImpulseBody impulse = body.ForImpulse;
+                    impulse.Apply(extra.ImpulseOnB, extra.LeverB);
+                    (body.Linear, body.Angular) = (impulse.Linear, impulse.Angular);
+                    Touch(extra.EntryB, ref body);
+                }
+            }
+
+            Contacts.Add(buffer);
+        }
+
+        for (int index = 0; index < _touchedCount; index++)
+        {
+            ref readonly BodyEntry body = ref Bodies[_touched[index]];
+            if (body.Entity.IsAlive) WriteVelocities(body);
+        }
+
+        // Only interceptors hit targets, so in the particle phase this list is empty.
+        for (int index = 0; index < _touchedTargetCount; index++)
+        {
+            ref TargetEntry target = ref Targets[_touchedTargets[index]];
+            target.Touched = false;
+            if (!target.Entity.IsAlive) continue;
+            LinearVelocityComponent.Ref linear = LinearVelocityComponent.Of(target.Entity);
+            (linear.X, linear.Y, linear.Z) = (target.Linear.X, target.Linear.Y, target.Linear.Z);
+        }
+    }
+
+    private void Touch(int entry, ref BodyEntry body)
+    {
+        if (body.TouchedIn == _call) return;
+        body.TouchedIn = _call;
+        if (_touchedCount == _touched.Length) Array.Resize(ref _touched, _touchedCount * 2);
+        _touched[_touchedCount++] = entry;
+    }
+
+    private static void WriteVelocities(in BodyEntry body)
+    {
+        LinearVelocityComponent.Ref linear = LinearVelocityComponent.Of(body.Entity);
+        (linear.X, linear.Y, linear.Z) = (body.Linear.X, body.Linear.Y, body.Linear.Z);
+        AngularVelocityComponent.Ref angular = AngularVelocityComponent.Of(body.Entity);
+        (angular.X, angular.Y, angular.Z) = (body.Angular.X, body.Angular.Y, body.Angular.Z);
+    }
+}
+
+/// <summary>
+/// The search of one ray, or one leg of a particle's tick, through the body index. It keeps the first hit, as <see cref="HitOrder"/> orders them. A leg runs
+/// from <paramref name="start"/>, in world metres, along <paramref name="path"/>, over the part of the tick from <paramref name="startTime"/> to
+/// <paramref name="endTime"/>; a hit's <see cref="Time"/> is the fraction of the leg, and its point is relative to where the leg is at that time.
+/// </summary>
+internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float startTime, float endTime, float radius, uint layers, uint mask, uint group, bool moving)
+    : IRayVisitor
+{
+    public bool Found;
+    public int Entry;
+    public SweepHit Hit;
+    public double Time;
+
+    /// <summary>
+    /// A particle (<paramref name="moving"/>) meets each body where the body is at each moment of the leg, turned as it was when the tick began, and both
+    /// filters must agree. A ray meets each body where it now stands, and only the ray's mask and group decide.
+    /// </summary>
+    public double Visit(int item, double latest)
+    {
+        ref readonly BodyEntry body = ref space.Bodies[item];
+        SweepHit hit;
+        double time;
+        if (moving)
+        {
+            if (!CollisionFilter.Allows(layers, mask, group, body.Layers, body.Mask, body.Group)) return latest;
+            if (!SweepPieces(body, latest, out hit, out time)) return latest;
+        }
+        else
+        {
+            if (!CollisionFilter.Sees(mask, group, body.Layers, body.Group)) return latest;
+            Double3 position = new Double3(body.StartX, body.StartY, body.StartZ) + body.Path;
+            if (!SweepPiece(body, body.EndRotation, start - position, path, latest, out hit, out time)) return latest;
+        }
+
+        if (Found && !HitOrder.IsBetter(time, hit.Depth, item, Time, Hit.Depth, Entry)) return latest;
+        if (!body.Entity.IsAlive) return latest;
+        (Found, Entry, Hit, Time) = (true, item, hit, time);
+        return time;
+    }
+
+    /// <summary>
+    /// Sweeps the leg against a body in the pieces of the tick in which the body moves in a straight line: its first path, its second leg after a contact,
+    /// and standing still once a second-leg hit stopped it. The first piece with a hit has the earliest.
+    /// </summary>
+    private readonly bool SweepPieces(in BodyEntry body, double latest, out SweepHit hit, out double time)
+    {
+        double span = endTime - startTime, latestTime = startTime + latest * span;
+        var bodyStart = new Double3(body.StartX, body.StartY, body.StartZ);
+        for (float pieceStart = startTime; pieceStart < endTime && pieceStart <= latestTime;)
+        {
+            float pieceEnd = endTime;
+            if (body.ContactTime > pieceStart && body.ContactTime < pieceEnd) pieceEnd = body.ContactTime;
+            if (body.StopTime > pieceStart && body.StopTime < pieceEnd) pieceEnd = body.StopTime;
+
+            double from = (pieceStart - startTime) / span, to = (pieceEnd - startTime) / span;
+            Vector3 bodyAt = body.OffsetAt(pieceStart);
+            Double3 relativeStart = start + path * from - (bodyStart + bodyAt);
+            Double3 relativeMotion = path * (to - from) - (body.OffsetAt(pieceEnd) - bodyAt);
+            if (SweepPiece(body, body.StartRotation, relativeStart, relativeMotion, Math.Min(1, (latest - from) / (to - from)), out hit, out double pieceTime))
+            {
+                time = from + pieceTime * (to - from);
+                return true;
+            }
+
+            pieceStart = pieceEnd;
+        }
+
+        (hit, time) = (default, 0);
+        return false;
+    }
+
+    /// <summary>
+    /// Sweeps a stretch over which the leg moves by <paramref name="motion"/> relative to the body, starting at <paramref name="relativeStart"/> from its
+    /// origin. Only the part within the body's reach is swept, in floats from where it begins, so the sweep's tolerance is that of the body's own size; the
+    /// hit's time comes back as the fraction of the whole stretch.
+    /// </summary>
+    private readonly bool SweepPiece(in BodyEntry body, Quaternion rotation, Double3 relativeStart, Double3 motion, double latest, out SweepHit hit, out double time)
+    {
+        ShapeTable table = space.Table;
+        ref readonly ShapeData shape = ref table.Shapes[body.Shape];
+        if (!Reach.Clip(relativeStart, motion, Reach.Of(shape.BoundRadius, radius), out double from, out double to) || from > latest)
+        {
+            (hit, time) = (default, 0);
+            return false;
+        }
+
+        Vector3 offset = (relativeStart + motion * from).ToVector3(), stretch = (motion * (to - from)).ToVector3();
+        if (!ShapeMath.SweepBall(table, radius, shape, rotation, -offset, -stretch, Reach.Latest(from, to, latest), out hit))
+        {
+            time = 0;
+            return false;
+        }
+
+        time = from + hit.Time * (to - from);
+        return time <= latest;
+    }
+}
+
+/// <summary>
+/// The search of one interceptor's leg through the particles that stand still for it, as <see cref="BodyCast"/> searches the bodies. It keeps the first hit,
+/// as <see cref="HitOrder"/> orders them.
+/// </summary>
+internal struct TargetCast(PhysicsSpace space, Double3 start, Double3 path, float radius, uint layers, uint mask, uint group) : IRayVisitor
+{
+    public bool Found;
+    public int Entry;
+    public SweepHit Hit;
+    public double Time;
+
+    public double Visit(int item, double latest)
+    {
+        ref readonly TargetEntry target = ref space.Targets[item];
+        if (!CollisionFilter.Allows(layers, mask, group, target.Layers, target.Mask, target.Group)) return latest;
+        Double3 relativeStart = start - new Double3(target.X, target.Y, target.Z);
+        if (!Reach.Clip(relativeStart, path, Reach.Of(target.Radius, radius), out double from, out double to) || from > latest) return latest;
+
+        Vector3 offset = (relativeStart + path * from).ToVector3(), stretch = (path * (to - from)).ToVector3();
+        if (!PrimitiveMath.Sweep(WorldPrimitive.Ball(Vector3.Zero, radius), WorldPrimitive.Ball(-offset, target.Radius), -stretch, Reach.Latest(from, to, latest), out SweepHit hit))
+            return latest;
+        double time = from + hit.Time * (to - from);
+        if (time > latest) return latest;
+        if (Found && !HitOrder.IsBetter(time, hit.Depth, item, Time, Hit.Depth, Entry)) return latest;
+        if (!target.Entity.IsAlive) return latest;
+        (Found, Entry, Hit, Time) = (true, item, hit, time);
+        return time;
+    }
+}
+
+/// <summary>Collects the bodies a range query finds into the caller's buffer, counting the ones that do not fit.</summary>
+internal ref struct BodyRange(PhysicsSpace space, RangeQuery query, Span<RangeHit> hits) : IBoxVisitor
+{
+    private readonly Span<RangeHit> _hits = hits;
+
+    public int Count;
+
+    public void Visit(int item)
+    {
+        ref readonly BodyEntry body = ref space.Bodies[item];
+        if (!CollisionFilter.Sees(query.Mask, query.Group, body.Layers, body.Group)) return;
+        double dx = body.StartX + body.Path.X - query.CentreX, dy = body.StartY + body.Path.Y - query.CentreY, dz = body.StartZ + body.Path.Z - query.CentreZ;
+        ShapeTable table = space.Table;
+        ref readonly ShapeData shape = ref table.Shapes[body.Shape];
+        float distance = Math.Max(Math.Abs(dx), Math.Max(Math.Abs(dy), Math.Abs(dz))) <= float.MaxValue
+            ? ShapeMath.DistanceToOrigin(table, shape, body.EndRotation, new Vector3((float)dx, (float)dy, (float)dz))
+            : (float)Math.Max(Math.Sqrt(dx * dx + dy * dy + dz * dz) - shape.BoundRadius, 0);
+        if (!(distance <= query.Radius) || !body.Entity.IsAlive) return;
+        if (Count < _hits.Length) _hits[Count] = new RangeHit { Entity = body.Entity, Distance = distance };
+        Count++;
+    }
+}
+
+/// <summary>Collects the indexed particles a range query finds into the caller's buffer, counting the ones that do not fit.</summary>
+internal ref struct TargetRange(PhysicsSpace space, RangeQuery query, Span<RangeHit> hits) : IBoxVisitor
+{
+    private readonly Span<RangeHit> _hits = hits;
+
+    public int Count;
+
+    public void Visit(int item)
+    {
+        ref readonly TargetEntry target = ref space.Targets[item];
+        if (!CollisionFilter.Sees(query.Mask, query.Group, target.Layers, target.Group)) return;
+        double x = target.X - query.CentreX, y = target.Y - query.CentreY, z = target.Z - query.CentreZ;
+        float distance = MathF.Max((float)Math.Sqrt(x * x + y * y + z * z) - target.Radius, 0);
+        if (!(distance <= query.Radius) || !target.Entity.IsAlive) return;
+        if (Count < _hits.Length) _hits[Count] = new RangeHit { Entity = target.Entity, Distance = distance };
+        Count++;
+    }
+}
+
+/// <summary>
+/// Where a contact between bodies stands in the order contacts are resolved: by time, then by the entries of its pair, which find at most one contact a tick.
+/// Which thread found a contact, and so where it sits in the found list, does not change the order.
+/// </summary>
+internal readonly record struct ContactOrder(float Time, int EntryA, int EntryB, int Index) : IComparable<ContactOrder>
+{
+    public int CompareTo(ContactOrder other)
+    {
+        int byTime = Time.CompareTo(other.Time);
+        if (byTime != 0) return byTime;
+        int byA = EntryA.CompareTo(other.EntryA);
+        return byA != 0 ? byA : EntryB.CompareTo(other.EntryB);
+    }
+}

@@ -12,6 +12,7 @@
     <InternalsVisibleTo Include="StarEcs" />
     <InternalsVisibleTo Include="StarEcs.Scheduling.Tests" />
     <InternalsVisibleTo Include="StarEcs.Tests" />
+    <InternalsVisibleTo Include="StarEcs.TestSupport" />
     <InternalsVisibleTo Include="StarEcs.Benchmarks" />
   </ItemGroup>
 </Project>

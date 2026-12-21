@@ -31,7 +31,12 @@ public static class Ecs
 {
     public static void Initialize(EcsSettings settings) => Initialize(settings, SchedulerThreadingMode.MultiThreaded);
 
-    internal static void Initialize(EcsSettings settings, SchedulerThreadingMode mode)
+    /// <summary>
+    /// Initializes StarEcs with the scheduler in <paramref name="mode"/>. In <see cref="SchedulerThreadingMode.SingleThreaded"/> mode every job and query runs
+    /// on the calling thread in slot order, so a program that only reads its own state gives the same results on every run; tests and replays use it. The
+    /// one-argument overload starts the scheduler multi-threaded. The settings and the mode are checked before anything starts.
+    /// </summary>
+    public static void Initialize(EcsSettings settings, SchedulerThreadingMode mode)
     {
         ArgumentNullException.ThrowIfNull(settings);
         Assembly[] assemblies = settings.ReadAssemblies();
@@ -53,6 +58,16 @@ public static class Ecs
     {
         ArgumentNullException.ThrowIfNull(archetype);
         return (ProgramState.Schema.Find(archetype) ?? throw new ArgumentException($"{archetype.FullName} is not an archetype of the schema.", nameof(archetype))).Components;
+    }
+
+    /// <summary>
+    /// The tags of <paramref name="archetype"/> in the schema, however they arrived, in the ordinal order of their full names. Throws while StarEcs is not
+    /// initialized, and for an archetype outside the schema.
+    /// </summary>
+    public static IReadOnlyList<Type> GetTags(Type archetype)
+    {
+        ArgumentNullException.ThrowIfNull(archetype);
+        return (ProgramState.Schema.Find(archetype) ?? throw new ArgumentException($"{archetype.FullName} is not an archetype of the schema.", nameof(archetype))).Tags;
     }
 
     /// <summary>Creates the world. A world outside the schema throws before anything is created.</summary>

@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.SchemaFixtures.Game;
 using StarEcs.Scheduling;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 

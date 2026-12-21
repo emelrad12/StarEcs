@@ -60,4 +60,23 @@ public class SchemaQueryTest
         [TestMethod]
         public void GetComponents_Null_ThrowsArgumentNull() => Assert.ThrowsExactly<ArgumentNullException>(() => global::StarEcs.Ecs.GetComponents(null!));
     }
+
+    [TestClass]
+    public class GetTags
+    {
+        [TestMethod]
+        public void GetTags_ArchetypeWithEveryKindOfMembership_ListsThemAllInOrdinalOrder() =>
+            CollectionAssert.AreEqual(new[] { typeof(GameDocked), typeof(LibraryResting), typeof(ModShieldsUp), typeof(ModTargeted) },
+                global::StarEcs.Ecs.GetTags(typeof(GameShip)).ToArray());
+
+        [TestMethod]
+        public void GetTags_ArchetypeExtendedByAModGroup_ListsTheGroupsTags() =>
+            CollectionAssert.AreEqual(new[] { typeof(ModShieldsUp) }, global::StarEcs.Ecs.GetTags(typeof(GameWall)).ToArray());
+
+        [TestMethod]
+        public void GetTags_ArchetypeOutsideTheSchema_ThrowsArgument() => Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.GetTags(typeof(LibraryStray)));
+
+        [TestMethod]
+        public void GetTags_Null_ThrowsArgumentNull() => Assert.ThrowsExactly<ArgumentNullException>(() => global::StarEcs.Ecs.GetTags(null!));
+    }
 }

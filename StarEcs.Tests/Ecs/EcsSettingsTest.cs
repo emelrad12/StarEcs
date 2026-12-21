@@ -55,5 +55,21 @@ public class EcsSettingsTest
         {
             Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.Initialize(new EcsSettings { Assemblies = [First, First] }));
         }
+
+        [TestMethod]
+        public void Initialize_WithAThreadingModeAndAnAssemblyListedTwice_ThrowsBeforeStarting()
+        {
+            var settings = new EcsSettings { Assemblies = [First, First] };
+
+            Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.Initialize(settings, StarEcs.Scheduling.SchedulerThreadingMode.SingleThreaded));
+        }
+
+        [TestMethod]
+        public void Initialize_UnknownThreadingMode_ThrowsBeforeStarting()
+        {
+            var settings = new EcsSettings { Assemblies = [First] };
+
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => global::StarEcs.Ecs.Initialize(settings, (StarEcs.Scheduling.SchedulerThreadingMode)99));
+        }
     }
 }
