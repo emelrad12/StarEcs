@@ -30,6 +30,17 @@ internal static class BenchmarkJobs
         .DontEnforcePowerPlan()
         .AsMutator();
 
+    internal static Job SteadyState { get; } = Job.Default
+        .WithStrategy(RunStrategy.Throughput)
+        .WithLaunchCount(1)
+        .WithWarmupCount(2)
+        .WithIterationTime(TimeInterval.FromMilliseconds(100))
+        .WithMinIterationCount(6)
+        .WithMaxIterationCount(30)
+        .WithMaxRelativeError(0.02)
+        .DontEnforcePowerPlan()
+        .WithFixedCodeGeneration();
+
     internal static Job WithFixedCodeGeneration(this Job job) => job.WithEnvironmentVariables(
         // No profile-guided recompilation.
         new EnvironmentVariable("DOTNET_TieredPGO", "0"),
@@ -40,35 +51,10 @@ internal static class BenchmarkJobs
 }
 
 /// <summary>
-/// The quick job most benchmark classes use: two measured iterations of a single invocation each, after one warmup. Every class names its job, and the
-/// global config names none, because BenchmarkDotNet keeps a global job's settings even for a class that declares its own.
+/// Warms up to steady state and measures 100 ms iterations until the relative error is within 2% (6 to 30 iterations). Every class names its job, and
+/// the global config names none, because BenchmarkDotNet keeps a global job's settings even for a class that declares its own.
 /// </summary>
-public sealed class QuickJobConfig : ManualConfig
-{
-    public QuickJobConfig() => AddJob(Job.Default
-        .WithStrategy(RunStrategy.Monitoring)
-        .WithLaunchCount(1)
-        .WithWarmupCount(1)
-        .WithIterationCount(2)
-        .WithInvocationCount(1)
-        .WithUnrollFactor(1)
-        .DontEnforcePowerPlan()
-        .WithFixedCodeGeneration());
-}
-
-/// <summary>
-/// A steady state measured in three processes, for benchmarks whose result depends on the process, such as where their arrays were allocated: one
-/// process can land on a slow layout and another on a fast one, so the mean covers both (columnar components spec, measurements).
-/// </summary>
-public sealed class MultiLaunchSteadyStateConfig : ManualConfig
-{
-    public MultiLaunchSteadyStateConfig() => AddJob(Job.Default.WithStrategy(RunStrategy.Throughput).WithLaunchCount(3).WithWarmupCount(3).WithIterationCount(10)
-        .WithIterationTime(TimeInterval.FromMilliseconds(100)).DontEnforcePowerPlan().WithFixedCodeGeneration());
-}
-
-/// <summary>Warms up to steady state and measures many invocations per iteration, for comparisons the quick job's two invocations cannot settle (C21).</summary>
 public sealed class SteadyStateConfig : ManualConfig
 {
-    public SteadyStateConfig() => AddJob(Job.Default.WithStrategy(RunStrategy.Throughput).WithWarmupCount(5).WithIterationCount(15).DontEnforcePowerPlan()
-        .WithFixedCodeGeneration());
+    public SteadyStateConfig() => AddJob(BenchmarkJobs.SteadyState);
 }

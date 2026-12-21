@@ -20,8 +20,8 @@ public interface IEntity
     bool Has<TComponent>() where TComponent : struct;
 
     /// <summary>
-    /// The component's slot. The typed handle reads it unchecked, as its archetype is proven at compile time; the other handles throw when the archetype
-    /// lacks the component or the handle is none.
+    /// The component's slot. Direct calls on <see cref="Entity{TWorld, TArchetype}"/> read it unchecked, as its archetype is proven at compile time;
+    /// calls through <see cref="IEntity"/> and the other handles throw when the archetype lacks the component, the world is inactive or the handle is none.
     /// </summary>
     ref TComponent Get<TComponent>() where TComponent : struct;
 

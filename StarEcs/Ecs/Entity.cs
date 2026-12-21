@@ -41,6 +41,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     public bool Has<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
+        WorldRuntime.Get(_worldId).ThrowIfInactive();
         return Columnar<TComponent>.IsColumnar
             ? ArchetypeTable<TComponent, ColumnSet>.Find(_worldId, _archetypeId) is not null
             : ArchetypeTable<TComponent, TComponent[]>.Find(_worldId, _archetypeId) is not null;
@@ -51,7 +52,13 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     {
         EntityHandle.ThrowIfNone(_generation);
         if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
-        TComponent[] items = ArchetypeTable<TComponent, TComponent[]>.Find(_worldId, _archetypeId) ?? throw Columnar<TComponent>.Missing();
+        TComponent[]? items = ArchetypeTable<TComponent, TComponent[]>.Find(_worldId, _archetypeId);
+        if (items is null)
+        {
+            WorldRuntime.Get(_worldId).ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
         return ref items[_slot];
     }
 
@@ -75,6 +82,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
+        WorldRuntime.Get(_worldId).ThrowIfInactive();
         return ArchetypeTable<TTag, ulong[]>.Find(_worldId, _archetypeId) is not null;
     }
 
@@ -91,14 +99,27 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld> As<TWorld>() where TWorld : struct, IWorld
     {
-        if (_generation != 0) ThrowIfNotIn<TWorld>();
+        if (_generation == 0)
+        {
+            WorldId<TWorld>.Get();
+            return default;
+        }
+
+        ThrowIfNotIn<TWorld>();
         return new(_archetypeId, _slot, _generation);
     }
 
     /// <summary>Narrows to a world handle when the entity belongs to <typeparamref name="TWorld"/>. A none handle narrows to none.</summary>
     public bool TryAs<TWorld>(out Entity<TWorld> entity) where TWorld : struct, IWorld
     {
-        if (_generation == 0 || IsIn<TWorld>())
+        if (_generation == 0)
+        {
+            WorldId<TWorld>.Get();
+            entity = default;
+            return true;
+        }
+
+        if (IsIn<TWorld>())
         {
             entity = new(_archetypeId, _slot, _generation);
             return true;
@@ -112,14 +133,29 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld, TArchetype> As<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype
     {
-        if (_generation != 0 && (!IsIn<TWorld>() || ArchetypeId<TArchetype>.Get() != _archetypeId)) ThrowNotOf<TWorld, TArchetype>();
+        if (_generation == 0)
+        {
+            WorldId<TWorld>.Get();
+            ArchetypeId<TArchetype>.Get();
+            return default;
+        }
+
+        if (!IsIn<TWorld>() || ArchetypeId<TArchetype>.Get() != _archetypeId) ThrowNotOf<TWorld, TArchetype>();
         return new(_slot, _generation);
     }
 
     /// <summary>Narrows to a typed handle when the entity belongs to <typeparamref name="TWorld"/> and <typeparamref name="TArchetype"/>. A none handle narrows to none.</summary>
     public bool TryAs<TWorld, TArchetype>(out Entity<TWorld, TArchetype> entity) where TWorld : struct, IWorld where TArchetype : struct, IArchetype
     {
-        if (_generation == 0 || (IsIn<TWorld>() && ArchetypeId<TArchetype>.Get() == _archetypeId))
+        if (_generation == 0)
+        {
+            WorldId<TWorld>.Get();
+            ArchetypeId<TArchetype>.Get();
+            entity = default;
+            return true;
+        }
+
+        if (IsIn<TWorld>() && ArchetypeId<TArchetype>.Get() == _archetypeId)
         {
             entity = new(_slot, _generation);
             return true;
@@ -180,11 +216,17 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
         throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
     }
 
-    /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the table spanning every world. None or a tag the archetype lacks throws.</summary>
+    /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the table spanning every world. None, an inactive world or a tag the archetype lacks throws.</summary>
     private ref ulong TagWord<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        ulong[] words = ArchetypeTable<TTag, ulong[]>.Find(_worldId, _archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
+        ulong[]? words = ArchetypeTable<TTag, ulong[]>.Find(_worldId, _archetypeId);
+        if (words is null)
+        {
+            WorldRuntime.Get(_worldId).ThrowIfInactive();
+            throw TagBits.Missing<TTag>(_archetypeId);
+        }
+
         return ref TagBits.Word(words, _slot);
     }
 
@@ -237,17 +279,24 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     public bool Has<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
+        WorldState<TWorld>.ThrowIfInactive();
         return Columnar<TComponent>.IsColumnar
             ? ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(_archetypeId) is not null
             : ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(_archetypeId) is not null;
     }
 
-    /// <summary>The component's slot. Throws when the entity's archetype lacks <typeparamref name="TComponent"/>.</summary>
+    /// <summary>The component's slot. Throws when the entity's archetype lacks <typeparamref name="TComponent"/> or the world is inactive.</summary>
     public ref TComponent Get<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
         if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
-        TComponent[] items = ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(_archetypeId) ?? throw Columnar<TComponent>.Missing();
+        TComponent[]? items = ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(_archetypeId);
+        if (items is null)
+        {
+            WorldState<TWorld>.ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
         return ref items[_slot];
     }
 
@@ -271,6 +320,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
+        WorldState<TWorld>.ThrowIfInactive();
         return ArchetypeTable<TWorld, TTag, ulong[]>.Find(_archetypeId) is not null;
     }
 
@@ -287,14 +337,23 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld, TArchetype> As<TArchetype>() where TArchetype : struct, IArchetype
     {
-        if (_generation != 0 && ArchetypeId<TArchetype>.Get() != _archetypeId) throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
+        int archetypeId = ArchetypeId<TArchetype>.Get();
+        if (_generation == 0) return default;
+        if (archetypeId != _archetypeId) throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
         return new(_slot, _generation);
     }
 
     /// <summary>Narrows to a typed handle when the entity belongs to <typeparamref name="TArchetype"/>. A none handle narrows to none. An archetype outside the schema throws.</summary>
     public bool TryAs<TArchetype>(out Entity<TWorld, TArchetype> entity) where TArchetype : struct, IArchetype
     {
-        if (_generation == 0 || ArchetypeId<TArchetype>.Get() == _archetypeId)
+        int archetypeId = ArchetypeId<TArchetype>.Get();
+        if (_generation == 0)
+        {
+            entity = default;
+            return true;
+        }
+
+        if (archetypeId == _archetypeId)
         {
             entity = new(_slot, _generation);
             return true;
@@ -318,7 +377,11 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     public static bool operator !=(Entity<TWorld> left, Entity<TWorld> right) => !left.Equals(right);
 
     /// <summary>The same entity as a plain <see cref="Entity"/>, which adds the world's runtime id. A world outside the schema throws.</summary>
-    public static implicit operator Entity(Entity<TWorld> entity) => new(WorldId<TWorld>.Get(), entity._archetypeId, entity._slot, entity._generation);
+    public static implicit operator Entity(Entity<TWorld> entity)
+    {
+        int worldId = WorldId<TWorld>.Get();
+        return entity._generation == 0 ? default : new(worldId, entity._archetypeId, entity._slot, entity._generation);
+    }
 
     int IEntity.ArchetypeId => _archetypeId;
 
@@ -330,11 +393,17 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
 
     void IEntity.DestroyBuffered() => WorldState<TWorld>.GetDefaultBuffer().Destroy(_archetypeId, _slot, _generation);
 
-    /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the world's table. None or a tag the archetype lacks throws.</summary>
+    /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the world's table. None, an inactive world or a tag the archetype lacks throws.</summary>
     private ref ulong TagWord<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        ulong[] words = ArchetypeTable<TWorld, TTag, ulong[]>.Find(_archetypeId) ?? throw TagBits.Missing<TTag>(_archetypeId);
+        ulong[]? words = ArchetypeTable<TWorld, TTag, ulong[]>.Find(_archetypeId);
+        if (words is null)
+        {
+            WorldState<TWorld>.ThrowIfInactive();
+            throw TagBits.Missing<TTag>(_archetypeId);
+        }
+
         return ref TagBits.Word(words, _slot);
     }
 }
@@ -364,10 +433,11 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
 
     public bool IsAlive => EntityStorage<TWorld, TArchetype>.IsAlive(_slot, _generation);
 
-    /// <summary>Whether <typeparamref name="TArchetype"/> has <typeparamref name="TComponent"/>, which its type argument answers. A none handle throws, as on every handle.</summary>
+    /// <summary>Whether <typeparamref name="TArchetype"/> has <typeparamref name="TComponent"/>, which its type argument answers. A none handle or inactive world throws.</summary>
     public bool Has<TComponent>() where TComponent : struct
     {
         EntityHandle.ThrowIfNone(_generation);
+        WorldState<TWorld>.ThrowIfInactive();
         return Columnar<TComponent>.IsColumnar
             ? ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(ArchetypeId<TArchetype>.Get()) is not null
             : ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(ArchetypeId<TArchetype>.Get()) is not null;
@@ -398,10 +468,11 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     public TComponent Read<TComponent>() where TComponent : struct =>
         Columnar<TComponent>.IsColumnar ? Columnar<TComponent>.Load(GeneratedColumns.Locate<TWorld, TArchetype, TComponent>(this)) : Get<TComponent>();
 
-    /// <summary>Whether <typeparamref name="TArchetype"/> declares <typeparamref name="TTag"/>. A none handle throws, as on every handle (C12).</summary>
+    /// <summary>Whether <typeparamref name="TArchetype"/> declares <typeparamref name="TTag"/>. A none handle or inactive world throws (C12).</summary>
     public bool ArchetypeHasTag<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
+        WorldState<TWorld>.ThrowIfInactive();
         return ArchetypeTable<TWorld, TTag, ulong[]>.Find(ArchetypeId<TArchetype>.Get()) is not null;
     }
 
@@ -431,10 +502,35 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     public static bool operator !=(Entity<TWorld, TArchetype> left, Entity<TWorld, TArchetype> right) => !left.Equals(right);
 
     /// <summary>The same entity as an <see cref="Entity{TWorld}"/>. An archetype outside the schema throws.</summary>
-    public static implicit operator Entity<TWorld>(Entity<TWorld, TArchetype> entity) => new(ArchetypeId<TArchetype>.Get(), entity._slot, entity._generation);
+    public static implicit operator Entity<TWorld>(Entity<TWorld, TArchetype> entity)
+    {
+        int archetypeId = ArchetypeId<TArchetype>.Get();
+        return entity._generation == 0 ? default : new(archetypeId, entity._slot, entity._generation);
+    }
 
     /// <summary>The same entity as a plain <see cref="Entity"/>. An archetype or world outside the schema throws.</summary>
-    public static implicit operator Entity(Entity<TWorld, TArchetype> entity) => new(WorldId<TWorld>.Get(), ArchetypeId<TArchetype>.Get(), entity._slot, entity._generation);
+    public static implicit operator Entity(Entity<TWorld, TArchetype> entity)
+    {
+        int worldId = WorldId<TWorld>.Get();
+        int archetypeId = ArchetypeId<TArchetype>.Get();
+        return entity._generation == 0 ? default : new(worldId, archetypeId, entity._slot, entity._generation);
+    }
+
+    ref TComponent IEntity.Get<TComponent>() => ref GetChecked<TComponent>();
+
+    void IEntity.Set<TComponent>(in TComponent value)
+    {
+        if (Columnar<TComponent>.IsColumnar)
+        {
+            Columnar<TComponent>.Store(LocateChecked<TComponent>(), value);
+            return;
+        }
+
+        GetChecked<TComponent>() = value;
+    }
+
+    TComponent IEntity.Read<TComponent>() =>
+        Columnar<TComponent>.IsColumnar ? Columnar<TComponent>.Load(LocateChecked<TComponent>()) : GetChecked<TComponent>();
 
     int IEntity.ArchetypeId => ArchetypeId<TArchetype>.Get();
 
@@ -446,6 +542,33 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
 
     void IEntity.DestroyBuffered() => WorldState<TWorld>.GetDefaultBuffer().Destroy(ArchetypeId<TArchetype>.Get(), _slot, _generation);
 
+    private ref TComponent GetChecked<TComponent>() where TComponent : struct
+    {
+        EntityHandle.ThrowIfNone(_generation);
+        if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
+        TComponent[]? items = ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(ArchetypeId<TArchetype>.Get());
+        if (items is null)
+        {
+            WorldState<TWorld>.ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
+        return ref items[_slot];
+    }
+
+    private ColumnSlot LocateChecked<TComponent>() where TComponent : struct
+    {
+        EntityHandle.ThrowIfNone(_generation);
+        ColumnSet? columns = ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(ArchetypeId<TArchetype>.Get());
+        if (columns is null)
+        {
+            WorldState<TWorld>.ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
+        return new(columns, _slot, 1);
+    }
+
     /// <summary>
     /// The word holding this entity's <typeparamref name="TTag"/>, straight from the tag's static bit array (P14). None, a tag the archetype lacks, or an
     /// inactive world throws.
@@ -454,7 +577,14 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     private ref ulong TagWord<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);
-        return ref TagBits.Word(TagArray<TWorld, TArchetype, TTag>.Words ?? throw TagBits.Missing<TArchetype, TTag>(), _slot);
+        ulong[]? words = TagArray<TWorld, TArchetype, TTag>.Words;
+        if (words is null)
+        {
+            WorldState<TWorld>.ThrowIfInactive();
+            throw TagBits.Missing<TArchetype, TTag>();
+        }
+
+        return ref TagBits.Word(words, _slot);
     }
 }
 
@@ -462,9 +592,10 @@ internal static class EntityStorage<TWorld, TArchetype> where TWorld : struct, I
 {
     internal static bool IsAlive(int slot, uint generation)
     {
-        WorldState<TWorld>.ThrowIfInactive();
         ArchetypeId<TArchetype>.Get();
+        if (generation == 0) return false;
+        WorldState<TWorld>.ThrowIfInactive();
         var generations = ArchetypeState<TWorld, TArchetype>.Generations;
-        return (uint)slot < (uint)generations.Length && generation != 0 && Volatile.Read(ref generations[slot]) == generation;
+        return (uint)slot < (uint)generations.Length && Volatile.Read(ref generations[slot]) == generation;
     }
 }

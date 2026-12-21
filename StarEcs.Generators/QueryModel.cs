@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
@@ -91,7 +92,7 @@ internal sealed record QueryModel(
         {
             if (argument.Key != "Weight" || argument.Value.Value is not { } value) continue;
             var member = argument.Value.Type?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(field => field.HasConstantValue && Equals(field.ConstantValue, value));
-            return member is null ? "(" + hint + ")(" + value + ")" : hint + "." + member.Name;
+            return member is null ? "(" + hint + ")(" + Convert.ToString(value, CultureInfo.InvariantCulture) + ")" : hint + "." + member.Name;
         }
 
         return hint + ".Huge";

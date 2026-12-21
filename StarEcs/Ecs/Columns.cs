@@ -385,14 +385,28 @@ public static class GeneratedColumns
     public static ColumnSlot Locate<TWorld, TComponent>(Entity<TWorld> entity) where TWorld : struct, IWorld where TComponent : struct
     {
         EntityHandle.ThrowIfNone(entity.Generation);
-        return new(ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(entity.ArchetypeId) ?? throw Columnar<TComponent>.Missing(), entity.Slot, 1);
+        ColumnSet? columns = ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(entity.ArchetypeId);
+        if (columns is null)
+        {
+            WorldState<TWorld>.ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
+        return new(columns, entity.Slot, 1);
     }
 
     /// <summary>The entity's slot, checked as <c>Get&lt;TComponent&gt;()</c> is on the plain handle.</summary>
     public static ColumnSlot Locate<TComponent>(Entity entity) where TComponent : struct
     {
         EntityHandle.ThrowIfNone(entity.Generation);
-        return new(ArchetypeTable<TComponent, ColumnSet>.Find(entity.WorldId, entity.ArchetypeId) ?? throw Columnar<TComponent>.Missing(), entity.Slot, 1);
+        ColumnSet? columns = ArchetypeTable<TComponent, ColumnSet>.Find(entity.WorldId, entity.ArchetypeId);
+        if (columns is null)
+        {
+            WorldRuntime.Get(entity.WorldId).ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
+        return new(columns, entity.Slot, 1);
     }
 }
 
@@ -500,6 +514,15 @@ internal static class ColumnarLayout
         foreach (Type nested in component.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
             if (ReservedNames.Contains(nested.Name) && (refType is null || nested.Name is "Of" or "Load" or "Store"))
                 yield return $"nested type {nested.Name} uses a name the generated views take";
+
+        if (refType is null)
+        {
+            foreach (PropertyInfo property in component.GetProperties(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                if (ReservedNames.Contains(property.Name)) yield return $"property {property.Name} uses a name the generated views take";
+
+            foreach (MethodInfo method in component.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                if (!method.IsSpecialName && ReservedNames.Contains(method.Name)) yield return $"method {method.Name} uses a name the generated views take";
+        }
 
         if (typeof(IComponentDestructor).IsAssignableFrom(component))
             yield return $"a columnar component's destructor implements IColumnarDestructor<{component.Name}.Ref>, not IComponentDestructor";

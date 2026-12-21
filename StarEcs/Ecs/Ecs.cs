@@ -246,6 +246,13 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         try { jobs.CompleteAndClose(); }
         catch (AggregateException exception) { failure = exception; }
 
+        Exception? pendingBufferFailure = null;
+        lock (Sync)
+        {
+            try { ThrowIfBuffersNotEmptyCore(); }
+            catch (Exception exception) { pendingBufferFailure = exception; }
+        }
+
         // Destructors run while the world is still active, so they can read entities and record into buffers (C3). The world is released even if
         // something escapes them.
         IReadOnlyList<Exception> destructorFailures = [];
@@ -271,24 +278,26 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             }
         }
 
-        ThrowDisposalFailures(failure, destructorFailures);
+        ThrowDisposalFailures(failure, pendingBufferFailure, destructorFailures);
     }
 
     /// <summary>
-    /// Rethrows what disposal collected: a lone destructor exception as itself, the jobs' failures as before, and anything more as one aggregate
-    /// (C10).
+    /// Rethrows what disposal collected: a lone destructor or pending-buffer exception as itself, the jobs' failures as before, and anything more as one
+    /// aggregate (C10).
     /// </summary>
-    private static void ThrowDisposalFailures(AggregateException? jobFailure, IReadOnlyList<Exception> destructorFailures)
+    private static void ThrowDisposalFailures(AggregateException? jobFailure, Exception? pendingBufferFailure, IReadOnlyList<Exception> destructorFailures)
     {
-        if (destructorFailures.Count == 0)
+        if (pendingBufferFailure is null && destructorFailures.Count == 0)
         {
             if (jobFailure is not null) throw jobFailure;
             return;
         }
 
-        if (jobFailure is null && destructorFailures.Count == 1) ExceptionDispatchInfo.Capture(destructorFailures[0]).Throw();
-        IEnumerable<Exception> jobFailures = jobFailure?.InnerExceptions ?? Enumerable.Empty<Exception>();
-        throw new AggregateException(jobFailures.Concat(destructorFailures));
+        if (jobFailure is null && pendingBufferFailure is not null && destructorFailures.Count == 0) ExceptionDispatchInfo.Capture(pendingBufferFailure).Throw();
+        if (jobFailure is null && pendingBufferFailure is null && destructorFailures.Count == 1) ExceptionDispatchInfo.Capture(destructorFailures[0]).Throw();
+        IEnumerable<Exception> collected = jobFailure?.InnerExceptions ?? Enumerable.Empty<Exception>();
+        if (pendingBufferFailure is not null) collected = collected.Append(pendingBufferFailure);
+        throw new AggregateException(collected.Concat(destructorFailures));
     }
 
     /// <summary>The archetype's storage in this world, which every world has for every schema archetype. An archetype outside the schema throws.</summary>

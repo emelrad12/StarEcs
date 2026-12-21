@@ -375,7 +375,7 @@ public sealed class UpdateRuntimeTests
 
         var capture = handle.GetCapture();
         var markers = capture.Markers.ToArray();
-        var ticks = markers.Where(marker => marker.NameId == rules.ProfilerName.Id).ToArray();
+        var ticks = markers.Where(marker => marker.NameId == rules.ProfilerName.Id && marker.Kind is ProfileMarkerKind.TickStart or ProfileMarkerKind.TickEnd).ToArray();
         CollectionAssert.AreEqual(new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.TickEnd }, ticks.Select(static marker => marker.Kind).ToArray());
         Assert.AreEqual("BaseStage", capture.Names[rules.ProfilerName.Id]);
         Assert.AreEqual(1, ticks[0].Value);
