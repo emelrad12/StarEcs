@@ -135,7 +135,7 @@ public struct MainWorld : IWorld;
 - There is no default world. Every spawn, destroy, query call and handle narrowing names its world.
 - Each world marker has at most one live lifetime. `Ecs.CreateWorld<TWorld>()` returns a `WorldLifetime<TWorld>` disposable token. Creating a second live lifetime throws "World ... is already active."
 - Creating a world requires an initialized program. A world outside the schema cannot be created or narrowed to: `CreateWorld` and `As<TWorld>()` throw, naming the world and `EcsSettings.Assemblies`.
-- Disposal completes the world's outstanding jobs, runs the destructors of its live entities, and then releases its storage. It throws and changes nothing if a registered mutation buffer still holds commands. A fatal error during disposal, or an earlier one, faults the world; a faulted world is still released, without running destructors. After disposal the same marker may be created again, from clean per-world state. Storage and disposal mechanics are in [storage.md](storage.md) and [entities.md](entities.md).
+- Disposal completes the world's outstanding jobs, runs the destructors of its live entities, and then releases its storage. It throws and changes nothing if a registered mutation buffer still holds commands. After disposal the same marker may be created again, from clean per-world state. Storage and disposal mechanics are in [storage.md](storage.md) and [entities.md](entities.md).
 - Parallel tests use a distinct world marker per test class or method, so their storage stays separate. A private nested world struct serves this purpose.
 
 ## Rules and invariants

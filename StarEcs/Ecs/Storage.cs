@@ -19,12 +19,9 @@ internal static class ArchetypeState<TWorld, TArchetype> where TWorld : struct, 
     internal static int FreeSlotCount;
     internal static uint[] Generations = Array.Empty<uint>();
 
-    // The generation each open reservation will commit, per slot, or 0 when the slot is not reserved. A reserved slot keeps generation 0 and a clear alive
-    // bit, so only this array tells an open reservation from a closed one.
+    // The generation each direct reservation will commit, per slot, or 0 when the slot holds no uncommitted reservation. A reserved slot keeps generation 0
+    // and a clear alive bit, so only this array tells a reservation not yet committed from one that was committed and has since been destroyed.
     internal static uint[] Reserved = Array.Empty<uint>();
-
-    // Direct reservations opened and not yet committed or aborted. Structural operations on an archetype are exclusive, so a plain int suffices.
-    internal static int OpenReservations;
 
     // Last issued generation across completed lifetimes; uint.MaxValue permanently retires a slot.
     internal static uint[] GenerationHistory = Array.Empty<uint>();
@@ -135,9 +132,6 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
     /// <summary>The generation of the entity in a used slot, or 0 when the slot is free.</summary>
     internal abstract uint GetGeneration(int slot);
 
-    /// <summary>Direct reservations of this archetype that are still open.</summary>
-    internal abstract int OpenReservations { get; }
-
     /// <summary>
     /// Takes a free slot and the generation its next entity gets, growing the arrays when none is free, for a direct reservation and a replayed spawn alike.
     /// The slot stays vacant: generation 0, alive bit clear, not counted as active.
@@ -146,9 +140,6 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
 
     /// <summary>Makes the entity in a taken slot alive with <paramref name="generation"/>. The caller has run the validators.</summary>
     internal abstract void Activate(int slot, uint generation);
-
-    /// <summary>Resets a taken slot and frees it with the generation after <paramref name="generation"/>, so a kept handle never matches a later occupant.</summary>
-    internal abstract void FreeVacant(int slot, uint generation);
 
     /// <summary>Frees a live slot, growing the free-slot list as needed. The caller checks liveness and runs destructors first.</summary>
     internal abstract void DestroyDirect(int slot, uint generation);
@@ -166,8 +157,6 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
     internal override int UsedLength => ArchetypeState<TWorld, TArchetype>.UsedLength;
 
-    internal override int OpenReservations => ArchetypeState<TWorld, TArchetype>.OpenReservations;
-
     internal override void ExecuteRange<TJob>(TJob job, int start, int end) => job.ExecuteRange<TArchetype>(Id, start, end);
 
     internal override bool IsAlive(int slot, uint generation) =>
@@ -177,7 +166,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
     internal override uint GetGeneration(int slot) => Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]);
 
     /// <inheritdoc />
-    /// <remarks>A freed slot was reset when its entity was destroyed or its reservation aborted, and a new slot is still default, so neither is reset here.</remarks>
+    /// <remarks>A freed slot was reset when its entity was destroyed, and a new slot is still default, so neither is reset here.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal override (int Slot, uint Generation) TakeSlot()
     {
@@ -210,12 +199,6 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], generation);
         TagBits.SetUnsynchronized(ArchetypeState<TWorld, TArchetype>.AliveWords, slot);
         ArchetypeState<TWorld, TArchetype>.ActiveCount++;
-    }
-
-    internal override void FreeVacant(int slot, uint generation)
-    {
-        ResetSlot(slot);
-        Free(slot, generation);
     }
 
     internal override void DestroyDirect(int slot, uint generation)
@@ -266,7 +249,6 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         }
 
         ArchetypeState<TWorld, TArchetype>.ActiveCount = 0;
-        ArchetypeState<TWorld, TArchetype>.OpenReservations = 0;
         ArchetypeState<TWorld, TArchetype>.Reserved = Array.Empty<uint>();
         ArchetypeState<TWorld, TArchetype>.FreeSlots = Array.Empty<FreeSlot>();
         ArchetypeState<TWorld, TArchetype>.FreeSlotCount = 0;
@@ -276,29 +258,21 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
     /// <summary>
     /// Grows every array of the archetype to fit <paramref name="requiredCapacity"/> slots, one array at a time. An exception partway, such as running out of
-    /// memory, leaves the arrays inconsistent, so it faults the world; growth does not stage its arrays to stay all-or-nothing.
+    /// memory, leaves the arrays inconsistent; growth does not stage its arrays to stay all-or-nothing, because a world is not used after an exception.
     /// </summary>
     private void EnsureCapacity(int requiredCapacity)
     {
         var capacity = GetGrowthCapacity(requiredCapacity);
         if (capacity == 0) return;
 
-        try
-        {
-            // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order (entity tags spec P13).
-            var wordCount = TagBits.WordCount(capacity);
-            ArchetypeState<TWorld, TArchetype>.Generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
-            ArchetypeState<TWorld, TArchetype>.Reserved = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Reserved, capacity);
-            foreach (var component in Components) component.Grow(capacity);
-            ArchetypeState<TWorld, TArchetype>.AliveWords = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.AliveWords, wordCount);
-            ArchetypeState<TWorld, TArchetype>.ZeroWords = new ulong[wordCount];
-            foreach (var tag in Tags) tag.Grow(wordCount);
-        }
-        catch (Exception exception)
-        {
-            WorldState<TWorld>.Fault(exception);
-            throw;
-        }
+        // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order (entity tags spec P13).
+        var wordCount = TagBits.WordCount(capacity);
+        ArchetypeState<TWorld, TArchetype>.Generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
+        ArchetypeState<TWorld, TArchetype>.Reserved = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Reserved, capacity);
+        foreach (var component in Components) component.Grow(capacity);
+        ArchetypeState<TWorld, TArchetype>.AliveWords = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.AliveWords, wordCount);
+        ArchetypeState<TWorld, TArchetype>.ZeroWords = new ulong[wordCount];
+        foreach (var tag in Tags) tag.Grow(wordCount);
     }
 
     private void ResetSlot(int slot)
@@ -369,42 +343,28 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
         WorldGuard<TWorld>.ThrowIfEntered();
         var (slot, generation) = WorldState<TWorld>.GetStorage<TArchetype>().TakeSlot();
         ArchetypeState<TWorld, TArchetype>.Reserved[slot] = generation;
-        ArchetypeState<TWorld, TArchetype>.OpenReservations++;
         return new(slot, generation);
     }
 
     /// <summary>
-    /// Validates the reserved entity, then makes it alive and runs its <c>OnSpawned</c> hooks. A failed validation aborts the reservation and throws
-    /// <see cref="SpawnValidationException"/>; a validator that throws leaves the reservation open for its <c>Dispose</c> to abort.
+    /// Validates the reserved entity, then makes it alive and runs its <c>OnSpawned</c> hooks. A failed validation throws
+    /// <see cref="SpawnValidationException"/> with the entity never alive and the slot still reserved; nothing is undone.
     /// </summary>
     internal static Entity<TWorld, TArchetype> Commit(int slot, uint generation)
     {
         WorldState<TWorld>.ThrowIfInactive();
         WorldGuard<TWorld>.ThrowIfEntered();
         var storage = WorldState<TWorld>.GetStorage<TArchetype>();
-        if (!IsReserved(slot, generation)) throw new InvalidOperationException("The spawn reservation is not open: it was committed or aborted, or never opened.");
+        var reserved = ArchetypeState<TWorld, TArchetype>.Reserved;
+        if (generation == 0 || (uint)slot >= (uint)reserved.Length || reserved[slot] != generation)
+            throw new InvalidOperationException("The spawn reservation was already committed, or never opened.");
 
         var entity = new Entity<TWorld>(storage.Id, slot, generation);
-        if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures)
-        {
-            Abort(storage, slot, generation);
-            throw new SpawnValidationException(failures);
-        }
-
-        ArchetypeState<TWorld, TArchetype>.Reserved[slot] = 0;
-        ArchetypeState<TWorld, TArchetype>.OpenReservations--;
+        if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures) throw new SpawnValidationException(failures);
+        reserved[slot] = 0;
         storage.Activate(slot, generation);
         if (storage.Spawned.Length != 0) SpawnHooks<TWorld>.RunSpawned(storage, entity);
         return new(slot, generation);
-    }
-
-    /// <summary>
-    /// Aborts the reservation if it is still open. After a commit, and on a world that is no longer active or is faulted, it does nothing, so a <c>using</c>
-    /// block never hides the error it unwinds from.
-    /// </summary>
-    internal static void Dispose(int slot, uint generation)
-    {
-        if (WorldState<TWorld>.IsUsable && IsReserved(slot, generation)) Abort(WorldState<TWorld>.GetStorage<TArchetype>(), slot, generation);
     }
 
     internal static void Destroy(Entity<TWorld, TArchetype> entity)
@@ -414,20 +374,6 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
         var storage = WorldState<TWorld>.GetStorage<TArchetype>();
         if (!storage.IsAlive(entity.Slot, entity.Generation)) throw new InvalidEntityException();
         Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
-    }
-
-    /// <summary>Whether the slot is reserved for <paramref name="generation"/>, so that reservation is still open.</summary>
-    private static bool IsReserved(int slot, uint generation)
-    {
-        var reserved = ArchetypeState<TWorld, TArchetype>.Reserved;
-        return generation != 0 && (uint)slot < (uint)reserved.Length && reserved[slot] == generation;
-    }
-
-    private static void Abort(ArchetypeStorage<TWorld> storage, int slot, uint generation)
-    {
-        ArchetypeState<TWorld, TArchetype>.Reserved[slot] = 0;
-        ArchetypeState<TWorld, TArchetype>.OpenReservations--;
-        storage.FreeVacant(slot, generation);
     }
 }
 

@@ -70,18 +70,16 @@ An entity keeps its archetype for life, so you cannot add or remove components a
 
 ```csharp
 Ecs.Initialize(new EcsSettings { Assemblies = [typeof(Ship).Assembly] });
-using (var world = Ecs.CreateWorld<MainWorld>())
-{
-    Entity<MainWorld, Ship> ship;
-    using (var reservation = Ecs.Spawn<MainWorld, Ship>())
-    {
-        reservation.Get<Fuel>().Value = 100;   // a ref into the component array, checked at compile time
-        reservation.SetTag<Docked>();
-        ship = reservation.Commit();           // runs the spawn hooks; the entity is alive from here
-    }
+var world = Ecs.CreateWorld<MainWorld>();
 
-    // ... run the game ...
-}
+var reservation = Ecs.Spawn<MainWorld, Ship>();
+reservation.Get<Fuel>().Value = 100;                  // a ref into the component array, checked at compile time
+reservation.SetTag<Docked>();
+Entity<MainWorld, Ship> ship = reservation.Commit();  // runs the spawn hooks; the entity is alive from here
+
+// ... run the game ...
+
+world.Dispose();  // not in a using block: after an exception, report it and end the process instead
 Ecs.Dispose();
 ```
 
@@ -122,7 +120,7 @@ Ecs.Replay<MainWorld>();                               // apply the queued destr
 - `[IfTag(...)]` and `[IfNotTag(...)]` filter entities by their tags.
 - `Weight = JobWeightHint.Tiny` through `Huge` tells the scheduler how long the whole query takes on one thread, from about 0.5 µs (`Tiny`) to 5 ms (`Huge`). The scheduler uses it to decide how many threads share the query; a `Tiny` query runs on the calling thread. Without a weight, a query is treated as `Huge` and spread over every thread, so declare quick queries.
 - Instance methods on classes work too: `manager.MoveQuery<MainWorld>(dt)`.
-- If a callback throws, `Complete()` reports the exception in an `AggregateException`, and the world is faulted: every later operation on it throws, with the failure as the inner exception, until you dispose it. StarEcs never tries to repair a world after a fatal error.
+- If a callback throws, `Complete()` reports the exception in an `AggregateException`. StarEcs supports one path: after any exception the world's state is unspecified, and the program is expected to end.
 
 ### Vectorized queries
 
@@ -158,16 +156,14 @@ To get entity handles in a vectorized query, take `QueryBatch<TWorld, TArchetype
 | Destroy | `Ecs.Destroy(entity)` | `Ecs.DestroyBuffered(entity)` |
 | Applied | immediately | at `Ecs.Replay<MainWorld>()` |
 
-Direct mutations take effect immediately. Do not run them while a query is running on the same archetype. Buffered commands can be recorded concurrently from any thread, including from inside queries. A replay applies commands in order. A buffered destroy of an entity that is not alive, or a buffered spawn that fails validation, faults the world: the replay throws, and every later operation on that world throws until it is disposed. A buffered spawn stages its values with `Set` and gets them at replay.
+Direct mutations take effect immediately. Do not run them while a query is running on the same archetype. Buffered commands can be recorded concurrently from any thread, including from inside queries. A replay applies commands in order. A buffered destroy of an entity that is not alive, or a buffered spawn that fails validation, makes the replay throw, and the program is expected to end. A buffered spawn stages its values with `Set` and gets them at replay.
 
 To get the handle of a buffered spawn, ask for a receipt:
 
 ```csharp
-using (var reservation = Ecs.SpawnBuffered<MainWorld, Ship>())
-{
-    reservation.Set(new Fuel { Value = 100 });
-    reservation.Commit(out var pending);
-}
+var spawn = Ecs.SpawnBuffered<MainWorld, Ship>();
+spawn.Set(new Fuel { Value = 100 });
+spawn.Commit(out var pending);
 Ecs.Replay<MainWorld>();
 Entity<MainWorld, Ship> ship = pending.Resolve();
 ```
@@ -218,7 +214,7 @@ public struct Hull : IComponentValidator<Hull>
 }
 ```
 
-At commit, every validator of the entity's components and archetype runs first, read-only. If any calls `Fail`, the reservation is aborted and `Commit` throws `SpawnValidationException` listing every failure. Then the entity becomes alive and its `OnSpawned` hooks run (`IComponentSpawned<TSelf>`, `IArchetypeSpawned<TSelf>`), for effects outside the entity such as registering it with a tracker. Hooks do not write the entity, so their order does not matter.
+At commit, every validator of the entity's components and archetype runs first, read-only. If any calls `Fail`, `Commit` throws `SpawnValidationException` listing every failure, and the entity never becomes alive. Then the entity becomes alive and its `OnSpawned` hooks run (`IComponentSpawned<TSelf>`, `IArchetypeSpawned<TSelf>`), for effects outside the entity such as registering it with a tracker. Hooks do not write the entity, so their order does not matter.
 
 ### Extending archetypes from a mod
 

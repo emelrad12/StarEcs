@@ -19,7 +19,7 @@
 
 Array loops use indexed ranges. Other `IEnumerable<T>` sources use the framework's dynamic partitioner, with one ticket per thread, so the sequence is never materialized (see [Known exceptions](#no-heavy-synchronization)).
 
-Handles are not consumed. A `JobHandle` is eight bytes holding the job id. Every copy reports completion once the job finishes, and `Complete()` can be called repeatedly. A failure is reported once, by the first `Complete()` on any copy, by `JobGroup.ThrowPendingFailures()`, or by group completion; later observers see success. `ScheduleRange` calls `ThrowPendingFailures()` on its group first. Apart from reporting, a group keeps the failure of its first failed job for as long as it lives, whether or not anyone has reported it; a world reads it to fault itself (see [architecture.md](architecture.md)).
+Handles are not consumed. A `JobHandle` is eight bytes holding the job id. Every copy reports completion once the job finishes, and `Complete()` can be called repeatedly. A failure is reported once, by the first `Complete()` on any copy, by `JobGroup.ThrowPendingFailures()`, or by group completion; later observers see success. `ScheduleRange` calls `ThrowPendingFailures()` on its group first, and so does a world's checked operations, so a world reports an earlier failure at its next scheduling call or checked operation.
 
 Callbacks may call `Complete()` on another job. The waiter runs queued work meanwhile, so nested waits do not deadlock, but a waiting callback can run another job's slow range before it returns.
 

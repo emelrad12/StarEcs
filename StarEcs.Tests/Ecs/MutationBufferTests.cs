@@ -198,21 +198,19 @@ public sealed class MutationBufferTests
     }
 
     [TestMethod]
-    public void Replay_InvalidDestroy_AppliesEarlierCommandsDropsTheBufferAndFaultsTheWorld()
+    public void Replay_InvalidDestroy_ThrowsWithEarlierCommandsApplied()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<RetainedWorld>();
-        using var buffer = global::StarEcs.Ecs.CreateBuffer<RetainedWorld>();
+        using var world = OffPathWorld.Create<RetainedWorld>();
+        var buffer = global::StarEcs.Ecs.CreateBuffer<RetainedWorld>();
         var dead = global::StarEcs.Ecs.Spawn<RetainedWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.Destroy(dead);
         buffer.Spawn<StorageArchetype>().Commit();
         buffer.Destroy(dead);
         buffer.Spawn<StorageArchetype>().Commit();
 
-        var failure = Assert.ThrowsExactly<InvalidEntityException>(buffer.Replay);
+        Assert.ThrowsExactly<InvalidEntityException>(buffer.Replay);
 
         Assert.AreEqual(1, ArchetypeState<RetainedWorld, StorageArchetype>.ActiveCount);
-        buffer.ThrowIfNotEmpty();
-        Assert.AreSame(failure, Assert.ThrowsExactly<InvalidOperationException>(buffer.Replay).InnerException);
     }
 
     [TestMethod]
@@ -255,25 +253,24 @@ public sealed class MutationBufferTests
     }
 
     [TestMethod]
-    public void Replay_DuplicateDestroy_AppliesEarlierCommandsThenFaultsWorld()
+    public void Replay_DuplicateDestroy_ThrowsWithEarlierCommandsApplied()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<ValidationWorld>();
+        using var world = OffPathWorld.Create<ValidationWorld>();
         var first = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>().Commit();
         var second = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.DestroyBuffered(second);
         global::StarEcs.Ecs.DestroyBuffered(first);
         global::StarEcs.Ecs.DestroyBuffered(first);
 
-        var failure = Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<ValidationWorld>);
+        Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<ValidationWorld>);
 
         Assert.AreEqual(0, ArchetypeState<ValidationWorld, StorageArchetype>.ActiveCount);
-        Assert.AreSame(failure, Assert.ThrowsExactly<InvalidOperationException>(() => _ = first.IsAlive).InnerException);
     }
 
     [TestMethod]
-    public void Replay_DestroyOfStaleHandleWhoseSlotWasReused_FaultsWorldAndKeepsReplacement()
+    public void Replay_DestroyOfStaleHandleWhoseSlotWasReused_ThrowsAndKeepsTheReplacement()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<StaleDestroyWorld>();
+        using var world = OffPathWorld.Create<StaleDestroyWorld>();
         var first = global::StarEcs.Ecs.Spawn<StaleDestroyWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.Destroy(first);
         var replacement = global::StarEcs.Ecs.Spawn<StaleDestroyWorld, StorageArchetype>().Commit();
@@ -287,7 +284,7 @@ public sealed class MutationBufferTests
     [TestMethod]
     public void Replay_DestroyOfSlotOutsideStorage_ThrowsInvalidEntity()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<OutsideDestroyWorld>();
+        using var world = OffPathWorld.Create<OutsideDestroyWorld>();
         global::StarEcs.Ecs.DestroyBuffered(new Entity<OutsideDestroyWorld, StorageArchetype>(int.MaxValue, 1));
 
         Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<OutsideDestroyWorld>);

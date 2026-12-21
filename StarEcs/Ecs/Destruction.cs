@@ -31,7 +31,7 @@ internal sealed class ColumnarDestructorInvoker<TWorld, TArchetype, TComponent, 
 /// One world's destroys with destructors. A destroy runs the entity's destructors while it is still alive, frees it, then destroys the entities they
 /// queued, first in, first out, until none are left (C2). While that runs, <see cref="WorldGuard{TWorld}"/> makes direct structural changes and disposal
 /// of this world throw (C5, C11); other worlds are unaffected (C9). Structural changes are already synchronized per world by the caller, so the state needs
-/// no lock. A destructor that throws faults the world, and nothing is undone: the queue and the guard stay as they were until the world is released.
+/// no lock. A destructor that throws propagates, and nothing is undone: the queue and the guard stay as they were.
 /// </summary>
 internal static class Destruction<TWorld> where TWorld : struct, IWorld
 {
@@ -50,18 +50,9 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
         }
 
         WorldGuard<TWorld>.Enter();
-        try
-        {
-            RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
-            storage.DestroyDirect(slot, generation);
-            Drain();
-        }
-        catch (Exception exception)
-        {
-            WorldState<TWorld>.Fault(exception);
-            throw;
-        }
-
+        RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
+        storage.DestroyDirect(slot, generation);
+        Drain();
         End();
     }
 

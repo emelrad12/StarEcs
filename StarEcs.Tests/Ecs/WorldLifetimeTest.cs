@@ -71,23 +71,22 @@ public sealed class WorldLifetimeTest
         }
 
         [TestMethod]
-        public void Dispose_OneDestructorThrows_RunsNoFurtherDestructorsReleasesTheWorldAndRethrows()
+        public void Dispose_OneDestructorThrows_PropagatesTheExceptionAndRunsNoFurtherDestructors()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<OneFailureWorld>();
+            using var world = OffPathWorld.Create<OneFailureWorld>();
             var log = new DestroyLog();
             Destructors.Spawn(Destructors.ThrowOnce<OneFailureWorld>());
             Destructors.Spawn(log.Record<OneFailureWorld>("after"));
 
-            Assert.ThrowsExactly<DestructorFailure>(world.Dispose);
+            Assert.ThrowsExactly<DestructorFailure>(world.Lifetime.Dispose);
 
             Assert.IsEmpty(log.Calls);
-            using var recreated = global::StarEcs.Ecs.CreateWorld<OneFailureWorld>();
         }
 
         [TestMethod]
         public void Dispose_SeveralDestructorsWouldThrow_ThrowsTheFirstAndRunsNoMore()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<ManyFailuresWorld>();
+            using var world = OffPathWorld.Create<ManyFailuresWorld>();
             var first = Destructors.ThrowOnce<ManyFailuresWorld>();
             var second = 0;
             Destructors.Spawn(first);
@@ -97,25 +96,9 @@ public sealed class WorldLifetimeTest
                 throw new DestructorFailure();
             });
 
-            Assert.ThrowsExactly<DestructorFailure>(world.Dispose);
+            Assert.ThrowsExactly<DestructorFailure>(world.Lifetime.Dispose);
 
             Assert.AreEqual(0, second);
-            using var recreated = global::StarEcs.Ecs.CreateWorld<ManyFailuresWorld>();
-        }
-
-        [TestMethod]
-        public void Dispose_FaultedByADestructor_ReleasesWithoutRunningDestructorsOrThrowing()
-        {
-            var world = global::StarEcs.Ecs.CreateWorld<FaultedDestructorWorld>();
-            var log = new DestroyLog();
-            var failing = Destructors.Spawn(Destructors.ThrowOnce<FaultedDestructorWorld>());
-            Destructors.Spawn(log.Record<FaultedDestructorWorld>("live"));
-            Assert.ThrowsExactly<DestructorFailure>(() => global::StarEcs.Ecs.Destroy(failing));
-
-            world.Dispose();
-
-            Assert.IsEmpty(log.Calls);
-            using var recreated = global::StarEcs.Ecs.CreateWorld<FaultedDestructorWorld>();
         }
 
         [TestMethod]
@@ -153,8 +136,6 @@ public sealed class WorldLifetimeTest
         }
 
         private readonly struct LiveWorld : IWorld;
-
-        private readonly struct FaultedDestructorWorld : IWorld;
 
         private readonly struct NestedWorld : IWorld;
 

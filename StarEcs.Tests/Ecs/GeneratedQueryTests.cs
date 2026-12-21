@@ -317,7 +317,7 @@ public sealed class GeneratedQueryTests
     }
 
     [TestMethod]
-    public void Callback_failure_faults_the_world_and_is_reported_once_by_the_handle()
+    public void Callback_failure_is_surfaced_once_by_the_world_and_the_handle_then_completes()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<FailureWorld>();
         for (var id = 0; id < 2; id++)
@@ -329,12 +329,11 @@ public sealed class GeneratedQueryTests
         var handle = StaticQuerySystem.ThrowWhenIdMatchesQuery<FailureWorld>(1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing query never completed.");
 
-        var worldFailure = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit());
-        Assert.IsInstanceOfType<QueryCallbackException>(((AggregateException)worldFailure.InnerException!).InnerExceptions.Single());
-        Assert.ThrowsExactly<AggregateException>(handle.Complete);
+        var worldFailure = Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit());
+        Assert.IsInstanceOfType<QueryCallbackException>(worldFailure.InnerExceptions.Single());
         handle.Complete();
         Assert.IsTrue(handle.IsCompleted);
-        Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit());
+        Assert.IsTrue(global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit().IsAlive);
     }
 
     /// <summary>The entities the hold tests spawn, across two 64-entity words, so the last, where the hold queries wait, sits in a range a worker runs.</summary>

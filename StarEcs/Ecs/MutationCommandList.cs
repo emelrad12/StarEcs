@@ -23,14 +23,13 @@ internal sealed class MutationCommandList
     // The chunk linked last; each chunk points to the one linked before it.
     private CommandChunk? _newest;
 
-    /// <summary>Whether no chunk holds a command that a replay would apply. A buffered spawn that was disposed without a commit is no command.</summary>
+    /// <summary>Whether no chunk holds a command. A buffered spawn not yet committed is a command.</summary>
     internal bool IsEmpty
     {
         get
         {
             for (var chunk = Volatile.Read(ref _newest); chunk is not null; chunk = chunk.Previous)
-                foreach (ref readonly var command in chunk.Recorded.Span)
-                    if (command.Operation != MutationOperation.AbandonedSpawn) return false;
+                if (chunk.Count != 0) return false;
             return true;
         }
     }
@@ -66,12 +65,6 @@ internal sealed class MutationCommandList
 
         taken?.Reverse();
         return newest;
-    }
-
-    /// <summary>Closes every chunk to further commands without taking it, so its commands stay where they are and a buffered spawn open in it is closed.</summary>
-    internal void Close()
-    {
-        for (var chunk = Volatile.Read(ref _newest); chunk is not null; chunk = chunk.Previous) chunk.Close();
     }
 
     /// <summary>
@@ -138,9 +131,6 @@ internal sealed class CommandChunk
     /// <summary>The chunk linked before this one in its list.</summary>
     internal CommandChunk? Previous { get; set; }
 
-    /// <summary>Counts the chunk's openings, so a buffered spawn can tell its chunk was taken and reused while it was open.</summary>
-    internal uint Epoch { get; private set; }
-
     /// <summary>Whether its list no longer holds the chunk, so the owner thread may reuse it.</summary>
     internal bool IsReleased => Volatile.Read(ref _released);
 
@@ -152,7 +142,6 @@ internal sealed class CommandChunk
         Owner = owner;
         Count = 0;
         Limit = Capacity;
-        Epoch++;
         _released = false;
     }
 

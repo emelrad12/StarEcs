@@ -4,13 +4,10 @@ namespace StarEcs;
 
 /// <summary>
 /// An entity of <typeparamref name="TArchetype"/> reserved by <see cref="Ecs.Spawn{TWorld, TArchetype}"/>: write its components and tags, then
-/// <see cref="Commit"/> it, which runs its validators, makes it alive and runs its <c>OnSpawned</c> hooks. <see cref="Dispose"/> before the commit aborts
-/// it, so <c>using</c> never leaves a half-written entity behind. A <c>ref struct</c>, so it cannot outlive the method that opened it.
+/// <see cref="Commit"/> it, which runs its validators, makes it alive and runs its <c>OnSpawned</c> hooks. A <c>ref struct</c>, so it cannot outlive the
+/// method that opened it. It has no <c>Dispose</c>: an exception before the commit ends the supported path, so there is nothing to undo.
 /// </summary>
-/// <remarks>
-/// The access members are unchecked like the typed handle's, and the analyzer proves them in the same way. The world counts its open reservations: disposing
-/// it with one still open is a fatal error.
-/// </remarks>
+/// <remarks>The access members are unchecked like the typed handle's, and the analyzer proves them in the same way.</remarks>
 public readonly ref struct SpawnReservation<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     private readonly int _slot;
@@ -47,12 +44,9 @@ public readonly ref struct SpawnReservation<TWorld, TArchetype> where TWorld : s
     public void ClearTag<TTag>() where TTag : struct => Entity.ClearTag<TTag>();
 
     /// <summary>
-    /// Validates the entity, makes it alive, runs its <c>OnSpawned</c> hooks and returns its handle. If any validator fails, the reservation is aborted and
-    /// this throws <see cref="SpawnValidationException"/> listing every failure. A reservation that was already committed or aborted throws
+    /// Validates the entity, makes it alive, runs its <c>OnSpawned</c> hooks and returns its handle. If any validator fails, this throws
+    /// <see cref="SpawnValidationException"/> listing every failure, and the entity never becomes alive. A reservation that was already committed throws
     /// <see cref="InvalidOperationException"/>.
     /// </summary>
     public Entity<TWorld, TArchetype> Commit() => DirectStorage<TWorld, TArchetype>.Commit(_slot, _generation);
-
-    /// <summary>Aborts the reservation if it is still open: its components and tags are reset and its slot is freed. After a commit it does nothing.</summary>
-    public void Dispose() => DirectStorage<TWorld, TArchetype>.Dispose(_slot, _generation);
 }

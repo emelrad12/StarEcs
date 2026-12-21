@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Buffered spawns: staged values and tags, commits, abandoned spawns and spawns that outlive their chunk. Each test uses its own world.</summary>
+/// <summary>Buffered spawns: staged values and tags, commits, and spawns a replay reaches before they are committed. Each test uses its own world.</summary>
 [TestClass]
 public sealed class BufferedSpawnTest
 {
@@ -12,13 +12,11 @@ public sealed class BufferedSpawnTest
     {
         using var world = global::StarEcs.Ecs.CreateWorld<StagedWorld>();
         PendingEntity<StagedWorld, HookedArchetype> pending;
-        using (var spawn = global::StarEcs.Ecs.SpawnBuffered<StagedWorld, HookedArchetype>())
-        {
-            spawn.Set(new CheckedBody { Mass = 3 });
-            spawn.Set(new HookPayload { Value = 5, Name = "managed" });
-            spawn.SetTag<HookTag>();
-            spawn.Commit(out pending);
-        }
+        var spawn = global::StarEcs.Ecs.SpawnBuffered<StagedWorld, HookedArchetype>();
+        spawn.Set(new CheckedBody { Mass = 3 });
+        spawn.Set(new HookPayload { Value = 5, Name = "managed" });
+        spawn.SetTag<HookTag>();
+        spawn.Commit(out pending);
 
         global::StarEcs.Ecs.Replay<StagedWorld>();
         var entity = pending.Resolve();
@@ -34,12 +32,10 @@ public sealed class BufferedSpawnTest
     {
         using var world = global::StarEcs.Ecs.CreateWorld<LastWriteWorld>();
         PendingEntity<LastWriteWorld, PlainArchetype> pending;
-        using (var spawn = global::StarEcs.Ecs.SpawnBuffered<LastWriteWorld, PlainArchetype>())
-        {
-            spawn.Set(new DestructorPayload { Value = 1 });
-            spawn.Set(new DestructorPayload { Value = 2 });
-            spawn.Commit(out pending);
-        }
+        var spawn = global::StarEcs.Ecs.SpawnBuffered<LastWriteWorld, PlainArchetype>();
+        spawn.Set(new DestructorPayload { Value = 1 });
+        spawn.Set(new DestructorPayload { Value = 2 });
+        spawn.Commit(out pending);
 
         global::StarEcs.Ecs.Replay<LastWriteWorld>();
 
@@ -47,30 +43,16 @@ public sealed class BufferedSpawnTest
     }
 
     [TestMethod]
-    public void Dispose_WithoutCommit_RecordsNothing()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<AbandonedWorld>();
-        using var buffer = global::StarEcs.Ecs.CreateBuffer<AbandonedWorld>();
-        using (var spawn = buffer.Spawn<PlainArchetype>())
-        {
-            spawn.Set(new DestructorPayload { Value = 1 });
-        }
-
-        buffer.ThrowIfNotEmpty();
-        buffer.Replay();
-
-        Assert.AreEqual(0, ArchetypeState<AbandonedWorld, PlainArchetype>.ActiveCount);
-    }
-
-    [TestMethod]
-    public void ThrowIfNotEmpty_OpenSpawn_CountsAsACommandUntilDisposed()
+    public void ThrowIfNotEmpty_OpenSpawn_CountsAsACommand()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<OpenCountWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<OpenCountWorld>();
         var spawn = buffer.Spawn<PlainArchetype>();
 
         Assert.ThrowsExactly<InvalidOperationException>(buffer.ThrowIfNotEmpty);
-        spawn.Dispose();
+
+        spawn.Commit();
+        buffer.Replay();
         buffer.ThrowIfNotEmpty();
     }
 
@@ -78,7 +60,7 @@ public sealed class BufferedSpawnTest
     public void Commit_Twice_Throws()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<TwiceWorld>();
-        using var spawn = global::StarEcs.Ecs.SpawnBuffered<TwiceWorld, PlainArchetype>();
+        var spawn = global::StarEcs.Ecs.SpawnBuffered<TwiceWorld, PlainArchetype>();
         spawn.Commit();
 
         Assert.AreEqual(typeof(InvalidOperationException), Catch(spawn, static (in BufferedSpawn<TwiceWorld, PlainArchetype> open) => open.Commit())?.GetType());
@@ -88,19 +70,15 @@ public sealed class BufferedSpawnTest
     }
 
     [TestMethod]
-    public void Set_AfterItsBufferReplayedWhileOpen_ThrowsAndTheSpawnIsDropped()
+    public void Replay_ReachesASpawnNeverCommitted_Throws()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<ReplayedWhileOpenWorld>();
-        using var spawn = global::StarEcs.Ecs.SpawnBuffered<ReplayedWhileOpenWorld, PlainArchetype>();
+        using var world = OffPathWorld.Create<NeverCommittedWorld>();
+        global::StarEcs.Ecs.SpawnBuffered<NeverCommittedWorld, PlainArchetype>().Set(new DestructorPayload { Value = 1 });
 
-        global::StarEcs.Ecs.Replay<ReplayedWhileOpenWorld>();
-        global::StarEcs.Ecs.SpawnBuffered<ReplayedWhileOpenWorld, PlainArchetype>().Commit();
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(global::StarEcs.Ecs.Replay<NeverCommittedWorld>);
 
-        var failure = Catch(spawn, static (in BufferedSpawn<ReplayedWhileOpenWorld, PlainArchetype> open) => open.Set(new DestructorPayload { Value = 1 }));
-        Assert.AreEqual(typeof(InvalidOperationException), failure?.GetType());
-        StringAssert.Contains(failure!.Message, "replayed or disposed while the spawn was open");
-        global::StarEcs.Ecs.Replay<ReplayedWhileOpenWorld>();
-        Assert.AreEqual(1, ArchetypeState<ReplayedWhileOpenWorld, PlainArchetype>.ActiveCount);
+        StringAssert.Contains(failure.Message, "without a commit");
+        Assert.AreEqual(0, ArchetypeState<NeverCommittedWorld, PlainArchetype>.ActiveCount);
     }
 
     [TestMethod]
@@ -110,7 +88,7 @@ public sealed class BufferedSpawnTest
 
         Parallel.For(0, 4_096, value =>
         {
-            using var spawn = global::StarEcs.Ecs.SpawnBuffered<ParallelWorld, PlainArchetype>();
+            var spawn = global::StarEcs.Ecs.SpawnBuffered<ParallelWorld, PlainArchetype>();
             spawn.Set(new DestructorPayload { Value = value });
             spawn.Commit();
         });
@@ -122,12 +100,13 @@ public sealed class BufferedSpawnTest
     }
 
     [TestMethod]
-    public void Replay_AbandonedSpawnsStagedManagedValue_IsNotKeptAlive()
+    public void Replay_StagedManagedValue_IsNotKeptAliveByTheBuffer()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<RetentionWorld>();
-        var staged = StageAndAbandon();
+        var (staged, pending) = StageManagedValue();
 
         global::StarEcs.Ecs.Replay<RetentionWorld>();
+        global::StarEcs.Ecs.Destroy(pending.Resolve());
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -135,58 +114,15 @@ public sealed class BufferedSpawnTest
         Assert.IsFalse(staged.IsAlive, "A replayed chunk kept a staged value alive.");
     }
 
-    [TestMethod]
-    public void Dispose_BufferWithAnOpenSpawn_ThrowsAndTheSpawnCannotRecordIntoIt()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<DisposedWhileOpenWorld>();
-        var buffer = global::StarEcs.Ecs.CreateBuffer<DisposedWhileOpenWorld>();
-        using var spawn = buffer.Spawn<PlainArchetype>();
-        try
-        {
-            Assert.ThrowsExactly<InvalidOperationException>(buffer.Dispose);
-
-            var failure = Catch(spawn, static (in BufferedSpawn<DisposedWhileOpenWorld, PlainArchetype> open) => open.Commit(out _));
-            Assert.AreEqual(typeof(InvalidOperationException), failure?.GetType());
-            StringAssert.Contains(failure!.Message, "replayed or disposed while the spawn was open");
-        }
-        finally
-        {
-            // A failed buffer disposal is terminal; detach the buffer so the world can be disposed.
-            WorldState<DisposedWhileOpenWorld>.UnregisterBuffer(buffer);
-        }
-    }
-
-    [TestMethod]
-    public void Dispose_BufferWithAnAbandonedSpawnsStagedManagedValue_DoesNotKeepItAlive()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<DisposeRetentionWorld>();
-        var buffer = global::StarEcs.Ecs.CreateBuffer<DisposeRetentionWorld>();
-        var staged = StageAndAbandon(buffer);
-
-        buffer.Dispose();
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect();
-
-        Assert.IsFalse(staged.IsAlive, "A disposed buffer kept a staged value alive.");
-    }
-
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference StageAndAbandon(MutationBuffer<DisposeRetentionWorld> buffer)
+    private static (WeakReference Staged, PendingEntity<RetentionWorld, HookedArchetype> Pending) StageManagedValue()
     {
         var name = new string('x', 32);
-        using var spawn = buffer.Spawn<HookedArchetype>();
+        var spawn = global::StarEcs.Ecs.SpawnBuffered<RetentionWorld, HookedArchetype>();
+        spawn.Set(new CheckedBody { Mass = 1 });
         spawn.Set(new HookPayload { Name = name });
-        return new WeakReference(name);
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference StageAndAbandon()
-    {
-        var name = new string('x', 32);
-        using var spawn = global::StarEcs.Ecs.SpawnBuffered<RetentionWorld, HookedArchetype>();
-        spawn.Set(new HookPayload { Name = name });
-        return new WeakReference(name);
+        spawn.Commit(out var pending);
+        return (new WeakReference(name), pending);
     }
 
     /// <summary>What <paramref name="action"/> throws, or null. A lambda cannot capture a ref struct, so the spawn is passed to it.</summary>
@@ -210,19 +146,13 @@ public sealed class BufferedSpawnTest
 
     private readonly struct LastWriteWorld : IWorld;
 
-    private readonly struct AbandonedWorld : IWorld;
-
     private readonly struct OpenCountWorld : IWorld;
 
     private readonly struct TwiceWorld : IWorld;
 
-    private readonly struct ReplayedWhileOpenWorld : IWorld;
+    private readonly struct NeverCommittedWorld : IWorld;
 
     private readonly struct ParallelWorld : IWorld;
 
     private readonly struct RetentionWorld : IWorld;
-
-    private readonly struct DisposedWhileOpenWorld : IWorld;
-
-    private readonly struct DisposeRetentionWorld : IWorld;
 }

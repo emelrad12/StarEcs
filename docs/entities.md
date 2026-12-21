@@ -32,7 +32,7 @@ The throwing form raises `InvalidOperationException` naming both types. The tryi
 
 Each archetype in each world keeps a `uint` generation per slot. A handle is alive when its generation is non-zero and equals the slot's current generation, read with a volatile load. An out-of-range slot is never alive.
 
-- A fresh slot starts at generation 1. Destroying an entity sets the slot's generation to 0 and pushes the slot onto the free stack with its next generation. The next spawn into that slot uses that generation. An aborted reservation frees its slot the same way, so the generation it held is spent without ever being alive.
+- A fresh slot starts at generation 1. Destroying an entity sets the slot's generation to 0 and pushes the slot onto the free stack with its next generation. The next spawn into that slot uses that generation.
 - If the next generation would wrap to 0, the slot is retired permanently. Its history records `uint.MaxValue`, so no handle can alias a reused slot. Direct spawn and replay both skip retired slots.
 - Generation history survives world disposal. A recreated world continues each slot from its last generation, so a handle from an earlier lifetime is stale.
 - `IsAlive` is a point-in-time answer. A structural change on another thread can change it right after the check. Callers that need liveness across a job exclude structural changes themselves.
@@ -45,7 +45,7 @@ A plain `Entity` is meaningful for one program lifetime, because world and arche
 A spawn has three steps: reserve, write, commit. Validation and other spawn hooks run at commit, so they see the values the spawner wrote rather than defaults.
 
 ```csharp
-using var reservation = Ecs.Spawn<MainWorld, Ship>();
+var reservation = Ecs.Spawn<MainWorld, Ship>();
 reservation.Get<Fuel>().Value = 100;
 reservation.SetTag<Docked>();
 Entity<MainWorld, Ship> ship = reservation.Commit();
@@ -53,16 +53,15 @@ Entity<MainWorld, Ship> ship = reservation.Commit();
 
 `Ecs.Spawn<TWorld, TArchetype>()` returns a `SpawnReservation<TWorld, TArchetype>` (`StarEcs/Ecs/SpawnReservation.cs`). It throws if the world is not active, or if a destructor or spawn hook of the same world is running.
 
-- **Reserve.** The reservation takes a slot the way every spawn does: a free slot first, last in first out; otherwise the used length advances and the arrays grow. The slot's alive bit stays clear and its generation stays 0, so queries do not visit it and no handle to it is alive. Its components are default and its tags clear. Fresh array elements are already default, and a reused slot was reset when its previous occupant was destroyed or aborted, so reserving does not clear it again.
+- **Reserve.** The reservation takes a slot the way every spawn does: a free slot first, last in first out; otherwise the used length advances and the arrays grow. The slot's alive bit stays clear and its generation stays 0, so queries do not visit it and no handle to it is alive. Its components are default and its tags clear. Fresh array elements are already default, and a reused slot was reset when its previous occupant was destroyed, so reserving does not clear it again.
 - **Write.** The reservation has the typed handle's access members: `Get<T>()`, `Set<T>(in T)`, `Read<T>()`, `HasTag<T>()`, `SetTag<T>()` and `ClearTag<T>()`. They are unchecked and proven by the analyzer, as on `Entity<TWorld, TArchetype>`. `reservation.Entity` is the handle the entity will have. Its `IsAlive` is false until commit, but its component and tag access reaches the reserved slot, because no handle's access checks liveness. A parent and child being built together can therefore store each other's handles.
-- **Commit.** `Commit()` runs the archetype's validators (see Spawn hooks below). If every validator passes, the slot's generation is written, its alive bit is set and the active count rises. The entity's `OnSpawned` hooks then run, and `Commit` returns the live typed handle. If any validator fails, the reservation is aborted and `Commit` throws `SpawnValidationException` listing every failure.
-- **Abort.** `Dispose()` on a reservation that is still open aborts it: its components and tags are reset, and the slot is freed with the generation after the reserved one, so a kept `reservation.Entity` never matches a later occupant of that slot. A generation that would wrap retires the slot, as a destroy does. `Dispose()` after `Commit()` does nothing, so `using` is the normal form: an exception thrown while the entity is being written leaves the block through `Dispose` and never commits a half-written entity. `Commit()` on a reservation that was already committed or aborted throws `InvalidOperationException`.
+- **Commit.** `Commit()` runs the archetype's validators (see Spawn hooks below). If every validator passes, the slot's generation is written, its alive bit is set and the active count rises. The entity's `OnSpawned` hooks then run, and `Commit` returns the live typed handle. If any validator fails, `Commit` throws `SpawnValidationException` listing every failure, and the entity never becomes alive. `Commit()` on a reservation that was already committed throws `InvalidOperationException`.
 
-A reservation is a `ref struct`, so it cannot be stored in a field, captured or kept past the method that opened it. Each world counts its open reservations. Disposing a world while one is still open is a fatal error: the world faults, is released, and disposal throws `InvalidOperationException` (see [architecture.md](architecture.md)). A reservation that is never committed or disposed is a bug in the caller, and StarEcs makes it loud rather than trying to recover from it. On a faulted world, `Dispose()` of an open reservation does nothing, so a `using` block never hides the fatal error while it unwinds.
+A reservation is a `ref struct`, so it cannot be stored in a field, captured or kept past the method that opened it. It has no `Dispose` and nothing to undo: an exception between reserve and commit, a failed validation included, ends the supported path (see [architecture.md](architecture.md)). A reservation that is never committed is a bug; its slot stays reserved, and nothing reports it.
 
-Reservations may be nested: one may be opened, written and committed while another is open, which is how a parent's children are spawned before the parent commits. Reserving, committing and aborting are structural operations of the archetype, under the rules in Caller-managed synchronization below.
+Reservations may be nested: one may be opened, written and committed while another is open, which is how a parent's children are spawned before the parent commits. Reserving and committing are structural operations of the archetype, under the rules in Caller-managed synchronization below.
 
-Growth replaces the archetype's arrays one at a time: generations, the reserved generations of open reservations, each component's array (a columnar component's columns together, so a reader never sees them at two capacities), the alive and zero words, and each tag's bits. An exception while it runs, such as running out of memory, leaves the arrays inconsistent and faults the world; nothing is undone. Capacities are powers of two from 256 (`StorageArrays.MinimumCapacity`), so every capacity is a multiple of the largest vector size.
+Growth replaces the archetype's arrays one at a time: generations, the reserved generations of direct reservations, each component's array (a columnar component's columns together, so a reader never sees them at two capacities), the alive and zero words, and each tag's bits. An exception while it runs, such as running out of memory, leaves the arrays inconsistent; nothing is undone. Capacities are powers of two from 256 (`StorageArrays.MinimumCapacity`), so every capacity is a multiple of the largest vector size.
 
 `Ecs.Destroy(entity)` calls the handle's own `DestroyDirect`, so the typed handle keeps its direct path. Destroying a none handle, or one that is not alive, throws `InvalidEntityException`; invalid destroys are never ignored. The destroy runs the entity's destructors while it is alive, then resets its components and tags, clears its alive bit, sets its generation to 0 and frees the slot. An archetype without destructor components skips the destructor machinery.
 
@@ -119,14 +118,14 @@ The members are static, and the component arrives as `in` (a columnar component 
 
 - It receives a `ReadOnlyEntity`, a `ref struct` view with `Has<T>()`, `Read<T>()` and `HasTag<T>()` and nothing that writes. The compiler therefore keeps validators read-only, and none can keep the view.
 - A problem is reported with `context.Fail(message)`. Every validator of the entity runs, even after a failure, so one exception lists every problem. A default `ValidationContext` throws.
-- A failure is an expected outcome of a direct commit: the reservation is aborted and `Commit` throws `SpawnValidationException`. Its `Failures` list gives each failure's archetype, the component or archetype whose validator reported it, and the message.
-- A validator that throws, rather than calling `Fail`, has a bug. Its exception propagates from `Commit` with the reservation still open, and the reservation's `Dispose` aborts it.
+- A failure makes `Commit` throw `SpawnValidationException`, and the entity never becomes alive. Its `Failures` list gives each failure's archetype, the component or archetype whose validator reported it, and the message, so the error that ends the program says what was wrong.
+- A validator that throws, rather than calling `Fail`, has a bug. Its exception propagates from `Commit`.
 
 **OnSpawned** runs once the entity is alive and every validator has passed. It is for effects outside the entity, such as registering it with a tracker or recording into a mutation buffer.
 
 - It receives the live handle, so it can store it. It must not write the entity's components or tags. That rule is documented rather than enforced, because a tracker needs the real handle.
 - Hooks read the entity but do not change it, so their order does not matter, and StarEcs leaves it unspecified. Every validator runs before any `OnSpawned`.
-- An exception from `OnSpawned` is fatal, as from a destructor. The world faults and the exception propagates; the entity stays alive and the remaining hooks do not run. Expected failures belong in `Validate`.
+- An exception from `OnSpawned` propagates from `Commit` or the replay. The entity is already alive, and the remaining hooks do not run.
 
 While a world's spawn hooks run, a direct reserve, commit, destroy or replay in that world, and its disposal, throw `InvalidOperationException`, as they do while its destructors run. A hook records into a mutation buffer instead. Other worlds are unaffected.
 
@@ -162,7 +161,7 @@ A component implementing `IComponentDestructor` runs code when an entity holding
 void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld;
 ```
 
-- Destructors run on a direct destroy, on a replayed destroy, and when a world that is not faulted is disposed (`StarEcs/Ecs/ComponentDestructor.cs`, `StarEcs/Ecs/Destruction.cs`).
+- Destructors run on a direct destroy, on a replayed destroy, and when a world is disposed (`StarEcs/Ecs/ComponentDestructor.cs`, `StarEcs/Ecs/Destruction.cs`).
 - The entity is still alive while they run. Its components can be read and written, and its slot is reset and freed afterwards. The order of one entity's destructors is unspecified.
 - The world is a type argument because component types are shared by every world.
 - Each destructor component has a `DestructorInvoker<TWorld>` in the archetype's storage. It makes a constrained call on the stored element, so the component is neither copied nor boxed. Each destructor component of a destroyed entity costs one virtual call.
@@ -190,7 +189,7 @@ public struct TrailLink : IComponentDestructor
 }
 ```
 
-An exception from a destructor faults the world and propagates, whatever ran it. The destroy that ran it stops there: the entity's other destructors, the slot's release and any queued destroys do not run, and the guard is not lifted, because the world is faulted and nothing will use it again. During world disposal the exception also stops the remaining destructors; the world is then released as a faulted world, and disposal throws it.
+An exception from a destructor propagates, whatever ran it. The destroy that ran it stops there: the entity's other destructors, the slot's release and any queued destroys do not run, and the guard is not lifted. During world disposal it also stops the remaining destructors and the release of the world.
 
 ## Direct and buffered mutation
 
@@ -207,7 +206,7 @@ An exception from a destructor faults the world and propagates, whatever ran it.
 A buffered spawn has the same three steps as a direct one, but its writes are recorded and land at replay:
 
 ```csharp
-using var reservation = buffer.Spawn<Ship>();
+var reservation = buffer.Spawn<Ship>();
 reservation.Set(new Fuel { Value = 100 });
 reservation.SetTag<Docked>();
 reservation.Commit(out PendingEntity<MainWorld, Ship> pending);
@@ -218,9 +217,8 @@ reservation.Commit(out PendingEntity<MainWorld, Ship> pending);
 - `Set<T>(in T)` stages a component value, and `SetTag<T>()` stages a tag. There is no `Get`, because no slot exists to return a reference into. A component set twice keeps its last value. Membership is proven by the analyzer, as on the typed handle.
 - Values are staged per thread, per buffer slot and per component type, in typed storage, so a component holding managed references is staged as it is, with no boxing and no per-value allocation. Staged storage is reused after replay, as command chunks are.
 - `Commit()` records an untracked spawn. `Commit(out PendingEntity<TWorld, TArchetype> pending)` records a tracked one.
-- `Dispose()` without a commit records nothing. Values it staged are left unreferenced and dropped at the next replay. Nothing counts open buffered spawns, because a count would put shared atomic state on the lock-free recording path, and an abandoned buffered spawn changes nothing.
-- The spawn's command is recorded when it opens, so it keeps its place among the thread's commands, and the commit fills it in. A replay skips a spawn that is still open, and its later `Set`, `SetTag` or `Commit` throws, because the replay took its chunk. Disposing its buffer closes the chunk the same way. Until then an open spawn counts as a command, so the buffer is not empty; a disposed one does not.
-- `Commit()` and `Commit(out …)` on a spawn already committed or disposed throw `InvalidOperationException`, as do `Set` and `SetTag`.
+- The spawn's command is recorded when it opens, so it keeps its place among the thread's commands, and the commit fills it in. An open spawn counts as a command, so its buffer is not empty. A replay that reaches a spawn that was never committed throws `InvalidOperationException`. A buffered spawn has no `Dispose`, as a direct reservation has none.
+- `Commit()` and `Commit(out …)` on a spawn already committed throw `InvalidOperationException`, as do `Set` and `SetTag`.
 - A staged value may hold handles to entities that already exist. It cannot refer to an entity still pending in a buffer, because that entity has no handle until replay. Entities spawned by one replay are linked afterwards, through `PendingEntity.Resolve`.
 
 **Recording is lock-free.** `MutationCommandList` (`StarEcs/Ecs/MutationCommandList.cs`) holds commands in chunks of 2,048 commands, about 48 KB, which keeps each chunk off the large object heap. A buffer takes one of eight slots at creation, and each thread keeps one open chunk per slot, so a thread can record into up to eight buffers without starting a chunk at each switch. Staged values follow the same per-thread, per-slot layout. Producers share only the compare-exchange that links a chunk. A thread reuses its chunk after replay, so steady recording allocates nothing. A thread's own commands replay in the order it recorded them. Chunks replay in link order, so commands from different threads interleave by chunk.
@@ -229,12 +227,12 @@ reservation.Commit(out PendingEntity<MainWorld, Ship> pending);
 
 1. It throws if a destructor or spawn hook of the same world is running, even for an empty buffer.
 2. The chunks and their staged values are taken and closed. A command recorded by a destructor or hook during this replay waits for the next replay.
-3. `MutationReplay.Apply` runs each command in order, growing storage as it goes. A spawn takes a slot as a direct reservation does, writes its staged values and tags, runs the archetype's validators, and makes the entity alive. A destroy checks that its entity is alive, which also catches a second destroy of one entity, runs its destructors and frees the slot.
+3. `MutationReplay.Apply` runs each command in order, growing storage as it goes. A spawn that was never committed throws. A spawn takes a slot as a direct reservation does, writes its staged values and tags, runs the archetype's validators, and makes the entity alive. A destroy checks that its entity is alive, which also catches a second destroy of one entity, runs its destructors and frees the slot.
 4. After every command has applied, the `OnSpawned` hooks of the spawned entities run, in command order. Destroys queued by destructors run next. Tracked spawns are published last.
 
-Any failure in step 3 or 4 faults the world, and the replay throws it partly applied; its chunks and staged values are dropped. That covers a buffered destroy of an entity that is not alive and a buffered spawn that fails validation, which throws `SpawnValidationException`. There is no check of the whole command set before applying, and no put-back for a retry: an invalid command is a bug, it cannot be cancelled, and a retry would fail the same way. Capacity is not prepared before replay.
+A failure in step 3 or 4 propagates with the replay partly applied. That covers a buffered destroy of an entity that is not alive and a buffered spawn that fails validation, which throws `SpawnValidationException`. There is no check of the whole command set before applying, and no put-back for a retry: an invalid command is a bug, and a retry would fail the same way. Capacity is not prepared before replay.
 
-Explicit buffers dispose once. An empty buffer releases its chunks, with any values abandoned spawns staged, and unregisters itself. Disposing a buffer that still holds commands throws and discards nothing; it closes its chunks, so a buffered spawn still open in it throws on its next use.
+Explicit buffers dispose once. An empty buffer unregisters itself. Disposing a buffer that still holds commands throws and discards nothing.
 
 ### Buffered entity handles
 
@@ -245,34 +243,33 @@ A buffered spawn is committed in one of two forms.
 
 Pending ids are unique across a world's lifetimes. Each thread reserves a block of 256 from the world's shared counter, so a tracked spawn takes neither the world lock nor the counter on the hot path. Unused ids in a block are skipped. After replay applies every command, staged results are published under one lock. Unresolved results are cleared at world disposal.
 
-A pending entity cannot be a destroy target, and no overload accepts one. A buffered destroy takes only an existing live handle; one that is not alive when its replay reaches it faults the world.
+A pending entity cannot be a destroy target, and no overload accepts one. A buffered destroy takes only an existing live handle; one that is not alive when its replay reaches it throws `InvalidEntityException`.
 
 ## Caller-managed synchronization
 
 StarEcs has no runtime permission system and no conflict detection for queries, components, archetypes or buffers.
 
 - Callers coordinate overlapping reads and writes of the same components. Bare `Get`, `Set` and `Read`, and query callbacks, depend on that coordination.
-- Callers exclude conflicting access while an archetype reserves, commits, aborts, destroys, grows, replays or clears. Completing its queries before a structural change is the usual ordering.
+- Callers exclude conflicting access while an archetype reserves, commits, destroys, grows, replays or clears. Completing its queries before a structural change is the usual ordering.
 - Writing an open reservation's slot does not conflict with a query over its archetype, because queries visit only alive slots and vectorized callbacks write only matched lanes. The reservation's writes still need exclusion from structural changes of the archetype, because growth replaces its arrays.
 - A replay requires exclusion of conflicting access to every archetype it touches, for its whole duration. Overlapping replays are ordered by the caller. Replays of buffers with disjoint archetype sets may run concurrently.
 - Concurrent buffer appends are supported. Parallel producers submit independent mutations: they do not target the same existing entity and do not depend on another buffered command's result.
 - Replay and buffer or world disposal require the caller to exclude overlapping buffer operations. Nothing enforces this.
 - Bare component access checks neither liveness, world activity nor membership at runtime. The analyzer guards the typed handle, and running consumers with analyzers disabled is unsupported.
 
-StarEcs does check world activity and faults, handle validity on a direct destroy and during replay, the destructor and spawn hook guard, reuse of a closed reservation, pending receipt use, disposal with pending commands and disposal with open reservations.
+StarEcs does check world activity, handle validity on a direct destroy and during replay, the destructor and spawn hook guard, a second commit of one reservation, a buffered spawn that reaches its replay uncommitted, pending receipt use and disposal with pending commands.
 
 ## Rules and invariants
 
 - Generation 0 means none. Liveness is a generation compare. Never reuse a retired slot.
-- Destroy resets components and tags, clears the alive bit and advances the generation together. An abort resets components and tags and advances the generation together. A free slot is always default, which a reservation relies on.
+- Destroy resets components and tags, clears the alive bit and advances the generation together. A free slot is always default, which a reservation relies on.
 - A reserved slot is not alive: its alive bit is clear and its generation is 0 until commit. Only a commit makes it alive, and only after every validator has passed.
 - Every validator of an entity runs before any `OnSpawned` hook. Hooks do not write the entity, so their order is unspecified and does not matter.
-- Disposing a world with an open direct reservation faults it; the world is still released.
-- After a fatal error the world is faulted. StarEcs never repairs it: every later checked operation throws, and only disposal remains.
+- After any exception the world's state is unspecified, and StarEcs neither tracks nor repairs it.
 - Bit-array word counts are multiples of 4, so 256-slot vector loads stay in bounds.
 - Concurrent tag writes use atomic `Or` and `And`. Structural paths use unsynchronized bit operations, which the caller's exclusion makes safe.
 - A destructor runs while its entity is alive, and queued destroys drain before the outer operation returns. A destructor may not start a direct structural change in its own world.
-- Buffer commands are immutable. A replay applies them in order, and any failure while applying faults the world.
+- Buffer commands are immutable. A replay applies them in order, and a failure while applying propagates with the replay partly applied.
 - Typed `Get` and `Set` are unchecked and safe only because the analyzer proves membership.
 - Destroys go through the handle's own path (`IEntity.DestroyDirect`, `DestroyBuffered`). Do not bypass them with direct array writes.
 
@@ -281,7 +278,7 @@ StarEcs does check world activity and faults, handle validity on a direct destro
 - `StarEcs/Ecs/IEntity.cs`: `IEntity`, `IEntity<TWorld>`, `EntityHandle`.
 - `StarEcs/Ecs/Entity.cs`: `Entity`, `Entity<TWorld>`, `Entity<TWorld, TArchetype>`, `EntityStorage<TWorld, TArchetype>`.
 - `StarEcs/Ecs/Ecs.cs`: `Ecs` static API (spawn, destroy, buffered forms, `CreateBuffer`), world disposal failures.
-- `StarEcs/Ecs/SpawnReservation.cs`: `SpawnReservation<TWorld, TArchetype>`, reserve, commit and abort.
+- `StarEcs/Ecs/SpawnReservation.cs`: `SpawnReservation<TWorld, TArchetype>`, reserve and commit.
 - `StarEcs/Ecs/BufferedSpawn.cs`: `BufferedSpawn<TWorld, TArchetype>` and value staging.
 - `StarEcs/Ecs/SpawnHooks.cs`: the validator and spawned interfaces, `ReadOnlyEntity<TWorld>`, `ReadOnlyEntity<TWorld, TArchetype>`, `ValidationContext`, `SpawnValidationFailure`, `SpawnValidationException`, the hook invokers and `SpawnHookLayout`.
 - `StarEcs/Ecs/WorldGuard.cs`: `WorldGuard<TWorld>`, which makes direct structural changes and disposal throw while a world's destructors, hooks or replay run.
@@ -298,9 +295,9 @@ StarEcs does check world activity and faults, handle validity on a direct destro
 - `StarEcs.Tests/Ecs/EntityTest.cs`, `EntityFamilyTest*.cs`: narrowing, none behaviour, equality and tag access on each handle.
 - `StarEcs.Tests/Ecs/TagTest.cs`, `TagStorageTest.cs`: tag ids, bit-array sizing, growth and reset on destroy.
 - `StarEcs.Tests/Ecs/ColumnarDestructorTest.cs`, `DestroyContextTest.cs`: destructor order, queued destroys and disposal.
-- `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write, commit and abort; slot reuse and generations after an abort; nested reservations; closed-reservation misuse; disposal with an open reservation.
-- `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns; a replayed spawn failing validation and an `OnSpawned` exception faulting the world.
-- `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, abandoned buffered spawns, spawns left open across a replay or a buffer disposal, parallel staging and release of staged values at replay and at buffer disposal.
+- `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write and commit; the future handle; nested reservations; committing twice, also after the entity was destroyed or its slot reserved again; disposing a world with a reservation never committed.
+- `StarEcs.Tests/Ecs/OffPathWorld.cs`: the scope a test uses when it leaves the supported path, which releases the world whatever state the test left it in.
+- `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns; a validator or `OnSpawned` hook throwing during replay; disposing the world from a hook.
+- `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, committing twice, a replay that reaches a spawn never committed, parallel staging and release of staged values at replay.
 - `StarEcs.Tests/Ecs/EcsTest.Buffered.cs`, `MutationBuffer*Tests.cs`, `MutationCommandLayoutTests.cs`: replay order and failures, receipts, buffer lifecycle and command layout.
-- `StarEcs.Tests/Ecs/WorldFaultTest.cs`: the fault exception and its inner error on each kind of checked operation, no-op aborts on a faulted world, faulted disposal and recreating the marker. Each fault source is tested where it arises: jobs in `JobHandleTests.cs`, destructors in `WorldLifetimeTest.cs`, hooks in `SpawnHooksTest.cs`, replays in `MutationBuffer*Tests.cs`.
 - `StarEcs.Tests/Ecs/WorldEntityTest.cs`, `WorldLifetimeTest.cs`: handles across world lifetimes.

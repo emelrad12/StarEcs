@@ -47,8 +47,9 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     }
 
     /// <summary>
-    /// Applies every committed command in order. The chunks are taken and closed first, so a command that a destructor or hook records meanwhile waits for
-    /// the next replay. Any failure while applying, an invalid destroy or a spawn that fails validation included, faults the world; the chunks are dropped.
+    /// Applies every command in order. The chunks are taken and closed first, so a command that a destructor or hook records meanwhile waits for the next
+    /// replay. A failure while applying, an invalid destroy, a spawn never committed or a spawn that fails validation included, propagates with the replay
+    /// partly applied.
     /// </summary>
     public void Replay()
     {
@@ -59,31 +60,16 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
         var taken = _commands.Take(_runs);
         if (taken is null) return;
 
-        try
-        {
-            MutationReplay.Apply<TWorld>(CollectionsMarshal.AsSpan(_runs));
-        }
-        finally
-        {
-            _runs.Clear();
-            MutationCommandList.Release(taken);
-        }
+        MutationReplay.Apply<TWorld>(CollectionsMarshal.AsSpan(_runs));
+        _runs.Clear();
+        MutationCommandList.Release(taken);
     }
 
-    /// <summary>
-    /// Disposes the buffer once. An empty buffer releases its chunks, with any values abandoned spawns staged, and unregisters itself. A buffer that still
-    /// holds commands throws and discards nothing, but closes its chunks, so a buffered spawn still open in it cannot record into a disposed buffer.
-    /// </summary>
+    /// <summary>Disposes the buffer once. An empty buffer unregisters itself; one that still holds commands throws and discards nothing.</summary>
     public void Dispose()
     {
         _disposal.Consume();
-        if (!_commands.IsEmpty)
-        {
-            _commands.Close();
-            throw new InvalidOperationException("A mutation buffer with pending commands cannot be disposed.");
-        }
-
-        MutationCommandList.Release(_commands.Take());
+        ThrowIfNotEmpty();
         WorldState<TWorld>.UnregisterBuffer(this);
     }
 
@@ -132,11 +118,8 @@ internal enum MutationOperation : byte
     Spawn,
     Destroy,
 
-    /// <summary>A buffered spawn that is still open. A replay skips it, and the spawn cannot be committed afterwards.</summary>
+    /// <summary>A buffered spawn not yet committed. A replay that reaches one throws.</summary>
     OpenSpawn,
-
-    /// <summary>A buffered spawn disposed without a commit. It is no command: a replay skips it and an empty-buffer check ignores it.</summary>
-    AbandonedSpawn,
 }
 
 /// <summary>
@@ -173,8 +156,6 @@ internal readonly struct MutationCommand
     internal MutationCommand WithWrites(int first, int last) => new(Operation, ArchetypeId, first, unchecked((uint)last), PendingId);
 
     internal MutationCommand Committed(long pendingId) => new(MutationOperation.Spawn, ArchetypeId, Slot, Generation, pendingId);
-
-    internal MutationCommand Abandoned() => new(MutationOperation.AbandonedSpawn, ArchetypeId, Slot, Generation, 0);
 }
 
 internal static class MutationReplay
@@ -183,52 +164,45 @@ internal static class MutationReplay
     /// Applies the runs in order, each run's commands in order, growing storage as it goes, all under the world's guard. A spawn takes a slot, writes its
     /// staged values, is validated and becomes alive; a destroy checks its entity is alive, runs its destructors and frees it. Once every command has
     /// applied, the spawned entities' <c>OnSpawned</c> hooks run in command order, then the destroys destructors queued, and tracked spawns are published.
-    /// Any exception faults the world, and nothing is undone.
+    /// An exception propagates, and nothing is undone.
     /// </summary>
     internal static void Apply<TWorld>(ReadOnlySpan<CommandChunk> runs) where TWorld : struct, IWorld
     {
         WorldGuard<TWorld>.Enter();
-        try
+        List<PendingPublication>? publications = null;
+        List<Entity<TWorld>>? spawned = null;
+        foreach (var chunk in runs)
         {
-            List<PendingPublication>? publications = null;
-            List<Entity<TWorld>>? spawned = null;
-            foreach (var chunk in runs)
+            foreach (ref readonly var command in chunk.Recorded.Span)
             {
-                foreach (ref readonly var command in chunk.Recorded.Span)
+                if (command.Operation == MutationOperation.OpenSpawn)
+                    throw new InvalidOperationException("A buffered spawn reached its replay without a commit. Commit every buffered spawn before its buffer replays.");
+
+                var storage = WorldState<TWorld>.GetStorage(command.ArchetypeId);
+                if (command.Operation == MutationOperation.Destroy)
                 {
-                    if (command.Operation is MutationOperation.OpenSpawn or MutationOperation.AbandonedSpawn) continue;
-                    var storage = WorldState<TWorld>.GetStorage(command.ArchetypeId);
-                    if (command.Operation == MutationOperation.Destroy)
-                    {
-                        if (!storage.IsAlive(command.Slot, command.Generation)) throw new InvalidEntityException();
-                        if (storage.Destructors.Length != 0)
-                            Destruction<TWorld>.RunDestructors(storage, new Entity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
-                        storage.DestroyDirect(command.Slot, command.Generation);
-                        continue;
-                    }
-
-                    var (slot, generation) = storage.TakeSlot();
-                    for (var write = command.FirstWrite; write >= 0; write = chunk.Writes[write].Next)
-                        chunk.Stores[chunk.Writes[write].Store]!.Apply(chunk.Writes[write].Value, slot, generation);
-
-                    var entity = new Entity<TWorld>(command.ArchetypeId, slot, generation);
-                    if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures) throw new SpawnValidationException(failures);
-                    storage.Activate(slot, generation);
-                    if (storage.Spawned.Length != 0) (spawned ??= []).Add(entity);
-                    if (command.PendingId != 0) (publications ??= []).Add(new(command.PendingId, new(command.ArchetypeId, slot, generation)));
+                    if (!storage.IsAlive(command.Slot, command.Generation)) throw new InvalidEntityException();
+                    if (storage.Destructors.Length != 0)
+                        Destruction<TWorld>.RunDestructors(storage, new Entity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
+                    storage.DestroyDirect(command.Slot, command.Generation);
+                    continue;
                 }
+
+                var (slot, generation) = storage.TakeSlot();
+                for (var write = command.FirstWrite; write >= 0; write = chunk.Writes[write].Next)
+                    chunk.Stores[chunk.Writes[write].Store]!.Apply(chunk.Writes[write].Value, slot, generation);
+
+                var entity = new Entity<TWorld>(command.ArchetypeId, slot, generation);
+                if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures) throw new SpawnValidationException(failures);
+                storage.Activate(slot, generation);
+                if (storage.Spawned.Length != 0) (spawned ??= []).Add(entity);
+                if (command.PendingId != 0) (publications ??= []).Add(new(command.PendingId, new(command.ArchetypeId, slot, generation)));
             }
-
-            foreach (var entity in spawned ?? []) SpawnHooks<TWorld>.RunSpawned(WorldState<TWorld>.GetStorage(entity.ArchetypeId), entity);
-            Destruction<TWorld>.Drain();
-            if (publications is not null) WorldState<TWorld>.PublishPending(publications);
-        }
-        catch (Exception exception)
-        {
-            WorldState<TWorld>.Fault(exception);
-            throw;
         }
 
+        foreach (var entity in spawned ?? []) SpawnHooks<TWorld>.RunSpawned(WorldState<TWorld>.GetStorage(entity.ArchetypeId), entity);
+        Destruction<TWorld>.Drain();
+        if (publications is not null) WorldState<TWorld>.PublishPending(publications);
         Destruction<TWorld>.End();
     }
 }

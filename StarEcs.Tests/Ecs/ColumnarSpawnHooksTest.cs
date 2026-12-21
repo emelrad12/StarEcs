@@ -13,7 +13,7 @@ public sealed class ColumnarSpawnHooksTest
 
         var failure = Assert.ThrowsExactly<SpawnValidationException>(() =>
         {
-            using var reservation = global::StarEcs.Ecs.Spawn<ColumnarFailureWorld, HookedArchetype>();
+            var reservation = global::StarEcs.Ecs.Spawn<ColumnarFailureWorld, HookedArchetype>();
             Hooked.WriteValid(reservation);
             reservation.Set(new CheckedBody { Mass = -2 });
             reservation.Commit();
@@ -28,7 +28,7 @@ public sealed class ColumnarSpawnHooksTest
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ColumnarSpawnedWorld>();
         Entity<ColumnarSpawnedWorld> seen = default;
-        using var reservation = global::StarEcs.Ecs.Spawn<ColumnarSpawnedWorld, HookedArchetype>();
+        var reservation = global::StarEcs.Ecs.Spawn<ColumnarSpawnedWorld, HookedArchetype>();
         Hooked.WriteValid(reservation);
         reservation.Set(new CheckedBody { Mass = 2, Spawned = (SpawnedAction<ColumnarSpawnedWorld>)(entity => seen = entity) });
 
@@ -42,12 +42,10 @@ public sealed class ColumnarSpawnHooksTest
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ColumnarReplayWorld>();
         PendingEntity<ColumnarReplayWorld, HookedArchetype> pending;
-        using (var spawn = global::StarEcs.Ecs.SpawnBuffered<ColumnarReplayWorld, HookedArchetype>())
-        {
-            spawn.Set(new CheckedBody { Mass = 4 });
-            spawn.Set(new HookPayload { Value = 1 });
-            spawn.Commit(out pending);
-        }
+        var spawn = global::StarEcs.Ecs.SpawnBuffered<ColumnarReplayWorld, HookedArchetype>();
+        spawn.Set(new CheckedBody { Mass = 4 });
+        spawn.Set(new HookPayload { Value = 1 });
+        spawn.Commit(out pending);
 
         global::StarEcs.Ecs.Replay<ColumnarReplayWorld>();
 

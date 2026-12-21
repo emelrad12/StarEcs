@@ -4,7 +4,7 @@ Storage holds the component values, slot generations and tag bits of every entit
 
 ## Archetype storage layout
 
-- Storage is chunkless. Each archetype in each world is one table with two counters: `ActiveCount`, the number of live entities, and `UsedLength`, one past the highest slot ever allocated in normal operation. An open reservation's slot is within `UsedLength` but not counted in `ActiveCount`. `UsedLength` does not shrink after destruction.
+- Storage is chunkless. Each archetype in each world is one table with two counters: `ActiveCount`, the number of live entities, and `UsedLength`, one past the highest slot ever allocated in normal operation. A reserved slot that is not yet committed is within `UsedLength` but not counted in `ActiveCount`. `UsedLength` does not shrink after destruction.
 - A struct-layout component has one contiguous, strongly typed array, `T[]`, per component type. The table holds one array per component rather than one array of rows, because the CLR must know the exact type and location of managed references, and a raw heterogeneous allocation cannot represent them safely.
 - Entity slot `i` is conceptually `ComponentA[i]`, `ComponentB[i]` and so on. All arrays of an archetype share the same indices and the same capacity. Destroying an entity never moves another entity's values.
 - The generation array holds one `uint` per slot. Generation `0` means the slot is vacant. A nonzero value is the live generation. A slot's first live generation is `1`.
@@ -13,12 +13,11 @@ Storage holds the component values, slot generations and tag bits of every entit
 
 ### Spawn and destroy
 
-- Reserving a slot pops the free-slot stack first (LIFO) and keeps that slot's stored next generation in the reservation. Only when the stack is empty does it extend `UsedLength` and grow capacity if needed. The generation array keeps 0 and the alive bit stays clear while the slot is reserved, so a reserved slot looks vacant to queries and liveness checks. A parallel array, `Reserved`, holds the generation each open direct reservation will commit, or 0, which is how a commit or abort tells an open reservation from a closed one; each archetype also counts its open reservations for world disposal. A replayed spawn takes its slot the same way but needs no `Reserved` entry, because it commits within the replay.
-- Committing writes the reserved generation, sets the alive bit and increments `ActiveCount`.
-- Aborting resets every component element and tag bit of the slot to default and pushes `(slot, reservedGeneration + 1)`, so the reserved generation is spent. If that would wrap to zero, the slot is retired instead.
+- Reserving a slot pops the free-slot stack first (LIFO) and keeps that slot's stored next generation in the reservation. Only when the stack is empty does it extend `UsedLength` and grow capacity if needed. The generation array keeps 0 and the alive bit stays clear while the slot is reserved, so a reserved slot looks vacant to queries and liveness checks. A parallel array, `Reserved`, holds the generation each direct reservation will commit until it commits, or 0. A reserved slot looks like a destroyed one, so only this array tells a reservation not yet committed from one that was committed and destroyed since, which is how a second commit of one reservation is caught. A replayed spawn takes its slot the same way but needs no `Reserved` entry, because it commits within the replay.
+- Committing clears the slot's `Reserved` entry, writes the reserved generation, sets the alive bit and increments `ActiveCount`. A commit that fails validation leaves the slot reserved.
 - A fresh slot's generation is its history plus one. If that wraps to zero, the slot is retired and skipped. Retirement is what keeps a stale handle from ever matching a later occupant.
 - Destroying an entity resets every component element of its slot to `default`, clears its alive bit, writes zero to its generation, and pushes `(slot, nextGeneration)`. If `nextGeneration` would wrap to zero, the slot is not pushed, so it is retired.
-- Reset happens at destroy and abort, not at reserve. A freed slot is already default when it is reused, and a new slot is default because nothing has written to it.
+- Reset happens at destroy, not at reserve. A freed slot is already default when it is reused, and a new slot is default because nothing has written to it.
 
 LIFO reuse keeps ordinary fragmentation low. The cost of a large permanent population collapse is that queries scan vacant slots up to `UsedLength`; this is accepted.
 
@@ -31,7 +30,7 @@ LIFO reuse keeps ordinary fragmentation low. The cost of a large permanent popul
 - An archetype starts at zero capacity. No component array is allocated until one entity slot is requested, so an unused archetype holds no allocation in any world.
 - On first use, the required slot count is rounded up to a power of two, with a minimum of 256 (`StorageArrays.MinimumCapacity`). Later growth rounds the required count to the next power of two. Every capacity is therefore a multiple of 256, so a vectorized query's pieces and the 256-slot bit-array blocks never run past the arrays.
 - Capacity is derived from the generation array's `Length`. There is no separate `Capacity` field and no public API that reserves capacity.
-- Growth replaces every array of the archetype, one at a time. A caller must exclude every access to that archetype while growth runs, which is why structural operations are the caller's to schedule (see [entities.md](entities.md)). An exception partway, such as running out of memory, leaves the arrays inconsistent and faults the world; growth does not stage arrays to stay all-or-nothing, because a world in that state is not used again.
+- Growth replaces every array of the archetype, one at a time. A caller must exclude every access to that archetype while growth runs, which is why structural operations are the caller's to schedule (see [entities.md](entities.md)). An exception partway, such as running out of memory, leaves the arrays inconsistent; growth does not stage arrays to stay all-or-nothing, because a world is not used after an exception.
 
 ## Static storage topology
 
@@ -64,10 +63,8 @@ The world registry is a separate lifecycle structure indexed by world id. The pl
 ### Lifecycle
 
 - `CreateWorld` sets the world's lifetime flag and builds its storage. Component arrays stay at zero capacity until first use.
-- Disposal of a world that is not faulted first checks its buffers: one that still holds commands makes disposal throw and change nothing, because nothing has gone bad and the caller can replay first. It then completes the world's jobs, runs the destructors of every live entity (see [entities.md](entities.md)), and releases storage: component arrays, live generation arrays and free-slot arrays, and every mutation buffer's commands and staged spawn values.
-- An open direct reservation, a failed job or a destructor exception met during disposal faults the world. Disposal then runs nothing further, releases the storage as for a faulted world, and throws that error.
-- Disposal of a faulted world waits for its outstanding jobs and drops their failures, runs no destructors, drops buffered commands and ignores open reservations, then releases the storage. It does not throw. See [architecture.md](architecture.md).
-- The generation history survives every disposal, faulted or not, so the same marker can be created again with its slot sequences intact. A slot reserved when its world was released keeps generation 0, so the history retires it.
+- Disposal first checks its buffers: one that still holds commands makes disposal throw and change nothing, so the caller can replay first. It then completes the world's jobs, checks the buffers again, because a job may have recorded meanwhile, runs the destructors of every live entity (see [entities.md](entities.md)), and releases storage: component arrays, live generation arrays and free-slot arrays, and every mutation buffer's commands and staged spawn values. An exception from a job or a destructor propagates and leaves the world unreleased, as any exception leaves it unspecified (see [architecture.md](architecture.md)).
+- The generation history survives disposal, so the same marker can be created again with its slot sequences intact. A slot left reserved when its world was released keeps generation 0, so the history retires it.
 
 ## Columnar components
 
@@ -125,7 +122,7 @@ A `ref` returned by `Get` is a plain managed reference into an array, so it is v
 
 - Hot-path state stays in closed generic statics per world and archetype; no lookup, registry or world instance on the query or typed-handle path.
 - Every capacity is a power of two of at least 256, and every bit array's word count is a multiple of 4, because vectorized queries and the 256-slot walk read whole blocks.
-- A destroyed or aborted slot is reset to `default` at that time; a reservation relies on free slots already being default.
+- A destroyed slot is reset to `default` at that time; a reservation relies on free slots already being default.
 - A reserved slot keeps generation 0 and a clear alive bit until commit, so nothing but its reservation and the handle it exposes reaches it.
 - A slot whose generation would wrap is retired for good, and generation history survives world disposal, so a stale handle never matches.
 - Growth replaces every array of an archetype; callers exclude all access to it while it runs.

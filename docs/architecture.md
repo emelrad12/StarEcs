@@ -76,32 +76,19 @@ Rules that follow from the assembly list:
 
 ## Error handling
 
-**Fail fast and loud.** StarEcs stops bad state from forming, and does not repair it once it has formed.
+**One supported path.** StarEcs supports one path through its API. Misuse it detects throws at once, and anything off that path is expected to end the program. StarEcs does not track, repair or recover from errors.
 
-- Checks that run before anything changes stay, and they throw at once: argument checks, schema checks at `Initialize`, analyzer proofs, liveness on a direct destroy, and checks that an operation is allowed in the current state. They keep good state from going bad, so nothing needs undoing after them.
-- After a fatal error, StarEcs does not try to correct the runtime state. It runs no rollback, retry, put-back or clean-up whose purpose is to leave the state consistent or usable. It marks the world faulted and throws. A fatal error is a bug in the program, and the program is expected to stop using that world.
+- Checks that run before anything changes throw at once and leave nothing behind: argument checks, schema checks at `Initialize`, analyzer proofs, liveness on a direct destroy, and checks that an operation is allowed in the current state, such as the guard that stops a destructor or spawn hook from changing its own world. Throwing is how a program that strays from the supported path ends, so these checks stay wherever they are cheap.
+- After any other exception, such as one from a validator, hook, destructor or query callback, a failed validation, or a replay that meets an invalid command, the state of the world, its buffers and its storage is unspecified. StarEcs runs no rollback, retry, put-back, abort or clean-up on an error path, and it does not mark the world. Using a world, or disposing it, after an exception is unsupported. A host that wants to stop gracefully reports the exception and ends the process. It does not dispose the world in a `using` or `finally` block that runs while the exception unwinds, because that disposal may throw and replace the original error.
 - The reason is that every recovery path adds code for a configuration that is already wrong, and that code is rarely exercised and is itself a source of errors. One loud failure at the first wrong step is easier to diagnose than a recovered state that fails later and elsewhere.
-- Where a fallible step can come before the change it guards, it does, so a failure leaves nothing to undo. Scheduling checks that a job's group is open before it rents a job record, so a closed group and a full pool both refuse the job before anything changes, and a world builds its storage before the program counts it.
-- Expected outcomes are not fatal. A spawn that fails validation is aborted before the entity is alive, and `Commit` throws, because nothing has gone bad.
-- Releasing resources is not state repair. The scheduler still stops its worker threads when it is disposed after a failure, and a faulted world can still be disposed.
-
-**Faulted worlds.** The first fatal error in a world faults it:
-
-- a job of the world that finishes failed;
-- an exception from a destructor or an `OnSpawned` hook;
-- any failure while a replay applies its commands, including a buffered destroy of an entity that is not alive and a buffered spawn that fails validation;
-- an exception while an archetype's storage grows;
-- a failure during the world's disposal (see below).
-
-Every operation that checks that its world is active also checks that it is not faulted. On a faulted world it throws `InvalidOperationException` naming the world, with the first fatal error as its inner exception, so every later use is loud and points at the cause. The check is the existing activity check, so it adds nothing to the hot path; bare component access checks neither. Aborting an open spawn reservation and disposing a buffered spawn do nothing on a faulted world, so a `using` block never hides the fatal error while it unwinds.
-
-**Disposal.** A faulted world can be disposed. Its disposal waits for the world's outstanding jobs and drops their failures, runs no destructors and no hooks, drops buffered commands and staged values, ignores open reservations, releases the storage, and does not throw. A disposal that meets a fatal error itself, an open spawn reservation, a failed job or a destructor exception, faults the world, runs no further destructors, releases it in the same way and throws that error. Either way the world marker can be created again, from clean per-world state. A disposal that left the world unreleased would make it undisposable, because a `WorldLifetime` is disposed once.
+- Where a fallible step can come before the change it guards, it does, so a refusal leaves nothing behind. Scheduling checks that a job's group is open before it rents a job record, so a closed group and a full pool both refuse the job before anything changes, and a world builds its storage before the program counts it.
+- Releasing resources is not state repair. A failed `Initialize` stops the scheduler it started, and the scheduler still stops its worker threads when it is disposed after a failure.
 
 - Configuration and schema errors surface at `Initialize`, all together, never at first use. Schema rules are checked by the runtime; the analyzer checks query declarations and membership proofs.
 - Analyzer errors fail the build. A component access that cannot be proven is a compile error, and there is no runtime fallback for it. The `SECS` diagnostic IDs are listed in `StarEcs.Generators/Diagnostics.cs`, and each names the offending symbol and the rule it violated.
-- A query callback that throws stops its range; the other published ranges finish. `JobHandle.Complete()` reports the captured failures together as an `AggregateException` to its first observer, as [scheduler.md](scheduler.md) describes. The failed job also faults its world, so every later operation on the world throws. Worker threads record failures instead of throwing them past the worker loop.
+- A query callback that throws stops its range; the other published ranges finish. `JobHandle.Complete()` reports the captured failures together as an `AggregateException` to its first observer, and a failure no handle has reported surfaces at the world's next checked operation, as [scheduler.md](scheduler.md) describes. Worker threads record failures instead of throwing them past the worker loop.
 - Null loop inputs and invalid ranges fail before any job is published, so nothing partial runs.
-- Spawn validation: a direct commit whose validators report failures aborts the reservation and throws `SpawnValidationException` listing every failure. See [entities.md](entities.md).
+- Spawn validation: a commit whose validators report failures throws `SpawnValidationException` listing every failure, and the entity never becomes alive. See [entities.md](entities.md).
 - Handle misuse: a direct destroy of a dead or none handle throws `InvalidEntityException` and changes nothing. A narrowing `As` for another world or archetype throws `InvalidOperationException` naming both types, and `TryAs` returns false. See [entities.md](entities.md).
 - Bare access (`Get` on a typed handle, and `Get` through a generated `Of`) performs no runtime validation. That is the cost the compile-time proof buys. See [storage.md](storage.md).
 - Update managers: a manager constructor or `Dispose` that throws propagates at once; the managers already built or not yet disposed are left as they are. A failed tick faults the `UpdateRuntime`. See [updates.md](updates.md).

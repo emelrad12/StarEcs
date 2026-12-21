@@ -105,7 +105,7 @@ internal readonly unsafe struct JobState(ulong id)
 
         data.Failure = new AggregateException(failures.OldestFirst());
         Volatile.Write(ref data.Status, RunningStatus | Failed);
-        group.JobFailed(this, data.Failure);
+        group.JobFailed(this);
     }
 
     /// <summary>

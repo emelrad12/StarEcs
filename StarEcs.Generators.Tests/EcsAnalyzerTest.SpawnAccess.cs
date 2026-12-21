@@ -13,9 +13,9 @@ public partial class EcsAnalyzerTest
     public class SpawnAccess
     {
         [TestMethod]
-        [DataRow("using var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Get<Position>().X = 1; reservation.Set(new Body()); _ = reservation.Read<Body>(); " +
+        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Get<Position>().X = 1; reservation.Set(new Body()); _ = reservation.Read<Body>(); " +
             "reservation.SetTag<Dead>(); reservation.ClearTag<Dead>(); _ = reservation.HasTag<Dead>(); reservation.Commit();", DisplayName = "reservation")]
-        [DataRow("using var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.Set(new Position()); spawn.Set<Body>(default); spawn.SetTag<Dead>(); spawn.Commit();",
+        [DataRow("var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.Set(new Position()); spawn.Set<Body>(default); spawn.SetTag<Dead>(); spawn.Commit();",
             DisplayName = "buffered spawn")]
         public void Analyze_SpawnAccessTheArchetypeHas_ReportsNothing(string body)
         {
@@ -35,11 +35,11 @@ public partial class EcsAnalyzerTest
         }
 
         [TestMethod]
-        [DataRow("using var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Get<Velocity>().X = 1;", ComponentMembershipDiagnostic, DisplayName = "reservation Get")]
-        [DataRow("using var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Set(new Velocity());", ComponentMembershipDiagnostic, DisplayName = "reservation inferred Set")]
-        [DataRow("using var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.HasTag<Other>();", TagMembershipDiagnostic, DisplayName = "reservation HasTag")]
-        [DataRow("using var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.Set(new Velocity());", ComponentMembershipDiagnostic, DisplayName = "buffered inferred Set")]
-        [DataRow("using var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.SetTag<Other>();", TagMembershipDiagnostic, DisplayName = "buffered SetTag")]
+        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Get<Velocity>().X = 1;", ComponentMembershipDiagnostic, DisplayName = "reservation Get")]
+        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Set(new Velocity());", ComponentMembershipDiagnostic, DisplayName = "reservation inferred Set")]
+        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.HasTag<Other>();", TagMembershipDiagnostic, DisplayName = "reservation HasTag")]
+        [DataRow("var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.Set(new Velocity());", ComponentMembershipDiagnostic, DisplayName = "buffered inferred Set")]
+        [DataRow("var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.SetTag<Other>();", TagMembershipDiagnostic, DisplayName = "buffered SetTag")]
         public void Analyze_SpawnAccessTheArchetypeLacks_ReportsMembership(string body, string diagnostic)
         {
             var result = GeneratorTestHost.Run(SpawnSnippet(body));
@@ -60,7 +60,7 @@ public partial class EcsAnalyzerTest
         [TestMethod]
         public void Analyze_ReservationGetOfAColumnarComponent_ReportsSecs018()
         {
-            var result = GeneratorTestHost.Run(SpawnSnippet("using var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.Get<Body>();"));
+            var result = GeneratorTestHost.Run(SpawnSnippet("var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.Get<Body>();"));
 
             Assert.AreEqual("SECS018", result.AnalyzerDiagnostics.Single().Id);
         }

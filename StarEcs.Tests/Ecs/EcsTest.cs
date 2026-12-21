@@ -244,7 +244,7 @@ public sealed partial class EcsTest
         [TestMethod]
         public void Destroy_DestructorThrows_PropagatesTheException()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<ThrowingWorld>();
+            using var world = OffPathWorld.Create<ThrowingWorld>();
             var entity = Destructors.Spawn(Destructors.ThrowOnce<ThrowingWorld>());
 
             Assert.ThrowsExactly<DestructorFailure>(() => global::StarEcs.Ecs.Destroy(entity));

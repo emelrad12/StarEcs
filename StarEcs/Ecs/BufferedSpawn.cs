@@ -2,8 +2,8 @@ namespace StarEcs;
 
 /// <summary>
 /// A spawn of <typeparamref name="TArchetype"/> opened in a mutation buffer: stage its component values and tags, then <see cref="Commit()"/> it, and the
-/// next replay of the buffer spawns it with them. <see cref="Dispose"/> without a commit records nothing. A <c>ref struct</c>, so it stays on the thread
-/// that opened it, which is the one recording its values.
+/// next replay of the buffer spawns it with them. A <c>ref struct</c>, so it stays on the thread that opened it, which is the one recording its values. It
+/// has no <c>Dispose</c>: every buffered spawn is committed before its buffer replays, and a replay that reaches one still open throws.
 /// </summary>
 /// <remarks>
 /// It takes no slot, because a slot can only be taken during a structural operation and recording runs on any thread. Staged values are kept per thread,
@@ -14,13 +14,11 @@ public readonly ref struct BufferedSpawn<TWorld, TArchetype> where TWorld : stru
 {
     private readonly CommandChunk? _chunk;
     private readonly int _index;
-    private readonly uint _epoch;
 
     internal BufferedSpawn(CommandChunk chunk, int index)
     {
         _chunk = chunk;
         _index = index;
-        _epoch = chunk.Epoch;
     }
 
     /// <summary>Stages <paramref name="value"/> for the spawned entity. A component staged twice keeps its last value. The analyzer proves membership.</summary>
@@ -40,7 +38,7 @@ public readonly ref struct BufferedSpawn<TWorld, TArchetype> where TWorld : stru
         chunk.AddWrite(_index, id, 0);
     }
 
-    /// <summary>Commits the spawn untracked: the next replay spawns it. A spawn already committed or disposed throws.</summary>
+    /// <summary>Commits the spawn untracked: the next replay spawns it. A spawn already committed throws.</summary>
     public void Commit()
     {
         var chunk = GetOpenChunk();
@@ -57,37 +55,9 @@ public readonly ref struct BufferedSpawn<TWorld, TArchetype> where TWorld : stru
         pending = new(pendingId);
     }
 
-    /// <summary>
-    /// Abandons the spawn if it is still open: nothing is recorded, and its staged values are dropped at the next replay. After a commit, or once its buffer
-    /// has replayed or been disposed, it does nothing.
-    /// </summary>
-    public void Dispose()
-    {
-        if (GetState() == State.Open) _chunk!.Commands[_index] = _chunk.Commands[_index].Abandoned();
-    }
-
-    private CommandChunk GetOpenChunk() => GetState() switch
-    {
-        State.Open => _chunk!,
-        State.Taken => throw new InvalidOperationException("The buffered spawn's buffer was replayed or disposed while the spawn was open. Open the spawn again."),
-        _ => throw new InvalidOperationException("The buffered spawn was already committed or disposed, or never opened."),
-    };
-
-    /// <summary>
-    /// Whether the spawn is open, closed by a commit or a dispose, or lost because a replay or disposal took its chunk; a taken chunk may since have been
-    /// reopened for other commands, which its epoch tells.
-    /// </summary>
-    private State GetState()
-    {
-        if (_chunk is not { } chunk) return State.Closed;
-        if (chunk.Epoch != _epoch || Volatile.Read(ref chunk.Limit) == 0) return State.Taken;
-        return chunk.Commands[_index].Operation == MutationOperation.OpenSpawn ? State.Open : State.Closed;
-    }
-
-    private enum State
-    {
-        Open,
-        Closed,
-        Taken,
-    }
+    /// <summary>The spawn's chunk while its command is still open; a spawn already committed, or a default one, throws.</summary>
+    private CommandChunk GetOpenChunk() =>
+        _chunk is { } chunk && chunk.Commands[_index].Operation == MutationOperation.OpenSpawn
+            ? chunk
+            : throw new InvalidOperationException("The buffered spawn was already committed, or never opened.");
 }

@@ -18,9 +18,9 @@ public sealed class SpawnHooksTest
         }
 
         [TestMethod]
-        public void Commit_SeveralValidatorsFail_AbortsAndThrowsListingEachFailure()
+        public void Commit_SeveralValidatorsFail_ThrowsListingEachFailureWithTheEntityNeverAlive()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<FailingWorld>();
+            using var world = OffPathWorld.Create<FailingWorld>();
 
             var failure = Assert.ThrowsExactly<SpawnValidationException>(CommitInvalid);
 
@@ -28,26 +28,23 @@ public sealed class SpawnHooksTest
             Assert.IsTrue(failure.Failures.All(item => item.Archetype == typeof(HookedArchetype)));
             StringAssert.Contains(failure.Message, "Value must not be negative.");
             Assert.AreEqual(0, ArchetypeState<FailingWorld, HookedArchetype>.ActiveCount);
-            Assert.AreEqual(0, ArchetypeState<FailingWorld, HookedArchetype>.OpenReservations);
-            Assert.IsTrue(Hooked.Spawn<FailingWorld>().IsAlive);
         }
 
         [TestMethod]
-        public void Commit_FailedValidation_FreesTheSlotWithTheNextGeneration()
+        public void Commit_FailedValidation_LeavesTheSlotReserved()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<FreedWorld>();
-            Entity<FreedWorld, HookedArchetype> rejected = default;
+            using var world = OffPathWorld.Create<ReservedWorld>();
+            Entity<ReservedWorld, HookedArchetype> rejected = default;
+
             Assert.ThrowsExactly<SpawnValidationException>(() =>
             {
-                using var reservation = global::StarEcs.Ecs.Spawn<FreedWorld, HookedArchetype>();
+                var reservation = global::StarEcs.Ecs.Spawn<ReservedWorld, HookedArchetype>();
                 rejected = reservation.Entity;
                 reservation.Commit();
             });
 
-            var next = Hooked.Spawn<FreedWorld>();
-
-            Assert.AreEqual(rejected.Slot, next.Slot);
-            Assert.AreEqual(rejected.Generation + 1, next.Generation);
+            Assert.AreEqual(0u, ArchetypeState<ReservedWorld, HookedArchetype>.Generations[rejected.Slot]);
+            Assert.AreEqual(rejected.Generation, ArchetypeState<ReservedWorld, HookedArchetype>.Reserved[rejected.Slot]);
         }
 
         [TestMethod]
@@ -57,7 +54,7 @@ public sealed class SpawnHooksTest
             string? name = null;
             var hasPayload = false;
             var tagged = false;
-            using var reservation = global::StarEcs.Ecs.Spawn<ViewWorld, HookedArchetype>();
+            var reservation = global::StarEcs.Ecs.Spawn<ViewWorld, HookedArchetype>();
             Hooked.WriteValid(reservation, payload: 3);
             reservation.Get<HookPayload>().Name = "written";
             reservation.SetTag<HookTag>();
@@ -76,29 +73,21 @@ public sealed class SpawnHooksTest
         }
 
         [TestMethod]
-        public void Commit_ValidatorThrows_PropagatesWithTheReservationOpenUntilItIsDisposed()
+        public void Commit_ValidatorThrows_PropagatesWithTheEntityNeverAlive()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<ThrowingValidatorWorld>();
-            var openDuringUnwind = -1;
+            using var world = OffPathWorld.Create<ThrowingValidatorWorld>();
+            var thrown = new HookFailure();
 
-            Assert.ThrowsExactly<HookFailure>(() =>
+            var failure = Assert.ThrowsExactly<HookFailure>(() =>
             {
-                using var reservation = global::StarEcs.Ecs.Spawn<ThrowingValidatorWorld, HookedArchetype>();
+                var reservation = global::StarEcs.Ecs.Spawn<ThrowingValidatorWorld, HookedArchetype>();
                 Hooked.WriteValid(reservation);
-                reservation.Get<CheckedValue>().Validate = (ValidateAction<ThrowingValidatorWorld>)((_, _) => throw new HookFailure());
-                try
-                {
-                    reservation.Commit();
-                }
-                finally
-                {
-                    openDuringUnwind = ArchetypeState<ThrowingValidatorWorld, HookedArchetype>.OpenReservations;
-                }
+                reservation.Get<CheckedValue>().Validate = (ValidateAction<ThrowingValidatorWorld>)((_, _) => throw thrown);
+                reservation.Commit();
             });
 
-            Assert.AreEqual(1, openDuringUnwind);
-            Assert.AreEqual(0, ArchetypeState<ThrowingValidatorWorld, HookedArchetype>.OpenReservations);
-            Assert.IsTrue(Hooked.Spawn<ThrowingValidatorWorld>().IsAlive);
+            Assert.AreSame(thrown, failure);
+            Assert.AreEqual(0, ArchetypeState<ThrowingValidatorWorld, HookedArchetype>.ActiveCount);
         }
 
         [TestMethod]
@@ -106,7 +95,7 @@ public sealed class SpawnHooksTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GuardedValidatorWorld>();
             Exception? attempt = null;
-            using var reservation = global::StarEcs.Ecs.Spawn<GuardedValidatorWorld, HookedArchetype>();
+            var reservation = global::StarEcs.Ecs.Spawn<GuardedValidatorWorld, HookedArchetype>();
             Hooked.WriteValid(reservation);
             reservation.Get<CheckedValue>().Validate = (ValidateAction<GuardedValidatorWorld>)((_, _) =>
             {
@@ -125,7 +114,7 @@ public sealed class SpawnHooksTest
 
         private static void CommitInvalid()
         {
-            using var reservation = global::StarEcs.Ecs.Spawn<FailingWorld, HookedArchetype>();
+            var reservation = global::StarEcs.Ecs.Spawn<FailingWorld, HookedArchetype>();
             reservation.Set(new CheckedValue { Value = -1 });
             reservation.SetTag<HookTag>();
             reservation.Commit();
@@ -135,7 +124,7 @@ public sealed class SpawnHooksTest
 
         private readonly struct FailingWorld : IWorld;
 
-        private readonly struct FreedWorld : IWorld;
+        private readonly struct ReservedWorld : IWorld;
 
         private readonly struct ViewWorld : IWorld;
 
@@ -152,7 +141,7 @@ public sealed class SpawnHooksTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<RunWorld>();
             var calls = new List<string>();
-            using var reservation = global::StarEcs.Ecs.Spawn<RunWorld, HookedArchetype>();
+            var reservation = global::StarEcs.Ecs.Spawn<RunWorld, HookedArchetype>();
             Hooked.WriteValid(reservation);
             reservation.Get<CheckedValue>().Validate = (ValidateAction<RunWorld>)((_, _) => calls.Add("validate"));
             reservation.Get<CheckedValue>().Spawned = (SpawnedAction<RunWorld>)(entity => calls.Add($"component {entity.IsAlive}"));
@@ -167,24 +156,21 @@ public sealed class SpawnHooksTest
         }
 
         [TestMethod]
-        public void Commit_OnSpawnedThrows_FaultsTheWorldAndPropagates()
+        public void Commit_OnSpawnedThrows_PropagatesWithTheEntityAlive()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<FaultingWorld>();
+            using var world = OffPathWorld.Create<ThrowingSpawnedWorld>();
             var thrown = new HookFailure();
 
             var failure = Assert.ThrowsExactly<HookFailure>(() =>
             {
-                using var reservation = global::StarEcs.Ecs.Spawn<FaultingWorld, HookedArchetype>();
+                var reservation = global::StarEcs.Ecs.Spawn<ThrowingSpawnedWorld, HookedArchetype>();
                 Hooked.WriteValid(reservation);
-                reservation.Get<ArchetypeHooks>().Spawned = (SpawnedAction<FaultingWorld>)(_ => throw thrown);
+                reservation.Get<ArchetypeHooks>().Spawned = (SpawnedAction<ThrowingSpawnedWorld>)(_ => throw thrown);
                 reservation.Commit();
             });
 
             Assert.AreSame(thrown, failure);
-            Assert.AreEqual(1, ArchetypeState<FaultingWorld, HookedArchetype>.ActiveCount);
-            var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<FaultingWorld, PlainArchetype>().Commit());
-            Assert.AreSame(thrown, faulted.InnerException);
-            world.Dispose();
+            Assert.AreEqual(1, ArchetypeState<ThrowingSpawnedWorld, HookedArchetype>.ActiveCount);
         }
 
         [TestMethod]
@@ -192,7 +178,7 @@ public sealed class SpawnHooksTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GuardedHookWorld>();
             Exception? direct = null;
-            using var reservation = global::StarEcs.Ecs.Spawn<GuardedHookWorld, HookedArchetype>();
+            var reservation = global::StarEcs.Ecs.Spawn<GuardedHookWorld, HookedArchetype>();
             Hooked.WriteValid(reservation);
             reservation.Get<CheckedValue>().Spawned = (SpawnedAction<GuardedHookWorld>)(entity =>
             {
@@ -215,16 +201,14 @@ public sealed class SpawnHooksTest
         {
             var world = global::StarEcs.Ecs.CreateWorld<DisposingHookWorld>();
             Exception? disposal = null;
-            using (var reservation = global::StarEcs.Ecs.Spawn<DisposingHookWorld, HookedArchetype>())
+            var reservation = global::StarEcs.Ecs.Spawn<DisposingHookWorld, HookedArchetype>();
+            Hooked.WriteValid(reservation);
+            reservation.Get<CheckedValue>().Spawned = (SpawnedAction<DisposingHookWorld>)(_ =>
             {
-                Hooked.WriteValid(reservation);
-                reservation.Get<CheckedValue>().Spawned = (SpawnedAction<DisposingHookWorld>)(_ =>
-                {
-                    try { world.Dispose(); }
-                    catch (Exception exception) { disposal = exception; }
-                });
-                reservation.Commit();
-            }
+                try { world.Dispose(); }
+                catch (Exception exception) { disposal = exception; }
+            });
+            reservation.Commit();
 
             Assert.IsInstanceOfType<InvalidOperationException>(disposal);
             Assert.IsTrue(global::StarEcs.Ecs.Spawn<DisposingHookWorld, PlainArchetype>().Commit().IsAlive);
@@ -233,7 +217,7 @@ public sealed class SpawnHooksTest
 
         private readonly struct RunWorld : IWorld;
 
-        private readonly struct FaultingWorld : IWorld;
+        private readonly struct ThrowingSpawnedWorld : IWorld;
 
         private readonly struct GuardedHookWorld : IWorld;
 
@@ -251,7 +235,7 @@ public sealed class SpawnHooksTest
             for (var payload = 1; payload <= 3; payload++)
             {
                 var recorded = payload;
-                using var spawn = global::StarEcs.Ecs.SpawnBuffered<OrderWorld, HookedArchetype>();
+                var spawn = global::StarEcs.Ecs.SpawnBuffered<OrderWorld, HookedArchetype>();
                 spawn.Set(new CheckedBody { Mass = 1 });
                 spawn.Set(new HookPayload { Value = payload });
                 spawn.Set(new CheckedValue
@@ -267,65 +251,51 @@ public sealed class SpawnHooksTest
         }
 
         [TestMethod]
-        public void Replay_SpawnFailsValidation_ThrowsAndFaultsTheWorld()
+        public void Replay_SpawnFailsValidation_ThrowsListingTheFailure()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<InvalidReplayWorld>();
-            using (var spawn = global::StarEcs.Ecs.SpawnBuffered<InvalidReplayWorld, HookedArchetype>())
-            {
-                spawn.Set(new HookPayload { Value = 1 });
-                spawn.Commit();
-            }
+            using var world = OffPathWorld.Create<InvalidReplayWorld>();
+            var spawn = global::StarEcs.Ecs.SpawnBuffered<InvalidReplayWorld, HookedArchetype>();
+            spawn.Set(new HookPayload { Value = 1 });
+            spawn.Commit();
 
             var failure = Assert.ThrowsExactly<SpawnValidationException>(global::StarEcs.Ecs.Replay<InvalidReplayWorld>);
 
             Assert.AreEqual(typeof(CheckedBody), failure.Failures.Single().Owner);
-            var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<InvalidReplayWorld, PlainArchetype>().Commit());
-            Assert.AreSame(failure, faulted.InnerException);
-            world.Dispose();
+            Assert.AreEqual(0, ArchetypeState<InvalidReplayWorld, HookedArchetype>.ActiveCount);
         }
 
         [TestMethod]
-        public void Replay_ValidatorThrows_FaultsTheWorldWithoutActivatingTheEntityAndPropagates()
+        public void Replay_ValidatorThrows_PropagatesWithTheEntityNeverAlive()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<ThrowingValidatorReplayWorld>();
+            using var world = OffPathWorld.Create<ThrowingValidatorReplayWorld>();
             var thrown = new HookFailure();
-            using (var spawn = global::StarEcs.Ecs.SpawnBuffered<ThrowingValidatorReplayWorld, HookedArchetype>())
-            {
-                spawn.Set(new CheckedBody { Mass = 1 });
-                spawn.Set(new HookPayload { Value = 1 });
-                spawn.Set(new CheckedValue { Validate = (ValidateAction<ThrowingValidatorReplayWorld>)((_, _) => throw thrown) });
-                spawn.Commit();
-            }
+            var spawn = global::StarEcs.Ecs.SpawnBuffered<ThrowingValidatorReplayWorld, HookedArchetype>();
+            spawn.Set(new CheckedBody { Mass = 1 });
+            spawn.Set(new HookPayload { Value = 1 });
+            spawn.Set(new CheckedValue { Validate = (ValidateAction<ThrowingValidatorReplayWorld>)((_, _) => throw thrown) });
+            spawn.Commit();
 
             var failure = Assert.ThrowsExactly<HookFailure>(global::StarEcs.Ecs.Replay<ThrowingValidatorReplayWorld>);
 
             Assert.AreSame(thrown, failure);
             Assert.AreEqual(0, ArchetypeState<ThrowingValidatorReplayWorld, HookedArchetype>.ActiveCount);
-            var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<ThrowingValidatorReplayWorld, PlainArchetype>().Commit());
-            Assert.AreSame(thrown, faulted.InnerException);
-            world.Dispose();
         }
 
         [TestMethod]
-        public void Replay_OnSpawnedThrows_FaultsTheWorldWithTheEntityAliveAndPropagates()
+        public void Replay_OnSpawnedThrows_PropagatesWithTheEntityAlive()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<ThrowingSpawnedReplayWorld>();
+            using var world = OffPathWorld.Create<ThrowingSpawnedReplayWorld>();
             var thrown = new HookFailure();
-            using (var spawn = global::StarEcs.Ecs.SpawnBuffered<ThrowingSpawnedReplayWorld, HookedArchetype>())
-            {
-                spawn.Set(new CheckedBody { Mass = 1 });
-                spawn.Set(new HookPayload { Value = 1 });
-                spawn.Set(new CheckedValue { Spawned = (SpawnedAction<ThrowingSpawnedReplayWorld>)(_ => throw thrown) });
-                spawn.Commit();
-            }
+            var spawn = global::StarEcs.Ecs.SpawnBuffered<ThrowingSpawnedReplayWorld, HookedArchetype>();
+            spawn.Set(new CheckedBody { Mass = 1 });
+            spawn.Set(new HookPayload { Value = 1 });
+            spawn.Set(new CheckedValue { Spawned = (SpawnedAction<ThrowingSpawnedReplayWorld>)(_ => throw thrown) });
+            spawn.Commit();
 
             var failure = Assert.ThrowsExactly<HookFailure>(global::StarEcs.Ecs.Replay<ThrowingSpawnedReplayWorld>);
 
             Assert.AreSame(thrown, failure);
             Assert.AreEqual(1, ArchetypeState<ThrowingSpawnedReplayWorld, HookedArchetype>.ActiveCount);
-            var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<ThrowingSpawnedReplayWorld, PlainArchetype>().Commit());
-            Assert.AreSame(thrown, faulted.InnerException);
-            world.Dispose();
         }
 
         private readonly struct OrderWorld : IWorld;

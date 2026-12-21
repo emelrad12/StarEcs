@@ -68,7 +68,7 @@ public sealed class ReviewBugReproductionsTest
     [TestMethod]
     public void Dispose_InFlightJobRecordsBufferedSpawnWhileDraining_ThrowsForPendingCommands()
     {
-        var world = global::StarEcs.Ecs.CreateWorld<DrainBufferWorld>();
+        using var world = OffPathWorld.Create<DrainBufferWorld>();
         var jobs = WorldState<DrainBufferWorld>.Jobs;
         var stateField = typeof(JobGroup).GetField("_state", BindingFlags.NonPublic | BindingFlags.Instance)!;
         using var workerEntered = new ManualResetEventSlim();
@@ -94,7 +94,7 @@ public sealed class ReviewBugReproductionsTest
 
         try
         {
-            Assert.ThrowsExactly<InvalidOperationException>(() => world.Dispose());
+            Assert.ThrowsExactly<InvalidOperationException>(world.Lifetime.Dispose);
         }
         finally
         {

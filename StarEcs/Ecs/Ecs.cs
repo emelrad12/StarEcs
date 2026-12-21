@@ -21,9 +21,8 @@ public sealed class WorldLifetime<TWorld> : IDisposable where TWorld : struct, I
 
     public void Dispose()
     {
-        // Checked before the one-shot disposal is consumed, so a destructor's or hook's attempt leaves the world disposable afterwards (C11). A faulted world
-        // skips the check: its guard may still be up from the code that faulted it, and disposal is all that remains for it.
-        if (!WorldState<TWorld>.IsFaulted) WorldGuard<TWorld>.ThrowIfEntered();
+        // Checked before the one-shot disposal is consumed, so a destructor's or hook's attempt leaves the world disposable afterwards (C11).
+        WorldGuard<TWorld>.ThrowIfEntered();
         _disposal.Dispose(WorldState<TWorld>.Dispose);
     }
 }
@@ -80,7 +79,7 @@ public static class Ecs
 
     /// <summary>
     /// Reserves an entity: write its components and tags through the reservation, then <see cref="SpawnReservation{TWorld, TArchetype}.Commit"/> it, which runs
-    /// its spawn hooks and makes it alive. Disposing the reservation before the commit aborts it.
+    /// its spawn hooks and makes it alive.
     /// </summary>
     public static SpawnReservation<TWorld, TArchetype> Spawn<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         DirectStorage<TWorld, TArchetype>.Reserve();
@@ -201,9 +200,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static Dictionary<long, PendingResult>? _pendingResults;
     private static int _worldId;
 
-    // The first fatal error of this lifetime: once set, every checked operation throws and only disposal remains.
-    private static Exception? _fault;
-
     internal static JobGroup Jobs
     {
         get
@@ -236,9 +232,9 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     }
 
     /// <summary>
-    /// Disposes the world. A faulted world is released without running destructors or reporting anything more. Otherwise a buffer that still holds commands
-    /// throws and changes nothing; then the world's jobs complete and its destructors run. An open spawn reservation, a failed job, a buffer that a job left
-    /// holding commands or a destructor exception is fatal: it faults the world, nothing further runs, the world is released, and that error is thrown.
+    /// Disposes the world. A buffer that still holds commands throws and changes nothing. Then the world's jobs complete, the buffers are checked again,
+    /// because a job may have recorded meanwhile, the destructors of its live entities run, and its storage is released. An exception from a job or a
+    /// destructor propagates and leaves the world unreleased, in the unspecified state any exception leaves it in.
     /// </summary>
     internal static void Dispose()
     {
@@ -246,52 +242,21 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         lock (Sync)
         {
             ThrowIfNotActive();
+            ThrowIfBuffersNotEmptyCore();
             jobs = _jobs!;
-            if (jobs.FirstFailure is { } jobFailure) Fault(jobFailure);
-            if (!IsFaulted) ThrowIfBuffersNotEmptyCore();
         }
 
-        // The fatal error this disposal meets itself, if any. A world faulted before it only needs releasing.
-        bool faulted = IsFaulted;
-        Exception? fatal = null;
-        if (!faulted && CountOpenReservations() is var open and not 0)
-            fatal = new InvalidOperationException($"World {typeof(TWorld)} was disposed with {open} spawn reservation(s) open. Commit or dispose every reservation first.");
-
-        try { jobs.CompleteAndClose(); }
-        catch (AggregateException failure) { if (!faulted) fatal ??= failure; }
-
-        // A job that failed while disposal waited, and whose handle reported it, still faults the world.
-        if (!faulted) fatal ??= jobs.FirstFailure;
-        if (!faulted && fatal is null)
-        {
-            lock (Sync)
-            {
-                if (HasBufferedCommandsCore()) fatal = new InvalidOperationException("A job recorded mutation buffer commands while its world was being disposed.");
-            }
-        }
-
-        if (!faulted && fatal is null)
-        {
-            try { Destruction<TWorld>.DestroyAllForDisposal(_archetypes!); }
-            catch (Exception exception) { fatal = exception; }
-        }
-
-        if (fatal is not null) Fault(fatal);
+        jobs.CompleteAndClose();
+        lock (Sync) ThrowIfBuffersNotEmptyCore();
+        Destruction<TWorld>.DestroyAllForDisposal(_archetypes!);
         Release();
-        if (fatal is not null) ExceptionDispatchInfo.Capture(fatal).Throw();
     }
 
-    /// <summary>Records the world's first fatal error. Every later checked operation throws, naming it as the inner exception, until the world is disposed.</summary>
-    internal static void Fault(Exception error) => Interlocked.CompareExchange(ref _fault, error, null);
-
-    /// <summary>Whether a fatal error has faulted the world, including a failed job that no operation has noticed yet.</summary>
-    internal static bool IsFaulted => Volatile.Read(ref _fault) is not null || Volatile.Read(ref _jobs)?.FirstFailure is not null;
-
-    /// <summary>Whether the world is active and not faulted, for an operation that does nothing rather than throw on a world it can no longer use.</summary>
-    internal static bool IsUsable => Volatile.Read(ref _active) && !Volatile.Read(ref _disposing) && !IsFaulted;
-
-    /// <summary>Releases the world's storage and state, so its marker can be created again from a clean state. Nothing here runs user code.</summary>
-    private static void Release()
+    /// <summary>
+    /// Releases the world's storage and state, so its marker can be created again from a clean state. Nothing here runs user code or checks the world's
+    /// state, so tests also call it to release a world they left off the supported path.
+    /// </summary>
+    internal static void Release()
     {
         lock (Sync)
         {
@@ -307,14 +272,11 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             _archetypes = null;
             _pendingResults = null;
             _jobs = null;
-            _fault = null;
             Volatile.Write(ref _active, false);
             _disposing = false;
             ProgramState.WorldDisposed();
         }
     }
-
-    private static int CountOpenReservations() => _archetypes!.Sum(static archetype => archetype.OpenReservations);
 
     /// <summary>The archetype's storage in this world, which every world has for every schema archetype. An archetype outside the schema throws.</summary>
     internal static ArchetypeStorage<TWorld, TArchetype> GetStorage<TArchetype>() where TArchetype : struct, IArchetype =>
@@ -323,7 +285,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     /// <summary>The storage of the archetype with this runtime id, for buffered replay.</summary>
     internal static ArchetypeStorage<TWorld> GetStorage(int archetypeId)
     {
-        ThrowIfInactive();
+        ThrowIfNotActive();
         return _archetypes![archetypeId];
     }
 
@@ -332,7 +294,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         if (Volatile.Read(ref _defaultBuffer) is { } buffer) return buffer;
         lock (Sync)
         {
-            ThrowIfInactive();
+            ThrowIfNotActive();
             return _defaultBuffer ??= new();
         }
     }
@@ -357,7 +319,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     /// </summary>
     internal static long AllocatePendingId()
     {
-        ThrowIfInactive();
+        ThrowIfNotActive();
         var id = t_nextPendingId;
         if (id == t_pendingIdLimit) id = ReservePendingIds();
         t_nextPendingId = id + 1;
@@ -395,14 +357,17 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         }
     }
 
-    /// <summary>
-    /// The check every operation on the world makes: it throws when the world is not active, and when a fatal error, a failed job included, has faulted it.
-    /// The throws stay out of line.
-    /// </summary>
+    /// <summary>The check every public operation on the world makes: it throws when the world is not active, then reports a failed job no one has reported.</summary>
     internal static void ThrowIfInactive()
     {
+        ThrowIfNotActive();
+        _jobs!.ThrowPendingFailures();
+    }
+
+    /// <summary>The check of the paths that report no job failure: disposal, replay's storage lookups and buffered recording. The throw stays out of line.</summary>
+    private static void ThrowIfNotActive()
+    {
         if (!Volatile.Read(ref _active) || Volatile.Read(ref _disposing)) ThrowNotActive();
-        if (IsFaulted) ThrowFaulted();
     }
 
     private static void ThrowIfBuffersNotEmptyCore()
@@ -411,25 +376,9 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         foreach (var buffer in _explicitBuffers ?? []) buffer.ThrowIfNotEmpty();
     }
 
-    private static bool HasBufferedCommandsCore() => _defaultBuffer is { IsEmpty: false } || (_explicitBuffers ?? []).Any(static buffer => !buffer.IsEmpty);
-
-    private static void ThrowIfNotActive()
-    {
-        if (!Volatile.Read(ref _active) || Volatile.Read(ref _disposing)) ThrowNotActive();
-    }
-
     [DoesNotReturn]
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowNotActive() => throw new InvalidOperationException($"World {typeof(TWorld)} is not active.");
-
-    [DoesNotReturn]
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowFaulted()
-    {
-        if (_jobs?.FirstFailure is { } jobFailure) Fault(jobFailure);
-        throw new InvalidOperationException($"World {typeof(TWorld)} is faulted by an earlier fatal error; only its disposal remains. The error is the inner exception.",
-            Volatile.Read(ref _fault));
-    }
 }
 
 internal sealed class OneShotDisposal

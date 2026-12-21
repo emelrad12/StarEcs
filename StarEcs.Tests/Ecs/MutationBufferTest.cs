@@ -2,7 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Untyped buffered destroys. An invalid destroy found by a replay faults the world, so each such case uses its own world.</summary>
+/// <summary>Untyped buffered destroys. An invalid destroy found by a replay leaves the supported path, so each such case uses its own world.</summary>
 [TestClass]
 public sealed class MutationBufferTest
 {
@@ -50,7 +50,7 @@ public sealed class MutationBufferTest
         [TestMethod]
         public void Replay_UntypedDestroyOfAnEntityThatDied_ThrowsInvalidEntity()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<DiedWorld>();
+            using var world = OffPathWorld.Create<DiedWorld>();
             var plain = global::StarEcs.Ecs.Spawn<DiedWorld, PlainArchetype>().Commit();
             Entity<DiedWorld> entity = plain;
             global::StarEcs.Ecs.Destroy(plain);
@@ -61,24 +61,23 @@ public sealed class MutationBufferTest
         }
 
         [TestMethod]
-        public void Replay_SameEntityDestroyedTypedAndUntyped_ThrowsInvalidEntityAndFaultsWorld()
+        public void Replay_SameEntityDestroyedTypedAndUntyped_ThrowsInvalidEntityWithTheFirstDestroyApplied()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<DuplicateWorld>();
+            using var world = OffPathWorld.Create<DuplicateWorld>();
             var plain = global::StarEcs.Ecs.Spawn<DuplicateWorld, PlainArchetype>().Commit();
             Entity<DuplicateWorld> entity = plain;
             global::StarEcs.Ecs.DestroyBuffered(plain);
             global::StarEcs.Ecs.DestroyBuffered(entity);
 
-            var failure = Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<DuplicateWorld>);
+            Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<DuplicateWorld>);
 
-            var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => _ = plain.IsAlive);
-            Assert.AreSame(failure, faulted.InnerException);
+            Assert.AreEqual(0, ArchetypeState<DuplicateWorld, PlainArchetype>.ActiveCount);
         }
 
         [TestMethod]
         public void Replay_DestroyOfANarrowedDefaultPlainEntity_ThrowsInvalidEntity()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<NoneWorld>();
+            using var world = OffPathWorld.Create<NoneWorld>();
 
             global::StarEcs.Ecs.DestroyBuffered(default(Entity).As<NoneWorld>());
 

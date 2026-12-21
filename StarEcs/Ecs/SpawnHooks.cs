@@ -34,7 +34,7 @@ public interface IArchetypeValidator<TSelf> where TSelf : struct, IArchetype, IA
 
 /// <summary>
 /// A component that runs code once the entity it belongs to is alive, after every validator has passed: for effects outside the entity, such as registering
-/// it with a tracker. The hook must not write the entity's components or tags. An exception from it is fatal and faults the world.
+/// it with a tracker. The hook must not write the entity's components or tags. An exception from it propagates with the entity alive.
 /// </summary>
 /// <typeparam name="TSelf">The implementing component itself; anything else is a schema error.</typeparam>
 public interface IComponentSpawned<TSelf> where TSelf : struct, IComponentSpawned<TSelf>
@@ -215,8 +215,8 @@ internal static class SpawnHooks<TWorld> where TWorld : struct, IWorld
     private static List<SpawnValidationFailure>? t_failures;
 
     /// <summary>
-    /// Runs every validator of the vacant entity and returns the failures they reported, or null when there were none. A validator that throws is a bug in
-    /// it, not a fatal error: its exception propagates, and the guard is lifted unless the caller holds it.
+    /// Runs every validator of the vacant entity and returns the failures they reported, or null when there were none. A validator that throws propagates,
+    /// and nothing is undone.
     /// </summary>
     internal static SpawnValidationFailure[]? Validate(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
@@ -224,19 +224,8 @@ internal static class SpawnHooks<TWorld> where TWorld : struct, IWorld
         var start = failures.Count;
         var entered = WorldGuard<TWorld>.IsEntered;
         WorldGuard<TWorld>.Enter();
-        try
-        {
-            foreach (var validator in storage.Validators) validator.Invoke(entity, failures);
-        }
-        catch
-        {
-            failures.RemoveRange(start, failures.Count - start);
-            throw;
-        }
-        finally
-        {
-            if (!entered) WorldGuard<TWorld>.Exit();
-        }
+        foreach (var validator in storage.Validators) validator.Invoke(entity, failures);
+        if (!entered) WorldGuard<TWorld>.Exit();
 
         if (failures.Count == start) return null;
         var reported = failures.GetRange(start, failures.Count - start).ToArray();
@@ -244,21 +233,12 @@ internal static class SpawnHooks<TWorld> where TWorld : struct, IWorld
         return reported;
     }
 
-    /// <summary>Runs every <c>OnSpawned</c> hook of the live entity. An exception is fatal: it faults the world and propagates, and the guard stays up.</summary>
+    /// <summary>Runs every <c>OnSpawned</c> hook of the live entity. An exception propagates, and the guard stays up.</summary>
     internal static void RunSpawned(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
         var entered = WorldGuard<TWorld>.IsEntered;
         WorldGuard<TWorld>.Enter();
-        try
-        {
-            foreach (var hook in storage.Spawned) hook.Invoke(entity);
-        }
-        catch (Exception exception)
-        {
-            WorldState<TWorld>.Fault(exception);
-            throw;
-        }
-
+        foreach (var hook in storage.Spawned) hook.Invoke(entity);
         if (!entered) WorldGuard<TWorld>.Exit();
     }
 }

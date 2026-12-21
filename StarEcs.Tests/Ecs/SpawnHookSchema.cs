@@ -91,7 +91,7 @@ internal static class Hooked
 
     internal static Entity<TWorld, HookedArchetype> Spawn<TWorld>(int payload = 1) where TWorld : struct, IWorld
     {
-        using var reservation = global::StarEcs.Ecs.Spawn<TWorld, HookedArchetype>();
+        var reservation = global::StarEcs.Ecs.Spawn<TWorld, HookedArchetype>();
         WriteValid(reservation, payload);
         return reservation.Commit();
     }

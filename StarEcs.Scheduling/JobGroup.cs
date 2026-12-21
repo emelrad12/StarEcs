@@ -11,7 +11,6 @@ public sealed class JobGroup
 
     private int _state;
     private FailedJob? _failedJobs;
-    private AggregateException? _firstFailure;
 
     internal JobGroup(SchedulerEngine engine, bool isDefault)
     {
@@ -22,12 +21,6 @@ public sealed class JobGroup
     internal SchedulerEngine Engine { get; }
 
     internal bool IsDefault { get; }
-
-    /// <summary>
-    /// The failure of the first job of this group that failed, kept whether or not a handle has reported it, so an owner such as a world can treat any
-    /// failed job as the end of its use.
-    /// </summary>
-    internal AggregateException? FirstFailure => Volatile.Read(ref _firstFailure);
 
     /// <summary>Throws when the group is closed, so scheduling can refuse a job before it changes anything.</summary>
     internal void ThrowIfClosed() => ObjectDisposedException.ThrowIf((Volatile.Read(ref _state) & ClosedBit) != 0, this);
@@ -49,9 +42,8 @@ public sealed class JobGroup
     internal void JobFinished() => Interlocked.Decrement(ref _state);
 
     /// <summary>A job failed: its failure waits on the group's stack for one observer to report it, and only then does the job stop counting (C4).</summary>
-    internal void JobFailed(JobState job, AggregateException failure)
+    internal void JobFailed(JobState job)
     {
-        Interlocked.CompareExchange(ref _firstFailure, failure, null);
         var node = new FailedJob(job);
         while (true)
         {
