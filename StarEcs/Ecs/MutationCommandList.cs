@@ -68,6 +68,12 @@ internal sealed class MutationCommandList
         return newest;
     }
 
+    /// <summary>Closes every chunk to further commands without taking it, so its commands stay where they are and a buffered spawn open in it is closed.</summary>
+    internal void Close()
+    {
+        for (var chunk = Volatile.Read(ref _newest); chunk is not null; chunk = chunk.Previous) chunk.Close();
+    }
+
     /// <summary>
     /// Hands the chunks a replay or a disposal took back to the threads that recorded them, which reuse them. Their staged values are cleared first, so a
     /// managed reference staged in one is not kept alive.

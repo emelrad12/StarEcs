@@ -70,10 +70,20 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
         }
     }
 
+    /// <summary>
+    /// Disposes the buffer once. An empty buffer releases its chunks, with any values abandoned spawns staged, and unregisters itself. A buffer that still
+    /// holds commands throws and discards nothing, but closes its chunks, so a buffered spawn still open in it cannot record into a disposed buffer.
+    /// </summary>
     public void Dispose()
     {
         _disposal.Consume();
-        ThrowIfNotEmpty();
+        if (!_commands.IsEmpty)
+        {
+            _commands.Close();
+            throw new InvalidOperationException("A mutation buffer with pending commands cannot be disposed.");
+        }
+
+        MutationCommandList.Release(_commands.Take());
         WorldState<TWorld>.UnregisterBuffer(this);
     }
 

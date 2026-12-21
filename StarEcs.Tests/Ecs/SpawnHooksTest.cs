@@ -210,11 +210,34 @@ public sealed class SpawnHooksTest
             Assert.IsFalse(spawned.IsAlive);
         }
 
+        [TestMethod]
+        public void OnSpawned_DisposeItsWorld_ThrowsAndLeavesTheWorldUsableAndDisposable()
+        {
+            var world = global::StarEcs.Ecs.CreateWorld<DisposingHookWorld>();
+            Exception? disposal = null;
+            using (var reservation = global::StarEcs.Ecs.Spawn<DisposingHookWorld, HookedArchetype>())
+            {
+                Hooked.WriteValid(reservation);
+                reservation.Get<CheckedValue>().Spawned = (SpawnedAction<DisposingHookWorld>)(_ =>
+                {
+                    try { world.Dispose(); }
+                    catch (Exception exception) { disposal = exception; }
+                });
+                reservation.Commit();
+            }
+
+            Assert.IsInstanceOfType<InvalidOperationException>(disposal);
+            Assert.IsTrue(global::StarEcs.Ecs.Spawn<DisposingHookWorld, PlainArchetype>().Commit().IsAlive);
+            world.Dispose();
+        }
+
         private readonly struct RunWorld : IWorld;
 
         private readonly struct FaultingWorld : IWorld;
 
         private readonly struct GuardedHookWorld : IWorld;
+
+        private readonly struct DisposingHookWorld : IWorld;
     }
 
     [TestClass]
@@ -261,8 +284,56 @@ public sealed class SpawnHooksTest
             world.Dispose();
         }
 
+        [TestMethod]
+        public void Replay_ValidatorThrows_FaultsTheWorldWithoutActivatingTheEntityAndPropagates()
+        {
+            var world = global::StarEcs.Ecs.CreateWorld<ThrowingValidatorReplayWorld>();
+            var thrown = new HookFailure();
+            using (var spawn = global::StarEcs.Ecs.SpawnBuffered<ThrowingValidatorReplayWorld, HookedArchetype>())
+            {
+                spawn.Set(new CheckedBody { Mass = 1 });
+                spawn.Set(new HookPayload { Value = 1 });
+                spawn.Set(new CheckedValue { Validate = (ValidateAction<ThrowingValidatorReplayWorld>)((_, _) => throw thrown) });
+                spawn.Commit();
+            }
+
+            var failure = Assert.ThrowsExactly<HookFailure>(global::StarEcs.Ecs.Replay<ThrowingValidatorReplayWorld>);
+
+            Assert.AreSame(thrown, failure);
+            Assert.AreEqual(0, ArchetypeState<ThrowingValidatorReplayWorld, HookedArchetype>.ActiveCount);
+            var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<ThrowingValidatorReplayWorld, PlainArchetype>().Commit());
+            Assert.AreSame(thrown, faulted.InnerException);
+            world.Dispose();
+        }
+
+        [TestMethod]
+        public void Replay_OnSpawnedThrows_FaultsTheWorldWithTheEntityAliveAndPropagates()
+        {
+            var world = global::StarEcs.Ecs.CreateWorld<ThrowingSpawnedReplayWorld>();
+            var thrown = new HookFailure();
+            using (var spawn = global::StarEcs.Ecs.SpawnBuffered<ThrowingSpawnedReplayWorld, HookedArchetype>())
+            {
+                spawn.Set(new CheckedBody { Mass = 1 });
+                spawn.Set(new HookPayload { Value = 1 });
+                spawn.Set(new CheckedValue { Spawned = (SpawnedAction<ThrowingSpawnedReplayWorld>)(_ => throw thrown) });
+                spawn.Commit();
+            }
+
+            var failure = Assert.ThrowsExactly<HookFailure>(global::StarEcs.Ecs.Replay<ThrowingSpawnedReplayWorld>);
+
+            Assert.AreSame(thrown, failure);
+            Assert.AreEqual(1, ArchetypeState<ThrowingSpawnedReplayWorld, HookedArchetype>.ActiveCount);
+            var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<ThrowingSpawnedReplayWorld, PlainArchetype>().Commit());
+            Assert.AreSame(thrown, faulted.InnerException);
+            world.Dispose();
+        }
+
         private readonly struct OrderWorld : IWorld;
 
         private readonly struct InvalidReplayWorld : IWorld;
+
+        private readonly struct ThrowingValidatorReplayWorld : IWorld;
+
+        private readonly struct ThrowingSpawnedReplayWorld : IWorld;
     }
 }

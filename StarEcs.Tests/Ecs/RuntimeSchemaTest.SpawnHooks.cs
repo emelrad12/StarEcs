@@ -58,6 +58,9 @@ public partial class RuntimeSchemaTest
             "Bad is invalid", "which only an archetype implements", DisplayName = "component with an archetype form")]
         [DataRow("[Tag, PartOf(typeof(Ship))] public struct Bad : IComponentSpawned<Bad> { public static void OnSpawned<TWorld>(in Bad c, Entity<TWorld> e) where TWorld : struct, IWorld { } }",
             "Bad is invalid", "only components and archetypes have spawn hooks", DisplayName = "tag with a hook")]
+        [DataRow("[ComponentGroup, PartOf(typeof(Ship)), WithTag(typeof(Mark))] public struct Bad : IComponentSpawned<Bad> { " +
+            "public static void OnSpawned<TWorld>(in Bad c, Entity<TWorld> e) where TWorld : struct, IWorld { } } [Tag] public struct Mark;",
+            "Bad is invalid", "only components and archetypes have spawn hooks", DisplayName = "group with a hook")]
         public void Build_InvalidHookOnAComponentOrTag_ReportsTheRule(string declaration, string subject, string rule)
         {
             string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype, IArchetypeSpawned<Ship> { " +

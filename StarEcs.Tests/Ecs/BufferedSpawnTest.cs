@@ -135,6 +135,51 @@ public sealed class BufferedSpawnTest
         Assert.IsFalse(staged.IsAlive, "A replayed chunk kept a staged value alive.");
     }
 
+    [TestMethod]
+    public void Dispose_BufferWithAnOpenSpawn_ThrowsAndTheSpawnCannotRecordIntoIt()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<DisposedWhileOpenWorld>();
+        var buffer = global::StarEcs.Ecs.CreateBuffer<DisposedWhileOpenWorld>();
+        using var spawn = buffer.Spawn<PlainArchetype>();
+        try
+        {
+            Assert.ThrowsExactly<InvalidOperationException>(buffer.Dispose);
+
+            var failure = Catch(spawn, static (in BufferedSpawn<DisposedWhileOpenWorld, PlainArchetype> open) => open.Commit(out _));
+            Assert.AreEqual(typeof(InvalidOperationException), failure?.GetType());
+            StringAssert.Contains(failure!.Message, "replayed or disposed while the spawn was open");
+        }
+        finally
+        {
+            // A failed buffer disposal is terminal; detach the buffer so the world can be disposed.
+            WorldState<DisposedWhileOpenWorld>.UnregisterBuffer(buffer);
+        }
+    }
+
+    [TestMethod]
+    public void Dispose_BufferWithAnAbandonedSpawnsStagedManagedValue_DoesNotKeepItAlive()
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<DisposeRetentionWorld>();
+        var buffer = global::StarEcs.Ecs.CreateBuffer<DisposeRetentionWorld>();
+        var staged = StageAndAbandon(buffer);
+
+        buffer.Dispose();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        Assert.IsFalse(staged.IsAlive, "A disposed buffer kept a staged value alive.");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference StageAndAbandon(MutationBuffer<DisposeRetentionWorld> buffer)
+    {
+        var name = new string('x', 32);
+        using var spawn = buffer.Spawn<HookedArchetype>();
+        spawn.Set(new HookPayload { Name = name });
+        return new WeakReference(name);
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static WeakReference StageAndAbandon()
     {
@@ -176,4 +221,8 @@ public sealed class BufferedSpawnTest
     private readonly struct ParallelWorld : IWorld;
 
     private readonly struct RetentionWorld : IWorld;
+
+    private readonly struct DisposedWhileOpenWorld : IWorld;
+
+    private readonly struct DisposeRetentionWorld : IWorld;
 }

@@ -175,7 +175,7 @@ void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) wh
 - Queuing a dead entity, an entity already queued or destroyed by this operation, or the entity being destroyed does nothing. A `Seen` set makes each entity queue once.
 - A default context throws. Only the context a destructor receives can queue.
 
-A destructor may read and write live entities, queue destroys and record into mutation buffers. It may not reserve, commit, destroy or replay directly in its own world, or dispose that world. Those calls throw `InvalidOperationException` through `Destruction<TWorld>.ThrowIfRunning`, because the world is mid-change. Other worlds are unaffected.
+A destructor may read and write live entities, queue destroys and record into mutation buffers. It may not reserve, commit, destroy or replay directly in its own world, or dispose that world. Those calls throw `InvalidOperationException` through the world's guard, `WorldGuard<TWorld>`, because the world is mid-change. Other worlds are unaffected.
 
 A component is shared by every world, so one that holds another entity's handle stores a plain `Entity` and narrows it in the destructor:
 
@@ -219,7 +219,7 @@ reservation.Commit(out PendingEntity<MainWorld, Ship> pending);
 - Values are staged per thread, per buffer slot and per component type, in typed storage, so a component holding managed references is staged as it is, with no boxing and no per-value allocation. Staged storage is reused after replay, as command chunks are.
 - `Commit()` records an untracked spawn. `Commit(out PendingEntity<TWorld, TArchetype> pending)` records a tracked one.
 - `Dispose()` without a commit records nothing. Values it staged are left unreferenced and dropped at the next replay. Nothing counts open buffered spawns, because a count would put shared atomic state on the lock-free recording path, and an abandoned buffered spawn changes nothing.
-- The spawn's command is recorded when it opens, so it keeps its place among the thread's commands, and the commit fills it in. A replay skips a spawn that is still open, and its later `Set`, `SetTag` or `Commit` throws, because the replay took its chunk. Until then an open spawn counts as a command, so the buffer is not empty; a disposed one does not.
+- The spawn's command is recorded when it opens, so it keeps its place among the thread's commands, and the commit fills it in. A replay skips a spawn that is still open, and its later `Set`, `SetTag` or `Commit` throws, because the replay took its chunk. Disposing its buffer closes the chunk the same way. Until then an open spawn counts as a command, so the buffer is not empty; a disposed one does not.
 - `Commit()` and `Commit(out …)` on a spawn already committed or disposed throw `InvalidOperationException`, as do `Set` and `SetTag`.
 - A staged value may hold handles to entities that already exist. It cannot refer to an entity still pending in a buffer, because that entity has no handle until replay. Entities spawned by one replay are linked afterwards, through `PendingEntity.Resolve`.
 
@@ -234,7 +234,7 @@ reservation.Commit(out PendingEntity<MainWorld, Ship> pending);
 
 Any failure in step 3 or 4 faults the world, and the replay throws it partly applied; its chunks and staged values are dropped. That covers a buffered destroy of an entity that is not alive and a buffered spawn that fails validation, which throws `SpawnValidationException`. There is no check of the whole command set before applying, and no put-back for a retry: an invalid command is a bug, it cannot be cancelled, and a retry would fail the same way. Capacity is not prepared before replay.
 
-Explicit buffers dispose once. An empty buffer unregisters itself. Disposing a buffer that still holds commands throws and discards nothing.
+Explicit buffers dispose once. An empty buffer releases its chunks, with any values abandoned spawns staged, and unregisters itself. Disposing a buffer that still holds commands throws and discards nothing; it closes its chunks, so a buffered spawn still open in it throws on its next use.
 
 ### Buffered entity handles
 
@@ -300,7 +300,7 @@ StarEcs does check world activity and faults, handle validity on a direct destro
 - `StarEcs.Tests/Ecs/ColumnarDestructorTest.cs`, `DestroyContextTest.cs`: destructor order, queued destroys and disposal.
 - `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write, commit and abort; slot reuse and generations after an abort; nested reservations; closed-reservation misuse; disposal with an open reservation.
 - `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns; a replayed spawn failing validation and an `OnSpawned` exception faulting the world.
-- `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, abandoned buffered spawns, spawns left open across a replay, parallel staging and release of staged values.
+- `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, abandoned buffered spawns, spawns left open across a replay or a buffer disposal, parallel staging and release of staged values at replay and at buffer disposal.
 - `StarEcs.Tests/Ecs/EcsTest.Buffered.cs`, `MutationBuffer*Tests.cs`, `MutationCommandLayoutTests.cs`: replay order and failures, receipts, buffer lifecycle and command layout.
 - `StarEcs.Tests/Ecs/WorldFaultTest.cs`: the fault exception and its inner error on each kind of checked operation, no-op aborts on a faulted world, faulted disposal and recreating the marker. Each fault source is tested where it arises: jobs in `JobHandleTests.cs`, destructors in `WorldLifetimeTest.cs`, hooks in `SpawnHooksTest.cs`, replays in `MutationBuffer*Tests.cs`.
 - `StarEcs.Tests/Ecs/WorldEntityTest.cs`, `WorldLifetimeTest.cs`: handles across world lifetimes.

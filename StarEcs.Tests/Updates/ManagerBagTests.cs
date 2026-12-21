@@ -98,6 +98,18 @@ public sealed class ManagerBagTests
         Assert.IsEmpty(DisposalOrder);
     }
 
+    [TestMethod]
+    public void Dispose_ManagerThrows_PropagatesTheFirstFailureAndDisposesNoFurtherManagers()
+    {
+        ClearDisposalOrder();
+        var bag = ManagerBag.Create([typeof(ThrowingDisposalManager), typeof(DisposableManager)]);
+
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(bag.Dispose);
+
+        Assert.AreEqual("disposal failed", failure.Message);
+        Assert.IsEmpty(DisposalOrder);
+    }
+
     private static void ClearDisposalOrder()
     {
         while (DisposalOrder.TryDequeue(out _)) { }
@@ -222,6 +234,15 @@ public sealed class ManagerBagTests
         public DisposableDependentManager(ManagerBag managers) => managers.Get<DisposableManager>();
 
         public void Dispose() => DisposalOrder.Enqueue("dependent");
+    }
+
+    [IsManager]
+    [RequiresManager(typeof(DisposableManager))]
+    private sealed class ThrowingDisposalManager : IDisposable
+    {
+        public ThrowingDisposalManager(ManagerBag managers) => managers.Get<DisposableManager>();
+
+        public void Dispose() => throw new InvalidOperationException("disposal failed");
     }
 
     [IsManager]
