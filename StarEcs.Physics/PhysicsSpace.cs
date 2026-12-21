@@ -14,6 +14,9 @@ internal struct BodyEntry
     /// <summary>How far the body's origin travels in the tick. Contacts change it to the path the body ends up taking.</summary>
     public Vector3 Path;
 
+    /// <summary>The path the motion step gave a body that then had a contact, which it follows until that contact.</summary>
+    public Vector3 FirstPath;
+
     /// <summary>The rotation contact tests use (physics spec D9), and the rotation the motion step left, which ray casts and range queries use.</summary>
     public Quaternion StartRotation, EndRotation;
 
@@ -34,6 +37,22 @@ internal struct BodyEntry
     public int TouchedIn;
 
     public bool IsRigid;
+
+    /// <summary>Where a body with a contact stands when its second leg begins: at its first contact, pushed out of any overlap.</summary>
+    public readonly Vector3 AtContact => FirstPath * ContactTime + Push;
+
+    /// <summary>
+    /// Where the body's origin is, relative to its start, at <paramref name="time"/> in the tick. A body without a contact follows its path; one with a
+    /// contact follows its first path until then and goes straight on to its end afterwards. That is exact for the second leg as long as it is not cut
+    /// short; a leg stopped by a second hit is seen as a slower straight line to where it stopped.
+    /// </summary>
+    public readonly Vector3 OffsetAt(float time)
+    {
+        if (float.IsPositiveInfinity(ContactTime)) return Path * time;
+        if (time <= ContactTime) return FirstPath * time;
+        Vector3 atContact = AtContact;
+        return atContact + (Path - atContact) * ((time - ContactTime) / (1 - ContactTime));
+    }
 
     /// <summary>
     /// The body as an impulse sees it. Its angular velocity is the one the motion step ended with, in the body frame of the end rotation, so that rotation
@@ -481,22 +500,86 @@ public sealed class PhysicsSpace
             _resolved.Add(contact, extra);
         }
 
+        // Every body with a contact goes on with its new velocity for the rest of the tick. All second legs are placed, and the index grown to hold them,
+        // before any is swept, so each sweep sees where every other body is going.
         float seconds = Seconds;
-        for (int index = 0; index < _touchedCount; index++)
+        Span<int> touched = _touched.AsSpan(0, _touchedCount);
+        touched.Sort();
+        foreach (int entry in touched)
         {
-            int entry = _touched[index];
             ref BodyEntry body = ref Bodies[entry];
-            body.Path = body.Path * body.ContactTime + body.Linear * (seconds * (1 - body.ContactTime)) + body.Push;
+            body.FirstPath = body.Path;
+            Vector3 atContact = body.AtContact;
+            body.Path = atContact + body.Linear * (seconds * (1 - body.ContactTime));
+            ExtendBounds(entry, body, atContact, table.Shapes[body.Shape].BoundRadius);
+        }
 
+        foreach (int entry in touched) SweepSecondLeg(entry, table);
+
+        foreach (int entry in touched)
+        {
+            ref readonly BodyEntry body = ref Bodies[entry];
             PositionComponent.Ref position = PositionComponent.Of(body.Entity);
             (position.X, position.Y, position.Z) = (body.StartX + body.Path.X, body.StartY + body.Path.Y, body.StartZ + body.Path.Z);
             WriteVelocities(body);
-
-            float boundRadius = table.Shapes[body.Shape].BoundRadius;
-            BodyTree.Extend(entry, position.X - boundRadius, position.Y - boundRadius, position.Z - boundRadius, position.X + boundRadius, position.Y + boundRadius, position.Z + boundRadius);
         }
 
         Contacts.Add(_resolved);
+    }
+
+    /// <summary>Grows a body's box in the index to hold its second leg: its bounding sphere where the leg begins and where it ends.</summary>
+    private void ExtendBounds(int entry, in BodyEntry body, Vector3 atContact, float boundRadius)
+    {
+        double fromX = body.StartX + atContact.X, fromY = body.StartY + atContact.Y, fromZ = body.StartZ + atContact.Z;
+        double toX = body.StartX + body.Path.X, toY = body.StartY + body.Path.Y, toZ = body.StartZ + body.Path.Z;
+        BodyTree.Extend(entry, Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
+            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius);
+    }
+
+    /// <summary>
+    /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. At the first
+    /// hit the body stops for the rest of the tick: no impulse and no contact, so the next tick finds the pair touching at time 0. Bodies are swept in entry
+    /// order, and each sees the legs of those before it as they were cut short.
+    /// </summary>
+    private void SweepSecondLeg(int entry, ShapeTable table)
+    {
+        ref BodyEntry body = ref Bodies[entry];
+        Vector3 from = body.AtContact, leg = body.Path - from;
+        if (leg == Vector3.Zero) return;
+
+        float boundRadius = table.Shapes[body.Shape].BoundRadius;
+        double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
+        double toX = body.StartX + body.Path.X, toY = body.StartY + body.Path.Y, toZ = body.StartZ + body.Path.Z;
+        var visitor = new LegVisitor(this, table, entry, from, leg);
+        BodyTree.QueryBox(Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
+            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref visitor);
+        if (visitor.Found) body.Path = from + leg * visitor.Time;
+    }
+
+    /// <summary>
+    /// Tests one second leg against a body the index found. The other body's motion over the rest of the tick is taken as the straight line from where it is
+    /// when the leg begins to where it ends. That is exact for a body without a contact, and for one whose contact came no later than the leg's; for a body
+    /// whose contact comes later, its turn is smoothed into one line, and the test is an approximation.
+    /// </summary>
+    private struct LegVisitor(PhysicsSpace space, ShapeTable table, int first, Vector3 from, Vector3 leg) : IBoxVisitor
+    {
+        public bool Found;
+        public float Time;
+
+        public void Visit(int second)
+        {
+            if (second == first) return;
+            BodyEntry[] bodies = space.Bodies;
+            ref readonly BodyEntry a = ref bodies[first];
+            ref readonly BodyEntry b = ref bodies[second];
+            if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return;
+
+            Vector3 atStart = b.OffsetAt(a.ContactTime);
+            Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
+            Vector3 motion = b.Path - atStart - leg;
+            if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
+            if (!Found || hit.Time < Time) (Found, Time) = (true, hit.Time);
+        }
     }
 
     /// <summary>

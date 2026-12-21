@@ -58,18 +58,7 @@ public partial class PhysicsSpaceTest
                 List<Contact> contacts = space.Contacts.All();
                 Assert.HasCount(1, contacts, what);
                 Assert.IsTrue(contacts[0].Time is >= 0 and <= 1, what);
-                // Decision 3: after the hit the mover goes on with its new velocity, untested until the next tick. A corner hit off centre turns part of the
-                // impulse into spin, so the centre may still close and end inside; the next tick then finds the overlap at time 0 and pushes it out.
-                float gap = space.Gap(target, mover);
-                space.StepInterceptors<TunnelWorld>();
-                space.StepParticles<TunnelWorld>();
-                if (gap >= -0.05f) continue;
-
-                space.StepBodies<TunnelWorld>(seconds);
-                Contact overlap = space.Contacts.All().Single();
-                Assert.AreEqual(0f, overlap.Time, what);
-                Assert.AreEqual(-gap, overlap.Depth, 0.05f, $"{what}: the next tick reports the overlap");
-                Assert.IsGreaterThanOrEqualTo(-0.05f, space.Gap(target, mover), $"{what}: the next tick separates the pair");
+                Assert.IsGreaterThanOrEqualTo(-0.02f, space.Gap(target, mover), $"{what}: the second leg is swept, so the mover does not end inside the target");
             }
         }
 
