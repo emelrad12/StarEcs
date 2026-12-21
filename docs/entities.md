@@ -62,7 +62,7 @@ A reservation is a `ref struct`, so it cannot be stored in a field, captured or 
 
 Reservations may be nested: one may be opened, written and committed while another is open, which is how a parent's children are spawned before the parent commits. Reserving, committing and aborting are structural operations of the archetype, under the rules in Caller-managed synchronization below.
 
-Growth replaces the archetype's arrays one at a time: generations, each component array, the alive and zero words, and each tag's bits. An exception while it runs, such as running out of memory, leaves the arrays inconsistent and faults the world; nothing is undone. Capacities are powers of two from 256 (`StorageArrays.MinimumCapacity`), so every capacity is a multiple of the largest vector size.
+Growth replaces the archetype's arrays one at a time: generations, the reserved generations of open reservations, each component's array (a columnar component's columns together, so a reader never sees them at two capacities), the alive and zero words, and each tag's bits. An exception while it runs, such as running out of memory, leaves the arrays inconsistent and faults the world; nothing is undone. Capacities are powers of two from 256 (`StorageArrays.MinimumCapacity`), so every capacity is a multiple of the largest vector size.
 
 `Ecs.Destroy(entity)` calls the handle's own `DestroyDirect`, so the typed handle keeps its direct path. Destroying a none handle, or one that is not alive, throws `InvalidEntityException`; invalid destroys are never ignored. The destroy runs the entity's destructors while it is alive, then resets its components and tags, clears its alive bit, sets its generation to 0 and frees the slot. An archetype without destructor components skips the destructor machinery.
 
@@ -135,6 +135,7 @@ Rules checked at `Initialize`:
 - A hook interface's `TSelf` names the implementing type itself.
 - A columnar component implements the columnar forms, taking its own `ReadOnlyRef`, and a struct-layout component implements the struct forms.
 - The archetype forms are implemented only by archetypes.
+- Tags and groups implement no hook form, since neither is a component or an archetype.
 
 A mod can add a component hook to its own components, including components it adds to another assembly's archetype with `[PartOf]`. An archetype's own hooks are declared on its struct, so a mod cannot add archetype hooks to an archetype it does not own.
 
@@ -218,6 +219,8 @@ reservation.Commit(out PendingEntity<MainWorld, Ship> pending);
 - Values are staged per thread, per buffer slot and per component type, in typed storage, so a component holding managed references is staged as it is, with no boxing and no per-value allocation. Staged storage is reused after replay, as command chunks are.
 - `Commit()` records an untracked spawn. `Commit(out PendingEntity<TWorld, TArchetype> pending)` records a tracked one.
 - `Dispose()` without a commit records nothing. Values it staged are left unreferenced and dropped at the next replay. Nothing counts open buffered spawns, because a count would put shared atomic state on the lock-free recording path, and an abandoned buffered spawn changes nothing.
+- The spawn's command is recorded when it opens, so it keeps its place among the thread's commands, and the commit fills it in. A replay skips a spawn that is still open, and its later `Set`, `SetTag` or `Commit` throws, because the replay took its chunk. Until then an open spawn counts as a command, so the buffer is not empty; a disposed one does not.
+- `Commit()` and `Commit(out …)` on a spawn already committed or disposed throw `InvalidOperationException`, as do `Set` and `SetTag`.
 - A staged value may hold handles to entities that already exist. It cannot refer to an entity still pending in a buffer, because that entity has no handle until replay. Entities spawned by one replay are linked afterwards, through `PendingEntity.Resolve`.
 
 **Recording is lock-free.** `MutationCommandList` (`StarEcs/Ecs/MutationCommandList.cs`) holds commands in chunks of 2,048 commands, about 48 KB, which keeps each chunk off the large object heap. A buffer takes one of eight slots at creation, and each thread keeps one open chunk per slot, so a thread can record into up to eight buffers without starting a chunk at each switch. Staged values follow the same per-thread, per-slot layout. Producers share only the compare-exchange that links a chunk. A thread reuses its chunk after replay, so steady recording allocates nothing. A thread's own commands replay in the order it recorded them. Chunks replay in link order, so commands from different threads interleave by chunk.
@@ -280,7 +283,8 @@ StarEcs does check world activity and faults, handle validity on a direct destro
 - `StarEcs/Ecs/Ecs.cs`: `Ecs` static API (spawn, destroy, buffered forms, `CreateBuffer`), world disposal failures.
 - `StarEcs/Ecs/SpawnReservation.cs`: `SpawnReservation<TWorld, TArchetype>`, reserve, commit and abort.
 - `StarEcs/Ecs/BufferedSpawn.cs`: `BufferedSpawn<TWorld, TArchetype>` and value staging.
-- `StarEcs/Ecs/SpawnHooks.cs`: the validator and spawned interfaces, `ReadOnlyEntity<TWorld>`, `ReadOnlyEntity<TWorld, TArchetype>`, `ValidationContext`, `SpawnValidationException`, the hook invokers and the guard.
+- `StarEcs/Ecs/SpawnHooks.cs`: the validator and spawned interfaces, `ReadOnlyEntity<TWorld>`, `ReadOnlyEntity<TWorld, TArchetype>`, `ValidationContext`, `SpawnValidationFailure`, `SpawnValidationException`, the hook invokers and `SpawnHookLayout`.
+- `StarEcs/Ecs/WorldGuard.cs`: `WorldGuard<TWorld>`, which makes direct structural changes and disposal throw while a world's destructors, hooks or replay run.
 - `StarEcs/Ecs/Storage.cs`: `ArchetypeState`, `ArchetypeStorage`, `DirectStorage`, `UntypedStorage`, `ArchetypeTable`, slot allocation and growth.
 - `StarEcs/Ecs/TagStorage.cs`: `TagBits`, `TagStorage`.
 - `StarEcs/Ecs/Tag.cs`: `Tag<TArchetype, TTag>`.
@@ -295,8 +299,8 @@ StarEcs does check world activity and faults, handle validity on a direct destro
 - `StarEcs.Tests/Ecs/TagTest.cs`, `TagStorageTest.cs`: tag ids, bit-array sizing, growth and reset on destroy.
 - `StarEcs.Tests/Ecs/ColumnarDestructorTest.cs`, `DestroyContextTest.cs`: destructor order, queued destroys and disposal.
 - `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write, commit and abort; slot reuse and generations after an abort; nested reservations; closed-reservation misuse; disposal with an open reservation.
-- `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns.
-- `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, abandoned buffered spawns, validation at replay faulting the world.
+- `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns; a replayed spawn failing validation and an `OnSpawned` exception faulting the world.
+- `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, abandoned buffered spawns, spawns left open across a replay, parallel staging and release of staged values.
 - `StarEcs.Tests/Ecs/EcsTest.Buffered.cs`, `MutationBuffer*Tests.cs`, `MutationCommandLayoutTests.cs`: replay order and failures, receipts, buffer lifecycle and command layout.
-- `StarEcs.Tests/Ecs/WorldFaultTest.cs`: each fault source, the fault exception and its inner error, no-op aborts on a faulted world, faulted disposal and recreating the marker.
+- `StarEcs.Tests/Ecs/WorldFaultTest.cs`: the fault exception and its inner error on each kind of checked operation, no-op aborts on a faulted world, faulted disposal and recreating the marker. Each fault source is tested where it arises: jobs in `JobHandleTests.cs`, destructors in `WorldLifetimeTest.cs`, hooks in `SpawnHooksTest.cs`, replays in `MutationBuffer*Tests.cs`.
 - `StarEcs.Tests/Ecs/WorldEntityTest.cs`, `WorldLifetimeTest.cs`: handles across world lifetimes.

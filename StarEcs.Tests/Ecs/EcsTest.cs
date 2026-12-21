@@ -61,7 +61,7 @@ public sealed partial class EcsTest
             var entity = Destructors.Spawn(log.Record<FreedWorld>("first"), payload: 7);
 
             global::StarEcs.Ecs.Destroy(entity);
-            var reused = global::StarEcs.Ecs.Spawn<FreedWorld, DestructibleArchetype>();
+            var reused = global::StarEcs.Ecs.Spawn<FreedWorld, DestructibleArchetype>().Commit();
 
             Assert.HasCount(1, log.Calls);
             Assert.IsFalse(entity.IsAlive);
@@ -73,11 +73,11 @@ public sealed partial class EcsTest
         public void Destroy_EntityWithoutDestructors_FreesItsSlotAsBefore()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<PlainWorld>();
-            var plain = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>();
+            var plain = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>().Commit();
             plain.Get<DestructorPayload>().Value = 7;
 
             global::StarEcs.Ecs.Destroy(plain);
-            var reused = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>();
+            var reused = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>().Commit();
 
             Assert.IsFalse(plain.IsAlive);
             Assert.AreEqual(plain.Slot, reused.Slot);
@@ -152,7 +152,7 @@ public sealed partial class EcsTest
             var checkedGuard = false;
             var entity = Destructors.Spawn<SpawnGuardWorld>((_, _) =>
             {
-                Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<SpawnGuardWorld, PlainArchetype>());
+                Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<SpawnGuardWorld, PlainArchetype>().Commit());
                 checkedGuard = true;
             });
 
@@ -165,7 +165,7 @@ public sealed partial class EcsTest
         public void Destroy_DestructorDestroysDirectly_Throws()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DestroyGuardWorld>();
-            var other = global::StarEcs.Ecs.Spawn<DestroyGuardWorld, PlainArchetype>();
+            var other = global::StarEcs.Ecs.Spawn<DestroyGuardWorld, PlainArchetype>().Commit();
             var checkedGuard = false;
             var entity = Destructors.Spawn<DestroyGuardWorld>((_, _) =>
             {
@@ -217,7 +217,7 @@ public sealed partial class EcsTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<RecordWorld>();
             using var buffer = global::StarEcs.Ecs.CreateBuffer<RecordWorld>();
-            var other = global::StarEcs.Ecs.Spawn<RecordWorld, PlainArchetype>();
+            var other = global::StarEcs.Ecs.Spawn<RecordWorld, PlainArchetype>().Commit();
             var entity = Destructors.Spawn<RecordWorld>((_, _) => buffer.Destroy(other));
 
             global::StarEcs.Ecs.Destroy(entity);
@@ -234,7 +234,7 @@ public sealed partial class EcsTest
             using var world = global::StarEcs.Ecs.CreateWorld<GuardedWorld>();
             using var otherWorld = global::StarEcs.Ecs.CreateWorld<UnguardedWorld>();
             Entity<UnguardedWorld, PlainArchetype> spawned = default;
-            var entity = Destructors.Spawn<GuardedWorld>((_, _) => spawned = global::StarEcs.Ecs.Spawn<UnguardedWorld, PlainArchetype>());
+            var entity = Destructors.Spawn<GuardedWorld>((_, _) => spawned = global::StarEcs.Ecs.Spawn<UnguardedWorld, PlainArchetype>().Commit());
 
             global::StarEcs.Ecs.Destroy(entity);
 
@@ -267,7 +267,7 @@ public sealed partial class EcsTest
         public void Destroy_DeadWorldEntity_ThrowsInvalidEntity()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DeadUntypedWorld>();
-            var plain = global::StarEcs.Ecs.Spawn<DeadUntypedWorld, PlainArchetype>();
+            var plain = global::StarEcs.Ecs.Spawn<DeadUntypedWorld, PlainArchetype>().Commit();
             Entity<DeadUntypedWorld> entity = plain;
             global::StarEcs.Ecs.Destroy(plain);
 
@@ -299,7 +299,7 @@ public sealed partial class EcsTest
         public void Destroy_DeadPlainEntity_ThrowsInvalidEntity()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DeadPlainHandleWorld>();
-            var typed = global::StarEcs.Ecs.Spawn<DeadPlainHandleWorld, PlainArchetype>();
+            var typed = global::StarEcs.Ecs.Spawn<DeadPlainHandleWorld, PlainArchetype>().Commit();
             Entity entity = typed;
             global::StarEcs.Ecs.Destroy(typed);
 

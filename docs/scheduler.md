@@ -19,7 +19,7 @@
 
 Array loops use indexed ranges. Other `IEnumerable<T>` sources use the framework's dynamic partitioner, with one ticket per thread, so the sequence is never materialized (see [Known exceptions](#no-heavy-synchronization)).
 
-Handles are not consumed. A `JobHandle` is eight bytes holding the job id. Every copy reports completion once the job finishes, and `Complete()` can be called repeatedly. A failure is reported once, by the first `Complete()` on any copy, by `JobGroup.ThrowPendingFailures()`, or by group completion; later observers see success. `ScheduleRange` calls `ThrowPendingFailures()` on its group first, so a world reports earlier failures at its next scheduling call.
+Handles are not consumed. A `JobHandle` is eight bytes holding the job id. Every copy reports completion once the job finishes, and `Complete()` can be called repeatedly. A failure is reported once, by the first `Complete()` on any copy, by `JobGroup.ThrowPendingFailures()`, or by group completion; later observers see success. `ScheduleRange` calls `ThrowPendingFailures()` on its group first. Apart from reporting, a group keeps the failure of its first failed job for as long as it lives, whether or not anyone has reported it; a world reads it to fault itself (see [architecture.md](architecture.md)).
 
 Callbacks may call `Complete()` on another job. The waiter runs queued work meanwhile, so nested waits do not deadlock, but a waiting callback can run another job's slow range before it returns.
 
@@ -29,7 +29,7 @@ A job is a `JobState`: one rental of a pooled `JobRecord`. The handle id is `(ge
 
 Each job record and each payload type has a `SlotPool<T>` of 4,096 slots. Exhausting one throws `InvalidOperationException`.
 
-Scheduling rents a payload and a record, counts the job in its group (refused if closed), publishes its ranges (each adds one to `RemainingRanges`), then drops the publisher's own count. The thread whose range decrement reaches zero finishes the job: it disposes the payload if it is `IDisposable` (lazy-loop enumerators are disposed this way), clears it, advances the generation and returns the record to its pool. A handle sees `IsCompleted` once the generation differs. If the generation would wrap, the record retires.
+Scheduling checks that its group is open, rents a payload and a record (refused when either pool is full, with nothing changed), counts the job in its group, publishes its ranges (each adds one to `RemainingRanges`), then drops the publisher's own count. The thread whose range decrement reaches zero finishes the job: it disposes the payload if it is `IDisposable` (lazy-loop enumerators are disposed this way), clears it, advances the generation and returns the record to its pool. A handle sees `IsCompleted` once the generation differs. If the generation would wrap, the record retires.
 
 A range that throws records the exception and still finishes, so the job's other ranges run; the rest of that range stops. When the last range finishes with failures, the record enters `Failed` and stays rented until one observer claims the failure with a compare-exchange. The group's count is released at that point, so `JobGroup.Complete()` does not wait for the claim.
 

@@ -27,7 +27,7 @@ public sealed class MutationBufferLifecycleTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<PreflightWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<PreflightWorld>();
-        buffer.Spawn<StorageArchetype>();
+        buffer.Spawn<StorageArchetype>().Commit();
 
         Assert.ThrowsExactly<InvalidOperationException>(buffer.ThrowIfNotEmpty);
 
@@ -43,13 +43,13 @@ public sealed class MutationBufferLifecycleTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<FailedDisposeWorld>();
         var buffer = global::StarEcs.Ecs.CreateBuffer<FailedDisposeWorld>();
-        buffer.Spawn<StorageArchetype>();
+        buffer.Spawn<StorageArchetype>().Commit();
         try
         {
             Assert.ThrowsExactly<InvalidOperationException>(buffer.Dispose);
             Assert.ThrowsExactly<InvalidOperationException>(buffer.ThrowIfNotEmpty);
             Assert.ThrowsExactly<ObjectDisposedException>(buffer.Dispose);
-            Assert.ThrowsExactly<ObjectDisposedException>(() => buffer.Spawn<StorageArchetype>());
+            Assert.ThrowsExactly<ObjectDisposedException>(() => buffer.Spawn<StorageArchetype>().Commit());
             Assert.ThrowsExactly<ObjectDisposedException>(buffer.Replay);
         }
         finally
@@ -74,7 +74,7 @@ public sealed class MutationBufferLifecycleTests
             throw;
         }
 
-        buffer.Spawn<StorageArchetype>(out var pending);
+        buffer.Spawn<StorageArchetype>().Commit(out var pending);
         buffer.Replay();
         buffer.Dispose();
         world.Dispose();
@@ -90,7 +90,7 @@ public sealed class MutationBufferLifecycleTests
         firstWorld.Dispose();
 
         using var secondWorld = global::StarEcs.Ecs.CreateWorld<RecreatedWorld>();
-        Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>());
+        Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>().Commit());
         buffer.Dispose();
     }
 
@@ -102,7 +102,7 @@ public sealed class MutationBufferLifecycleTests
 
         world.Dispose();
 
-        Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>());
+        Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>().Commit());
         buffer.Dispose();
     }
 }

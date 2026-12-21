@@ -72,7 +72,7 @@ public partial class GeneratedQueryTest
             SpawnShips<CrossRangesWorld>(130);
             for (var index = 0; index < 70; index++)
             {
-                global::StarEcs.Ecs.Spawn<CrossRangesWorld, GameWall>().Get<LibraryPosition>().X = 10_001 + index;
+                global::StarEcs.Ecs.Spawn<CrossRangesWorld, GameWall>().Commit().Get<LibraryPosition>().X = 10_001 + index;
             }
 
             int[] expected = [.. Enumerable.Range(1, 130), .. Enumerable.Range(10_001, 70)];
@@ -156,7 +156,7 @@ public partial class GeneratedQueryTest
             SpawnShips<CrossWorld>(130);
             for (var index = 0; index < 70; index++)
             {
-                global::StarEcs.Ecs.Spawn<CrossWorld, GameWall>().Get<LibraryPosition>().X = 10_001 + index;
+                global::StarEcs.Ecs.Spawn<CrossWorld, GameWall>().Commit().Get<LibraryPosition>().X = 10_001 + index;
             }
 
             int[] expected = [.. Enumerable.Range(1, 130), .. Enumerable.Range(10_001, 70)];
@@ -169,7 +169,7 @@ public partial class GeneratedQueryTest
             using var world = global::StarEcs.Ecs.CreateWorld<GenerationWorld>();
             var ships = SpawnShips<GenerationWorld>(70);
             global::StarEcs.Ecs.Destroy(ships[65]);
-            var replacement = global::StarEcs.Ecs.Spawn<GenerationWorld, GameShip>();
+            var replacement = global::StarEcs.Ecs.Spawn<GenerationWorld, GameShip>().Commit();
 
             var entities = new ConcurrentBag<object>();
             CollectEntitiesQuery<GenerationWorld>(entities).Complete();
@@ -186,10 +186,10 @@ public partial class GeneratedQueryTest
             using var world = global::StarEcs.Ecs.CreateWorld<TaglessWorld>();
             for (var index = 0; index < 100; index++)
             {
-                global::StarEcs.Ecs.Spawn<TaglessWorld, TaglessArchetype>().Get<WidePayload>().Value = 1;
+                global::StarEcs.Ecs.Spawn<TaglessWorld, TaglessArchetype>().Commit().Get<WidePayload>().Value = 1;
             }
 
-            var tagged = global::StarEcs.Ecs.Spawn<TaglessWorld, WideTagged>();
+            var tagged = global::StarEcs.Ecs.Spawn<TaglessWorld, WideTagged>().Commit();
             tagged.Get<WidePayload>().Value = 1_000;
             tagged.SetTag<Wide00>();
 
@@ -204,7 +204,7 @@ public partial class GeneratedQueryTest
             var ships = new Entity<TWorld, GameShip>[count];
             for (var index = 0; index < count; index++)
             {
-                ships[index] = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+                ships[index] = global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit();
                 ships[index].Get<LibraryPosition>().X = index + 1;
             }
 

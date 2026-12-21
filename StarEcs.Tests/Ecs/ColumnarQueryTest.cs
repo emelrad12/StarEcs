@@ -116,7 +116,7 @@ public class ColumnarQueryTest
         var ships = new Entity<TWorld, ColumnarShip>[ShipCount];
         for (var index = 0; index < ships.Length; index++)
         {
-            ships[index] = global::StarEcs.Ecs.Spawn<TWorld, ColumnarShip>();
+            ships[index] = global::StarEcs.Ecs.Spawn<TWorld, ColumnarShip>().Commit();
             ColumnarBody.Of(ships[index]).Pair.A = index;
             ships[index].Get<ColumnarPlain>().Value = index;
         }

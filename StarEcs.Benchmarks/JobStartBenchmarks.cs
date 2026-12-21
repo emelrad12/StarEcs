@@ -157,7 +157,7 @@ internal static class EcsJobWorkload
     {
         for (var index = 0; index < count; index++)
         {
-            var entity = Ecs.Spawn<TWorld, SimpleJobEntity>();
+            var entity = Ecs.Spawn<TWorld, SimpleJobEntity>().Commit();
             entity.Get<SimpleJobInput>().Value = (uint)index;
         }
     }

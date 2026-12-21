@@ -12,29 +12,24 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     private readonly MutationCommandList _commands = new();
     private readonly OneShotDisposal _disposal = new();
 
-    // Each taken chunk's commands, oldest chunk first; kept between replays so a replay allocates no list.
-    private readonly List<ReadOnlyMemory<MutationCommand>> _runs = [];
+    // The chunks a replay takes, oldest first; kept between replays so a replay allocates no list.
+    private readonly List<CommandChunk> _runs = [];
     private int _worldLifetimeEnded;
 
     internal MutationBuffer()
     {
     }
 
-    public void Spawn<TArchetype>() where TArchetype : struct, IArchetype
+    /// <summary>
+    /// Opens a buffered spawn: stage its component values and tags, then commit it. The spawn keeps its place among this thread's commands from here, and a
+    /// replay applies it only once it is committed.
+    /// </summary>
+    public BufferedSpawn<TWorld, TArchetype> Spawn<TArchetype>() where TArchetype : struct, IArchetype
     {
         ThrowIfDisposed();
         WorldState<TWorld>.ThrowIfInactive();
-        _commands.Append(MutationCommand.ForSpawn(ArchetypeId<TArchetype>.Get(), 0));
-    }
-
-    public void Spawn<TArchetype>(out PendingEntity<TWorld, TArchetype> pending) where TArchetype : struct, IArchetype
-    {
-        ThrowIfDisposed();
-        WorldState<TWorld>.ThrowIfInactive();
-        var archetypeId = ArchetypeId<TArchetype>.Get();
-        var pendingId = WorldState<TWorld>.AllocatePendingId();
-        _commands.Append(MutationCommand.ForSpawn(archetypeId, pendingId));
-        pending = new(pendingId);
+        var chunk = _commands.Append(MutationCommand.ForOpenSpawn(ArchetypeId<TArchetype>.Get()), out var index);
+        return new(chunk, index);
     }
 
     /// <summary>
@@ -52,33 +47,21 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     }
 
     /// <summary>
-    /// Applies every recorded command. The chunks are taken and closed first, so a command a destructor records meanwhile waits for the next replay. A
-    /// replay that fails validation puts them back, keeping every command; a failure while applying is fatal and drops them.
+    /// Applies every committed command in order. The chunks are taken and closed first, so a command that a destructor or hook records meanwhile waits for
+    /// the next replay. Any failure while applying, an invalid destroy or a spawn that fails validation included, faults the world; the chunks are dropped.
     /// </summary>
     public void Replay()
     {
         WorldState<TWorld>.ThrowIfInactive();
         ThrowIfDisposed();
-        // Before the empty-buffer return, so a destructor's replay always throws (C5).
-        Destruction<TWorld>.ThrowIfRunning();
+        // Before the empty-buffer return, so a destructor's or hook's replay always throws (C5).
+        WorldGuard<TWorld>.ThrowIfEntered();
         var taken = _commands.Take(_runs);
         if (taken is null) return;
 
         try
         {
-            bool runsDestructors;
-            try
-            {
-                runsDestructors = MutationReplay.Validate<TWorld>(CollectionsMarshal.AsSpan(_runs));
-            }
-            catch
-            {
-                _commands.PutBack(taken);
-                taken = null;
-                throw;
-            }
-
-            MutationReplay.Apply<TWorld>(CollectionsMarshal.AsSpan(_runs), runsDestructors);
+            MutationReplay.Apply<TWorld>(CollectionsMarshal.AsSpan(_runs));
         }
         finally
         {
@@ -103,6 +86,9 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
         MutationCommandList.Release(_commands.Take());
         Volatile.Write(ref _worldLifetimeEnded, 1);
     }
+
+    /// <summary>Whether the buffer holds no command that a replay would apply.</summary>
+    internal bool IsEmpty => _commands.IsEmpty;
 
     internal void ThrowIfNotEmpty()
     {
@@ -135,8 +121,18 @@ internal enum MutationOperation : byte
 {
     Spawn,
     Destroy,
+
+    /// <summary>A buffered spawn that is still open. A replay skips it, and the spawn cannot be committed afterwards.</summary>
+    OpenSpawn,
+
+    /// <summary>A buffered spawn disposed without a commit. It is no command: a replay skips it and an empty-buffer check ignores it.</summary>
+    AbandonedSpawn,
 }
 
+/// <summary>
+/// One recorded command. A destroy names its entity by slot and generation. A spawn has no slot until replay, so those two fields hold the chunk indices of
+/// its first and last staged writes instead, or -1 when it staged none.
+/// </summary>
 internal readonly struct MutationCommand
 {
     internal readonly MutationOperation Operation;
@@ -154,73 +150,76 @@ internal readonly struct MutationCommand
         PendingId = pendingId;
     }
 
-    internal static MutationCommand ForSpawn(int archetypeId, long pendingId) => new(MutationOperation.Spawn, archetypeId, 0, 0, pendingId);
+    /// <summary>A spawn's first staged write in its chunk, or -1.</summary>
+    internal int FirstWrite => Slot;
+
+    /// <summary>A spawn's last staged write in its chunk, or -1.</summary>
+    internal int LastWrite => unchecked((int)Generation);
+
+    internal static MutationCommand ForOpenSpawn(int archetypeId) => new(MutationOperation.OpenSpawn, archetypeId, -1, unchecked((uint)-1), 0);
 
     internal static MutationCommand ForDestroy(int archetypeId, int slot, uint generation) => new(MutationOperation.Destroy, archetypeId, slot, generation, 0);
+
+    internal MutationCommand WithWrites(int first, int last) => new(Operation, ArchetypeId, first, unchecked((uint)last), PendingId);
+
+    internal MutationCommand Committed(long pendingId) => new(MutationOperation.Spawn, ArchetypeId, Slot, Generation, pendingId);
+
+    internal MutationCommand Abandoned() => new(MutationOperation.AbandonedSpawn, ArchetypeId, Slot, Generation, 0);
 }
 
 internal static class MutationReplay
 {
     /// <summary>
-    /// Applies validated runs in order, each run's commands in order, through the direct operations, which grow storage as they go. Destroys queued by
-    /// destructors run once every command has applied (P5). <paramref name="runsDestructors"/> is what <see cref="Validate{TWorld}"/> returned.
+    /// Applies the runs in order, each run's commands in order, growing storage as it goes, all under the world's guard. A spawn takes a slot, writes its
+    /// staged values, is validated and becomes alive; a destroy checks its entity is alive, runs its destructors and frees it. Once every command has
+    /// applied, the spawned entities' <c>OnSpawned</c> hooks run in command order, then the destroys destructors queued, and tracked spawns are published.
+    /// Any exception faults the world, and nothing is undone.
     /// </summary>
-    internal static void Apply<TWorld>(ReadOnlySpan<ReadOnlyMemory<MutationCommand>> runs, bool runsDestructors) where TWorld : struct, IWorld
+    internal static void Apply<TWorld>(ReadOnlySpan<CommandChunk> runs) where TWorld : struct, IWorld
     {
-        if (runsDestructors) Destruction<TWorld>.Begin();
-
+        WorldGuard<TWorld>.Enter();
         try
         {
             List<PendingPublication>? publications = null;
-            foreach (var run in runs)
+            List<Entity<TWorld>>? spawned = null;
+            foreach (var chunk in runs)
             {
-                foreach (ref readonly var command in run.Span)
+                foreach (ref readonly var command in chunk.Recorded.Span)
                 {
+                    if (command.Operation is MutationOperation.OpenSpawn or MutationOperation.AbandonedSpawn) continue;
                     var storage = WorldState<TWorld>.GetStorage(command.ArchetypeId);
                     if (command.Operation == MutationOperation.Destroy)
                     {
+                        if (!storage.IsAlive(command.Slot, command.Generation)) throw new InvalidEntityException();
                         if (storage.Destructors.Length != 0)
                             Destruction<TWorld>.RunDestructors(storage, new Entity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
                         storage.DestroyDirect(command.Slot, command.Generation);
                         continue;
                     }
 
-                    var (slot, generation) = storage.SpawnSlot();
+                    var (slot, generation) = storage.TakeSlot();
+                    for (var write = command.FirstWrite; write >= 0; write = chunk.Writes[write].Next)
+                        chunk.Stores[chunk.Writes[write].Store]!.Apply(chunk.Writes[write].Value, slot, generation);
+
+                    var entity = new Entity<TWorld>(command.ArchetypeId, slot, generation);
+                    if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures) throw new SpawnValidationException(failures);
+                    storage.Activate(slot, generation);
+                    if (storage.Spawned.Length != 0) (spawned ??= []).Add(entity);
                     if (command.PendingId != 0) (publications ??= []).Add(new(command.PendingId, new(command.ArchetypeId, slot, generation)));
                 }
             }
 
+            foreach (var entity in spawned ?? []) SpawnHooks<TWorld>.RunSpawned(WorldState<TWorld>.GetStorage(entity.ArchetypeId), entity);
+            Destruction<TWorld>.Drain();
             if (publications is not null) WorldState<TWorld>.PublishPending(publications);
-            if (runsDestructors) Destruction<TWorld>.Drain();
         }
-        finally
+        catch (Exception exception)
         {
-            if (runsDestructors) Destruction<TWorld>.End();
-        }
-    }
-
-    /// <summary>
-    /// Rejects a destroy of a dead entity or one the replay already destroys, before anything applies, so an invalid one fails the whole replay (core design,
-    /// buffered destroys). Returns whether any destroy targets an archetype with destructors, so the replay must guard its world while they run.
-    /// </summary>
-    internal static bool Validate<TWorld>(ReadOnlySpan<ReadOnlyMemory<MutationCommand>> runs) where TWorld : struct, IWorld
-    {
-        var destroys = new HashSet<(int ArchetypeId, int Slot, uint Generation)>();
-        var runsDestructors = false;
-        foreach (var run in runs)
-        {
-            foreach (ref readonly var command in run.Span)
-            {
-                var storage = WorldState<TWorld>.GetStorage(command.ArchetypeId);
-                if (command.Operation != MutationOperation.Destroy) continue;
-                if (!destroys.Add((command.ArchetypeId, command.Slot, command.Generation)) || !storage.IsAlive(command.Slot, command.Generation))
-                    throw new InvalidEntityException();
-
-                runsDestructors |= storage.Destructors.Length != 0;
-            }
+            WorldState<TWorld>.Fault(exception);
+            throw;
         }
 
-        return runsDestructors;
+        Destruction<TWorld>.End();
     }
 }
 

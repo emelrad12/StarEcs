@@ -116,7 +116,7 @@ public sealed partial class EcsTest
             var plains = new Entity<CapacityWorld>[40];
             for (var index = 0; index < plains.Length; index++)
             {
-                plains[index] = global::StarEcs.Ecs.Spawn<CapacityWorld, PlainArchetype>();
+                plains[index] = global::StarEcs.Ecs.Spawn<CapacityWorld, PlainArchetype>().Commit();
             }
 
             var target = Destructors.Spawn(Destructors.Queue(plains));
@@ -132,10 +132,10 @@ public sealed partial class EcsTest
         public void Replay_DestructorRecordsIntoTheReplayingBuffer_KeepsItForTheNextReplay()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<RecordingWorld>();
-            var entity = Destructors.Spawn<RecordingWorld>((_, _) => global::StarEcs.Ecs.SpawnBuffered<RecordingWorld, PlainArchetype>());
+            var entity = Destructors.Spawn<RecordingWorld>((_, _) => global::StarEcs.Ecs.SpawnBuffered<RecordingWorld, PlainArchetype>().Commit());
 
             // The spawn leaves room after it in this thread's commands, where the destructor's spawn must not land while the replay runs.
-            global::StarEcs.Ecs.SpawnBuffered<RecordingWorld, PlainArchetype>();
+            global::StarEcs.Ecs.SpawnBuffered<RecordingWorld, PlainArchetype>().Commit();
             global::StarEcs.Ecs.DestroyBuffered(entity);
             global::StarEcs.Ecs.Replay<RecordingWorld>();
             var afterFirstReplay = ArchetypeState<RecordingWorld, PlainArchetype>.ActiveCount;
@@ -152,7 +152,7 @@ public sealed partial class EcsTest
             var checkedGuard = false;
             var entity = Destructors.Spawn<SpawnGuardWorld>((_, _) =>
             {
-                Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<SpawnGuardWorld, PlainArchetype>());
+                Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<SpawnGuardWorld, PlainArchetype>().Commit());
                 checkedGuard = true;
             });
 

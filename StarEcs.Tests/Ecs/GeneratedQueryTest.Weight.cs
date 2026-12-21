@@ -102,7 +102,7 @@ public partial class GeneratedQueryTest
         {
             for (var index = 0; index < count; index++)
             {
-                global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+                global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit();
             }
         }
 

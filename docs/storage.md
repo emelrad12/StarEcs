@@ -13,7 +13,7 @@ Storage holds the component values, slot generations and tag bits of every entit
 
 ### Spawn and destroy
 
-- Reserving a slot pops the free-slot stack first (LIFO) and keeps that slot's stored next generation in the reservation. Only when the stack is empty does it extend `UsedLength` and grow capacity if needed. The generation array keeps 0 and the alive bit stays clear while the slot is reserved, so a reserved slot looks vacant to queries and liveness checks.
+- Reserving a slot pops the free-slot stack first (LIFO) and keeps that slot's stored next generation in the reservation. Only when the stack is empty does it extend `UsedLength` and grow capacity if needed. The generation array keeps 0 and the alive bit stays clear while the slot is reserved, so a reserved slot looks vacant to queries and liveness checks. A parallel array, `Reserved`, holds the generation each open direct reservation will commit, or 0, which is how a commit or abort tells an open reservation from a closed one; each archetype also counts its open reservations for world disposal. A replayed spawn takes its slot the same way but needs no `Reserved` entry, because it commits within the replay.
 - Committing writes the reserved generation, sets the alive bit and increments `ActiveCount`.
 - Aborting resets every component element and tag bit of the slot to default and pushes `(slot, reservedGeneration + 1)`, so the reserved generation is spent. If that would wrap to zero, the slot is retired instead.
 - A fresh slot's generation is its history plus one. If that wraps to zero, the slot is retired and skipped. Retirement is what keeps a stale handle from ever matching a later occupant.

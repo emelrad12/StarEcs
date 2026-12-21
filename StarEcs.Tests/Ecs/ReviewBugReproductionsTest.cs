@@ -13,7 +13,7 @@ public sealed class ReviewBugReproductionsTest
     public void Get_ViaConstrainedIEntityOnTypedHandleLackingComponent_ThrowsInvalidOperationException()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ConstrainedGetWorld>();
-        var wall = global::StarEcs.Ecs.Spawn<ConstrainedGetWorld, GameWall>();
+        var wall = global::StarEcs.Ecs.Spawn<ConstrainedGetWorld, GameWall>().Commit();
 
         Assert.ThrowsExactly<InvalidOperationException>(() => ReadRef<Entity<ConstrainedGetWorld, GameWall>, GameHealth>(wall));
     }
@@ -80,7 +80,7 @@ public sealed class ReviewBugReproductionsTest
             {
                 workerEntered.Set();
                 allowWorkerToRecord.Wait(TimeSpan.FromSeconds(10));
-                global::StarEcs.Ecs.SpawnBuffered<DrainBufferWorld, PlainArchetype>();
+                global::StarEcs.Ecs.SpawnBuffered<DrainBufferWorld, PlainArchetype>().Commit();
             }
         }), 0, 2, JobWeightHint.Huge);
 
@@ -138,7 +138,7 @@ public sealed class ReviewBugReproductionsTest
         Entity<DisposedWorld> worldShip;
         using (var world = global::StarEcs.Ecs.CreateWorld<DisposedWorld>())
         {
-            ship = global::StarEcs.Ecs.Spawn<DisposedWorld, GameShip>();
+            ship = global::StarEcs.Ecs.Spawn<DisposedWorld, GameShip>().Commit();
             worldShip = ship;
         }
 

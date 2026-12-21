@@ -71,7 +71,7 @@ Rules that follow from the assembly list:
 ## Public API policy
 
 - Public members of `StarEcs` and `StarEcs.Scheduling` are framework surface. StarEcs has consumers outside this repository, so a public member with no caller in this repository is not dead code and is not removed for that reason.
-- Members that are public only because generated code calls them are a generator contract. Examples are `ColumnSet`, `GeneratedColumns`, `GeneratedQuery`, `IColumnarComponent<TSelf, TRef>` and `IArchetypeRangeJob`. They carry `[EditorBrowsable(EditorBrowsableState.Never)]`, and changing one requires changing `StarEcs.Generators` in the same change.
+- Members that are public only because generated code calls them are a generator contract. Examples are `ColumnSet`, `GeneratedColumns`, `GeneratedQuery`, `IColumnarComponent<TSelf, TRef>`, `IColumnarReadOnlyRef<TSelf>` and `IArchetypeRangeJob`. They carry `[EditorBrowsable(EditorBrowsableState.Never)]`, and changing one requires changing `StarEcs.Generators` in the same change.
 - Emitted code fully qualifies every StarEcs and framework name (`global::StarEcs.`), so a consumer's `using` directives cannot change its meaning.
 
 ## Error handling
@@ -81,7 +81,7 @@ Rules that follow from the assembly list:
 - Checks that run before anything changes stay, and they throw at once: argument checks, schema checks at `Initialize`, analyzer proofs, liveness on a direct destroy, and checks that an operation is allowed in the current state. They keep good state from going bad, so nothing needs undoing after them.
 - After a fatal error, StarEcs does not try to correct the runtime state. It runs no rollback, retry, put-back or clean-up whose purpose is to leave the state consistent or usable. It marks the world faulted and throws. A fatal error is a bug in the program, and the program is expected to stop using that world.
 - The reason is that every recovery path adds code for a configuration that is already wrong, and that code is rarely exercised and is itself a source of errors. One loud failure at the first wrong step is easier to diagnose than a recovered state that fails later and elsewhere.
-- Where a fallible step can come before the change it guards, it does, so a failure leaves nothing to undo. A job registers with its group before it rents a job record, and a world builds its storage before the program counts it.
+- Where a fallible step can come before the change it guards, it does, so a failure leaves nothing to undo. Scheduling checks that a job's group is open before it rents a job record, so a closed group and a full pool both refuse the job before anything changes, and a world builds its storage before the program counts it.
 - Expected outcomes are not fatal. A spawn that fails validation is aborted before the entity is alive, and `Commit` throws, because nothing has gone bad.
 - Releasing resources is not state repair. The scheduler still stops its worker threads when it is disposed after a failure, and a faulted world can still be disposed.
 

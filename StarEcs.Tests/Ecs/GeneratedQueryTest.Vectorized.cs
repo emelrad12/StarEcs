@@ -49,7 +49,7 @@ public partial class GeneratedQueryTest
             var ships = new Entity<WriteWorld, GameShip>[600];
             for (var index = 0; index < ships.Length; index++)
             {
-                ships[index] = global::StarEcs.Ecs.Spawn<WriteWorld, GameShip>();
+                ships[index] = global::StarEcs.Ecs.Spawn<WriteWorld, GameShip>().Commit();
                 ships[index].Get<GameHealth>().Value = index;
             }
 
@@ -85,7 +85,7 @@ public partial class GeneratedQueryTest
             var ships = new Entity<FilteredWorld, GameShip>[300];
             for (var index = 0; index < ships.Length; index++)
             {
-                ships[index] = global::StarEcs.Ecs.Spawn<FilteredWorld, GameShip>();
+                ships[index] = global::StarEcs.Ecs.Spawn<FilteredWorld, GameShip>().Commit();
                 ships[index].Get<GameHealth>().Value = index;
                 if (index % 3 != 1) ships[index].SetTag<GameDocked>();
                 if (index % 4 == 3) ships[index].SetTag<ModTargeted>();
@@ -114,9 +114,9 @@ public partial class GeneratedQueryTest
         public void Query_TypedBatch_GetEntityReturnsEachMatchedEntitysTypedHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TypedWorld>();
-            var ships = Enumerable.Range(0, 300).Select(_ => global::StarEcs.Ecs.Spawn<TypedWorld, GameShip>()).ToArray();
+            var ships = Enumerable.Range(0, 300).Select(_ => global::StarEcs.Ecs.Spawn<TypedWorld, GameShip>().Commit()).ToArray();
             global::StarEcs.Ecs.Destroy(ships[10]);
-            var replacement = global::StarEcs.Ecs.Spawn<TypedWorld, GameShip>();
+            var replacement = global::StarEcs.Ecs.Spawn<TypedWorld, GameShip>().Commit();
             var entities = new ConcurrentBag<object>();
 
             CollectTypedEntitiesQuery<TypedWorld>(entities).Complete();
@@ -129,8 +129,8 @@ public partial class GeneratedQueryTest
         public void Query_WorldBatchOverTwoArchetypes_GetEntityReturnsEachMatchedEntitysWorldHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<CrossWorld>();
-            var ships = Enumerable.Range(0, 70).Select(_ => (Entity<CrossWorld>)global::StarEcs.Ecs.Spawn<CrossWorld, GameShip>());
-            var walls = Enumerable.Range(0, 40).Select(_ => (Entity<CrossWorld>)global::StarEcs.Ecs.Spawn<CrossWorld, GameWall>());
+            var ships = Enumerable.Range(0, 70).Select(_ => (Entity<CrossWorld>)global::StarEcs.Ecs.Spawn<CrossWorld, GameShip>().Commit());
+            var walls = Enumerable.Range(0, 40).Select(_ => (Entity<CrossWorld>)global::StarEcs.Ecs.Spawn<CrossWorld, GameWall>().Commit());
             Entity<CrossWorld>[] expected = [.. ships, .. walls];
             var entities = new ConcurrentBag<object>();
 
@@ -145,8 +145,8 @@ public partial class GeneratedQueryTest
             using var world = global::StarEcs.Ecs.CreateWorld<MatchingWorld>();
             for (var index = 0; index < 50; index++)
             {
-                global::StarEcs.Ecs.Spawn<MatchingWorld, GameShip>().Get<LibraryPosition>().X = 1;
-                global::StarEcs.Ecs.Spawn<MatchingWorld, GameWall>().Get<LibraryPosition>().X = 100;
+                global::StarEcs.Ecs.Spawn<MatchingWorld, GameShip>().Commit().Get<LibraryPosition>().X = 1;
+                global::StarEcs.Ecs.Spawn<MatchingWorld, GameWall>().Commit().Get<LibraryPosition>().X = 100;
             }
 
             var totals = new int[1];
@@ -163,7 +163,7 @@ public partial class GeneratedQueryTest
                 var kept = new List<int>();
                 for (var index = 0; index < count; index++)
                 {
-                    var ship = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+                    var ship = global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit();
                     ship.Get<LibraryPosition>().X = index + 1;
                     if (index % 5 == 3) global::StarEcs.Ecs.Destroy(ship);
                     else kept.Add(index + 1);

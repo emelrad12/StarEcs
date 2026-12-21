@@ -66,7 +66,7 @@ internal sealed class EcsUsageScenario : IDisposable
         _buffer = Ecs.CreateBuffer<UsageWorld>();
         for (var index = 0; index < _entities.Length; index++)
         {
-            var entity = Ecs.Spawn<UsageWorld, BenchmarkEntity>();
+            var entity = Ecs.Spawn<UsageWorld, BenchmarkEntity>().Commit();
             entity.Get<SeedComponent>().Value = (uint)index + 1;
             _entities[index] = entity;
         }
@@ -79,7 +79,7 @@ internal sealed class EcsUsageScenario : IDisposable
         for (var index = 0; index < ChurnBatchSize; index++)
         {
             _buffer.Destroy(_entities[_churnOffset + index]);
-            _buffer.Spawn<BenchmarkEntity>(out _pending[index]);
+            _buffer.Spawn<BenchmarkEntity>().Commit(out _pending[index]);
         }
 
         _buffer.Replay();

@@ -18,6 +18,7 @@ public sealed class JobHandleTests
     private readonly struct ConcurrentCompletionWorld : IWorld;
     private readonly struct AbandonedWorld : IWorld;
     private readonly struct FailingDisposeWorld : IWorld;
+    private readonly struct FaultedDisposeWorld : IWorld;
     private readonly struct DrainRaceWorld : IWorld;
     private readonly struct InactiveWorld : IWorld;
     private readonly struct FailureRetentionWorld : IWorld;
@@ -124,9 +125,10 @@ public sealed class JobHandleTests
     }
 
     [TestMethod]
-    public void Failing_world_disposal_reports_each_failure_once_and_completes_the_handles()
+    public void Dispose_JobsFailWhileDisposalWaits_ThrowsTheirFailuresOnceAndCompletesTheHandles()
     {
         var world = global::StarEcs.Ecs.CreateWorld<FailingDisposeWorld>();
+        var jobs = WorldState<FailingDisposeWorld>.Jobs;
         using var release = new ManualResetEventSlim();
         var first = ScheduleOnWorker<FailingDisposeWorld>(() =>
         {
@@ -138,12 +140,29 @@ public sealed class JobHandleTests
             release.Wait();
             throw new TestJobException(2);
         });
-        release.Set();
+        var releaser = ReleaseOnceClosing(jobs, release);
+
         var failure = Assert.ThrowsExactly<AggregateException>(world.Dispose);
+
+        releaser.GetAwaiter().GetResult();
         Assert.HasCount(2, failure.InnerExceptions);
         first.Complete();
         second.Complete();
         Assert.ThrowsExactly<ObjectDisposedException>(world.Dispose);
+    }
+
+    [TestMethod]
+    public void Dispose_JobFailedBeforeDisposal_ReleasesTheFaultedWorldWithoutThrowing()
+    {
+        var world = global::StarEcs.Ecs.CreateWorld<FaultedDisposeWorld>();
+        var handle = Schedule(new CallbackJob<FaultedDisposeWorld>((_, _) => throw new TestJobException(0)), 0, 1);
+        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
+
+        world.Dispose();
+
+        handle.Complete();
+        using var recreated = global::StarEcs.Ecs.CreateWorld<FaultedDisposeWorld>();
+        Assert.IsTrue(global::StarEcs.Ecs.Spawn<FaultedDisposeWorld, StorageArchetype>().Commit().IsAlive);
     }
 
     [TestMethod]
@@ -382,79 +401,68 @@ public sealed class JobHandleTests
     }
 
     [TestMethod]
-    public void Observing_a_failed_handle_removes_the_world_failure()
+    public void Complete_FailedHandleObserved_LeavesTheWorldFaulted()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ObservedFailureWorld>();
-        var state = new CallbackJob<ObservedFailureWorld>((_, _) => throw new TestJobException(0));
-        var handle = Schedule(state, 0, 1);
+        var expected = new TestJobException(0);
+        var handle = Schedule(new CallbackJob<ObservedFailureWorld>((_, _) => throw expected), 0, 1);
 
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
-        var entity = global::StarEcs.Ecs.Spawn<ObservedFailureWorld, StorageArchetype>();
-        Assert.IsTrue(entity.IsAlive);
+
+        var faulted = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<ObservedFailureWorld, StorageArchetype>().Commit());
+        Assert.AreSame(expected, ((AggregateException)faulted.InnerException!).InnerExceptions.Single());
     }
 
     [TestMethod]
-    public void Next_world_operation_surfaces_an_unobserved_failure_once()
+    public void WorldOperation_AfterAJobFailed_ThrowsFaultedEveryTimeWhileTheHandleStillReportsOnce()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<PendingFailureWorld>();
-        var state = new CallbackJob<PendingFailureWorld>((_, _) => throw new TestJobException(0));
-        var handle = Schedule(state, 0, 1);
+        var handle = Schedule(new CallbackJob<PendingFailureWorld>((_, _) => throw new TestJobException(0)), 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
 
-        Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<PendingFailureWorld, StorageArchetype>());
-        handle.Complete();
-        var entity = global::StarEcs.Ecs.Spawn<PendingFailureWorld, StorageArchetype>();
-        Assert.IsTrue(entity.IsAlive);
+        var first = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<PendingFailureWorld, StorageArchetype>().Commit());
+        Assert.ThrowsExactly<AggregateException>(handle.Complete);
+        var second = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<PendingFailureWorld, StorageArchetype>().Commit());
+
+        Assert.IsInstanceOfType<AggregateException>(first.InnerException);
+        Assert.AreSame(first.InnerException, second.InnerException);
     }
 
     [TestMethod]
-    public void Creating_a_buffer_surfaces_an_unobserved_failure()
+    public void CreateBuffer_AfterAJobFailed_ThrowsWithTheFailureAsInnerException()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<BufferFailureWorld>();
         var expected = new TestJobException(0);
         var handle = Schedule(new CallbackJob<BufferFailureWorld>((_, _) => throw expected), 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
-        try
-        {
-            var failure = Assert.ThrowsExactly<AggregateException>(() =>
-            {
-                using var buffer = global::StarEcs.Ecs.CreateBuffer<BufferFailureWorld>();
-            });
-            Assert.AreSame(expected, failure.InnerExceptions.Single());
-            using var retry = global::StarEcs.Ecs.CreateBuffer<BufferFailureWorld>();
-        }
-        finally
-        {
-            handle.Complete();
-        }
+
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.CreateBuffer<BufferFailureWorld>());
+
+        Assert.AreSame(expected, ((AggregateException)failure.InnerException!).InnerExceptions.Single());
+        Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.CreateBuffer<BufferFailureWorld>());
     }
 
     [TestMethod]
-    public void Resolving_a_receipt_surfaces_an_unobserved_failure_without_consuming_the_result()
+    public void Resolve_AfterAJobFailed_ThrowsFaultedEveryTime()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ReceiptFailureWorld>();
-        global::StarEcs.Ecs.SpawnBuffered<ReceiptFailureWorld, StorageArchetype>(out var pending);
+        global::StarEcs.Ecs.SpawnBuffered<ReceiptFailureWorld, StorageArchetype>().Commit(out var pending);
         global::StarEcs.Ecs.Replay<ReceiptFailureWorld>();
         var expected = new TestJobException(0);
         var handle = Schedule(new CallbackJob<ReceiptFailureWorld>((_, _) => throw expected), 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
-        try
-        {
-            var failure = Assert.ThrowsExactly<AggregateException>(() => pending.Resolve());
-            Assert.AreSame(expected, failure.InnerExceptions.Single());
-            Assert.IsTrue(pending.Resolve().IsAlive);
-        }
-        finally
-        {
-            handle.Complete();
-        }
+
+        var failure = Assert.ThrowsExactly<InvalidOperationException>(() => pending.Resolve());
+
+        Assert.AreSame(expected, ((AggregateException)failure.InnerException!).InnerExceptions.Single());
+        Assert.ThrowsExactly<InvalidOperationException>(() => pending.Resolve());
     }
 
     [TestMethod]
     public void World_disposal_keeps_existing_jobs_world_access_valid_until_they_finish()
     {
         var world = global::StarEcs.Ecs.CreateWorld<DisposalAccessWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<DisposalAccessWorld, StorageArchetype>();
+        var entity = global::StarEcs.Ecs.Spawn<DisposalAccessWorld, StorageArchetype>().Commit();
         using var started = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         Exception? callbackFailure = null;
@@ -584,10 +592,11 @@ public sealed class JobHandleTests
     }
 
     [TestMethod]
-    public void Consumed_failure_releases_its_exception_references()
+    public void Consumed_failure_releases_its_exception_references_once_the_faulted_world_is_disposed()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<FailureRetentionWorld>();
+        var world = global::StarEcs.Ecs.CreateWorld<FailureRetentionWorld>();
         var failure = ScheduleAndConsumeFailure();
+        world.Dispose();
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -598,11 +607,12 @@ public sealed class JobHandleTests
     public void World_completion_surfaces_an_unobserved_failure()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<DisposalFailureWorld>();
+        var jobs = WorldState<DisposalFailureWorld>.Jobs;
         var state = new CallbackJob<DisposalFailureWorld>((_, _) => throw new TestJobException(0));
         var handle = Schedule(state, 0, 1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
 
-        Assert.ThrowsExactly<AggregateException>(() => WorldState<DisposalFailureWorld>.Jobs.Complete());
+        Assert.ThrowsExactly<AggregateException>(jobs.Complete);
         handle.Complete();
     }
 
@@ -610,6 +620,7 @@ public sealed class JobHandleTests
     public void World_completion_surfaces_every_unobserved_job_failure()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<MultipleDisposalFailureWorld>();
+        var jobs = WorldState<MultipleDisposalFailureWorld>.Jobs;
         using var firstStarted = new ManualResetEventSlim(false);
         using var releaseFirst = new ManualResetEventSlim(false);
         var firstFailure = new TestJobException(1);
@@ -626,7 +637,7 @@ public sealed class JobHandleTests
         releaseFirst.Set();
         Assert.IsTrue(SpinWait.SpinUntil(() => firstHandle.IsCompleted && secondHandle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing jobs never completed.");
 
-        var exception = Assert.ThrowsExactly<AggregateException>(() => WorldState<MultipleDisposalFailureWorld>.Jobs.Complete());
+        var exception = Assert.ThrowsExactly<AggregateException>(jobs.Complete);
         firstHandle.Complete();
         secondHandle.Complete();
         CollectionAssert.AreEquivalent(new Exception[] { firstFailure, secondFailure }, exception.InnerExceptions.ToArray());
@@ -676,6 +687,17 @@ public sealed class JobHandleTests
         var handle = Schedule(new CallbackJob<FailureRetentionWorld>((_, _) => throw expected), 0, 1);
         Assert.ThrowsExactly<AggregateException>(handle.Complete);
         return weak;
+    }
+
+    /// <summary>Sets <paramref name="release"/> once the group is closing, which a world's disposal does before it waits for the group's jobs.</summary>
+    private static Task ReleaseOnceClosing(JobGroup jobs, ManualResetEventSlim release)
+    {
+        var state = typeof(JobGroup).GetField("_state", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+        return Task.Run(() =>
+        {
+            SpinWait.SpinUntil(() => (int)state.GetValue(jobs)! < 0, TimeSpan.FromSeconds(10));
+            release.Set();
+        });
     }
 
     private static JobHandle Schedule<TWorld>(CallbackJob<TWorld> job, int start, int end, JobWeightHint weight = JobWeightHint.Huge) where TWorld : struct, IWorld =>

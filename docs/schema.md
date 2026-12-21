@@ -151,17 +151,17 @@ public struct MainWorld : IWorld;
 
 - `StarEcs/Ecs/Schema.cs`: the attributes (`ComponentAttribute`, `ComponentGroupAttribute`, `WithComponentAttribute`, `WithGroupAttribute`, `PartOfAttribute`, `TagAttribute`, `WithTagAttribute`, `QueryAttribute`, `VectorizedQueryAttribute`, `WithoutAttribute`, `IfTagAttribute`, `IfNotTagAttribute`) and `IArchetype`.
 - `StarEcs/Ecs/RuntimeSchema.cs`: `RuntimeSchema.Build`, `Builder`, every validation rule, the path and cycle checks, and the id assignment.
-- `StarEcs/Ecs/Columns.cs`: `ComponentLayout`, `ColumnarLayout` (the field rules) and `IColumnarComponent<TSelf, TRef>`.
+- `StarEcs/Ecs/Columns.cs`: `ComponentLayout`, `ColumnarLayout` (the field rules), `IColumnarComponent<TSelf, TRef>` and `IColumnarReadOnlyRef<TSelf>`, which a generated `ReadOnlyRef` implements so a columnar spawn hook can be given its view.
 - `StarEcs/Ecs/Ecs.cs`: `IWorld`, `Ecs.CreateWorld`, `WorldLifetime<TWorld>` and `WorldState<TWorld>`.
 - `StarEcs/Ecs/ComponentDestructor.cs`: `IComponentDestructor` and `IColumnarDestructor<TRef>`.
-- `StarEcs/Ecs/SpawnHooks.cs`: the component, columnar and archetype validator and spawned interfaces, whose forms `RuntimeSchema` checks.
+- `StarEcs/Ecs/SpawnHooks.cs`: the component, columnar and archetype validator and spawned interfaces, and `SpawnHookLayout`, the rules `RuntimeSchema` checks for them.
 - `StarEcs.Generators/EcsAnalyzer.cs`: the membership proof and the query diagnostics.
 - `StarEcs.Generators/Diagnostics.cs`: the `SECS` descriptors.
 - `StarEcs.Generators/MembershipIndex.cs`: the membership index the analyzer builds from the compiling assembly and its references.
 
 ## Testing
 
-- `StarEcs.Tests/Ecs/RuntimeSchemaTest.cs`, `RuntimeSchemaTest.Columnar.cs` and `RuntimeSchemaTest.Tags.cs` cover the role, path, cycle and columnar rules, with fixtures in `RuntimeSchemaTest.Fixtures.cs`.
+- `StarEcs.Tests/Ecs/RuntimeSchemaTest.cs`, `RuntimeSchemaTest.Columnar.cs`, `RuntimeSchemaTest.Tags.cs` and `RuntimeSchemaTest.SpawnHooks.cs` cover the role, path, cycle, columnar and spawn hook rules, with fixtures in `RuntimeSchemaTest.Fixtures.cs`.
 - `StarEcs.Tests/Ecs/ArchetypeIdTest.cs` and `WorldIdTest.cs` cover id assignment. `WorldLifetimeTest.cs` and `IWorldTest.cs` cover world lifetimes and the marker constraint.
 - `StarEcs.Tests/Ecs/ColumnarSchema.cs` and `ColumnarAccessTest.cs` cover columnar declarations.
 - `StarEcs.Generators.Tests/EcsAnalyzerTest.cs` and `EcsAnalyzerTest.Tags.cs` cover the membership proof and the diagnostics.

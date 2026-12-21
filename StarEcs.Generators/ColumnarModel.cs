@@ -111,7 +111,7 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
     {
         const string unsafeType = "global::System.Runtime.CompilerServices.Unsafe";
         AppendLine(source, indent, "/// <summary>One entity's " + EscapeXml(Component) + " in its columns, for per-entity queries and bare access (columnar components spec C3).</summary>");
-        AppendLine(source, indent, "public readonly ref struct " + name);
+        AppendLine(source, indent, "public readonly ref struct " + name + (writable ? string.Empty : " : global::StarEcs.IColumnarReadOnlyRef<" + name + ">"));
         AppendLine(source, indent++, "{");
         foreach (var column in Columns)
         {
@@ -174,6 +174,8 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
             source.AppendLine();
             AppendLine(source, indent, "public static implicit operator ReadOnlyRef(Ref view) => new(" +
                 string.Join(", ", Columns.Select(static column => "in view." + EcsGenerator.EscapeIdentifier(column.Name))) + ");");
+            source.AppendLine();
+            AppendLine(source, indent, "static ReadOnlyRef global::StarEcs.IColumnarReadOnlyRef<ReadOnlyRef>.Create(global::StarEcs.ColumnSlot slot) => new(slot);");
         }
 
         AppendLine(source, --indent, "}");

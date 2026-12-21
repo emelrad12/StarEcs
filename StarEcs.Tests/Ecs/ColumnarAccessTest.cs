@@ -13,7 +13,7 @@ public class ColumnarAccessTest
         public void Of_EachHandle_ReachesTheSameSlotsColumns()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SlotWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, ColumnarShip>();
+            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, ColumnarShip>().Commit();
 
             ColumnarBody.Of(ship).X = 2.5;
             ColumnarBody.Of((Entity<SlotWorld>)ship).Name = "seen";
@@ -29,8 +29,8 @@ public class ColumnarAccessTest
         public void Of_TwoEntities_ReachesEachOnesOwnSlot()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TwoWorld>();
-            var first = global::StarEcs.Ecs.Spawn<TwoWorld, ColumnarShip>();
-            var second = global::StarEcs.Ecs.Spawn<TwoWorld, ColumnarShip>();
+            var first = global::StarEcs.Ecs.Spawn<TwoWorld, ColumnarShip>().Commit();
+            var second = global::StarEcs.Ecs.Spawn<TwoWorld, ColumnarShip>().Commit();
 
             ColumnarBody.Of(first).Mass = 1;
             ColumnarBody.Of(second).Mass = 2;
@@ -43,7 +43,7 @@ public class ColumnarAccessTest
         public void Of_ArchetypeLackingTheComponent_ThrowsNamingItThroughTheRuntimeCheckedHandles()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var rock = global::StarEcs.Ecs.Spawn<LacksWorld, ColumnarRock>();
+            var rock = global::StarEcs.Ecs.Spawn<LacksWorld, ColumnarRock>().Commit();
 
             StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => ColumnarBody.Of((Entity<LacksWorld>)rock)).Message, nameof(ColumnarBody));
             StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => ColumnarBody.Of((Entity)rock)).Message, nameof(ColumnarBody));
@@ -62,7 +62,7 @@ public class ColumnarAccessTest
         public void Load_AfterStore_ReturnsTheStoredValueThroughBothViews()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<ValueWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<ValueWorld, ColumnarShip>();
+            var ship = global::StarEcs.Ecs.Spawn<ValueWorld, ColumnarShip>().Commit();
             var value = new ColumnarBody { X = 1, Y = 2, Mass = 3, Name = "whole", Flags = 4, Pair = new ColumnarPair { A = 5, B = 6 } };
 
             ColumnarBody.Of(ship).Store(value);
@@ -91,8 +91,8 @@ public class ColumnarAccessTest
         public void Has_ColumnarComponent_AnswersByArchetypeThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<HasWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<HasWorld, ColumnarShip>();
-            var rock = global::StarEcs.Ecs.Spawn<HasWorld, ColumnarRock>();
+            var ship = global::StarEcs.Ecs.Spawn<HasWorld, ColumnarShip>().Commit();
+            var rock = global::StarEcs.Ecs.Spawn<HasWorld, ColumnarRock>().Commit();
 
             Assert.IsTrue(Access.Has<Entity<HasWorld, ColumnarShip>, ColumnarBody>(ship));
             Assert.IsTrue(Access.Has<Entity<HasWorld>, ColumnarBody>(ship));
@@ -106,7 +106,7 @@ public class ColumnarAccessTest
         public void SetThenRead_ColumnarComponent_ScattersAndGathersThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<ValueWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<ValueWorld, ColumnarShip>();
+            var ship = global::StarEcs.Ecs.Spawn<ValueWorld, ColumnarShip>().Commit();
 
             Access.Set<Entity<ValueWorld, ColumnarShip>, ColumnarBody>(ship, new ColumnarBody { X = 1 });
             Assert.AreEqual(1.0, ColumnarBody.Of(ship).X);
@@ -121,7 +121,7 @@ public class ColumnarAccessTest
         public void SetAndRead_ArchetypeLackingTheComponent_ThrowNamingItThroughTheRuntimeCheckedHandles()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var rock = global::StarEcs.Ecs.Spawn<LacksWorld, ColumnarRock>();
+            var rock = global::StarEcs.Ecs.Spawn<LacksWorld, ColumnarRock>().Commit();
             Entity<LacksWorld> worldHandle = rock;
             Entity plain = rock;
 
@@ -133,7 +133,7 @@ public class ColumnarAccessTest
         public void Get_ColumnarComponentReachedGenerically_ThrowsPointingAtSetReadAndOfThroughEveryHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GetWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<GetWorld, ColumnarShip>();
+            var ship = global::StarEcs.Ecs.Spawn<GetWorld, ColumnarShip>().Commit();
             Entity<GetWorld> worldHandle = ship;
             Entity plain = ship;
 

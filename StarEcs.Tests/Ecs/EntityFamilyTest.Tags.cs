@@ -19,7 +19,7 @@ public partial class EntityFamilyTest
         public void ArchetypeHasTag_TagOfTheArchetype_ReturnsTrueForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<MemberWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<MemberWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<MemberWorld, GameShip>().Commit();
 
             Assert.IsTrue(TagFamily.ArchetypeHasTag<Entity<MemberWorld, GameShip>, ModTargeted>(ship));
             Assert.IsTrue(TagFamily.ArchetypeHasTag<Entity<MemberWorld>, ModTargeted>(ship));
@@ -30,7 +30,7 @@ public partial class EntityFamilyTest
         public void ArchetypeHasTag_TagTheArchetypeLacks_ReturnsFalseForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
 
             Assert.IsFalse(TagFamily.ArchetypeHasTag<Entity<LacksWorld, GameWall>, GameDocked>(wall));
             Assert.IsFalse(TagFamily.ArchetypeHasTag<Entity<LacksWorld>, GameDocked>(wall));
@@ -41,7 +41,7 @@ public partial class EntityFamilyTest
         public void ArchetypeHasTag_TypeThatIsNoTag_ReturnsFalseForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<NoTagWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<NoTagWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<NoTagWorld, GameShip>().Commit();
 
             Assert.IsFalse(TagFamily.ArchetypeHasTag<Entity<NoTagWorld, GameShip>, GameHealth>(ship));
             Assert.IsFalse(TagFamily.ArchetypeHasTag<Entity<NoTagWorld>, GameHealth>(ship));
@@ -74,7 +74,7 @@ public partial class EntityFamilyTest
         public void HasTag_SetAndClearedThroughOneHandle_IsSeenThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SharedWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<SharedWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<SharedWorld, GameShip>().Commit();
             Entity<SharedWorld> worldHandle = ship;
             Entity plain = ship;
 
@@ -93,7 +93,7 @@ public partial class EntityFamilyTest
         public void HasTag_TagTheArchetypeLacks_ThrowsNamingItForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
 
             AssertNamesTagAndArchetype(Assert.ThrowsExactly<InvalidOperationException>(() => TagFamily.HasTag<Entity<LacksWorld, GameWall>, GameDocked>(wall)));
             AssertNamesTagAndArchetype(Assert.ThrowsExactly<InvalidOperationException>(() => TagFamily.HasTag<Entity<LacksWorld>, GameDocked>(wall)));
@@ -104,7 +104,7 @@ public partial class EntityFamilyTest
         public void HasTag_DefaultHandle_ThrowsForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DefaultWorld>();
-            global::StarEcs.Ecs.Spawn<DefaultWorld, GameShip>();
+            global::StarEcs.Ecs.Spawn<DefaultWorld, GameShip>().Commit();
 
             Assert.ThrowsExactly<InvalidOperationException>(() => TagFamily.HasTag<Entity<DefaultWorld, GameShip>, GameDocked>(default));
             Assert.ThrowsExactly<InvalidOperationException>(() => TagFamily.HasTag<Entity<DefaultWorld>, GameDocked>(default));
@@ -115,7 +115,7 @@ public partial class EntityFamilyTest
         public void HasTag_SlotOutsideTheTagArray_ThrowsIndexOutOfRangeForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<RangeWorld>();
-            global::StarEcs.Ecs.Spawn<RangeWorld, GameShip>();
+            global::StarEcs.Ecs.Spawn<RangeWorld, GameShip>().Commit();
             var outside = new Entity<RangeWorld, GameShip>(OutsideSlot, 1);
 
             Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.HasTag<Entity<RangeWorld, GameShip>, GameDocked>(outside));
@@ -145,9 +145,9 @@ public partial class EntityFamilyTest
         public void SetTag_OneTag_SetsOnlyThatTagThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<OnlyWorld>();
-            var typed = global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>();
-            var worldEntity = global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>();
-            var plainEntity = global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>();
+            var typed = global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>().Commit();
+            var worldEntity = global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>().Commit();
+            var plainEntity = global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>().Commit();
 
             TagFamily.SetTag<Entity<OnlyWorld, GameShip>, ModShieldsUp>(typed);
             TagFamily.SetTag<Entity<OnlyWorld>, ModShieldsUp>(worldEntity);
@@ -166,7 +166,7 @@ public partial class EntityFamilyTest
         public void SetTag_AlreadySetTag_LeavesItSet()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TwiceWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<TwiceWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<TwiceWorld, GameShip>().Commit();
 
             TagFamily.SetTag<Entity<TwiceWorld, GameShip>, GameDocked>(ship);
             TagFamily.SetTag<Entity<TwiceWorld, GameShip>, GameDocked>(ship);
@@ -178,7 +178,7 @@ public partial class EntityFamilyTest
         public void SetTag_DefaultHandle_ThrowsAndLeavesSlotZeroUntagged()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DefaultWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<DefaultWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<DefaultWorld, GameShip>().Commit();
             Assert.AreEqual(0, ship.Slot);
 
             Assert.ThrowsExactly<InvalidOperationException>(() => TagFamily.SetTag<Entity<DefaultWorld, GameShip>, GameDocked>(default));
@@ -192,7 +192,7 @@ public partial class EntityFamilyTest
         public void SetTag_SlotOutsideTheTagArray_ThrowsAndWritesNothing()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<RangeWorld>();
-            global::StarEcs.Ecs.Spawn<RangeWorld, GameShip>();
+            global::StarEcs.Ecs.Spawn<RangeWorld, GameShip>().Commit();
             var outside = new Entity<RangeWorld, GameShip>(OutsideSlot, 1);
 
             Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity<RangeWorld, GameShip>, GameDocked>(outside));
@@ -206,7 +206,7 @@ public partial class EntityFamilyTest
         public void SetTag_TagTheArchetypeLacks_ThrowsForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
 
             Assert.ThrowsExactly<InvalidOperationException>(() => TagFamily.SetTag<Entity<LacksWorld, GameWall>, GameDocked>(wall));
             Assert.ThrowsExactly<InvalidOperationException>(() => TagFamily.SetTag<Entity<LacksWorld>, GameDocked>(wall));
@@ -231,7 +231,7 @@ public partial class EntityFamilyTest
         public void ClearTag_SetTags_ClearsOnlyThatTagThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<OnlyWorld>();
-            var ships = new[] { global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>(), global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>(), global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>() };
+            var ships = new[] { global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>().Commit(), global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>().Commit(), global::StarEcs.Ecs.Spawn<OnlyWorld, GameShip>().Commit() };
             foreach (var ship in ships)
             {
                 TagFamily.SetTag<Entity<OnlyWorld, GameShip>, GameDocked>(ship);
@@ -253,7 +253,7 @@ public partial class EntityFamilyTest
         public void ClearTag_AlreadyClearTag_LeavesItClear()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TwiceWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<TwiceWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<TwiceWorld, GameShip>().Commit();
 
             TagFamily.ClearTag<Entity<TwiceWorld, GameShip>, GameDocked>(ship);
 
@@ -340,7 +340,7 @@ public partial class EntityFamilyTest
 
         /// <summary>64 ships in slots 0 to 63, which share the first word of every tag array.</summary>
         private static Entity<TWorld, GameShip>[] SpawnWord<TWorld>() where TWorld : struct, IWorld =>
-            [.. Enumerable.Range(0, Neighbours).Select(_ => global::StarEcs.Ecs.Spawn<TWorld, GameShip>())];
+            [.. Enumerable.Range(0, Neighbours).Select(_ => global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit())];
 
         private readonly struct SetWorld : IWorld;
 

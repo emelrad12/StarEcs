@@ -38,12 +38,12 @@ public sealed class StorageLayoutTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
 
-        global::StarEcs.Ecs.Spawn<GrowthWorld, StorageArchetype>();
+        global::StarEcs.Ecs.Spawn<GrowthWorld, StorageArchetype>().Commit();
         AssertStorageCapacity<GrowthWorld>(256);
 
         for (var index = 1; index < 257; index++)
         {
-            global::StarEcs.Ecs.Spawn<GrowthWorld, StorageArchetype>();
+            global::StarEcs.Ecs.Spawn<GrowthWorld, StorageArchetype>().Commit();
         }
 
         AssertStorageCapacity<GrowthWorld>(512);
@@ -55,7 +55,7 @@ public sealed class StorageLayoutTests
     public void First_live_generation_is_one_and_zero_marks_a_destroyed_slot()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<GenerationWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<GenerationWorld, StorageArchetype>();
+        var entity = global::StarEcs.Ecs.Spawn<GenerationWorld, StorageArchetype>().Commit();
 
         Assert.AreEqual(0, entity.Slot);
         Assert.AreEqual(1u, entity.Generation);
@@ -74,10 +74,10 @@ public sealed class StorageLayoutTests
         using var world = global::StarEcs.Ecs.CreateWorld<ResetWorld>();
         for (var index = 0; index < 256; index++)
         {
-            global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
+            global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>().Commit();
         }
 
-        var stale = global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
+        var stale = global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>().Commit();
         ref var scalar = ref stale.Get<ScalarComponent>();
         ref var managed = ref stale.Get<ManagedReferenceComponent>();
         scalar.Value = 42;
@@ -85,7 +85,7 @@ public sealed class StorageLayoutTests
         managed.Values = [1, 2, 3];
 
         global::StarEcs.Ecs.Destroy(stale);
-        var replacement = global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>();
+        var replacement = global::StarEcs.Ecs.Spawn<ResetWorld, StorageArchetype>().Commit();
 
         Assert.AreEqual(stale.Slot, replacement.Slot);
         Assert.AreNotEqual(stale.Generation, replacement.Generation);
@@ -98,14 +98,14 @@ public sealed class StorageLayoutTests
     public void Free_slots_are_reused_in_lifo_order_before_used_length_grows()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ReuseWorld>();
-        var first = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>();
-        global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>();
-        var third = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>();
+        var first = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>().Commit();
+        global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>().Commit();
+        var third = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.Destroy(first);
         global::StarEcs.Ecs.Destroy(third);
 
-        var firstReuse = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>();
-        var secondReuse = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>();
+        var firstReuse = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>().Commit();
+        var secondReuse = global::StarEcs.Ecs.Spawn<ReuseWorld, StorageArchetype>().Commit();
 
         Assert.AreEqual(third.Slot, firstReuse.Slot);
         Assert.AreEqual(first.Slot, secondReuse.Slot);
@@ -117,9 +117,9 @@ public sealed class StorageLayoutTests
     public void Reused_slot_invalidates_the_stale_handle()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<StaleWorld>();
-        var stale = global::StarEcs.Ecs.Spawn<StaleWorld, StorageArchetype>();
+        var stale = global::StarEcs.Ecs.Spawn<StaleWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.Destroy(stale);
-        var replacement = global::StarEcs.Ecs.Spawn<StaleWorld, StorageArchetype>();
+        var replacement = global::StarEcs.Ecs.Spawn<StaleWorld, StorageArchetype>().Commit();
 
         Assert.AreEqual(stale.Slot, replacement.Slot);
         Assert.AreNotEqual(stale.Generation, replacement.Generation);
@@ -132,7 +132,7 @@ public sealed class StorageLayoutTests
     public void Dead_and_out_of_range_handles_are_rejected()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<InvalidWorld>();
-        var dead = global::StarEcs.Ecs.Spawn<InvalidWorld, StorageArchetype>();
+        var dead = global::StarEcs.Ecs.Spawn<InvalidWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.Destroy(dead);
 
         Assert.ThrowsExactly<InvalidEntityException>(() => global::StarEcs.Ecs.Destroy(dead));
@@ -144,12 +144,12 @@ public sealed class StorageLayoutTests
     public void Generation_wrap_retires_the_slot_instead_of_reusing_generation_zero()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<WrapWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<WrapWorld, StorageArchetype>();
+        var entity = global::StarEcs.Ecs.Spawn<WrapWorld, StorageArchetype>().Commit();
         ArchetypeState<WrapWorld, StorageArchetype>.Generations[entity.Slot] = uint.MaxValue;
         var wrapped = new Entity<WrapWorld, StorageArchetype>(entity.Slot, uint.MaxValue);
 
         global::StarEcs.Ecs.Destroy(wrapped);
-        var next = global::StarEcs.Ecs.Spawn<WrapWorld, StorageArchetype>();
+        var next = global::StarEcs.Ecs.Spawn<WrapWorld, StorageArchetype>().Commit();
 
         Assert.AreEqual(0u, ArchetypeState<WrapWorld, StorageArchetype>.Generations[wrapped.Slot]);
         Assert.AreEqual(1, next.Slot);
@@ -161,8 +161,8 @@ public sealed class StorageLayoutTests
     public void Active_count_changes_while_used_length_remains_a_high_water_mark()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<CountWorld>();
-        global::StarEcs.Ecs.Spawn<CountWorld, StorageArchetype>();
-        var second = global::StarEcs.Ecs.Spawn<CountWorld, StorageArchetype>();
+        global::StarEcs.Ecs.Spawn<CountWorld, StorageArchetype>().Commit();
+        var second = global::StarEcs.Ecs.Spawn<CountWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.Destroy(second);
 
         Assert.AreEqual(1, ArchetypeState<CountWorld, StorageArchetype>.ActiveCount);

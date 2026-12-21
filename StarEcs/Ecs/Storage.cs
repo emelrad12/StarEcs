@@ -18,6 +18,14 @@ internal static class ArchetypeState<TWorld, TArchetype> where TWorld : struct, 
     internal static FreeSlot[] FreeSlots = Array.Empty<FreeSlot>();
     internal static int FreeSlotCount;
     internal static uint[] Generations = Array.Empty<uint>();
+
+    // The generation each open reservation will commit, per slot, or 0 when the slot is not reserved. A reserved slot keeps generation 0 and a clear alive
+    // bit, so only this array tells an open reservation from a closed one.
+    internal static uint[] Reserved = Array.Empty<uint>();
+
+    // Direct reservations opened and not yet committed or aborted. Structural operations on an archetype are exclusive, so a plain int suffices.
+    internal static int OpenReservations;
+
     // Last issued generation across completed lifetimes; uint.MaxValue permanently retires a slot.
     internal static uint[] GenerationHistory = Array.Empty<uint>();
     internal static int UsedLength;
@@ -43,10 +51,8 @@ internal readonly record struct FreeSlot(int Slot, uint NextGeneration);
 /// <summary>One component's array, or columns, for one archetype in one world. Its archetype's storage calls it for every structural change.</summary>
 internal abstract class ComponentStorage<TWorld> where TWorld : struct, IWorld
 {
-    /// <summary>The component's storage grown to <paramref name="capacity"/>, allocated but not yet published, which <see cref="Publish"/> takes.</summary>
-    internal abstract object Copy(int capacity);
-
-    internal abstract void Publish(object items);
+    /// <summary>Replaces the component's storage with one of <paramref name="capacity"/> slots holding the same values, and publishes it to every reader.</summary>
+    internal abstract void Grow(int capacity);
 
     internal abstract void Reset(int slot);
 
@@ -71,14 +77,12 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
         ArchetypeTable<TComponent, TComponent[]>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, items);
     }
 
-    internal override object Copy(int capacity) => StorageArrays.Copy(ComponentArray<TWorld, TArchetype, TComponent>.Items, capacity);
-
-    internal override void Publish(object items)
+    internal override void Grow(int capacity)
     {
-        var typed = (TComponent[])items;
-        ComponentArray<TWorld, TArchetype, TComponent>.Items = typed;
-        ArchetypeTable<TWorld, TComponent, TComponent[]>.Publish(_archetypeId, typed);
-        ArchetypeTable<TComponent, TComponent[]>.Publish(_worldId, _archetypeId, typed);
+        TComponent[] items = StorageArrays.Copy(ComponentArray<TWorld, TArchetype, TComponent>.Items, capacity);
+        ComponentArray<TWorld, TArchetype, TComponent>.Items = items;
+        ArchetypeTable<TWorld, TComponent, TComponent[]>.Publish(_archetypeId, items);
+        ArchetypeTable<TComponent, TComponent[]>.Publish(_worldId, _archetypeId, items);
     }
 
     internal override void Reset(int slot) => ComponentArray<TWorld, TArchetype, TComponent>.Items[slot] = default;
@@ -96,10 +100,17 @@ internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : Compone
 /// One archetype's storage in one world, built from the runtime schema when the world is created. Structural operations go through it; queries and bare
 /// component access read the closed static arrays directly.
 /// </summary>
-internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors, TagStorage<TWorld>[] tags)
+internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors, TagStorage<TWorld>[] tags,
+    SpawnValidatorInvoker<TWorld>[] validators, SpawnedInvoker<TWorld>[] spawned)
     where TWorld : struct, IWorld
 {
     internal int Id { get; } = id;
+
+    /// <summary>One invoker per component validator and one for the archetype's own; empty when there are none, which keeps commits on the plain path.</summary>
+    internal SpawnValidatorInvoker<TWorld>[] Validators { get; } = validators;
+
+    /// <summary>One invoker per component <c>OnSpawned</c> hook and one for the archetype's own; empty when there are none.</summary>
+    internal SpawnedInvoker<TWorld>[] Spawned { get; } = spawned;
 
     protected ComponentStorage<TWorld>[] Components { get; } = components;
 
@@ -124,8 +135,20 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
     /// <summary>The generation of the entity in a used slot, or 0 when the slot is free.</summary>
     internal abstract uint GetGeneration(int slot);
 
-    /// <summary>Spawns an entity into a free slot, growing the arrays when none is free, for a direct spawn and a replay alike.</summary>
-    internal abstract (int Slot, uint Generation) SpawnSlot();
+    /// <summary>Direct reservations of this archetype that are still open.</summary>
+    internal abstract int OpenReservations { get; }
+
+    /// <summary>
+    /// Takes a free slot and the generation its next entity gets, growing the arrays when none is free, for a direct reservation and a replayed spawn alike.
+    /// The slot stays vacant: generation 0, alive bit clear, not counted as active.
+    /// </summary>
+    internal abstract (int Slot, uint Generation) TakeSlot();
+
+    /// <summary>Makes the entity in a taken slot alive with <paramref name="generation"/>. The caller has run the validators.</summary>
+    internal abstract void Activate(int slot, uint generation);
+
+    /// <summary>Resets a taken slot and frees it with the generation after <paramref name="generation"/>, so a kept handle never matches a later occupant.</summary>
+    internal abstract void FreeVacant(int slot, uint generation);
 
     /// <summary>Frees a live slot, growing the free-slot list as needed. The caller checks liveness and runs destructors first.</summary>
     internal abstract void DestroyDirect(int slot, uint generation);
@@ -133,14 +156,17 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
     internal abstract void Clear();
 }
 
-internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors, TagStorage<TWorld>[] tags)
-    : ArchetypeStorage<TWorld>(id, components, destructors, tags)
+internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStorage<TWorld>[] components, DestructorInvoker<TWorld>[] destructors, TagStorage<TWorld>[] tags,
+    SpawnValidatorInvoker<TWorld>[] validators, SpawnedInvoker<TWorld>[] spawned)
+    : ArchetypeStorage<TWorld>(id, components, destructors, tags, validators, spawned)
     where TWorld : struct, IWorld
     where TArchetype : struct, IArchetype
 {
     internal override int ActiveCount => ArchetypeState<TWorld, TArchetype>.ActiveCount;
 
     internal override int UsedLength => ArchetypeState<TWorld, TArchetype>.UsedLength;
+
+    internal override int OpenReservations => ArchetypeState<TWorld, TArchetype>.OpenReservations;
 
     internal override void ExecuteRange<TJob>(TJob job, int start, int end) => job.ExecuteRange<TArchetype>(Id, start, end);
 
@@ -150,16 +176,10 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
     internal override uint GetGeneration(int slot) => Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]);
 
-    internal Entity<TWorld, TArchetype> SpawnDirect()
-    {
-        var (slot, generation) = SpawnSlot();
-        return new(slot, generation);
-    }
-
     /// <inheritdoc />
-    /// <remarks>A freed slot was reset when its entity was destroyed, and a new slot is still default, so neither is reset here.</remarks>
+    /// <remarks>A freed slot was reset when its entity was destroyed or its reservation aborted, and a new slot is still default, so neither is reset here.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal override (int Slot, uint Generation) SpawnSlot()
+    internal override (int Slot, uint Generation) TakeSlot()
     {
         int slot;
         uint generation;
@@ -181,29 +201,42 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
             while (generation == 0);
         }
 
+        return (slot, generation);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal override void Activate(int slot, uint generation)
+    {
         Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], generation);
         TagBits.SetUnsynchronized(ArchetypeState<TWorld, TArchetype>.AliveWords, slot);
         ArchetypeState<TWorld, TArchetype>.ActiveCount++;
-        return (slot, generation);
+    }
+
+    internal override void FreeVacant(int slot, uint generation)
+    {
+        ResetSlot(slot);
+        Free(slot, generation);
     }
 
     internal override void DestroyDirect(int slot, uint generation)
     {
-        // A generation that would wrap to 0 retires the slot instead of freeing it. The free-slot list grows before anything changes.
-        var nextGeneration = generation + 1;
-        var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
-        if (nextGeneration != 0 && count == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length)
-            Array.Resize(ref ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, count * 2));
-
         ResetSlot(slot);
         TagBits.ClearUnsynchronized(ArchetypeState<TWorld, TArchetype>.AliveWords, slot);
         Volatile.Write(ref ArchetypeState<TWorld, TArchetype>.Generations[slot], 0);
         ArchetypeState<TWorld, TArchetype>.ActiveCount--;
-        if (nextGeneration != 0)
-        {
-            ArchetypeState<TWorld, TArchetype>.FreeSlots[count] = new(slot, nextGeneration);
-            ArchetypeState<TWorld, TArchetype>.FreeSlotCount = count + 1;
-        }
+        Free(slot, generation);
+    }
+
+    /// <summary>Pushes a vacant slot onto the free stack with the generation after <paramref name="generation"/>, or retires it when that would wrap to 0.</summary>
+    private static void Free(int slot, uint generation)
+    {
+        var nextGeneration = generation + 1;
+        if (nextGeneration == 0) return;
+
+        var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
+        if (count == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length) Array.Resize(ref ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, count * 2));
+        ArchetypeState<TWorld, TArchetype>.FreeSlots[count] = new(slot, nextGeneration);
+        ArchetypeState<TWorld, TArchetype>.FreeSlotCount = count + 1;
     }
 
     internal override void Clear()
@@ -233,34 +266,39 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         }
 
         ArchetypeState<TWorld, TArchetype>.ActiveCount = 0;
+        ArchetypeState<TWorld, TArchetype>.OpenReservations = 0;
+        ArchetypeState<TWorld, TArchetype>.Reserved = Array.Empty<uint>();
         ArchetypeState<TWorld, TArchetype>.FreeSlots = Array.Empty<FreeSlot>();
         ArchetypeState<TWorld, TArchetype>.FreeSlotCount = 0;
         ArchetypeState<TWorld, TArchetype>.Generations = Array.Empty<uint>();
         ArchetypeState<TWorld, TArchetype>.UsedLength = 0;
     }
 
+    /// <summary>
+    /// Grows every array of the archetype to fit <paramref name="requiredCapacity"/> slots, one array at a time. An exception partway, such as running out of
+    /// memory, leaves the arrays inconsistent, so it faults the world; growth does not stage its arrays to stay all-or-nothing.
+    /// </summary>
     private void EnsureCapacity(int requiredCapacity)
     {
         var capacity = GetGrowthCapacity(requiredCapacity);
         if (capacity == 0) return;
 
-        // Every array is allocated before any is published, so a failed allocation publishes nothing (core design, atomic operations).
-        var generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
-        var components = new object[Components.Length];
-        for (var index = 0; index < components.Length; index++) components[index] = Components[index].Copy(capacity);
-
-        // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order (entity tags spec P13).
-        var wordCount = TagBits.WordCount(capacity);
-        var alive = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.AliveWords, wordCount);
-        var zero = new ulong[wordCount];
-        var tags = new ulong[Tags.Length][];
-        for (var index = 0; index < tags.Length; index++) tags[index] = Tags[index].Copy(wordCount);
-
-        ArchetypeState<TWorld, TArchetype>.Generations = generations;
-        for (var index = 0; index < components.Length; index++) Components[index].Publish(components[index]);
-        ArchetypeState<TWorld, TArchetype>.AliveWords = alive;
-        ArchetypeState<TWorld, TArchetype>.ZeroWords = zero;
-        for (var index = 0; index < tags.Length; index++) Tags[index].Publish(tags[index]);
+        try
+        {
+            // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order (entity tags spec P13).
+            var wordCount = TagBits.WordCount(capacity);
+            ArchetypeState<TWorld, TArchetype>.Generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
+            ArchetypeState<TWorld, TArchetype>.Reserved = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Reserved, capacity);
+            foreach (var component in Components) component.Grow(capacity);
+            ArchetypeState<TWorld, TArchetype>.AliveWords = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.AliveWords, wordCount);
+            ArchetypeState<TWorld, TArchetype>.ZeroWords = new ulong[wordCount];
+            foreach (var tag in Tags) tag.Grow(wordCount);
+        }
+        catch (Exception exception)
+        {
+            WorldState<TWorld>.Fault(exception);
+            throw;
+        }
     }
 
     private void ResetSlot(int slot)
@@ -313,7 +351,7 @@ internal static class UntypedStorage<TWorld> where TWorld : struct, IWorld
     internal static void Destroy(int archetypeId, int slot, uint generation)
     {
         WorldState<TWorld>.ThrowIfInactive();
-        Destruction<TWorld>.ThrowIfRunning();
+        WorldGuard<TWorld>.ThrowIfEntered();
         // A none handle names no archetype, so it is rejected before its archetype id is used.
         if (generation == 0) throw new InvalidEntityException();
         ArchetypeStorage<TWorld> storage = WorldState<TWorld>.GetStorage(archetypeId);
@@ -322,22 +360,74 @@ internal static class UntypedStorage<TWorld> where TWorld : struct, IWorld
     }
 }
 
+/// <summary>Direct spawns and destroys of one archetype: the paths behind <see cref="Ecs.Spawn{TWorld, TArchetype}"/> and the typed handle's destroy.</summary>
 internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
-    internal static Entity<TWorld, TArchetype> Spawn()
+    internal static SpawnReservation<TWorld, TArchetype> Reserve()
     {
         WorldState<TWorld>.ThrowIfInactive();
-        Destruction<TWorld>.ThrowIfRunning();
-        return WorldState<TWorld>.GetStorage<TArchetype>().SpawnDirect();
+        WorldGuard<TWorld>.ThrowIfEntered();
+        var (slot, generation) = WorldState<TWorld>.GetStorage<TArchetype>().TakeSlot();
+        ArchetypeState<TWorld, TArchetype>.Reserved[slot] = generation;
+        ArchetypeState<TWorld, TArchetype>.OpenReservations++;
+        return new(slot, generation);
+    }
+
+    /// <summary>
+    /// Validates the reserved entity, then makes it alive and runs its <c>OnSpawned</c> hooks. A failed validation aborts the reservation and throws
+    /// <see cref="SpawnValidationException"/>; a validator that throws leaves the reservation open for its <c>Dispose</c> to abort.
+    /// </summary>
+    internal static Entity<TWorld, TArchetype> Commit(int slot, uint generation)
+    {
+        WorldState<TWorld>.ThrowIfInactive();
+        WorldGuard<TWorld>.ThrowIfEntered();
+        var storage = WorldState<TWorld>.GetStorage<TArchetype>();
+        if (!IsReserved(slot, generation)) throw new InvalidOperationException("The spawn reservation is not open: it was committed or aborted, or never opened.");
+
+        var entity = new Entity<TWorld>(storage.Id, slot, generation);
+        if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures)
+        {
+            Abort(storage, slot, generation);
+            throw new SpawnValidationException(failures);
+        }
+
+        ArchetypeState<TWorld, TArchetype>.Reserved[slot] = 0;
+        ArchetypeState<TWorld, TArchetype>.OpenReservations--;
+        storage.Activate(slot, generation);
+        if (storage.Spawned.Length != 0) SpawnHooks<TWorld>.RunSpawned(storage, entity);
+        return new(slot, generation);
+    }
+
+    /// <summary>
+    /// Aborts the reservation if it is still open. After a commit, and on a world that is no longer active or is faulted, it does nothing, so a <c>using</c>
+    /// block never hides the error it unwinds from.
+    /// </summary>
+    internal static void Dispose(int slot, uint generation)
+    {
+        if (WorldState<TWorld>.IsUsable && IsReserved(slot, generation)) Abort(WorldState<TWorld>.GetStorage<TArchetype>(), slot, generation);
     }
 
     internal static void Destroy(Entity<TWorld, TArchetype> entity)
     {
         WorldState<TWorld>.ThrowIfInactive();
-        Destruction<TWorld>.ThrowIfRunning();
+        WorldGuard<TWorld>.ThrowIfEntered();
         var storage = WorldState<TWorld>.GetStorage<TArchetype>();
         if (!storage.IsAlive(entity.Slot, entity.Generation)) throw new InvalidEntityException();
         Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
+    }
+
+    /// <summary>Whether the slot is reserved for <paramref name="generation"/>, so that reservation is still open.</summary>
+    private static bool IsReserved(int slot, uint generation)
+    {
+        var reserved = ArchetypeState<TWorld, TArchetype>.Reserved;
+        return generation != 0 && (uint)slot < (uint)reserved.Length && reserved[slot] == generation;
+    }
+
+    private static void Abort(ArchetypeStorage<TWorld> storage, int slot, uint generation)
+    {
+        ArchetypeState<TWorld, TArchetype>.Reserved[slot] = 0;
+        ArchetypeState<TWorld, TArchetype>.OpenReservations--;
+        storage.FreeVacant(slot, generation);
     }
 }
 

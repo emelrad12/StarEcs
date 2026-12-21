@@ -105,7 +105,7 @@ internal readonly unsafe struct JobState(ulong id)
 
         data.Failure = new AggregateException(failures.OldestFirst());
         Volatile.Write(ref data.Status, RunningStatus | Failed);
-        group.JobFailed(this);
+        group.JobFailed(this, data.Failure);
     }
 
     /// <summary>
@@ -175,9 +175,6 @@ internal readonly unsafe struct JobState(ulong id)
         Recycle(ref data);
         return true;
     }
-
-    /// <summary>Returns a record that never joined its group, after the group refused it.</summary>
-    internal void ReleaseUnregistered() => Recycle(ref Data);
 
     /// <summary>
     /// Releases the payload, clears the record and advances its generation, from which moment every handle of the job reports it finished; then returns the

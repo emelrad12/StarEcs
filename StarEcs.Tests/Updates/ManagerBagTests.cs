@@ -91,11 +91,11 @@ public sealed class ManagerBagTests
     }
 
     [TestMethod]
-    public void Failed_constructor_disposes_completed_managers()
+    public void Failed_constructor_propagates_without_disposing_completed_managers()
     {
         ClearDisposalOrder();
         Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(ThrowingConstructorManager), typeof(DisposableManager)]));
-        CollectionAssert.AreEqual(new[] { "root" }, DisposalOrder.ToArray());
+        Assert.IsEmpty(DisposalOrder);
     }
 
     private static void ClearDisposalOrder()
