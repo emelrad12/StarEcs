@@ -4,7 +4,12 @@ using StarEcs.UpdateFixtures;
 
 namespace StarEcs.Tests.Updates;
 
+/// <summary>
+/// Ticks share the process-wide scheduler, and a thread waiting for any job runs queued work, which may be another test's update method. Tests here check
+/// which threads run methods, so they run alone.
+/// </summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class UpdateRuntimeTests
 {
     [TestMethod]
