@@ -4,6 +4,7 @@ using System.Runtime.Intrinsics;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
 
@@ -248,16 +249,12 @@ public class ColumnarBenchmarks
     }
 }
 
-/// <summary>Uses <see cref="MultiLaunchSteadyStateConfig"/>'s job and adds effective throughput and comparison against the Ryzen 9 9955HX3D DDR5-5600 peak.</summary>
+/// <summary>Uses <see cref="BenchmarkJobs.SteadyState"/> across three launches and adds effective throughput and comparison against the Ryzen 9 9955HX3D DDR5-5600 peak.</summary>
 public sealed class ColumnarBenchConfig : ManualConfig
 {
     public ColumnarBenchConfig()
     {
-        foreach (var job in new MultiLaunchSteadyStateConfig().GetJobs())
-        {
-            AddJob(job);
-        }
-
+        AddJob(BenchmarkJobs.SteadyState.WithLaunchCount(3));
         AddColumn(new ThroughputColumn());
         AddColumn(new TheoreticalBandwidthColumn());
     }

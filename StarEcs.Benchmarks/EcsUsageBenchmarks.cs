@@ -4,7 +4,7 @@ using StarEcs.Scheduling;
 
 namespace StarEcs.Benchmarks;
 
-[Config(typeof(QuickJobConfig))]
+[Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 [MinColumn]

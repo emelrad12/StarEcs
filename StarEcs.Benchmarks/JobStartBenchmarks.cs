@@ -2,7 +2,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace StarEcs.Benchmarks;
 
-[Config(typeof(QuickJobConfig))]
+[Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 public class HandwrittenJobBenchmarks
@@ -34,7 +34,7 @@ public class HandwrittenJobBenchmarks
     public uint SimpleJob_100_000() => _scenario.Run(SchedulerMode, 100_000);
 }
 
-[Config(typeof(QuickJobConfig))]
+[Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 public class EcsJobBenchmarks
