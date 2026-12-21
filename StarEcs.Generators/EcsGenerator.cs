@@ -107,6 +107,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var components = query.Components;
 
         var jobInterface = query.HasSingleArchetype ? "global::StarEcs.Scheduling.IRangeJob" : "global::StarEcs.IArchetypeRangeJob";
+        AppendLine(source, indent, "[global::StarEcs.Scheduling.JobName(\"" + JobName(query) + "\")]");
         AppendLine(source, indent, "private readonly struct " + stateName + "<TWorld> : " + jobInterface + " where TWorld : struct, global::StarEcs.IWorld");
         AppendLine(source, indent, "{");
         indent++;
@@ -159,6 +160,14 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "}");
         source.AppendLine();
         EmitQueryVisitor(source, indent, query, components, uniforms);
+    }
+
+    /// <summary>The profiler name of a query's job: the declaring type's short name and the method, <c>Manager.Method</c> (scheduler profiler spec D4, P15).</summary>
+    private static string JobName(QueryModel query)
+    {
+        var typeName = query.TypeName.Substring(Math.Max(query.TypeName.LastIndexOf('.'), query.TypeName.LastIndexOf('+')) + 1);
+        var arity = typeName.IndexOf('`');
+        return (arity < 0 ? typeName : typeName.Substring(0, arity)) + "." + query.MethodName;
     }
 
     private static string VisitorName(QueryModel query) => "__StarEcs" + query.MethodName + "Visitor";

@@ -269,6 +269,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         EnqueueConcurrentOrRun(item);
     }
 
+    /// <summary>Runs one range and completes it, timing it as a <see cref="ProfileEventKind.Range"/> event when a worker records (scheduler profiler spec D2).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(SchedulerWorkItem item)
     {
@@ -279,13 +280,22 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         }
 
         Exception? failure = null;
+        var job = new JobState(unchecked((ulong)item.Context));
+        var profile = SchedulerProfiler.Begin();
         try
         {
-            if (item.StealPollInterval == 0) item.Execute();
-            else ExecuteStealable(item);
+            try
+            {
+                if (item.StealPollInterval == 0) item.Execute();
+                else ExecuteStealable(item);
+            }
+            finally
+            {
+                if (profile.IsActive) profile.End(ProfileEventKind.Range, job.NameId);
+            }
         }
         catch (Exception exception) { failure = exception; }
-        finally { new JobState(unchecked((ulong)item.Context)).CompleteRange(failure); }
+        finally { job.CompleteRange(failure); }
     }
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void ExecuteStealable(SchedulerWorkItem item)

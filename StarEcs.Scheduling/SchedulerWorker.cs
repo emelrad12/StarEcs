@@ -11,6 +11,7 @@ internal sealed unsafe class SchedulerWorker
     private static SchedulerEngine? t_engine;
 
     private readonly ThreadAffinityTarget? _affinityTarget;
+    private readonly int _workerIndex;
     private DirectMailboxSlice _directQueue;
     private readonly bool _hasDirectQueue;
     private readonly SchedulerEngine _scheduler;
@@ -29,6 +30,7 @@ internal sealed unsafe class SchedulerWorker
         ThreadAffinityTarget? affinityTarget)
     {
         _scheduler = scheduler;
+        _workerIndex = workerIndex;
         _hasDirectQueue = hasDirectQueue;
         _directQueue = directQueue;
         _affinityTarget = affinityTarget;
@@ -102,17 +104,20 @@ internal sealed unsafe class SchedulerWorker
     private void RunScheduler()
     {
         t_engine = _scheduler;
+        SchedulerProfiler.AttachWorker(_workerIndex);
         var idleBackoff = WorkerIdleBackoff.CreateForCurrentPlatform();
         idleBackoff.Begin(Stopwatch.GetTimestamp());
 
         var timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
         var sleeping = false;
         var executedWork = false;
+        SchedulerProfiler.BeginIdle(ProfileEventKind.Spinning);
 
         while (true)
         {
             if (TryTakeWork(out var item))
             {
+                SchedulerProfiler.EndIdle();
                 _scheduler.Execute(item);
                 executedWork = true;
                 continue;
@@ -131,6 +136,7 @@ internal sealed unsafe class SchedulerWorker
                 timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
                 sleeping = false;
                 executedWork = false;
+                SchedulerProfiler.BeginIdle(ProfileEventKind.Spinning);
             }
 
             if (sleeping)
@@ -143,6 +149,7 @@ internal sealed unsafe class SchedulerWorker
                 if (TryTakeWork(out item))
                 {
                     Volatile.Write(ref _isWaiting, 0);
+                    SchedulerProfiler.EndIdle();
                     _scheduler.Execute(item);
                     executedWork = true;
                     continue;
@@ -154,8 +161,10 @@ internal sealed unsafe class SchedulerWorker
                     return;
                 }
 
+                SchedulerProfiler.BeginIdle(ProfileEventKind.Sleeping);
                 _workAvailable.Wait(WorkerIdleBackoff.SleepMilliseconds);
                 Volatile.Write(ref _isWaiting, 0);
+                SchedulerProfiler.BeginIdle(ProfileEventKind.Spinning);
                 continue;
             }
 

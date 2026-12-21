@@ -356,6 +356,67 @@ public sealed class UpdateRuntimeTests
         Assert.IsTrue(context.TryGet<ModMarker>(out _));
     }
 
+    /// <summary>
+    /// A captured tick carries its tick and stage markers (scheduler profiler spec D2). Other tests' ticks and jobs may land in the same capture, so only this
+    /// profile's names are checked.
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void RunTick_WhileCaptured_MarksTheTickAndEachStage()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        using var runtime = UpdateRuntime.CreateFromTypes(
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseManager)], rules);
+        var context = new UpdateContext();
+        context.Set(new ConcurrentQueue<string>());
+        var handle = SchedulerProfiler.CaptureTicks(rules.ProfilerName, 1, 10_000);
+
+        runtime.RunTick(rules, context);
+
+        var capture = handle.GetCapture();
+        var markers = capture.Markers.ToArray();
+        var ticks = markers.Where(marker => marker.NameId == rules.ProfilerName.Id).ToArray();
+        CollectionAssert.AreEqual(new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.TickEnd }, ticks.Select(static marker => marker.Kind).ToArray());
+        Assert.AreEqual("BaseStage", capture.Names[rules.ProfilerName.Id]);
+        Assert.AreEqual(1, ticks[0].Value);
+        string[] stages = ["BeforeStage", "BaseStage", "InStage", "AfterStage"];
+        foreach (var kind in new[] { ProfileMarkerKind.StageStart, ProfileMarkerKind.StageEnd })
+        {
+            var named = markers.Where(marker => marker.Kind == kind).Select(marker => capture.Names[marker.NameId]).ToArray();
+            CollectionAssert.IsSubsetOf(stages, named);
+        }
+    }
+
+    /// <summary>
+    /// The ticking thread has no profiler lane, so of two methods that must run at once only the one a worker runs is recorded (scheduler profiler spec
+    /// P13). Other tests' methods may land in the same capture, so only this manager's names are counted.
+    /// </summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task RunTick_WhileCaptured_RecordsTheUpdateMethodAWorkerRuns()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], rules);
+        using var gate = new UpdateGate(2);
+        var context = new UpdateContext();
+        context.Set(gate);
+        var handle = SchedulerProfiler.CaptureTicks(rules.ProfilerName, 1, 10_000);
+
+        Task tick = StartTick(runtime, rules, context);
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        finally { gate.Release.Set(); }
+        await tick;
+
+        var capture = handle.GetCapture();
+        string[] recorded = capture.Lanes.SelectMany(static lane => lane.ToArray())
+            .Where(static profileEvent => profileEvent.Kind == ProfileEventKind.UpdateMethod)
+            .Select(profileEvent => capture.Names[profileEvent.NameId])
+            .Where(static name => name.StartsWith("ConcurrentMethodManager.", StringComparison.Ordinal))
+            .ToArray();
+        Assert.HasCount(1, recorded);
+        CollectionAssert.Contains(new[] { "ConcurrentMethodManager.First", "ConcurrentMethodManager.Second" }, recorded[0]);
+    }
+
     /// <summary>Runs a tick on a thread of its own: the ticking thread runs a method itself, so a test that holds methods on a gate must not tick on its own thread.</summary>
     private static Task StartTick(UpdateRuntime runtime, UpdatesRules rules, UpdateContext context) => Task.Run(() => runtime.RunTick(rules, context));
 
