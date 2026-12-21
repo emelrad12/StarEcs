@@ -62,6 +62,7 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 - Make small, focused changes and verify each stage before continuing.
 - Keep the docs true. A change to designed behavior updates the document in `docs/` that owns it as part of the same change. Docs describe the system as it is, in present tense, with the reasons for non-obvious choices folded into the text. They hold no dated specs, decision logs, decision IDs, status lines or history.
 - Implementation plans, interview notes, decision records and acceptance criteria are session artifacts: keep them outside the repository.
+- Specs and plans that skills write under `docs/superpowers/` are drafts. Git ignores that folder, so they are never committed, and nothing in the repository refers to them. Once the user approves a spec, migrate everything it decides into the main docs in `docs/` that own those areas, rewritten to the docs rules above: present tense, no dates, decision IDs or history. The main docs are the design of record, never the draft.
 
 ## Large feature development
 
