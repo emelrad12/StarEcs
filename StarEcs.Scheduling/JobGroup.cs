@@ -93,9 +93,19 @@ public sealed class JobGroup
     public void Complete()
     {
         var waiter = CompletionWaiter.Create();
-        while ((Volatile.Read(ref _state) & ActiveMask) != 0)
+        var profile = SchedulerProfiler.Begin();
+        var waited = false;
+        try
         {
-            waiter.Wait();
+            while ((Volatile.Read(ref _state) & ActiveMask) != 0)
+            {
+                waited = true;
+                waiter.Wait();
+            }
+        }
+        finally
+        {
+            profile.End(ProfileEventKind.Wait, SchedulerProfiler.JobGroupNameId, waited);
         }
 
         if (TakeFailures() is { } failures)

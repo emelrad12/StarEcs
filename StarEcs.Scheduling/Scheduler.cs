@@ -76,6 +76,7 @@ public static unsafe partial class Scheduler
             state = observed;
         }
 
+        SchedulerProfiler.OnSchedulerStopped();
         var engine = _engine!;
         var defaultGroup = _defaultGroup!;
         Volatile.Write(ref _engine, null);

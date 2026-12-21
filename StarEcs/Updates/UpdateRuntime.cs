@@ -84,7 +84,7 @@ public sealed class UpdateRuntime : IDisposable
             foreach (var (rules, plan) in compiled)
             {
                 Action<UpdateContext>[][] callbacks = plan.StageTypes.Select(stage => byStage[stage].ToArray()).ToArray();
-                ticks.Add(rules, new UpdateTick(plan, callbacks));
+                ticks.Add(rules, new UpdateTick(plan, callbacks, rules.ProfilerName));
             }
 
             return new UpdateRuntime(bag, ticks);

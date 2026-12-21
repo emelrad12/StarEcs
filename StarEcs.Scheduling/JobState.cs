@@ -24,6 +24,9 @@ internal readonly unsafe struct JobState(ulong id)
     private ulong RunningStatus => (ulong)Generation << 32;
     private ref JobRecord Data => ref SlotPool<JobRecord>.Get(Index);
 
+    /// <summary>The profiler name id of the job; read it only while the job runs.</summary>
+    internal int NameId => Data.NameId;
+
     /// <summary>True unless the job is still running: finished, failed, or having its failure reported (C5).</summary>
     internal bool IsCompleted => Volatile.Read(ref Data.Status) != RunningStatus;
 
@@ -44,6 +47,7 @@ internal readonly unsafe struct JobState(ulong id)
 
         ref var data = ref SlotPool<JobRecord>.Get(index);
         data.PayloadIndex = payloadIndex;
+        data.NameId = JobName<TJob>.Id;
         data.RemainingRanges = 1;
         data.DirectCount = 0;
         data.Execute = &ExecutePayload<TJob>;
@@ -137,30 +141,42 @@ internal readonly unsafe struct JobState(ulong id)
 
         ref var status = ref Data.Status;
         var waiter = CompletionWaiter.Create();
-        while (true)
+        var profile = SchedulerProfiler.Begin();
+        var nameId = profile.IsActive ? Data.NameId : 0;
+        var waited = false;
+        try
         {
-            var observed = Volatile.Read(ref status);
-            if ((uint)(observed >> 32) != Generation)
+            while (true)
             {
-                return null;
-            }
+                var observed = Volatile.Read(ref status);
+                if ((uint)(observed >> 32) != Generation)
+                {
+                    return null;
+                }
 
-            switch ((uint)observed)
-            {
-                case Failed:
-                    if (TryClaimFailure(out var failure))
-                    {
-                        return failure;
-                    }
+                switch ((uint)observed)
+                {
+                    case Failed:
+                        if (TryClaimFailure(out var failure))
+                        {
+                            return failure;
+                        }
 
-                    break;
-                case Reporting:
-                    X86Base.Pause();
-                    break;
-                default:
-                    waiter.Wait();
-                    break;
+                        break;
+                    case Reporting:
+                        X86Base.Pause();
+                        break;
+                    default:
+                        waited = true;
+                        waiter.Wait();
+                        break;
+                }
             }
+        }
+        finally
+        {
+            // A worker that had to wait records a Wait event named after the job; the ranges it ran meanwhile nest inside (scheduler profiler spec D2).
+            profile.End(ProfileEventKind.Wait, nameId, waited);
         }
     }
 
@@ -200,6 +216,7 @@ internal readonly unsafe struct JobState(ulong id)
         data.CompletePayload = null;
         data.ReleasePayload = null;
         data.PayloadIndex = 0;
+        data.NameId = 0;
         var next = Generation + 1;
         Volatile.Write(ref data.Status, (ulong)next << 32);
         if (next != uint.MaxValue)
@@ -231,6 +248,9 @@ internal unsafe struct JobRecord
     internal int RemainingRanges;
 
     internal int PayloadIndex;
+
+    /// <summary>The profiler name id of the job's payload type (scheduler profiler spec D1).</summary>
+    internal int NameId;
 
     /// <summary>The first mailbox position the producer tried for the job's ranges, and how many it tried (runtime weight hints spec C5).</summary>
     internal int DirectPosition;

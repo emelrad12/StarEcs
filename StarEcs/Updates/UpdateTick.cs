@@ -17,13 +17,18 @@ internal sealed unsafe class UpdateTick : IDisposable
     private readonly UpdateMethod[][] _methods;
     private readonly int[] _remaining;
     private readonly int[] _methodsLeft;
+    private readonly ProfilerName _rulesName;
+    private readonly ProfilerName[] _stageNames;
+    private long _tickNumber;
     private int _eventsLeft;
     private int _failed;
     private JobFailure? _failures;
     private UpdateContext? _context;
 
-    internal UpdateTick(StagePlan plan, Action<UpdateContext>[][] callbacks)
+    internal UpdateTick(StagePlan plan, Action<UpdateContext>[][] callbacks, ProfilerName rulesName)
     {
+        _rulesName = rulesName;
+        _stageNames = Array.ConvertAll(plan.StageTypes, static stage => SchedulerProfiler.RegisterName(stage.Name));
         int[][] prerequisites = plan.Prerequisites;
         _predecessorCounts = new int[prerequisites.Length];
         var successors = new List<int>[prerequisites.Length];
@@ -58,8 +63,11 @@ internal sealed unsafe class UpdateTick : IDisposable
     /// </summary>
     internal AggregateException? Run(UpdateContext context)
     {
+        var tickNumber = ++_tickNumber;
+        SchedulerProfiler.MarkTickStart(_rulesName, tickNumber);
         if (_remaining.Length == 0)
         {
+            SchedulerProfiler.MarkTickEnd(_rulesName, tickNumber);
             return null;
         }
 
@@ -86,6 +94,7 @@ internal sealed unsafe class UpdateTick : IDisposable
         }
 
         _context = null;
+        SchedulerProfiler.MarkTickEnd(_rulesName, tickNumber);
         return _failures is { } failures ? new AggregateException("One or more update methods failed.", failures.OldestFirst()) : null;
     }
 
@@ -98,6 +107,8 @@ internal sealed unsafe class UpdateTick : IDisposable
             {
                 try
                 {
+                    // Recorded when a scheduler worker runs the method; the ticking thread has no lane (scheduler profiler spec P13).
+                    using var profile = SchedulerProfiler.Span(method.ProfilerName, ProfileEventKind.UpdateMethod);
                     method.Callback(_context!);
                 }
                 catch (Exception exception)
@@ -122,6 +133,11 @@ internal sealed unsafe class UpdateTick : IDisposable
     /// </summary>
     private void Ready(int node, ref UpdateMethod? kept)
     {
+        if (node % 3 == 0)
+        {
+            SchedulerProfiler.MarkStage(_stageNames[node / 3], start: true);
+        }
+
         if (node % 3 == 0 && _methods[node / 3] is { Length: > 0 } methods && Volatile.Read(ref _failed) == 0)
         {
             Volatile.Write(ref _methodsLeft[node / 3], methods.Length);
@@ -146,6 +162,11 @@ internal sealed unsafe class UpdateTick : IDisposable
     /// <summary>Releases an event's successors. Recursion is bounded by the profile's event count. The last event to complete ends the tick.</summary>
     private void Complete(int node, ref UpdateMethod? kept)
     {
+        if (node % 3 == 2)
+        {
+            SchedulerProfiler.MarkStage(_stageNames[node / 3], start: false);
+        }
+
         foreach (int successor in _successors[node])
         {
             if (Interlocked.Decrement(ref _remaining[successor]) == 0)
@@ -200,12 +221,16 @@ internal sealed class UpdateMethod
         _tick = tick;
         Stage = stage;
         Callback = callback;
+        ProfilerName = SchedulerProfiler.RegisterName($"{callback.Method.DeclaringType?.Name}.{callback.Method.Name}");
         Handle = GCHandle.ToIntPtr(GCHandle.Alloc(this));
     }
 
     internal int Stage { get; }
 
     internal Action<UpdateContext> Callback { get; }
+
+    /// <summary>The method's profiler name, <c>Manager.Method</c> (scheduler profiler spec D2).</summary>
+    internal ProfilerName ProfilerName { get; }
 
     internal nint Handle { get; }
 

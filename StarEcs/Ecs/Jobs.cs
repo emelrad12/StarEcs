@@ -359,6 +359,7 @@ public static class GeneratedQuery
 }
 
 /// <summary>Runs one job over the concatenated index ranges of several archetypes, dispatching once per archetype and range, never per entity.</summary>
+[JobNameFromTypeArgument(1)]
 internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeRanges<TWorld> ranges) : IRangeJob where TWorld : struct, IWorld where TJob : struct, IArchetypeRangeJob
 {
     public void ExecuteRange(int start, int end)
