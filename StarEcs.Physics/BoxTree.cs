@@ -138,6 +138,9 @@ internal sealed class BoxTree
     internal void QueryRay<TVisitor>(double originX, double originY, double originZ, double directionX, double directionY, double directionZ, double radius, double latest,
         ref TVisitor visitor) where TVisitor : struct, IRayVisitor, allows ref struct
     {
+        // A zero component must be +0, whose inverse is +infinity, for the face handling of the slab test: -UnitX is (-1, -0, -0), and the inverse of -0
+        // would turn both bounds of a slab the origin lies on into the same infinity.
+        (directionX, directionY, directionZ) = (PositiveZero(directionX), PositiveZero(directionY), PositiveZero(directionZ));
         if (directionX == 0 || directionY == 0 || directionZ == 0)
             QueryRay<TVisitor, AxisParallel>(originX, originY, originZ, directionX, directionY, directionZ, radius, latest, ref visitor);
         else
@@ -196,6 +199,9 @@ internal sealed class BoxTree
             }
         }
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double PositiveZero(double value) => value == 0 ? 0.0 : value;
 
     /// <summary>Replaces the not-a-number lanes of a slab bound, where the origin lies on a face square to a zero direction, with an unbounded one.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

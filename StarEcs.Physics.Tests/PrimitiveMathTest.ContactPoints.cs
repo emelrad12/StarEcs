@@ -56,6 +56,22 @@ public partial class PrimitiveMathTest
             AssertContactPoint(_cube, Box(new Vector3(1 + MathF.Sqrt(3) * 0.5f, 0.2f, 0.1f), Quaternion.CreateFromRotationMatrix(CornerFirst()), new Vector3(0.5f)), Vector3.UnitX,
                 new Vector3(1, 0.2f, 0.1f));
 
+        [TestMethod]
+        public void ContactPoint_FacesWhoseCornersLieOnTheOtherFacesEdges_IsTheMiddleOfThePatchEitherWayRound()
+        {
+            // A face turned 45° in the plane of the other: two of its corners lie exactly on the other face's edge, next to a corner outside it. The patch is
+            // a triangle, and a corner counted twice would pull the point toward it.
+            Vector3 diamond = new(1, MathF.Sqrt(2) / 2, MathF.Sqrt(2) / 2);
+            Quaternion turned = About(Vector3.UnitX, 45);
+            AssertContactPoint(_cube, Box(new Vector3(2, 1, 0), turned, diamond), Vector3.UnitX, new Vector3(1, 2f / 3, 0));
+            AssertContactPoint(_cube, Box(new Vector3(2, -1, 0), turned, diamond), Vector3.UnitX, new Vector3(1, -2f / 3, 0));
+            AssertContactPoint(_cube, Box(new Vector3(2, 0, 1), turned, diamond), Vector3.UnitX, new Vector3(1, 0, 2f / 3));
+            AssertContactPoint(_cube, Box(new Vector3(2, 1, 1), new Vector3(1, 0.5f, 0.5f)), Vector3.UnitX, new Vector3(1, 0.75f, 0.75f));
+
+            WorldPrimitive skew = Box(new Vector3(2, 1.2f, 0.3f), About(Vector3.UnitX, 30), new Vector3(1, 0.6f, 0.9f));
+            AreNear(PrimitiveMath.ContactPoint(_cube, skew, Vector3.UnitX), PrimitiveMath.ContactPoint(skew, _cube, -Vector3.UnitX), 1e-4f, "either way round");
+        }
+
         /// <summary>Asserts the point both ways round, as the pair search may meet the two primitives in either order.</summary>
         private static void AssertContactPoint(WorldPrimitive a, WorldPrimitive b, Vector3 normal, Vector3 expected)
         {

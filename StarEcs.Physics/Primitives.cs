@@ -101,6 +101,12 @@ internal static class PrimitiveMath
     private const float FeatureSlack = 1e-3f;
 
     /// <summary>
+    /// How close, as a fraction of a segment's length, a point or segment comes to it before they count as meeting. Rounding leaves meeting cores a hair
+    /// apart, and the direction across that hair is noise.
+    /// </summary>
+    private const float MeetSlack = 1e-5f;
+
+    /// <summary>
     /// How close two surfaces must come to count as touching (physics spec O2): 1 cm, or 0.1% of the smaller primitive, whichever is larger, and never less
     /// than float precision allows at the primitives' distance from the frame's origin.
     /// </summary>
@@ -234,7 +240,18 @@ internal static class PrimitiveMath
         Vector3 along = to - from;
         float lengthSquared = along.LengthSquared();
         float t = lengthSquared > Epsilon ? Math.Clamp(Vector3.Dot(point - from, along) / lengthSquared, 0, 1) : 0;
-        return PointPoint(point, from + along * t);
+        Separation result = PointPoint(point, from + along * t);
+        // A point on the segment has no direction to it; the way out is square to the segment, never along it.
+        if (lengthSquared > Epsilon && result.Distance <= MeetSlack * MathF.Max(1, MathF.Sqrt(lengthSquared))) result.Normal = SquareTo(along);
+        return result;
+    }
+
+    /// <summary>A unit vector square to <paramref name="direction"/>, the same for the same direction: across it from its smallest component's axis.</summary>
+    internal static Vector3 SquareTo(Vector3 direction)
+    {
+        Vector3 size = Vector3.Abs(direction);
+        Vector3 axis = size.X <= size.Y && size.X <= size.Z ? Vector3.UnitX : size.Y <= size.Z ? Vector3.UnitY : Vector3.UnitZ;
+        return Vector3.Normalize(Vector3.Cross(direction, axis));
     }
 
     /// <summary>The nearest points of segments <paramref name="a0"/>–<paramref name="a1"/> and <paramref name="b0"/>–<paramref name="b1"/>.</summary>
@@ -281,12 +298,14 @@ internal static class PrimitiveMath
 
         Vector3 onA = a0 + d1 * s, onB = b0 + d2 * t;
         Separation result = PointPoint(onA, onB);
-        if (result.Distance <= Epsilon)
+        if (result.Distance <= MeetSlack * MathF.Max(1, MathF.Sqrt(MathF.Max(a, e))))
         {
-            // Crossing segments have no direction between them: use the one square to both.
+            // Crossing segments have no direction between them: use the one square to both. Segments along one line have none either, and the cross
+            // product of nearly parallel ones is rounding; the way out of them is square to their line, never along it.
             Vector3 cross = Vector3.Cross(d1, d2);
             float length = cross.Length();
-            if (length > Epsilon) result.Normal = cross / length;
+            if (length > FeatureSlack * MathF.Sqrt(a * e)) result.Normal = cross / length;
+            else if (a > Epsilon || e > Epsilon) result.Normal = SquareTo(a >= e ? d1 : d2);
         }
 
         return result;
@@ -654,15 +673,40 @@ internal static class PrimitiveMath
                 Vector3 current = polygon[index], following = polygon[(index + 1) % count];
                 float atCurrent = Vector3.Dot(current - corner, inward), atFollowing = Vector3.Dot(following - corner, inward);
                 if (atCurrent >= 0) next[kept++] = current;
-                if ((atCurrent >= 0) != (atFollowing >= 0)) next[kept++] = current + (following - current) * (atCurrent / (atCurrent - atFollowing));
+                // A crossing only where the edge runs strictly from one side to the other: a corner on the clipping line is kept once, not twice.
+                if ((atCurrent > 0 && atFollowing < 0) || (atCurrent < 0 && atFollowing > 0))
+                    next[kept++] = current + (following - current) * (atCurrent / (atCurrent - atFollowing));
             }
 
             next[..kept].CopyTo(polygon);
             count = kept;
         }
 
-        middle = count > 0 ? Average(polygon[..count]) : default;
+        middle = count > 0 ? Centroid(polygon[..count]) : default;
         return count > 0;
+    }
+
+    /// <summary>
+    /// The centre of area of a flat convex polygon, which corners a hair apart cannot pull aside as they would an average of the corners. A polygon with no
+    /// area, a line or a point, gives the average of its corners.
+    /// </summary>
+    private static Vector3 Centroid(ReadOnlySpan<Vector3> polygon)
+    {
+        Vector3 total = Vector3.Zero;
+        for (int index = 1; index + 1 < polygon.Length; index++) total += Vector3.Cross(polygon[index] - polygon[0], polygon[index + 1] - polygon[0]);
+        float doubleArea = total.Length();
+        if (doubleArea <= Epsilon) return Average(polygon);
+
+        Vector3 up = total / doubleArea, sum = Vector3.Zero;
+        float weights = 0;
+        for (int index = 1; index + 1 < polygon.Length; index++)
+        {
+            float weight = Vector3.Dot(Vector3.Cross(polygon[index] - polygon[0], polygon[index + 1] - polygon[0]), up);
+            sum += (polygon[0] + polygon[index] + polygon[index + 1]) * (weight / 3);
+            weights += weight;
+        }
+
+        return sum / weights;
     }
 
     /// <summary>The direction square to edge <paramref name="from"/>–<paramref name="to"/>, in its face, toward the face's <paramref name="centre"/>.</summary>

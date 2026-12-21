@@ -249,6 +249,35 @@ public class BoxTreeTest
         }
 
         [TestMethod]
+        public void QueryRay_EachAxisDirectionWithSignedZerosAlongEveryFace_ReachesEveryBox()
+        {
+            // A direction such as -UnitX is (-1, -0, -0): the zero components carry the sign, and a ray in a face plane must reach the box either way. The
+            // boxes line up along the ray's axis and share the other two ranges, so the internal nodes above them lie on the same face planes.
+            foreach (int count in new[] { 1, 64 })
+            for (int axis = 0; axis < 3; axis++)
+            foreach (double sign in new[] { 1.0, -1.0 })
+            for (int face = 0; face < 4; face++)
+            {
+                var scene = new Scene(count);
+                for (int item = 0; item < count; item++)
+                {
+                    double[] centre = [0, 0, 0];
+                    centre[axis] = 10 * item;
+                    scene.Set(item, centre[0], centre[1], centre[2], 1);
+                }
+
+                Build(scene);
+                double[] origin = [0, 0, 0], direction = [0, 0, 0];
+                origin[axis] = -sign * 1000;
+                origin[(axis + 1 + face / 2) % 3] = face % 2 == 0 ? 1 : -1;
+                for (int component = 0; component < 3; component++) direction[component] = sign * (component == axis ? 3000 : 0);
+
+                int[] reached = QueryRay(origin[0], origin[1], origin[2], direction[0], direction[1], direction[2], 0);
+                CollectionAssert.AreEqual(Enumerable.Range(0, count).ToArray(), reached, $"{count} boxes, axis {axis}, sign {sign}, face {face}");
+            }
+        }
+
+        [TestMethod]
         public void QueryRay_ZeroLength_ReachesOnlyBoxesAroundTheOrigin()
         {
             Scene scene = Scene.Random(200, 5, 50, 0.5, 3);

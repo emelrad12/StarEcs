@@ -321,6 +321,24 @@ public partial class PhysicsSpaceTest
             SeparateWithinAFewTicks<CollinearWorld>(space, bodies);
         }
 
+        [TestMethod]
+        public void StepBodies_CapsuleOverlappingTheEndOfALongCollinearOne_IsPushedOutSidewaysInOneTick()
+        {
+            foreach (Vector3 direction in new[] { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.Normalize(new Vector3(1, -2, 3)) })
+            foreach (float along in new[] { 0.5f, -20.5f })
+            {
+                string what = $"along {direction}, mover at {along}";
+                using WorldLifetime<LongCapsuleWorld> world = Ecs.CreateWorld<LongCapsuleWorld>();
+                var space = new PhysicsSpace();
+                Entity<LongCapsuleWorld> rod = TestBodies.Rock<LongCapsuleWorld>(space.Shapes.Capsule(direction, 10, 0.5f), new Vector3D(0, 0, 0) + direction * -10);
+                Entity<LongCapsuleWorld> mover = TestBodies.Ship<LongCapsuleWorld>(space.Shapes.Capsule(direction, 1, 0.5f), new Vector3D(0, 0, 0) + direction * along);
+
+                Assert.HasCount(1, RunTick<LongCapsuleWorld>(space, 0.1), what);
+
+                Assert.IsGreaterThanOrEqualTo(-0.01f, space.Gap(rod, mover), what);
+            }
+        }
+
         /// <summary>A sphere, a capsule square to the X axis or a box, each reaching 1 m along X from its origin.</summary>
         private static int Unit(PhysicsSpace space, string kind) => kind switch
         {
@@ -354,6 +372,8 @@ public partial class PhysicsSpaceTest
         private readonly struct ThreeWorld : IWorld;
 
         private readonly struct CollinearWorld : IWorld;
+
+        private readonly struct LongCapsuleWorld : IWorld;
     }
 
     [TestClass]
