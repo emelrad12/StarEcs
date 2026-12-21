@@ -60,7 +60,7 @@ internal sealed class RuntimeSchema
             var archetypes = new List<Type>();
             foreach (Type candidate in TypeHelper.GetAllTypesAssignableToIn<IArchetype>(assemblies))
             {
-                string? violation = GetRoleViolation(candidate) ?? GetStructViolation(candidate);
+                string? violation = GetRoleViolation(candidate) ?? GetStructViolation(candidate) ?? JoinViolations(SpawnHookLayout.GetArchetypeViolations(candidate));
                 if (violation is null) archetypes.Add(candidate);
                 else Report($"Archetype {candidate} is invalid: {violation}.");
             }
@@ -179,7 +179,7 @@ internal sealed class RuntimeSchema
             }
 
             if (_groupContents.TryGetValue(group, out List<Contribution>? cached)) return cached;
-            string? violation = GetRoleViolation(group) ?? GetStructViolation(group);
+            string? violation = GetRoleViolation(group) ?? GetStructViolation(group) ?? SpawnHookLayout.GetOtherViolation(group);
             if (violation is null && !group.IsDefined(typeof(WithComponentAttribute), false) && !group.IsDefined(typeof(WithGroupAttribute), false) &&
                 !group.IsDefined(typeof(WithTagAttribute), false))
                 violation = "it names no components, tags or groups";
@@ -206,6 +206,7 @@ internal sealed class RuntimeSchema
                 violation = columnar;
             if (violation is null && !ColumnarLayout.IsColumnar(component) && ColumnarLayout.GetDestructorRefType(component) is not null)
                 violation = "only a columnar component implements IColumnarDestructor; a struct-layout component implements IComponentDestructor";
+            violation ??= JoinViolations(SpawnHookLayout.GetComponentViolations(component, ColumnarLayout.IsColumnar(component)));
 
             if (violation is not null) Report($"Component {component} is invalid: {violation}.");
             _validComponents[component] = violation is null;
@@ -218,6 +219,7 @@ internal sealed class RuntimeSchema
             if (_validTags.TryGetValue(tag, out bool valid)) return valid;
             string? violation = GetRoleViolation(tag) ?? GetStructViolation(tag);
             if (violation is null && tag.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0) violation = "a tag must have no instance fields";
+            violation ??= SpawnHookLayout.GetOtherViolation(tag);
             if (violation is not null) Report($"Tag {tag} is invalid: {violation}.");
             _validTags[tag] = violation is null;
             return violation is null;
@@ -249,6 +251,9 @@ internal sealed class RuntimeSchema
 
         private void Report(string problem) => _problems.Add(problem);
     }
+
+    /// <summary>Several violations as one, or null when there are none.</summary>
+    private static string? JoinViolations(IEnumerable<string> violations) => string.Join("; ", violations) is { Length: > 0 } joined ? joined : null;
 
     /// <summary>A component or tag reaching an archetype, and the path it took.</summary>
     private readonly record struct Contribution(Type Member, string Path);
@@ -353,7 +358,10 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components, 
             tags[index] = (TagStorage<TWorld>)Activator.CreateInstance(typeof(TagStorage<,,>).MakeGenericType(typeof(TWorld), Type, Tags[index]), Id, archetypeCount)!;
         }
 
-        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages, destructors, tags)!;
+        SpawnValidatorInvoker<TWorld>[] validators = SpawnHookLayout.CreateValidators<TWorld>(Type, Components);
+        SpawnedInvoker<TWorld>[] spawned = SpawnHookLayout.CreateSpawned<TWorld>(Type, Components);
+        return (ArchetypeStorage<TWorld>)Activator.CreateInstance(typeof(ArchetypeStorage<,>).MakeGenericType(typeof(TWorld), Type), Id, storages, destructors, tags,
+            validators, spawned)!;
     }
 }
 

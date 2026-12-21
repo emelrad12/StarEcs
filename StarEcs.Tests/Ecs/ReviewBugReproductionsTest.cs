@@ -13,7 +13,7 @@ public sealed class ReviewBugReproductionsTest
     public void Get_ViaConstrainedIEntityOnTypedHandleLackingComponent_ThrowsInvalidOperationException()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ConstrainedGetWorld>();
-        var wall = global::StarEcs.Ecs.Spawn<ConstrainedGetWorld, GameWall>();
+        var wall = global::StarEcs.Ecs.Spawn<ConstrainedGetWorld, GameWall>().Commit();
 
         Assert.ThrowsExactly<InvalidOperationException>(() => ReadRef<Entity<ConstrainedGetWorld, GameWall>, GameHealth>(wall));
     }
@@ -68,7 +68,7 @@ public sealed class ReviewBugReproductionsTest
     [TestMethod]
     public void Dispose_InFlightJobRecordsBufferedSpawnWhileDraining_ThrowsForPendingCommands()
     {
-        var world = global::StarEcs.Ecs.CreateWorld<DrainBufferWorld>();
+        using var world = OffPathWorld.Create<DrainBufferWorld>();
         var jobs = WorldState<DrainBufferWorld>.Jobs;
         var stateField = typeof(JobGroup).GetField("_state", BindingFlags.NonPublic | BindingFlags.Instance)!;
         using var workerEntered = new ManualResetEventSlim();
@@ -80,7 +80,7 @@ public sealed class ReviewBugReproductionsTest
             {
                 workerEntered.Set();
                 allowWorkerToRecord.Wait(TimeSpan.FromSeconds(10));
-                global::StarEcs.Ecs.SpawnBuffered<DrainBufferWorld, PlainArchetype>();
+                global::StarEcs.Ecs.SpawnBuffered<DrainBufferWorld, PlainArchetype>().Commit();
             }
         }), 0, 2, JobWeightHint.Huge);
 
@@ -94,7 +94,7 @@ public sealed class ReviewBugReproductionsTest
 
         try
         {
-            Assert.ThrowsExactly<InvalidOperationException>(() => world.Dispose());
+            Assert.ThrowsExactly<InvalidOperationException>(world.Lifetime.Dispose);
         }
         finally
         {
@@ -138,7 +138,7 @@ public sealed class ReviewBugReproductionsTest
         Entity<DisposedWorld> worldShip;
         using (var world = global::StarEcs.Ecs.CreateWorld<DisposedWorld>())
         {
-            ship = global::StarEcs.Ecs.Spawn<DisposedWorld, GameShip>();
+            ship = global::StarEcs.Ecs.Spawn<DisposedWorld, GameShip>().Commit();
             worldShip = ship;
         }
 

@@ -3,3 +3,6 @@
 **/BenchmarkDotNet.Artifacts/
 .idea/
 *.user
+
+# Draft specs and plans written by skills; approved content moves into docs/
+**/docs/superpowers/

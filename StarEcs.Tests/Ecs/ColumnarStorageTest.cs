@@ -14,7 +14,7 @@ public class ColumnarStorageTest
     public void Spawn_FirstEntity_AllocatesEveryColumnAtTheMinimumCapacityInNameOrder()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<FirstWorld>();
-        global::StarEcs.Ecs.Spawn<FirstWorld, ColumnarShip>();
+        global::StarEcs.Ecs.Spawn<FirstWorld, ColumnarShip>().Commit();
 
         var columns = ComponentColumns<FirstWorld, ColumnarShip, ColumnarBody>.Columns;
 
@@ -28,13 +28,13 @@ public class ColumnarStorageTest
     public void Spawn_PastTheCapacity_GrowsEveryColumnKeepingValuesAndTheSameColumnSet()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
-        var first = global::StarEcs.Ecs.Spawn<GrowthWorld, ColumnarShip>();
+        var first = global::StarEcs.Ecs.Spawn<GrowthWorld, ColumnarShip>().Commit();
         first.Set(new ColumnarBody { X = 1.5, Name = "first", Pair = new ColumnarPair { A = 3 } });
         var columns = ComponentColumns<GrowthWorld, ColumnarShip, ColumnarBody>.Columns;
 
         for (var index = 1; index <= StorageArrays.MinimumCapacity; index++)
         {
-            global::StarEcs.Ecs.Spawn<GrowthWorld, ColumnarShip>();
+            global::StarEcs.Ecs.Spawn<GrowthWorld, ColumnarShip>().Commit();
         }
 
         Assert.AreSame(columns, ComponentColumns<GrowthWorld, ColumnarShip, ColumnarBody>.Columns);
@@ -50,11 +50,11 @@ public class ColumnarStorageTest
     public void Destroy_Entity_ResetsItsElementInEveryColumn()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ResetWorld>();
-        var ship = global::StarEcs.Ecs.Spawn<ResetWorld, ColumnarShip>();
+        var ship = global::StarEcs.Ecs.Spawn<ResetWorld, ColumnarShip>().Commit();
         ship.Set(new ColumnarBody { X = 1, Y = 2, Mass = 3, Name = "gone", Flags = 4, Pair = new ColumnarPair { A = 5, B = 6 } });
 
         global::StarEcs.Ecs.Destroy(ship);
-        var reused = global::StarEcs.Ecs.Spawn<ResetWorld, ColumnarShip>();
+        var reused = global::StarEcs.Ecs.Spawn<ResetWorld, ColumnarShip>().Commit();
 
         Assert.AreEqual(ship.Slot, reused.Slot);
         Assert.AreEqual(default, reused.Read<ColumnarBody>());
@@ -64,7 +64,7 @@ public class ColumnarStorageTest
     public void Dispose_World_ReleasesTheColumnsAndDetachesTheArchetype()
     {
         var world = global::StarEcs.Ecs.CreateWorld<DisposeWorld>();
-        global::StarEcs.Ecs.Spawn<DisposeWorld, ColumnarShip>();
+        global::StarEcs.Ecs.Spawn<DisposeWorld, ColumnarShip>().Commit();
         var archetypeId = ArchetypeId<ColumnarShip>.Get();
         var columns = ComponentColumns<DisposeWorld, ColumnarShip, ColumnarBody>.Columns;
 
@@ -80,8 +80,8 @@ public class ColumnarStorageTest
     public void Spawn_FirstEntity_StartsEachPlacedColumnAtItsTarget()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<PlacedWorld>();
-        global::StarEcs.Ecs.Spawn<PlacedWorld, ColumnarShip>();
-        global::StarEcs.Ecs.Spawn<PlacedWorld, PlacedShip>();
+        global::StarEcs.Ecs.Spawn<PlacedWorld, ColumnarShip>().Commit();
+        global::StarEcs.Ecs.Spawn<PlacedWorld, PlacedShip>().Commit();
 
         // Name is managed and Triple is 12 bytes, so neither is placed exactly.
         Columns.AssertAtTargets(ComponentColumns<PlacedWorld, ColumnarShip, ColumnarBody>.Columns, [0, 640, null, 2048, 2688, 3392]);
@@ -96,7 +96,7 @@ public class ColumnarStorageTest
         using var world = global::StarEcs.Ecs.CreateWorld<PlacedGrowthWorld>();
         for (var index = 0; index <= StorageArrays.MinimumCapacity; index++)
         {
-            global::StarEcs.Ecs.Spawn<PlacedGrowthWorld, PlacedShip>();
+            global::StarEcs.Ecs.Spawn<PlacedGrowthWorld, PlacedShip>().Commit();
         }
 
         var nine = ComponentColumns<PlacedGrowthWorld, PlacedShip, PlacedNine>.Columns;
@@ -110,7 +110,7 @@ public class ColumnarStorageTest
     public void Spawn_FirstEntity_GivesEachPlacedColumnOnePageOfSlack()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<SlackWorld>();
-        global::StarEcs.Ecs.Spawn<SlackWorld, ColumnarShip>();
+        global::StarEcs.Ecs.Spawn<SlackWorld, ColumnarShip>().Commit();
 
         var columns = ComponentColumns<SlackWorld, ColumnarShip, ColumnarBody>.Columns;
 
@@ -124,7 +124,7 @@ public class ColumnarStorageTest
     public void Spawn_ManagedColumn_StartsAtElementZeroWithoutSlack()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ManagedWorld>();
-        global::StarEcs.Ecs.Spawn<ManagedWorld, ColumnarShip>();
+        global::StarEcs.Ecs.Spawn<ManagedWorld, ColumnarShip>().Commit();
 
         var columns = ComponentColumns<ManagedWorld, ColumnarShip, ColumnarBody>.Columns;
 
@@ -136,7 +136,7 @@ public class ColumnarStorageTest
     public void Spawn_TwelveByteColumn_StartsLessThanOneElementAfterItsTarget()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<OddWorld>();
-        global::StarEcs.Ecs.Spawn<OddWorld, PlacedShip>();
+        global::StarEcs.Ecs.Spawn<OddWorld, PlacedShip>().Commit();
 
         var odd = ComponentColumns<OddWorld, PlacedShip, PlacedOdd>.Columns;
 
@@ -150,7 +150,7 @@ public class ColumnarStorageTest
         using var world = global::StarEcs.Ecs.CreateWorld<SlackSetWorld>();
         for (var index = 0; index < StorageArrays.MinimumCapacity; index++)
         {
-            global::StarEcs.Ecs.Spawn<SlackSetWorld, ColumnarShip>().Set(new ColumnarBody
+            global::StarEcs.Ecs.Spawn<SlackSetWorld, ColumnarShip>().Commit().Set(new ColumnarBody
             {
                 X = 1, Y = 2, Mass = 3, Name = "set", Flags = 4, Pair = new ColumnarPair { A = 5, B = 6 },
             });
@@ -167,7 +167,7 @@ public class ColumnarStorageTest
         using var world = global::StarEcs.Ecs.CreateWorld<SlackVectorWorld>();
         for (var index = 0; index < StorageArrays.MinimumCapacity; index++)
         {
-            ColumnarBody.Of(global::StarEcs.Ecs.Spawn<SlackVectorWorld, ColumnarShip>()).Y = index + 1;
+            ColumnarBody.Of(global::StarEcs.Ecs.Spawn<SlackVectorWorld, ColumnarShip>().Commit()).Y = index + 1;
         }
 
         ColumnarQueries.AdvanceQuery<SlackVectorWorld>().Complete();

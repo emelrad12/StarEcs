@@ -42,7 +42,7 @@ public sealed class WorldLifetimeTest
         public void Dispose_WhileDestructorsRun_EntitiesWithoutDestructorsStayAlive()
         {
             var world = global::StarEcs.Ecs.CreateWorld<PlainWorld>();
-            var plain = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>();
+            var plain = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>().Commit();
             var plainAlive = false;
             Destructors.Spawn<PlainWorld>((_, _) => plainAlive = plain.IsAlive);
 
@@ -56,7 +56,7 @@ public sealed class WorldLifetimeTest
         {
             var world = global::StarEcs.Ecs.CreateWorld<RecordWorld>();
             var buffer = global::StarEcs.Ecs.CreateBuffer<RecordWorld>();
-            var plain = global::StarEcs.Ecs.Spawn<RecordWorld, PlainArchetype>();
+            var plain = global::StarEcs.Ecs.Spawn<RecordWorld, PlainArchetype>().Commit();
             var recorded = false;
             Destructors.Spawn<RecordWorld>((_, _) =>
             {
@@ -71,31 +71,34 @@ public sealed class WorldLifetimeTest
         }
 
         [TestMethod]
-        public void Dispose_OneDestructorThrows_RunsTheRestReleasesTheWorldAndRethrows()
+        public void Dispose_OneDestructorThrows_PropagatesTheExceptionAndRunsNoFurtherDestructors()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<OneFailureWorld>();
+            using var world = OffPathWorld.Create<OneFailureWorld>();
             var log = new DestroyLog();
             Destructors.Spawn(Destructors.ThrowOnce<OneFailureWorld>());
-            Destructors.Spawn(log.Record<OneFailureWorld>("survivor"));
+            Destructors.Spawn(log.Record<OneFailureWorld>("after"));
 
-            Assert.ThrowsExactly<DestructorFailure>(world.Dispose);
+            Assert.ThrowsExactly<DestructorFailure>(world.Lifetime.Dispose);
 
-            CollectionAssert.AreEqual(new[] { "survivor" }, log.Calls);
-            using var recreated = global::StarEcs.Ecs.CreateWorld<OneFailureWorld>();
+            Assert.IsEmpty(log.Calls);
         }
 
         [TestMethod]
-        public void Dispose_SeveralDestructorsThrow_ThrowsAnAggregateOfAll()
+        public void Dispose_SeveralDestructorsWouldThrow_ThrowsTheFirstAndRunsNoMore()
         {
-            var world = global::StarEcs.Ecs.CreateWorld<ManyFailuresWorld>();
-            Destructors.Spawn(Destructors.ThrowOnce<ManyFailuresWorld>());
-            Destructors.Spawn(Destructors.ThrowOnce<ManyFailuresWorld>());
+            using var world = OffPathWorld.Create<ManyFailuresWorld>();
+            var first = Destructors.ThrowOnce<ManyFailuresWorld>();
+            var second = 0;
+            Destructors.Spawn(first);
+            Destructors.Spawn<ManyFailuresWorld>((_, _) =>
+            {
+                second++;
+                throw new DestructorFailure();
+            });
 
-            var failure = Assert.ThrowsExactly<AggregateException>(world.Dispose);
+            Assert.ThrowsExactly<DestructorFailure>(world.Lifetime.Dispose);
 
-            Assert.HasCount(2, failure.InnerExceptions);
-            Assert.IsTrue(failure.InnerExceptions.All(inner => inner is DestructorFailure));
-            using var recreated = global::StarEcs.Ecs.CreateWorld<ManyFailuresWorld>();
+            Assert.AreEqual(0, second);
         }
 
         [TestMethod]
@@ -105,7 +108,7 @@ public sealed class WorldLifetimeTest
             var checkedGuard = false;
             Destructors.Spawn<SpawnGuardWorld>((_, _) =>
             {
-                Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<SpawnGuardWorld, PlainArchetype>());
+                Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Spawn<SpawnGuardWorld, PlainArchetype>().Commit());
                 checkedGuard = true;
             });
 

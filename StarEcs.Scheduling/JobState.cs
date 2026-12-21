@@ -176,9 +176,6 @@ internal readonly unsafe struct JobState(ulong id)
         return true;
     }
 
-    /// <summary>Returns a record that never joined its group, after the group refused it.</summary>
-    internal void ReleaseUnregistered() => Recycle(ref Data);
-
     /// <summary>
     /// Releases the payload, clears the record and advances its generation, from which moment every handle of the job reports it finished; then returns the
     /// record to its pool, unless the generation is exhausted and the record retires.

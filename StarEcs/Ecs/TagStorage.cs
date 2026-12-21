@@ -45,8 +45,8 @@ internal static class TagBits
 /// </summary>
 internal abstract class TagStorage<TWorld> where TWorld : struct, IWorld
 {
-    /// <summary>The tag's bits copied into a new array of <paramref name="wordCount"/> words.</summary>
-    internal abstract ulong[] Copy(int wordCount);
+    /// <summary>Replaces the tag's bits with a copy of <paramref name="wordCount"/> words and publishes it to every reader.</summary>
+    internal abstract void Grow(int wordCount);
 
     /// <summary>Points every reader at <paramref name="words"/>, or marks the archetype as lacking the tag when it is null.</summary>
     internal abstract void Publish(ulong[]? words);
@@ -70,7 +70,7 @@ internal sealed class TagStorage<TWorld, TArchetype, TTag> : TagStorage<TWorld> 
         ArchetypeTable<TTag, ulong[]>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, words);
     }
 
-    internal override ulong[] Copy(int wordCount) => StorageArrays.Copy(TagArray<TWorld, TArchetype, TTag>.Words!, wordCount);
+    internal override void Grow(int wordCount) => Publish(StorageArrays.Copy(TagArray<TWorld, TArchetype, TTag>.Words!, wordCount));
 
     internal override void Publish(ulong[]? words)
     {

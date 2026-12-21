@@ -139,14 +139,14 @@ public partial class GeneratedQueryTest
         public void Query_FiltersInBothTagWords_TestEachWord()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<WideWorld>();
-            var counted = global::StarEcs.Ecs.Spawn<WideWorld, WideTagged>();
+            var counted = global::StarEcs.Ecs.Spawn<WideWorld, WideTagged>().Commit();
             counted.Get<WidePayload>().Value = 1;
             counted.SetTag<Wide64>();
-            var excluded = global::StarEcs.Ecs.Spawn<WideWorld, WideTagged>();
+            var excluded = global::StarEcs.Ecs.Spawn<WideWorld, WideTagged>().Commit();
             excluded.Get<WidePayload>().Value = 10;
             excluded.SetTag<Wide64>();
             excluded.SetTag<Wide00>();
-            global::StarEcs.Ecs.Spawn<WideWorld, WideTagged>().Get<WidePayload>().Value = 100;
+            global::StarEcs.Ecs.Spawn<WideWorld, WideTagged>().Commit().Get<WidePayload>().Value = 100;
 
             var totals = new int[1];
             SumWideQuery<WideWorld>(totals).Complete();
@@ -162,11 +162,11 @@ public partial class GeneratedQueryTest
 
         private static (Entity<TWorld, GameShip> First, Entity<TWorld, GameShip> Second, Entity<TWorld, GameWall> Wall) SpawnTaggableArena<TWorld>() where TWorld : struct, IWorld
         {
-            var first = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+            var first = global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit();
             first.Get<LibraryPosition>().X = 1;
-            var second = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+            var second = global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit();
             second.Get<LibraryPosition>().X = 2;
-            var wall = global::StarEcs.Ecs.Spawn<TWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<TWorld, GameWall>().Commit();
             wall.Get<LibraryPosition>().X = 10;
             return (first, second, wall);
         }

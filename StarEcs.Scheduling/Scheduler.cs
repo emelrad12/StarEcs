@@ -106,16 +106,11 @@ public static unsafe partial class Scheduler
         ObjectDisposedException.ThrowIf(!ReferenceEquals(group.Engine, engine), group);
 
         group.ThrowPendingFailures();
+        // Both refusals come before anything changes: a closed group here, and a full pool inside Rent, which then has nothing to undo. A group closed
+        // between this check and Register was closed while a job was being scheduled into it, a caller bug whose rented record is not returned.
+        group.ThrowIfClosed();
         var state = JobState.Rent(group, job);
-        try
-        {
-            group.Register();
-        }
-        catch
-        {
-            state.ReleaseUnregistered();
-            throw;
-        }
+        group.Register();
 
         engine.PublishRange(start, end, &ExecuteRange, unchecked((nint)state.Id), nanoseconds);
         state.CompleteRange(null);

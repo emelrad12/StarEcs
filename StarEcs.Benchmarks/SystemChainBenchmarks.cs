@@ -52,9 +52,9 @@ internal sealed class SystemChainScenario : IDisposable
         _world = Ecs.CreateWorld<ChainWorld>();
         for (var index = 0; index < EntitiesPerArchetype; index++)
         {
-            Ecs.Spawn<ChainWorld, ChainShip>();
-            Ecs.Spawn<ChainWorld, ChainRock>();
-            Ecs.Spawn<ChainWorld, ChainDebris>();
+            Ecs.Spawn<ChainWorld, ChainShip>().Commit();
+            Ecs.Spawn<ChainWorld, ChainRock>().Commit();
+            Ecs.Spawn<ChainWorld, ChainDebris>().Commit();
         }
     }
 

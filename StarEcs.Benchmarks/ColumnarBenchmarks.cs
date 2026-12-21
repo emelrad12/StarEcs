@@ -51,16 +51,16 @@ public class ColumnarBenchmarks
         for (var index = 0; index < Count; index++)
         {
             var body = Body(index);
-            _columnar[index] = Ecs.Spawn<ColumnarBenchWorld, ColumnarBodyEntity>();
+            _columnar[index] = Ecs.Spawn<ColumnarBenchWorld, ColumnarBodyEntity>().Commit();
             _columnar[index].Set(new ColumnarBenchBody { X = body.X, Y = body.Y, Z = body.Z, VX = body.VX, VY = body.VY, VZ = body.VZ });
-            var fields = Ecs.Spawn<ColumnarBenchWorld, FieldBodyEntity>();
+            var fields = Ecs.Spawn<ColumnarBenchWorld, FieldBodyEntity>().Commit();
             fields.Get<PositionX>().Value = body.X;
             fields.Get<PositionY>().Value = body.Y;
             fields.Get<PositionZ>().Value = body.Z;
             fields.Get<VelocityX>().Value = body.VX;
             fields.Get<VelocityY>().Value = body.VY;
             fields.Get<VelocityZ>().Value = body.VZ;
-            _structs[index] = Ecs.Spawn<ColumnarBenchWorld, StructBodyEntity>();
+            _structs[index] = Ecs.Spawn<ColumnarBenchWorld, StructBodyEntity>().Commit();
             _structs[index].Set(body);
             _rawX[_startX + index] = body.X;
             _rawY[_startY + index] = body.Y;

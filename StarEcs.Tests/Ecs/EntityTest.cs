@@ -22,7 +22,7 @@ public class EntityTest
         public void As_TheEntitysWorld_ReturnsTheWorldHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<WorldMatchWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<WorldMatchWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<WorldMatchWorld, GameShip>().Commit();
             Entity plain = ship;
 
             Assert.AreEqual<Entity<WorldMatchWorld>>(ship, plain.As<WorldMatchWorld>());
@@ -32,7 +32,7 @@ public class EntityTest
         public void As_TheEntitysWorldAndArchetype_ReturnsTheTypedHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TypedMatchWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<TypedMatchWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<TypedMatchWorld, GameShip>().Commit();
             Entity plain = ship;
 
             Assert.AreEqual(ship, plain.As<TypedMatchWorld, GameShip>());
@@ -42,7 +42,7 @@ public class EntityTest
         public void As_AnotherWorld_ThrowsNamingBothWorlds()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<OwnWorld>();
-            Entity plain = global::StarEcs.Ecs.Spawn<OwnWorld, GameShip>();
+            Entity plain = global::StarEcs.Ecs.Spawn<OwnWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => plain.As<OtherWorld>());
             StringAssert.Contains(failure.Message, nameof(OwnWorld));
@@ -53,7 +53,7 @@ public class EntityTest
         public void As_AnotherArchetype_ThrowsNamingBothArchetypes()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<ArchetypeWorld>();
-            Entity plain = global::StarEcs.Ecs.Spawn<ArchetypeWorld, GameShip>();
+            Entity plain = global::StarEcs.Ecs.Spawn<ArchetypeWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => plain.As<ArchetypeWorld, GameWall>());
             StringAssert.Contains(failure.Message, nameof(GameShip));
@@ -64,7 +64,7 @@ public class EntityTest
         public void As_AnotherWorldAndArchetype_ThrowsNamingBothWorlds()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TypedOwnWorld>();
-            Entity plain = global::StarEcs.Ecs.Spawn<TypedOwnWorld, GameShip>();
+            Entity plain = global::StarEcs.Ecs.Spawn<TypedOwnWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => plain.As<TypedOtherWorld, GameWall>());
             StringAssert.Contains(failure.Message, nameof(TypedOwnWorld));
@@ -84,7 +84,7 @@ public class EntityTest
         public void As_WorldOutsideTheSchema_ThrowsNamingIt()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<StrayWorld>();
-            Entity plain = global::StarEcs.Ecs.Spawn<StrayWorld, GameShip>();
+            Entity plain = global::StarEcs.Ecs.Spawn<StrayWorld, GameShip>().Commit();
             MethodInfo narrow = typeof(Entity).GetMethods().Single(method => method.Name == nameof(Entity.As) && method.GetGenericArguments().Length == 1).MakeGenericMethod(Stray);
 
             var failure = Assert.ThrowsExactly<TargetInvocationException>(() => narrow.Invoke(plain, null));
@@ -119,7 +119,7 @@ public class EntityTest
         public void TryAs_TheEntitysWorld_ReturnsTrueWithTheWorldHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<WorldMatchWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<WorldMatchWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<WorldMatchWorld, GameShip>().Commit();
             Entity plain = ship;
 
             Assert.IsTrue(plain.TryAs<WorldMatchWorld>(out var worldHandle));
@@ -130,7 +130,7 @@ public class EntityTest
         public void TryAs_TheEntitysWorldAndArchetype_ReturnsTrueWithTheTypedHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TypedMatchWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<TypedMatchWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<TypedMatchWorld, GameShip>().Commit();
             Entity plain = ship;
 
             Assert.IsTrue(plain.TryAs<TypedMatchWorld, GameShip>(out var typed));
@@ -141,7 +141,7 @@ public class EntityTest
         public void TryAs_AnotherWorldOrArchetype_ReturnsFalse()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<OwnWorld>();
-            Entity plain = global::StarEcs.Ecs.Spawn<OwnWorld, GameShip>();
+            Entity plain = global::StarEcs.Ecs.Spawn<OwnWorld, GameShip>().Commit();
 
             Assert.IsFalse(plain.TryAs<OtherWorld>(out _));
             Assert.IsFalse(plain.TryAs<OtherWorld, GameShip>(out _));
@@ -177,12 +177,12 @@ public class EntityTest
         public void Get_AfterTheArchetypeGrows_ReadsTheGrownArray()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
-            Entity first = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>();
+            Entity first = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
             first.Get<LibraryPosition>().X = 3;
             Entity<GrowthWorld, GameWall> last = default;
             for (var index = 0; index < 40; index++)
             {
-                last = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>();
+                last = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
             }
 
             last.Get<LibraryPosition>().X = 4;
@@ -205,7 +205,7 @@ public class EntityTest
             Entity plain;
             using (var world = global::StarEcs.Ecs.CreateWorld<AliveWorld>())
             {
-                plain = global::StarEcs.Ecs.Spawn<AliveWorld, GameShip>();
+                plain = global::StarEcs.Ecs.Spawn<AliveWorld, GameShip>().Commit();
             }
 
             Assert.ThrowsExactly<InvalidOperationException>(() => plain.IsAlive);
@@ -217,7 +217,7 @@ public class EntityTest
             Entity plain;
             using (var world = global::StarEcs.Ecs.CreateWorld<GetWorld>())
             {
-                plain = global::StarEcs.Ecs.Spawn<GetWorld, GameShip>();
+                plain = global::StarEcs.Ecs.Spawn<GetWorld, GameShip>().Commit();
             }
 
             Assert.ThrowsExactly<InvalidOperationException>(() => plain.Get<GameHealth>());
@@ -229,7 +229,7 @@ public class EntityTest
             Entity plain;
             using (var world = global::StarEcs.Ecs.CreateWorld<DestroyWorld>())
             {
-                plain = global::StarEcs.Ecs.Spawn<DestroyWorld, GameShip>();
+                plain = global::StarEcs.Ecs.Spawn<DestroyWorld, GameShip>().Commit();
             }
 
             Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Destroy(plain));

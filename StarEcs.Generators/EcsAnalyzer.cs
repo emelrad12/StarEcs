@@ -68,7 +68,8 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c>, <c>Set</c>, <c>Read</c> and <c>TColumnar.Of(entity)</c> (columnar
-    /// components spec C6, C7), and its <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including method groups and conditional access. <c>Set</c> and
+    /// components spec C6, C7), and its <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including method groups and conditional access. The same members of
+    /// a spawn reservation, a buffered spawn and an archetype validator's read-only view are proven the same way. <c>Set</c> and
     /// <c>Of</c> may infer type arguments from their arguments, so they are also read without type arguments. <c>ArchetypeHasTag</c> asks the question, so like
     /// <c>Has</c> it needs no proof.
     /// </summary>
@@ -107,7 +108,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         var entityType = context.SemanticModel.GetTypeInfo(receiver, context.CancellationToken).Type as INamedTypeSymbol;
         if (name.Parent is MemberBindingExpressionSyntax && entityType?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             entityType = entityType.TypeArguments[0] as INamedTypeSymbol;
-        if (entityType is null || !StarEcsSymbols.IsTypedEntity(entityType)) return;
+        if (entityType is null || !StarEcsSymbols.IsTypedAccess(entityType)) return;
 
         var archetype = entityType.TypeArguments[1];
         SyntaxNode componentSyntax;

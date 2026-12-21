@@ -162,7 +162,7 @@ public class QueryWalkBenchmarks
         var entities = new Entity<TWorld, WalkEntity>[count];
         for (var index = 0; index < count; index++)
         {
-            entities[index] = Ecs.Spawn<TWorld, WalkEntity>();
+            entities[index] = Ecs.Spawn<TWorld, WalkEntity>().Commit();
             entities[index].Get<WalkStep>().Value = 1;
         }
 

@@ -23,7 +23,7 @@ public class EntityHandleBenchmarks
         _lifetime = Ecs.CreateWorld<HandleWorld>();
         for (var index = 0; index < EntityCount; index++)
         {
-            var entity = Ecs.Spawn<HandleWorld, EntityWithNumericComponents>();
+            var entity = Ecs.Spawn<HandleWorld, EntityWithNumericComponents>().Commit();
             entity.Get<AccumulatedComponent>().Value = index;
             _typed[index] = entity;
             _world[index] = entity;

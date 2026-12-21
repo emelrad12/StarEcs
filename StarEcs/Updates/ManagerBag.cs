@@ -64,27 +64,17 @@ public sealed class ManagerBag : IDisposable
 
         foreach (Type type in types) Visit(type);
 
-        try
+        // A constructor that throws propagates at once. The managers already built are not disposed: a failure at startup is a bug the host stops on.
+        foreach (Type type in ordered)
         {
-            foreach (Type type in ordered)
-            {
-                bag._constructing = type;
-                object instance;
-                try { instance = constructors[type].Invoke(BindingFlags.DoNotWrapExceptions, binder: null, [bag], culture: null); }
-                finally { bag._constructing = null; }
-
-                bag._instances.Add(type, instance);
-                bag._constructionOrder.Add(instance);
-            }
-
-            return bag;
+            bag._constructing = type;
+            object instance = constructors[type].Invoke(BindingFlags.DoNotWrapExceptions, binder: null, [bag], culture: null);
+            bag._constructing = null;
+            bag._instances.Add(type, instance);
+            bag._constructionOrder.Add(instance);
         }
-        catch (Exception failure)
-        {
-            try { bag.Dispose(); }
-            catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
-            throw;
-        }
+
+        return bag;
     }
 
     public T Get<T>() where T : class => (T)Get(typeof(T));
@@ -102,18 +92,15 @@ public sealed class ManagerBag : IDisposable
         return instance;
     }
 
+    /// <summary>
+    /// Disposes the managers in reverse construction order. A <c>Dispose</c> that throws propagates at once, and the managers after it are not disposed: a
+    /// failure at shutdown is a bug the host stops on.
+    /// </summary>
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        List<Exception>? failures = null;
         for (int index = _constructionOrder.Count - 1; index >= 0; index--)
-        {
-            if (_constructionOrder[index] is not IDisposable disposable) continue;
-            try { disposable.Dispose(); }
-            catch (Exception exception) { (failures ??= []).Add(exception); }
-        }
-
-        if (failures is not null) throw new AggregateException("One or more managers failed to dispose.", failures);
+            if (_constructionOrder[index] is IDisposable disposable) disposable.Dispose();
     }
 }

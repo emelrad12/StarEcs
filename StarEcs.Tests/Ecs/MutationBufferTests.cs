@@ -12,6 +12,8 @@ public sealed class MutationBufferTests
     private readonly struct FifoWorld : IWorld;
     private readonly struct MultiArchetypeWorld : IWorld;
     private readonly struct ValidationWorld : IWorld;
+    private readonly struct StaleDestroyWorld : IWorld;
+    private readonly struct OutsideDestroyWorld : IWorld;
     private readonly struct CapacityWorld : IWorld;
     private readonly struct ReuseWorld : IWorld;
     private readonly struct AlternatingWorld : IWorld;
@@ -25,7 +27,7 @@ public sealed class MutationBufferTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ConcurrentWorld>();
 
-        Parallel.For(0, 256, _ => global::StarEcs.Ecs.SpawnBuffered<ConcurrentWorld, StorageArchetype>());
+        Parallel.For(0, 256, _ => global::StarEcs.Ecs.SpawnBuffered<ConcurrentWorld, StorageArchetype>().Commit());
         global::StarEcs.Ecs.Replay<ConcurrentWorld>();
 
         Assert.AreEqual(256, ArchetypeState<ConcurrentWorld, StorageArchetype>.ActiveCount);
@@ -65,7 +67,7 @@ public sealed class MutationBufferTests
         {
             for (var index = 0; index < spawnsPerProducer; index++)
             {
-                buffer.Spawn<StorageArchetype>(out receipts[producer][index]);
+                buffer.Spawn<StorageArchetype>().Commit(out receipts[producer][index]);
             }
         });
 
@@ -101,7 +103,7 @@ public sealed class MutationBufferTests
             {
                 for (var buffer = 0; buffer < buffers.Length; buffer++)
                 {
-                    buffers[buffer].Spawn<StorageArchetype>(out receipts[buffer][index]);
+                    buffers[buffer].Spawn<StorageArchetype>().Commit(out receipts[buffer][index]);
                 }
             }
 
@@ -131,7 +133,7 @@ public sealed class MutationBufferTests
         using var buffer = global::StarEcs.Ecs.CreateBuffer<SteadyStateWorld>();
         for (var index = 0; index < spawns; index++)
         {
-            buffer.Spawn<StorageArchetype>();
+            buffer.Spawn<StorageArchetype>().Commit();
         }
 
         buffer.Replay();
@@ -139,7 +141,7 @@ public sealed class MutationBufferTests
         var before = GC.GetAllocatedBytesForCurrentThread();
         for (var index = 0; index < spawns; index++)
         {
-            buffer.Spawn<StorageArchetype>();
+            buffer.Spawn<StorageArchetype>().Commit();
         }
 
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -163,7 +165,7 @@ public sealed class MutationBufferTests
         {
             spawn = Task.Run(() =>
             {
-                buffer.Spawn<StorageArchetype>(out var pending);
+                buffer.Spawn<StorageArchetype>().Commit(out var pending);
                 return pending;
             });
             finishedWhileLocked = spawn.Wait(TimeSpan.FromSeconds(1));
@@ -184,9 +186,9 @@ public sealed class MutationBufferTests
         using var buffer = global::StarEcs.Ecs.CreateBuffer<IdBlockWorld>();
         var counter = typeof(WorldState<IdBlockWorld>).GetField("_nextPendingId", BindingFlags.NonPublic | BindingFlags.Static)!;
 
-        buffer.Spawn<StorageArchetype>(out var first);
+        buffer.Spawn<StorageArchetype>().Commit(out var first);
         var afterFirst = (long)counter.GetValue(null)!;
-        buffer.Spawn<StorageArchetype>(out var second);
+        buffer.Spawn<StorageArchetype>().Commit(out var second);
         var afterSecond = (long)counter.GetValue(null)!;
         buffer.Replay();
 
@@ -196,45 +198,35 @@ public sealed class MutationBufferTests
     }
 
     [TestMethod]
-    public void Replay_that_fails_validation_keeps_every_command()
+    public void Replay_InvalidDestroy_ThrowsWithEarlierCommandsApplied()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<RetainedWorld>();
+        using var world = OffPathWorld.Create<RetainedWorld>();
         var buffer = global::StarEcs.Ecs.CreateBuffer<RetainedWorld>();
-        try
-        {
-            var dead = global::StarEcs.Ecs.Spawn<RetainedWorld, StorageArchetype>();
-            global::StarEcs.Ecs.Destroy(dead);
-            buffer.Spawn<StorageArchetype>();
-            buffer.Destroy(dead);
+        var dead = global::StarEcs.Ecs.Spawn<RetainedWorld, StorageArchetype>().Commit();
+        global::StarEcs.Ecs.Destroy(dead);
+        buffer.Spawn<StorageArchetype>().Commit();
+        buffer.Destroy(dead);
+        buffer.Spawn<StorageArchetype>().Commit();
 
-            Assert.ThrowsExactly<InvalidEntityException>(buffer.Replay);
-            buffer.Spawn<StorageArchetype>();
-            Assert.ThrowsExactly<InvalidEntityException>(buffer.Replay);
+        Assert.ThrowsExactly<InvalidEntityException>(buffer.Replay);
 
-            Assert.AreEqual(0, ArchetypeState<RetainedWorld, StorageArchetype>.ActiveCount);
-            Assert.ThrowsExactly<InvalidOperationException>(buffer.ThrowIfNotEmpty);
-        }
-        finally
-        {
-            // The dead destroy fails every replay, so the buffer can never empty; detach it before world cleanup.
-            WorldState<RetainedWorld>.UnregisterBuffer(buffer);
-        }
+        Assert.AreEqual(1, ArchetypeState<RetainedWorld, StorageArchetype>.ActiveCount);
     }
 
     [TestMethod]
     public void Explicit_buffer_applies_commands_in_fifo_order_and_default_initializes_reused_slots()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<FifoWorld>();
-        var first = global::StarEcs.Ecs.Spawn<FifoWorld, StorageArchetype>();
-        var second = global::StarEcs.Ecs.Spawn<FifoWorld, StorageArchetype>();
+        var first = global::StarEcs.Ecs.Spawn<FifoWorld, StorageArchetype>().Commit();
+        var second = global::StarEcs.Ecs.Spawn<FifoWorld, StorageArchetype>().Commit();
         first.Get<ScalarComponent>().Value = 11;
         second.Get<ScalarComponent>().Value = 22;
         global::StarEcs.Ecs.Destroy(first);
 
         using var buffer = global::StarEcs.Ecs.CreateBuffer<FifoWorld>();
-        buffer.Spawn<StorageArchetype>(out var firstPending);
+        buffer.Spawn<StorageArchetype>().Commit(out var firstPending);
         buffer.Destroy(second);
-        buffer.Spawn<StorageArchetype>(out var secondPending);
+        buffer.Spawn<StorageArchetype>().Commit(out var secondPending);
         buffer.Replay();
 
         var firstReplacement = firstPending.Resolve();
@@ -250,8 +242,8 @@ public sealed class MutationBufferTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<MultiArchetypeWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<MultiArchetypeWorld>();
-        buffer.Spawn<StorageArchetype>(out var first);
-        buffer.Spawn<OtherStorageArchetype>(out var second);
+        buffer.Spawn<StorageArchetype>().Commit(out var first);
+        buffer.Spawn<OtherStorageArchetype>().Commit(out var second);
 
         buffer.Replay();
 
@@ -261,27 +253,41 @@ public sealed class MutationBufferTests
     }
 
     [TestMethod]
-    public void Invalid_destroy_commands_reject_the_whole_transaction_before_mutation()
+    public void Replay_DuplicateDestroy_ThrowsWithEarlierCommandsApplied()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<ValidationWorld>();
-        var first = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>();
-        var second = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>();
-        var duplicate = ReplayCommands.Destroy(first);
+        using var world = OffPathWorld.Create<ValidationWorld>();
+        var first = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>().Commit();
+        var second = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>().Commit();
+        global::StarEcs.Ecs.DestroyBuffered(second);
+        global::StarEcs.Ecs.DestroyBuffered(first);
+        global::StarEcs.Ecs.DestroyBuffered(first);
 
-        Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<ValidationWorld>([ReplayCommands.Destroy(second), duplicate], [duplicate]));
-        Assert.IsTrue(first.IsAlive);
-        Assert.IsTrue(second.IsAlive);
+        Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<ValidationWorld>);
 
+        Assert.AreEqual(0, ArchetypeState<ValidationWorld, StorageArchetype>.ActiveCount);
+    }
+
+    [TestMethod]
+    public void Replay_DestroyOfStaleHandleWhoseSlotWasReused_ThrowsAndKeepsTheReplacement()
+    {
+        using var world = OffPathWorld.Create<StaleDestroyWorld>();
+        var first = global::StarEcs.Ecs.Spawn<StaleDestroyWorld, StorageArchetype>().Commit();
         global::StarEcs.Ecs.Destroy(first);
-        var replacement = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>();
-        Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<ValidationWorld>([ReplayCommands.Destroy(first)]));
-        Assert.IsTrue(replacement.IsAlive);
-        global::StarEcs.Ecs.Destroy(replacement);
-        Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<ValidationWorld>([ReplayCommands.Destroy(replacement)]));
-        Assert.IsTrue(second.IsAlive);
-        Assert.ThrowsExactly<InvalidEntityException>(() =>
-            ReplayCommands.Execute<ValidationWorld>([ReplayCommands.Destroy(new Entity<ValidationWorld, StorageArchetype>(int.MaxValue, 1))]));
-        Assert.IsTrue(second.IsAlive);
+        var replacement = global::StarEcs.Ecs.Spawn<StaleDestroyWorld, StorageArchetype>().Commit();
+        global::StarEcs.Ecs.DestroyBuffered(first);
+
+        Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<StaleDestroyWorld>);
+
+        Assert.AreEqual(replacement.Generation, ArchetypeState<StaleDestroyWorld, StorageArchetype>.Generations[replacement.Slot]);
+    }
+
+    [TestMethod]
+    public void Replay_DestroyOfSlotOutsideStorage_ThrowsInvalidEntity()
+    {
+        using var world = OffPathWorld.Create<OutsideDestroyWorld>();
+        global::StarEcs.Ecs.DestroyBuffered(new Entity<OutsideDestroyWorld, StorageArchetype>(int.MaxValue, 1));
+
+        Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<OutsideDestroyWorld>);
     }
 
     [TestMethod]
@@ -292,7 +298,7 @@ public sealed class MutationBufferTests
         var pending = new PendingEntity<CapacityWorld, StorageArchetype>[257];
         for (var index = 0; index < pending.Length; index++)
         {
-            buffer.Spawn<StorageArchetype>(out pending[index]);
+            buffer.Spawn<StorageArchetype>().Commit(out pending[index]);
         }
 
         buffer.Replay();
@@ -309,26 +315,13 @@ public sealed class MutationBufferTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ReuseWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<ReuseWorld>();
-        buffer.Spawn<StorageArchetype>();
+        buffer.Spawn<StorageArchetype>().Commit();
         buffer.Replay();
         buffer.Replay();
-        buffer.Spawn<StorageArchetype>();
+        buffer.Spawn<StorageArchetype>().Commit();
         buffer.Replay();
 
         Assert.AreEqual(2, ArchetypeState<ReuseWorld, StorageArchetype>.ActiveCount);
         buffer.ThrowIfNotEmpty();
-    }
-}
-
-/// <summary>Builds the destroy command a buffer records for a handle, so a replay can run without a buffer that would keep a failed command.</summary>
-file static class ReplayCommands
-{
-    internal static MutationCommand Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity => MutationCommand.ForDestroy(entity.ArchetypeId, entity.Slot, entity.Generation);
-
-    /// <summary>Validates and applies the commands as one run per array, as a buffer replays one run per chunk.</summary>
-    internal static void Execute<TWorld>(params MutationCommand[][] runs) where TWorld : struct, IWorld
-    {
-        ReadOnlySpan<ReadOnlyMemory<MutationCommand>> memories = [.. runs.Select(run => new ReadOnlyMemory<MutationCommand>(run))];
-        MutationReplay.Apply<TWorld>(memories, MutationReplay.Validate<TWorld>(memories));
     }
 }

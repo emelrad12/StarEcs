@@ -39,7 +39,7 @@ internal static class Destructors
     internal static Entity<TWorld, DestructibleArchetype> Spawn<TWorld>(DestroyAction<TWorld>? first = null, DestroyAction<TWorld>? second = null, int payload = 0)
         where TWorld : struct, IWorld
     {
-        var entity = global::StarEcs.Ecs.Spawn<TWorld, DestructibleArchetype>();
+        var entity = global::StarEcs.Ecs.Spawn<TWorld, DestructibleArchetype>().Commit();
         entity.Get<FirstDestructor>().Behavior = first;
         entity.Get<SecondDestructor>().Behavior = second;
         entity.Get<DestructorPayload>().Value = payload;

@@ -14,7 +14,7 @@ public partial class EntityFamilyTest
         public void Set_ComponentOfTheArchetype_WritesTheSlotThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SlotWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, GameShip>().Commit();
 
             Values.Set<Entity<SlotWorld, GameShip>, ModShield>(ship, new ModShield { Strength = 3 });
             Assert.AreEqual(3, ship.Get<ModShield>().Strength);
@@ -28,7 +28,7 @@ public partial class EntityFamilyTest
         public void Set_ComponentTheArchetypeLacks_ThrowsNamingItThroughTheRuntimeCheckedHandles()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
             Entity<LacksWorld> worldHandle = wall;
             Entity plain = wall;
 
@@ -59,7 +59,7 @@ public partial class EntityFamilyTest
         public void Read_ComponentOfTheArchetype_ReturnsTheSlotsValueThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SlotWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, GameShip>().Commit();
             ship.Get<ModShield>().Strength = 9;
 
             Assert.AreEqual(9, Values.Read<Entity<SlotWorld, GameShip>, ModShield>(ship).Strength);
@@ -71,7 +71,7 @@ public partial class EntityFamilyTest
         public void Read_ChangingTheReturnedValue_LeavesTheSlotUnchanged()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<CopyWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<CopyWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<CopyWorld, GameShip>().Commit();
             ship.Get<ModShield>().Strength = 4;
 
             var copy = Values.Read<Entity, ModShield>(ship);
@@ -84,7 +84,7 @@ public partial class EntityFamilyTest
         public void Read_ComponentTheArchetypeLacks_ThrowsNamingItThroughTheRuntimeCheckedHandles()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
             Entity<LacksWorld> worldHandle = wall;
             Entity plain = wall;
 

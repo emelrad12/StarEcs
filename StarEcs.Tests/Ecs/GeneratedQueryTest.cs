@@ -94,9 +94,9 @@ public partial class GeneratedQueryTest
         public void ScheduleMatching_ArchetypeGainsEntitiesBetweenCalls_RunsOverIt()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GainedArchetypeWorld>();
-            global::StarEcs.Ecs.Spawn<GainedArchetypeWorld, GameShip>().Get<LibraryPosition>().X = 1;
+            global::StarEcs.Ecs.Spawn<GainedArchetypeWorld, GameShip>().Commit().Get<LibraryPosition>().X = 1;
             SumPositionsQuery<GainedArchetypeWorld>(new int[1]).Complete();
-            global::StarEcs.Ecs.Spawn<GainedArchetypeWorld, GameWall>().Get<LibraryPosition>().X = 10;
+            global::StarEcs.Ecs.Spawn<GainedArchetypeWorld, GameWall>().Commit().Get<LibraryPosition>().X = 10;
 
             var totals = new int[1];
             SumPositionsQuery<GainedArchetypeWorld>(totals).Complete();
@@ -113,7 +113,7 @@ public partial class GeneratedQueryTest
             SumPositionsQuery<GrownArchetypeWorld>(new int[1]).Complete();
             for (var index = 0; index < ships; index++)
             {
-                global::StarEcs.Ecs.Spawn<GrownArchetypeWorld, GameShip>().Get<LibraryPosition>().X = 1;
+                global::StarEcs.Ecs.Spawn<GrownArchetypeWorld, GameShip>().Commit().Get<LibraryPosition>().X = 1;
             }
 
             var totals = new int[1];
@@ -132,7 +132,7 @@ public partial class GeneratedQueryTest
             }
 
             using var world = global::StarEcs.Ecs.CreateWorld<RecreatedWorld>();
-            global::StarEcs.Ecs.Spawn<RecreatedWorld, GameWall>().Get<LibraryPosition>().X = 10;
+            global::StarEcs.Ecs.Spawn<RecreatedWorld, GameWall>().Commit().Get<LibraryPosition>().X = 10;
 
             var totals = new int[1];
             SumPositionsQuery<RecreatedWorld>(totals).Complete();
@@ -179,7 +179,7 @@ public partial class GeneratedQueryTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<NamedWorld>();
             SpawnArena<NamedWorld>();
-            global::StarEcs.Ecs.Spawn<NamedWorld, StorageArchetype>();
+            global::StarEcs.Ecs.Spawn<NamedWorld, StorageArchetype>().Commit();
 
             var totals = new int[1];
             SumShieldsQuery<NamedWorld>(totals).Complete();
@@ -230,13 +230,13 @@ public partial class GeneratedQueryTest
     /// <summary>Two ships at x 1 and 2 with shields 5 and 6, and one wall at x 10 with shield 7.</summary>
     private static void SpawnArena<TWorld>() where TWorld : struct, IWorld
     {
-        var first = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+        var first = global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit();
         first.Get<LibraryPosition>().X = 1;
         first.Get<ModShield>().Strength = 5;
-        var second = global::StarEcs.Ecs.Spawn<TWorld, GameShip>();
+        var second = global::StarEcs.Ecs.Spawn<TWorld, GameShip>().Commit();
         second.Get<LibraryPosition>().X = 2;
         second.Get<ModShield>().Strength = 6;
-        var wall = global::StarEcs.Ecs.Spawn<TWorld, GameWall>();
+        var wall = global::StarEcs.Ecs.Spawn<TWorld, GameWall>().Commit();
         wall.Get<LibraryPosition>().X = 10;
         wall.Get<ModShield>().Strength = 7;
     }

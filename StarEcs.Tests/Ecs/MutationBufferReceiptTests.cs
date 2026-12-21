@@ -14,7 +14,7 @@ public sealed class MutationBufferReceiptTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ReceiptWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<ReceiptWorld>();
-        buffer.Spawn<StorageArchetype>(out var pending);
+        buffer.Spawn<StorageArchetype>().Commit(out var pending);
         var copy = pending;
 
         Assert.ThrowsExactly<InvalidOperationException>(() => pending.Resolve());
@@ -33,9 +33,9 @@ public sealed class MutationBufferReceiptTests
         using var world = global::StarEcs.Ecs.CreateWorld<UntrackedWorld>();
         using var firstBuffer = global::StarEcs.Ecs.CreateBuffer<UntrackedWorld>();
         using var secondBuffer = global::StarEcs.Ecs.CreateBuffer<UntrackedWorld>();
-        firstBuffer.Spawn<StorageArchetype>(out var first);
-        firstBuffer.Spawn<StorageArchetype>();
-        secondBuffer.Spawn<StorageArchetype>(out var second);
+        firstBuffer.Spawn<StorageArchetype>().Commit(out var first);
+        firstBuffer.Spawn<StorageArchetype>().Commit();
+        secondBuffer.Spawn<StorageArchetype>().Commit(out var second);
 
         Assert.AreEqual(first.Id + 1, second.Id);
         firstBuffer.Replay();
