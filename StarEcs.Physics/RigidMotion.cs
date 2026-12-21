@@ -37,47 +37,66 @@ public static class RigidMotion
     /// Advances <paramref name="state"/> by <paramref name="seconds"/> under the body-frame <paramref name="applied"/> wrench, held constant in the body frame,
     /// plus quadratic drag. Angular velocity follows Euler's equations with the diagonal inertia, including the gyroscopic term, integrated with RK4; the
     /// rotation is renormalized each substep. Each substep's position change, v·h + ½·a·h², is computed in float and widened to double as it is added, so the
-    /// position keeps full double precision.
+    /// position keeps full double precision. The arithmetic is the step's own, one operation for one, so the result equals the step's to the bit.
     /// </summary>
     public static void Step(ref MotionState state, in BodyProperties body, in Wrench applied, double seconds)
     {
         float h = (float)(seconds / Substeps);
-        float halfH = 0.5f * h;
-        float halfHSq = 0.5f * h * h;
+        float halfH = 0.5f * h, sixthH = h / 6f, halfHSq = 0.5f * h * h;
         float invMass = (float)(1.0 / body.Mass);
-        Vector3 invInertia = Vector3.One / body.Inertia;
+        float ix = body.Inertia.X, iy = body.Inertia.Y, iz = body.Inertia.Z;
+        float invIx = 1f / ix, invIy = 1f / iy, invIz = 1f / iz;
+        float dlx = body.LinearDrag.X, dly = body.LinearDrag.Y, dlz = body.LinearDrag.Z;
+        float dax = body.AngularDrag.X, day = body.AngularDrag.Y, daz = body.AngularDrag.Z;
+        float fx = applied.Force.X, fy = applied.Force.Y, fz = applied.Force.Z;
+        float tx = applied.Torque.X, ty = applied.Torque.Y, tz = applied.Torque.Z;
 
         double px = state.X, py = state.Y, pz = state.Z;
-        Quaternion rotation = state.Rotation;
-        Vector3 linear = state.Linear, angular = state.Angular;
+        float qx = state.Rotation.X, qy = state.Rotation.Y, qz = state.Rotation.Z, qw = state.Rotation.W;
+        float vx = state.Linear.X, vy = state.Linear.Y, vz = state.Linear.Z;
+        float wx = state.Angular.X, wy = state.Angular.Y, wz = state.Angular.Z;
 
         for (int substep = 0; substep < Substeps; substep++)
         {
-            Vector3 bodyVelocity = Vector3.Transform(linear, Quaternion.Conjugate(rotation));
-            Vector3 netForceWorld = Vector3.Transform(applied.Force + Drag(bodyVelocity, body.LinearDrag), rotation);
-            Vector3 acceleration = netForceWorld * invMass;
-            Vector3 displacement = linear * h + acceleration * halfHSq;
-            px += displacement.X;
-            py += displacement.Y;
-            pz += displacement.Z;
-            linear += acceleration * h;
+            float vtx = 2f * (qy * vz - qz * vy), vty = 2f * (qz * vx - qx * vz), vtz = 2f * (qx * vy - qy * vx);
+            float vbx = vx - qw * vtx + (qy * vtz - qz * vty), vby = vy - qw * vty + (qz * vtx - qx * vtz), vbz = vz - qw * vtz + (qx * vty - qy * vtx);
 
-            Vector3 k1 = AngularAcceleration(angular, body.Inertia, invInertia, body.AngularDrag, applied.Torque);
-            Vector3 k2 = AngularAcceleration(angular + k1 * halfH, body.Inertia, invInertia, body.AngularDrag, applied.Torque);
-            Vector3 k3 = AngularAcceleration(angular + k2 * halfH, body.Inertia, invInertia, body.AngularDrag, applied.Torque);
-            Vector3 k4 = AngularAcceleration(angular + k3 * h, body.Inertia, invInertia, body.AngularDrag, applied.Torque);
-            Vector3 nextAngular = angular + (k1 + 2 * k2 + 2 * k3 + k4) * (h / 6f);
-            Vector3 midAngular = 0.5f * (angular + nextAngular);
-            angular = nextAngular;
+            float fbx = fx - dlx * vbx * MathF.Abs(vbx), fby = fy - dly * vby * MathF.Abs(vby), fbz = fz - dlz * vbz * MathF.Abs(vbz);
 
-            Quaternion delta = rotation * new Quaternion(midAngular, 0) * halfH;
-            rotation = Quaternion.Normalize(rotation + delta);
+            float ftx = 2f * (qy * fbz - qz * fby), fty = 2f * (qz * fbx - qx * fbz), ftz = 2f * (qx * fby - qy * fbx);
+            float ax = (fbx + qw * ftx + (qy * ftz - qz * fty)) * invMass;
+            float ay = (fby + qw * fty + (qz * ftx - qx * ftz)) * invMass;
+            float az = (fbz + qw * ftz + (qx * fty - qy * ftx)) * invMass;
+
+            px += vx * h + ax * halfHSq;
+            py += vy * h + ay * halfHSq;
+            pz += vz * h + az * halfHSq;
+            vx += ax * h;
+            vy += ay * h;
+            vz += az * h;
+
+            (float k1x, float k1y, float k1z) = AngularAcceleration(wx, wy, wz, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
+            (float k2x, float k2y, float k2z) = AngularAcceleration(wx + k1x * halfH, wy + k1y * halfH, wz + k1z * halfH, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
+            (float k3x, float k3y, float k3z) = AngularAcceleration(wx + k2x * halfH, wy + k2y * halfH, wz + k2z * halfH, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
+            (float k4x, float k4y, float k4z) = AngularAcceleration(wx + k3x * h, wy + k3y * h, wz + k3z * h, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
+            float nwx = wx + (k1x + 2f * k2x + 2f * k3x + k4x) * sixthH;
+            float nwy = wy + (k1y + 2f * k2y + 2f * k3y + k4y) * sixthH;
+            float nwz = wz + (k1z + 2f * k2z + 2f * k3z + k4z) * sixthH;
+            float mwx = 0.5f * (wx + nwx), mwy = 0.5f * (wy + nwy), mwz = 0.5f * (wz + nwz);
+            (wx, wy, wz) = (nwx, nwy, nwz);
+
+            float nqx = qx + halfH * (qw * mwx + qy * mwz - qz * mwy);
+            float nqy = qy + halfH * (qw * mwy + qz * mwx - qx * mwz);
+            float nqz = qz + halfH * (qw * mwz + qx * mwy - qy * mwx);
+            float nqw = qw + halfH * (-qx * mwx - qy * mwy - qz * mwz);
+            float invLength = 1f / MathF.Sqrt(nqx * nqx + nqy * nqy + nqz * nqz + nqw * nqw);
+            (qx, qy, qz, qw) = (nqx * invLength, nqy * invLength, nqz * invLength, nqw * invLength);
         }
 
         (state.X, state.Y, state.Z) = (px, py, pz);
-        state.Rotation = rotation;
-        state.Linear = linear;
-        state.Angular = angular;
+        state.Rotation = new Quaternion(qx, qy, qz, qw);
+        state.Linear = new Vector3(vx, vy, vz);
+        state.Angular = new Vector3(wx, wy, wz);
     }
 
     /// <summary>The quadratic drag on a body moving at <paramref name="bodyVelocity"/>: −c·v·|v| on each axis. Serves force and torque alike.</summary>
@@ -86,8 +105,17 @@ public static class RigidMotion
     /// <summary>The speed at which <paramref name="force"/> along one axis balances drag of <paramref name="coefficient"/> on it: √(F/c); infinite for c = 0.</summary>
     public static double TerminalSpeed(double force, double coefficient) => coefficient == 0 ? double.PositiveInfinity : Math.Sqrt(force / coefficient);
 
-    private static Vector3 AngularAcceleration(Vector3 omega, Vector3 inertia, Vector3 invInertia, Vector3 angularDrag, Vector3 appliedTorque) =>
-        (appliedTorque + Drag(omega, angularDrag) - Vector3.Cross(omega, inertia * omega)) * invInertia;
+    /// <summary>Euler's equations for one body: (τ − drag − ω × (I·ω)) / I, per axis, in the same operations as the eight-lane form.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static (float Ax, float Ay, float Az) AngularAcceleration(float wx, float wy, float wz, float ix, float iy, float iz, float invIx, float invIy, float invIz, float dax,
+        float day, float daz, float tx, float ty, float tz)
+    {
+        float iwx = ix * wx, iwy = iy * wy, iwz = iz * wz;
+        return (
+            (tx - dax * wx * MathF.Abs(wx) - (wy * iwz - wz * iwy)) * invIx,
+            (ty - day * wy * MathF.Abs(wy) - (wz * iwx - wx * iwz)) * invIy,
+            (tz - daz * wz * MathF.Abs(wz) - (wx * iwy - wy * iwx)) * invIz);
+    }
 
     /// <summary>
     /// <see cref="Step"/> for eight bodies starting at lane <paramref name="index"/> of a piece. It writes back position, rotation and velocities, masked to
