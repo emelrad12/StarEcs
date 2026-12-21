@@ -22,23 +22,14 @@ internal sealed unsafe class SchedulerWorker
     private Exception? _startupException;
     private int _stopRequested;
 
-    internal SchedulerWorker(
-        SchedulerEngine scheduler,
-        int workerIndex,
-        bool hasDirectQueue,
-        DirectMailboxSlice directQueue,
-        ThreadAffinityTarget? affinityTarget)
+    internal SchedulerWorker(SchedulerEngine scheduler, int workerIndex, bool hasDirectQueue, DirectMailboxSlice directQueue, ThreadAffinityTarget? affinityTarget)
     {
         _scheduler = scheduler;
         _workerIndex = workerIndex;
         _hasDirectQueue = hasDirectQueue;
         _directQueue = directQueue;
         _affinityTarget = affinityTarget;
-        _thread = new Thread(Run)
-        {
-            IsBackground = true,
-            Name = $"Scheduler Worker {workerIndex}",
-        };
+        _thread = new Thread(Run) { IsBackground = true, Name = $"Scheduler Worker {workerIndex}" };
     }
 
     internal void Start() => _thread.Start();
@@ -55,9 +46,7 @@ internal sealed unsafe class SchedulerWorker
     {
         _startupComplete.Wait();
         if (Volatile.Read(ref _startupException) is { } exception)
-        {
             throw new InvalidOperationException($"{_thread.Name} could not apply its processor affinity.", exception);
-        }
     }
 
     /// <summary>Whether the calling thread is a worker of <paramref name="engine"/>.</summary>
@@ -65,12 +54,7 @@ internal sealed unsafe class SchedulerWorker
 
     internal void SignalIfWaiting()
     {
-        if (Volatile.Read(ref _isWaiting) == 0)
-        {
-            return;
-        }
-
-        _workAvailable.Set();
+        if (Volatile.Read(ref _isWaiting) != 0) _workAvailable.Set();
     }
 
     internal void Dispose()
@@ -84,10 +68,7 @@ internal sealed unsafe class SchedulerWorker
     {
         try
         {
-            if (_affinityTarget is { } affinityTarget)
-            {
-                SchedulerAffinity.ApplyToCurrentThread(affinityTarget);
-            }
+            if (_affinityTarget is { } affinityTarget) SchedulerAffinity.ApplyToCurrentThread(affinityTarget);
         }
         catch (Exception exception)
         {
@@ -123,10 +104,7 @@ internal sealed unsafe class SchedulerWorker
                 continue;
             }
 
-            if (Volatile.Read(ref _stopRequested) != 0)
-            {
-                return;
-            }
+            if (Volatile.Read(ref _stopRequested) != 0) return;
 
             _scheduler.RequestSteal();
 
@@ -169,26 +147,13 @@ internal sealed unsafe class SchedulerWorker
             }
 
             X86Base.Pause();
-            timestampChecksRemaining--;
-
-            if (timestampChecksRemaining != 0)
-            {
-                continue;
-            }
-
+            if (--timestampChecksRemaining != 0) continue;
             timestampChecksRemaining = WorkerIdleBackoff.TimestampCheckInterval;
             sleeping = idleBackoff.ShouldSleep(Stopwatch.GetTimestamp());
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private bool TryTakeWork(out SchedulerWorkItem item)
-    {
-        if (_hasDirectQueue && _directQueue.TryDequeue(out item))
-        {
-            return true;
-        }
-
-        return _scheduler.TryTakeConcurrent(out item);
-    }
+    private bool TryTakeWork(out SchedulerWorkItem item) =>
+        (_hasDirectQueue && _directQueue.TryDequeue(out item)) || _scheduler.TryTakeConcurrent(out item);
 }

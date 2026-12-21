@@ -60,22 +60,13 @@ internal sealed record QueryModel(
     internal static QueryModel? Create(IMethodSymbol method)
     {
         var declaration = new QueryReader(report: null, memberships: null).Read(method);
-        if (declaration is null)
-        {
-            return null;
-        }
+        if (declaration is null) return null;
 
         var type = method.ContainingType;
-        var types = new List<INamedTypeSymbol>();
-        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
-        {
-            types.Insert(0, current);
-        }
-
         return new(
             StarEcsSymbols.GetFullMetadataName(type),
             StarEcsSymbols.GetNamespaceName(type),
-            new(types.Select(GetDeclaration).ToArray()),
+            StarEcsSymbols.GetContainingTypeDeclarations(type),
             FullyQualified(type),
             type.ToDisplayString() + "." + method.Name,
             method.ToDisplayString(),
@@ -98,11 +89,7 @@ internal sealed record QueryModel(
         const string hint = "global::StarEcs.Scheduling.JobWeightHint";
         foreach (var argument in attribute.NamedArguments)
         {
-            if (argument.Key != "Weight" || argument.Value.Value is not { } value)
-            {
-                continue;
-            }
-
+            if (argument.Key != "Weight" || argument.Value.Value is not { } value) continue;
             var member = argument.Value.Type?.GetMembers().OfType<IFieldSymbol>().FirstOrDefault(field => field.HasConstantValue && Equals(field.ConstantValue, value));
             return member is null ? "(" + hint + ")(" + value + ")" : hint + "." + member.Name;
         }
@@ -117,77 +104,40 @@ internal sealed record QueryModel(
     {
         var declaration = new StringBuilder();
         var accessibility = GetAccessibility(type.DeclaredAccessibility);
-        if (accessibility.Length != 0)
-        {
-            declaration.Append(accessibility).Append(' ');
-        }
-
+        if (accessibility.Length != 0) declaration.Append(accessibility).Append(' ');
         if (type.TypeKind == TypeKind.Struct)
         {
-            if (type.IsReadOnly)
-            {
-                declaration.Append("readonly ");
-            }
-
-            if (type.IsRefLikeType)
-            {
-                declaration.Append("ref ");
-            }
+            if (type.IsReadOnly) declaration.Append("readonly ");
+            if (type.IsRefLikeType) declaration.Append("ref ");
         }
         else if (type.TypeKind == TypeKind.Class)
         {
-            if (type.IsStatic)
-            {
-                declaration.Append("static ");
-            }
+            if (type.IsStatic) declaration.Append("static ");
             else
             {
-                if (type.IsAbstract)
-                {
-                    declaration.Append("abstract ");
-                }
-
-                if (type.IsSealed)
-                {
-                    declaration.Append("sealed ");
-                }
+                if (type.IsAbstract) declaration.Append("abstract ");
+                if (type.IsSealed) declaration.Append("sealed ");
             }
         }
 
         declaration.Append("partial ");
-        if (type.IsRecord)
-        {
-            declaration.Append(type.TypeKind == TypeKind.Struct ? "record struct " : "record class ");
-        }
-        else
-        {
-            declaration.Append(type.TypeKind == TypeKind.Struct ? "struct " : type.TypeKind == TypeKind.Interface ? "interface " : "class ");
-        }
-
+        declaration.Append(type.IsRecord
+            ? (type.TypeKind == TypeKind.Struct ? "record struct " : "record class ")
+            : (type.TypeKind == TypeKind.Struct ? "struct " : type.TypeKind == TypeKind.Interface ? "interface " : "class "));
         declaration.Append(EcsGenerator.EscapeIdentifier(type.Name));
         return declaration.ToString();
     }
 
-    private static string GetAccessibility(Accessibility accessibility)
+    private static string GetAccessibility(Accessibility accessibility) => accessibility switch
     {
-        switch (accessibility)
-        {
-            case Accessibility.Public:
-                return "public";
-            case Accessibility.Internal:
-                return "internal";
-            case Accessibility.Private:
-                return "private";
-            case Accessibility.Protected:
-                return "protected";
-            case Accessibility.ProtectedAndInternal:
-                return "private protected";
-            case Accessibility.ProtectedOrInternal:
-                return "protected internal";
-            default:
-                return string.Empty;
-        }
-    }
+        Accessibility.Public => "public",
+        Accessibility.Internal => "internal",
+        Accessibility.Private => "private",
+        Accessibility.Protected => "protected",
+        Accessibility.ProtectedAndInternal => "private protected",
+        Accessibility.ProtectedOrInternal => "protected internal",
+        _ => string.Empty,
+    };
 }
 
 internal sealed record QueryParameterModel(QueryParameterKind Kind, string Type, string Name)
@@ -211,14 +161,9 @@ internal sealed record QueryFileModel(string HintName, string Namespace, Equatab
         var hintNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var type in queries.Distinct().GroupBy(static query => query.TypeName, StringComparer.Ordinal).OrderBy(static type => type.Key, StringComparer.Ordinal))
         {
-            var name = type.Key;
-            for (var suffix = 2; !hintNames.Add(name); suffix++)
-            {
-                name = type.Key + "_" + suffix;
-            }
-
             var first = type.First();
-            files.Add(new(name + HintNameSuffix, first.Namespace, first.TypeDeclarations, new(type.OrderBy(static query => query.Signature, StringComparer.Ordinal).ToArray())));
+            files.Add(new(EcsGenerator.UniqueHintName(type.Key, HintNameSuffix, hintNames), first.Namespace, first.TypeDeclarations,
+                new(type.OrderBy(static query => query.Signature, StringComparer.Ordinal).ToArray())));
         }
 
         return files.ToImmutable();

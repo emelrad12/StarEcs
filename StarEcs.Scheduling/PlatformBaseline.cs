@@ -116,9 +116,6 @@ public static class PlatformBaseline
 
     private static void Throw(IReadOnlyList<string> missingFeatures, string product)
     {
-        if (missingFeatures.Count != 0)
-        {
-            throw new PlatformNotSupportedException(GetMessage(product, missingFeatures));
-        }
+        if (missingFeatures.Count != 0) throw new PlatformNotSupportedException(GetMessage(product, missingFeatures));
     }
 }

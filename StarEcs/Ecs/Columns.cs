@@ -91,23 +91,13 @@ public sealed class ColumnSet
     /// </summary>
     internal void Publish(ColumnArrays columns)
     {
-        if (columns.Capacity < 0)
-        {
-            throw new InvalidOperationException($"Column capacity {columns.Capacity} cannot be negative.");
-        }
-
+        if (columns.Capacity < 0) throw new InvalidOperationException($"Column capacity {columns.Capacity} cannot be negative.");
         if (columns.Arrays.Length != _arrays.Length || columns.Starts.Length != _starts.Length || columns.Bases.Length != _bases.Length)
-        {
             throw new InvalidOperationException($"Expected {_arrays.Length} columns, got {columns.Arrays.Length} arrays, {columns.Starts.Length} starts and {columns.Bases.Length} bases.");
-        }
 
         for (var column = 0; column < _arrays.Length; column++)
-        {
             if (columns.Starts[column] < 0 || (long)columns.Starts[column] + columns.Capacity > columns.Arrays[column].Length)
-            {
                 throw new InvalidOperationException($"Column {column} does not hold {columns.Capacity} slots from element {columns.Starts[column]}.");
-            }
-        }
 
         for (var column = 0; column < _arrays.Length; column++)
         {
@@ -122,10 +112,7 @@ public sealed class ColumnSet
     /// <summary>Sets the slot's element of every column to its default.</summary>
     internal void Reset(int slot)
     {
-        for (var column = 0; column < _arrays.Length; column++)
-        {
-            Array.Clear(_arrays[column], _starts[column] + slot, 1);
-        }
+        for (var column = 0; column < _arrays.Length; column++) Array.Clear(_arrays[column], _starts[column] + slot, 1);
     }
 
     /// <summary>Releases the arrays: every access afterwards throws, as the capacity is 0.</summary>
@@ -140,15 +127,22 @@ public sealed class ColumnSet
         }
     }
 
+    /// <summary>Returns a reference to slot <paramref name="slot"/> in <paramref name="column"/> after the caller has checked the slot range.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ref T GetRef<T>(int column, int slot)
+    {
+        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Unsafe.As<T[]>(_arrays[column])), (nint)_starts[column] + slot);
+
+        unsafe { return ref Unsafe.Add(ref Unsafe.AsRef<T>((void*)_bases[column]), slot); }
+    }
+
     /// <summary>Throws when <paramref name="count"/> slots from <paramref name="slot"/> are not all inside the capacity.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void CheckSlots(int slot, int count)
     {
         // In 64 bits a negative slot or count is past every capacity.
-        if ((ulong)(uint)slot + (uint)count > (uint)_capacity)
-        {
-            ThrowOutside(slot, count, _capacity);
-        }
+        if ((ulong)(uint)slot + (uint)count > (uint)_capacity) ThrowOutside(slot, count, _capacity);
     }
 
     [DoesNotReturn]
@@ -182,32 +176,16 @@ public readonly ref struct ColumnSlot
 
     /// <summary>The first slot's element of column <paramref name="column"/>; every column holds every slot, so a view may reach the later ones.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ref T Get<T>(int column)
-    {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-        {
-            return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Unsafe.As<T[]>(_columns.GetArray(column))), (nint)_columns.GetStart(column) + _slot);
-        }
-
-        unsafe
-        {
-            return ref Unsafe.Add(ref Unsafe.AsRef<T>((void*)_columns.GetBase(column)), _slot);
-        }
-    }
+    public ref T Get<T>(int column) => ref _columns.GetRef<T>(column, _slot);
 
     /// <summary>Reads column <paramref name="column"/> at the slot without taking a managed reference for a pinned column.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T Read<T>(int column)
     {
         if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-        {
             return Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Unsafe.As<T[]>(_columns.GetArray(column))), (nint)_columns.GetStart(column) + _slot);
-        }
 
-        unsafe
-        {
-            return Unsafe.Read<T>((byte*)_columns.GetBase(column) + (nint)_slot * Unsafe.SizeOf<T>());
-        }
+        unsafe { return Unsafe.Read<T>((byte*)_columns.GetBase(column) + (nint)_slot * Unsafe.SizeOf<T>()); }
     }
 }
 
@@ -238,18 +216,7 @@ public readonly ref struct ColumnPiece
 
     /// <summary>The piece's first element of column <paramref name="column"/>, which holds the whole piece.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ref T Start<T>(int column)
-    {
-        if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-        {
-            return ref Unsafe.Add(ref MemoryMarshal.GetArrayDataReference(Unsafe.As<T[]>(_columns.GetArray(column))), (nint)_columns.GetStart(column) + _batch.FirstSlot);
-        }
-
-        unsafe
-        {
-            return ref Unsafe.Add(ref Unsafe.AsRef<T>((void*)_columns.GetBase(column)), _batch.FirstSlot);
-        }
-    }
+    public ref T Start<T>(int column) => ref _columns.GetRef<T>(column, _batch.FirstSlot);
 }
 
 /// <summary>
@@ -328,9 +295,7 @@ public readonly ref struct Column<T>
     {
         ColumnLanes.Check<T>(index, _lanes.Length);
         if (!_lanes.IsFull)
-        {
             value = Vector256.ConditionalSelect(LaneMasks.Create<T>(_lanes.BitsFrom(index)), value, Vector256.LoadUnsafe(ref _start, (nuint)index));
-        }
 
         value.StoreUnsafe(ref _start, (nuint)index);
     }
@@ -377,10 +342,7 @@ internal static class ColumnLanes
         // Reading the lane count throws NotSupportedException for a type Vector256 does not support. Signed int avoids uint-to-ulong widening and movsxd in
         // counted loops while staying faster than combining the two branches with bitwise OR on Zen 5.
         var lanes = Vector256<T>.Count;
-        if (index < 0 || index > length - lanes || (index & (lanes - 1)) != 0)
-        {
-            ThrowBadIndex(index, lanes, length);
-        }
+        if (index < 0 || index > length - lanes || (index & (lanes - 1)) != 0) ThrowBadIndex(index, lanes, length);
     }
 
     [DoesNotReturn]
@@ -510,10 +472,7 @@ internal static class ColumnarLayout
     internal static IEnumerable<string> GetViolations(Type component)
     {
         FieldInfo[] fields = GetFields(component);
-        if (fields.Length == 0)
-        {
-            yield return "a columnar component needs at least one field";
-        }
+        if (fields.Length == 0) yield return "a columnar component needs at least one field";
 
         foreach (FieldInfo field in fields)
         {
@@ -531,35 +490,22 @@ internal static class ColumnarLayout
         }
 
         foreach (FieldInfo field in component.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
-        {
             if (ReservedNames.Contains(field.Name)) yield return $"field {field.Name} uses a name the generated views take";
-        }
 
         Type? refType = GetRefType(component);
-        if (refType is null)
-        {
-            yield return "it lacks its generated views; declare it partial and build it with the StarEcs generator";
-        }
+        if (refType is null) yield return "it lacks its generated views; declare it partial and build it with the StarEcs generator";
 
         // The generator emits Ref, ReadOnlyRef, Columns and ReadOnlyColumns as nested types, so a valid columnar component has them when refType is present;
         // when a user declared one of them, the generator skipped emitting views (R5). Of, Load and Store are never generated as nested types.
         foreach (Type nested in component.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-        {
             if (ReservedNames.Contains(nested.Name) && (refType is null || nested.Name is "Of" or "Load" or "Store"))
-            {
                 yield return $"nested type {nested.Name} uses a name the generated views take";
-            }
-        }
 
         if (typeof(IComponentDestructor).IsAssignableFrom(component))
-        {
             yield return $"a columnar component's destructor implements IColumnarDestructor<{component.Name}.Ref>, not IComponentDestructor";
-        }
 
         foreach (Type destructorRef in GetDestructorRefTypes(component).Where(destructorRef => destructorRef != refType))
-        {
             yield return $"its destructor implements IColumnarDestructor<{destructorRef.Name}>; a columnar component's destructor takes its own Ref";
-        }
     }
 }
 

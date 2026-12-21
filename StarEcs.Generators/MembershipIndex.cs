@@ -45,50 +45,30 @@ internal sealed class MembershipIndex(Compilation compilation)
     private MembershipProof ProveMember(INamedTypeSymbol archetype, INamedTypeSymbol member, bool isTag, out string? cycle)
     {
         cycle = null;
-        if (StarEcsSymbols.IsTag(member) != isTag)
-        {
-            return MembershipProof.NotProven;
-        }
+        if (StarEcsSymbols.IsTag(member) != isTag) return MembershipProof.NotProven;
 
         // [PartOf] only declares membership; it makes a component only beside [Component] (columnar components spec D15, C9).
         if ((isTag || StarEcsSymbols.IsComponent(member)) && member.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
             .Any(target => SymbolEqualityComparer.Default.Equals(target, archetype)))
-        {
             return MembershipProof.Proven;
-        }
 
         Expansion expansion;
-        lock (_sync)
-        {
-            expansion = Expand(archetype);
-        }
+        lock (_sync) expansion = Expand(archetype);
 
         cycle = expansion.Cycle;
-        if (cycle is not null)
-        {
-            return MembershipProof.GroupCycle;
-        }
-
+        if (cycle is not null) return MembershipProof.GroupCycle;
         return (isTag ? expansion.Tags : expansion.Components).Contains(member) ? MembershipProof.Proven : MembershipProof.NotProven;
     }
 
     private Expansion Expand(INamedTypeSymbol archetype)
     {
-        if (_expansions.TryGetValue(archetype, out var cached))
-        {
-            return cached;
-        }
+        if (_expansions.TryGetValue(archetype, out var cached)) return cached;
 
         var expansion = new Expansion();
         var path = new List<INamedTypeSymbol>();
         AddDeclaration(archetype, expansion, path);
         if (GetGroupsByTarget().TryGetValue(StarEcsSymbols.GetFullMetadataName(archetype), out var groups))
-        {
-            foreach (var group in groups)
-            {
-                AddGroup(group, expansion, path);
-            }
-        }
+            foreach (var group in groups) AddGroup(group, expansion, path);
 
         _expansions.Add(archetype, expansion);
         return expansion;
@@ -99,26 +79,11 @@ internal sealed class MembershipIndex(Compilation compilation)
         foreach (var attribute in owner.GetAttributes())
         {
             if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithComponentAttribute"))
-            {
-                foreach (var component in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>())
-                {
-                    expansion.Components.Add(component);
-                }
-            }
+                foreach (var component in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.Components.Add(component);
             else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithTagAttribute"))
-            {
-                foreach (var tag in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>())
-                {
-                    expansion.Tags.Add(tag);
-                }
-            }
+                foreach (var tag in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.Tags.Add(tag);
             else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithGroupAttribute"))
-            {
-                foreach (var group in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>())
-                {
-                    AddGroup(group, expansion, path);
-                }
-            }
+                foreach (var group in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) AddGroup(group, expansion, path);
         }
     }
 
@@ -142,18 +107,12 @@ internal sealed class MembershipIndex(Compilation compilation)
     /// </summary>
     private Dictionary<string, List<INamedTypeSymbol>> GetGroupsByTarget()
     {
-        if (_groupsByTarget is not null)
-        {
-            return _groupsByTarget;
-        }
+        if (_groupsByTarget is not null) return _groupsByTarget;
 
         var groupsByTarget = new Dictionary<string, List<INamedTypeSymbol>>(StringComparer.Ordinal);
         AddGroups(groupsByTarget, compilation.Assembly, ReadGroups(compilation.Assembly));
         foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols.Where(UsesStarEcs))
-        {
             AddGroups(groupsByTarget, assembly, ReferencedGroups.GetValue(assembly, ReadGroups));
-        }
-
         return _groupsByTarget = groupsByTarget;
     }
 
@@ -162,17 +121,8 @@ internal sealed class MembershipIndex(Compilation compilation)
         foreach (var (target, groupName) in groups.Entries)
         {
             // The name was read from this assembly, so it always resolves; a group that did not would only make proofs fail, never pass.
-            if (assembly.GetTypeByMetadataName(groupName) is not { } group)
-            {
-                continue;
-            }
-
-            if (!groupsByTarget.TryGetValue(target, out var targetGroups))
-            {
-                targetGroups = [];
-                groupsByTarget.Add(target, targetGroups);
-            }
-
+            if (assembly.GetTypeByMetadataName(groupName) is not { } group) continue;
+            if (!groupsByTarget.TryGetValue(target, out var targetGroups)) groupsByTarget.Add(target, targetGroups = []);
             targetGroups.Add(group);
         }
     }
@@ -183,17 +133,11 @@ internal sealed class MembershipIndex(Compilation compilation)
         var entries = ImmutableArray.CreateBuilder<(string Target, string Group)>();
         foreach (var type in GetTypes(assembly.GlobalNamespace))
         {
-            if (!type.GetAttributes().Any(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "ComponentGroupAttribute")))
-            {
-                continue;
-            }
-
+            if (!type.GetAttributes().Any(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "ComponentGroupAttribute"))) continue;
             var group = StarEcsSymbols.GetFullMetadataName(type);
             foreach (var target in type.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
                 .OfType<INamedTypeSymbol>())
-            {
                 entries.Add((StarEcsSymbols.GetFullMetadataName(target), group));
-            }
         }
 
         return new(entries.ToImmutable());
@@ -207,19 +151,11 @@ internal sealed class MembershipIndex(Compilation compilation)
         foreach (var member in container.GetMembers())
         {
             if (member is INamespaceSymbol nested)
-            {
-                foreach (var type in GetTypes(nested))
-                {
-                    yield return type;
-                }
-            }
+                foreach (var type in GetTypes(nested)) yield return type;
             else if (member is INamedTypeSymbol type)
             {
                 yield return type;
-                foreach (var inner in GetTypes(type))
-                {
-                    yield return inner;
-                }
+                foreach (var inner in GetTypes(type)) yield return inner;
             }
         }
     }

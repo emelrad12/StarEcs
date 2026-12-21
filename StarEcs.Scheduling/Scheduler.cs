@@ -21,15 +21,8 @@ public static unsafe partial class Scheduler
     public static void Initialize(SchedulerThreadingMode mode)
     {
         PlatformBaseline.EnsureSupported();
-        if (mode is not SchedulerThreadingMode.MultiThreaded and not SchedulerThreadingMode.SingleThreaded)
-        {
-            throw new ArgumentOutOfRangeException(nameof(mode));
-        }
-
-        if (Interlocked.CompareExchange(ref _lifecycle, Starting, Stopped) != Stopped)
-        {
-            throw new InvalidOperationException("The scheduler is already initialized.");
-        }
+        if (mode is not SchedulerThreadingMode.MultiThreaded and not SchedulerThreadingMode.SingleThreaded) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (Interlocked.CompareExchange(ref _lifecycle, Starting, Stopped) != Stopped) throw new InvalidOperationException("The scheduler is already initialized.");
 
         try
         {
@@ -52,27 +45,11 @@ public static unsafe partial class Scheduler
         var state = Volatile.Read(ref _lifecycle);
         while (true)
         {
-            if ((state & PhaseMask) != Running)
-            {
-                throw new InvalidOperationException("The scheduler is not initialized.");
-            }
-
-            if (Environment.CurrentManagedThreadId != _ownerThreadId)
-            {
-                throw new InvalidOperationException("The scheduler must be disposed on its initializing thread.");
-            }
-
-            if (state != Running)
-            {
-                throw new InvalidOperationException("Close all scheduler job groups before disposing the scheduler.");
-            }
-
+            if ((state & PhaseMask) != Running) throw new InvalidOperationException("The scheduler is not initialized.");
+            if (Environment.CurrentManagedThreadId != _ownerThreadId) throw new InvalidOperationException("The scheduler must be disposed on its initializing thread.");
+            if (state != Running) throw new InvalidOperationException("Close all scheduler job groups before disposing the scheduler.");
             var observed = Interlocked.CompareExchange(ref _lifecycle, Stopping, Running);
-            if (observed == Running)
-            {
-                break;
-            }
-
+            if (observed == Running) break;
             state = observed;
         }
 
@@ -103,17 +80,9 @@ public static unsafe partial class Scheduler
         var state = Volatile.Read(ref _lifecycle);
         while (true)
         {
-            if ((state & PhaseMask) != Running)
-            {
-                throw new InvalidOperationException("The scheduler is not initialized.");
-            }
-
+            if ((state & PhaseMask) != Running) throw new InvalidOperationException("The scheduler is not initialized.");
             var observed = Interlocked.CompareExchange(ref _lifecycle, state + OneGroup, state);
-            if (observed == state)
-            {
-                return new JobGroup(Volatile.Read(ref _engine)!, isDefault: false);
-            }
-
+            if (observed == state) return new JobGroup(Volatile.Read(ref _engine)!, isDefault: false);
             state = observed;
         }
     }
@@ -130,11 +99,7 @@ public static unsafe partial class Scheduler
     internal static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, long nanoseconds) where TJob : struct, IRangeJob
     {
         ArgumentNullException.ThrowIfNull(group);
-        if (end <= start)
-        {
-            throw new ArgumentOutOfRangeException(nameof(end));
-        }
-
+        if (end <= start) throw new ArgumentOutOfRangeException(nameof(end));
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(nanoseconds);
 
         var engine = Engine;
@@ -172,10 +137,7 @@ public static unsafe partial class Scheduler
 
     internal static void GroupClosed(JobGroup group)
     {
-        if (!group.IsDefault)
-        {
-            Interlocked.Add(ref _lifecycle, -OneGroup);
-        }
+        if (!group.IsDefault) Interlocked.Add(ref _lifecycle, -OneGroup);
     }
 
     private static void ExecuteRange(int start, int end, nint context) => new JobState(unchecked((ulong)context)).ExecuteRange(start, end);

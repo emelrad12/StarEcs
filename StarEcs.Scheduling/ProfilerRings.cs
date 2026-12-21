@@ -15,11 +15,7 @@ internal sealed class ProfilerEventRing
 
     internal ProfilerEventRing(int capacity)
     {
-        if (capacity <= 1 || !int.IsPow2(capacity))
-        {
-            throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "The capacity must be a power of two above one.");
-        }
-
+        ProfilerBuffers.ThrowIfInvalidCapacity(capacity);
         _slots = new ProfileEvent[capacity];
         _mask = capacity - 1;
     }
@@ -57,10 +53,7 @@ internal sealed class ProfilerEventRing
         var keep = Math.Min(_slots.Length - 1, maxEvents);
         var first = Math.Max(from, end - keep);
         var copy = new ProfileEvent[end - first];
-        for (var sequence = first; sequence < end; sequence++)
-        {
-            copy[sequence - first] = _slots[sequence & _mask];
-        }
+        for (var sequence = first; sequence < end; sequence++) copy[sequence - first] = _slots[sequence & _mask];
 
         Interlocked.MemoryBarrier();
         var safeFirst = Math.Max(first, Volatile.Read(ref _sequence) - _slots.Length + 1);
@@ -85,11 +78,7 @@ internal sealed class ProfilerMarkerBuffer
 
     internal ProfilerMarkerBuffer(int capacity, bool overwrite)
     {
-        if (capacity <= 1 || !int.IsPow2(capacity))
-        {
-            throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "The capacity must be a power of two above one.");
-        }
-
+        ProfilerBuffers.ThrowIfInvalidCapacity(capacity);
         _slots = new Slot[capacity];
         _mask = capacity - 1;
         _overwrite = overwrite;
@@ -105,10 +94,7 @@ internal sealed class ProfilerMarkerBuffer
     internal bool TryWrite(in ProfileMarker marker)
     {
         var position = Interlocked.Increment(ref _head) - 1;
-        if (!_overwrite && position >= _slots.Length)
-        {
-            return false;
-        }
+        if (!_overwrite && position >= _slots.Length) return false;
 
         ref var slot = ref _slots[position & _mask];
         var writing = (position + 1) * 2 - 1;
@@ -116,21 +102,14 @@ internal sealed class ProfilerMarkerBuffer
         while (true)
         {
             var current = Volatile.Read(ref slot.Sequence);
-            if (current >= writing)
-            {
-                return true;
-            }
-
+            if (current >= writing) return true;
             if ((current & 1) != 0)
             {
                 X86Base.Pause();
                 continue;
             }
 
-            if (Interlocked.CompareExchange(ref slot.Sequence, writing, current) == current)
-            {
-                break;
-            }
+            if (Interlocked.CompareExchange(ref slot.Sequence, writing, current) == current) break;
         }
 
         slot.Marker = marker;
@@ -155,10 +134,7 @@ internal sealed class ProfilerMarkerBuffer
             ref var slot = ref _slots[position & _mask];
             var expected = (position + 1) * 2;
             var before = Volatile.Read(ref slot.Sequence);
-            if (before < expected)
-            {
-                break;
-            }
+            if (before < expected) break;
 
             var marker = slot.Marker;
             Interlocked.MemoryBarrier();
@@ -187,11 +163,7 @@ internal sealed class ProfilerMarkerBuffer
         {
             ref var slot = ref _slots[position];
             var expected = (position + 1L) * 2;
-            while (Volatile.Read(ref slot.Sequence) != expected)
-            {
-                X86Base.Pause();
-            }
-
+            while (Volatile.Read(ref slot.Sequence) != expected) X86Base.Pause();
             markers[position] = slot.Marker;
         }
 
@@ -216,11 +188,7 @@ internal sealed class ProfilerCaptureBuffer(int capacity)
     internal bool TryAdd(in ProfileEvent profileEvent)
     {
         var count = _count;
-        if (count == _events.Length)
-        {
-            return false;
-        }
-
+        if (count == _events.Length) return false;
         _events[count] = profileEvent;
         Volatile.Write(ref _count, count + 1);
         return true;
@@ -229,9 +197,21 @@ internal sealed class ProfilerCaptureBuffer(int capacity)
     /// <summary>The events published so far that started at or after <paramref name="since"/>, sorted by start.</summary>
     internal ProfileEvent[] Snapshot(long since)
     {
-        var count = Volatile.Read(ref _count);
-        var events = _events.AsSpan(0, count).ToArray().Where(profileEvent => profileEvent.Start >= since).ToArray();
+        var span = _events.AsSpan(0, Volatile.Read(ref _count));
+        var matching = new List<ProfileEvent>(span.Length);
+        foreach (ref readonly var profileEvent in span)
+            if (profileEvent.Start >= since) matching.Add(profileEvent);
+        var events = matching.ToArray();
         Array.Sort(events, static (left, right) => left.Start.CompareTo(right.Start));
         return events;
+    }
+}
+
+internal static class ProfilerBuffers
+{
+    internal static void ThrowIfInvalidCapacity(int capacity)
+    {
+        if (capacity <= 1 || !int.IsPow2(capacity))
+            throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "The capacity must be a power of two above one.");
     }
 }

@@ -21,17 +21,9 @@ internal sealed class BoundedQueue<T>
 
     internal BoundedQueue(int capacity)
     {
-        if (capacity <= 0 || !BitOperations.IsPow2(capacity))
-        {
-            throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "Capacity must be a positive power of two.");
-        }
-
+        if (capacity <= 0 || !BitOperations.IsPow2(capacity)) throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "Capacity must be a positive power of two.");
         _cells = new Cell[capacity];
-        for (var index = 0; index < capacity; index++)
-        {
-            _cells[index].Sequence = index;
-        }
-
+        for (var index = 0; index < capacity; index++) _cells[index].Sequence = index;
         _mask = capacity - 1;
     }
 
@@ -57,14 +49,8 @@ internal sealed class BoundedQueue<T>
 
                 position = observed;
             }
-            else if (turn < 0)
-            {
-                return false;
-            }
-            else
-            {
-                position = Volatile.Read(ref _enqueue.Value);
-            }
+            else if (turn < 0) return false;
+            else position = Volatile.Read(ref _enqueue.Value);
         }
     }
 
@@ -82,11 +68,7 @@ internal sealed class BoundedQueue<T>
                 if (observed == position)
                 {
                     item = cell.Item;
-                    if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                    {
-                        cell.Item = default!;
-                    }
-
+                    if (RuntimeHelpers.IsReferenceOrContainsReferences<T>()) cell.Item = default!;
                     Volatile.Write(ref cell.Sequence, position + _cells.Length);
                     return true;
                 }
@@ -98,10 +80,7 @@ internal sealed class BoundedQueue<T>
                 item = default!;
                 return false;
             }
-            else
-            {
-                position = Volatile.Read(ref _dequeue.Value);
-            }
+            else position = Volatile.Read(ref _dequeue.Value);
         }
     }
 

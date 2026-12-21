@@ -18,10 +18,7 @@ internal readonly record struct ThreadAffinityTarget(ushort Group, nuint Process
     internal int LogicalProcessorCount => BitOperations.PopCount((ulong)ProcessorMask);
 }
 
-internal readonly record struct SchedulerAffinityPlan(
-    L3CacheTarget Cache,
-    ThreadAffinityTarget MainThreadTarget,
-    ThreadAffinityTarget DirectWorkerTarget,
+internal readonly record struct SchedulerAffinityPlan(L3CacheTarget Cache, ThreadAffinityTarget MainThreadTarget, ThreadAffinityTarget DirectWorkerTarget,
     ThreadAffinityTarget? ConcurrentWorkerTarget = null);
 
 internal static unsafe partial class SchedulerAffinityDetector
@@ -37,17 +34,11 @@ internal static unsafe partial class SchedulerAffinityDetector
 
     internal static SchedulerAffinityPlan? DetectPlan()
     {
-        if (!OperatingSystem.IsWindows() || !IsAmdProcessor())
-        {
-            return null;
-        }
+        if (!OperatingSystem.IsWindows() || !IsAmdProcessor()) return null;
 
         var caches = ReadL3Caches();
         var preferredCache = SelectPreferred(caches, isAmdProcessor: true);
-        if (!preferredCache.HasValue)
-        {
-            return null;
-        }
+        if (!preferredCache.HasValue) return null;
 
         var plan = CreatePlan(preferredCache.Value, ReadProcessorCores())
             ?? throw new InvalidOperationException("A 3D cache CCD was detected, but Windows did not provide a physical-core mask that can be reserved for the main thread.");
@@ -55,113 +46,57 @@ internal static unsafe partial class SchedulerAffinityDetector
         return plan with { ConcurrentWorkerTarget = SelectConcurrentTarget(caches, preferredCache.Value) };
     }
 
-    internal static SchedulerAffinityPlan? CreatePlan(
-        L3CacheTarget cache,
-        ReadOnlySpan<ProcessorCoreTarget> cores)
+    internal static SchedulerAffinityPlan? CreatePlan(L3CacheTarget cache, ReadOnlySpan<ProcessorCoreTarget> cores)
     {
         foreach (var core in cores)
         {
-            if (core.Group != cache.Group)
-            {
-                continue;
-            }
-
+            if (core.Group != cache.Group) continue;
             var mainThreadMask = core.ProcessorMask & cache.ProcessorMask;
-            if (mainThreadMask == 0)
-            {
-                continue;
-            }
-
+            if (mainThreadMask == 0) continue;
             var workerMask = cache.ProcessorMask & ~mainThreadMask;
-            if (workerMask == 0)
-            {
-                return null;
-            }
-
-            return new(
-                cache,
-                new ThreadAffinityTarget(cache.Group, mainThreadMask),
-                new ThreadAffinityTarget(cache.Group, workerMask));
+            if (workerMask == 0) return null;
+            return new(cache, new ThreadAffinityTarget(cache.Group, mainThreadMask), new ThreadAffinityTarget(cache.Group, workerMask));
         }
 
         return null;
     }
 
-    internal static L3CacheTarget? SelectPreferred(
-        ReadOnlySpan<L3CacheTarget> caches,
-        bool isAmdProcessor)
+    internal static L3CacheTarget? SelectPreferred(ReadOnlySpan<L3CacheTarget> caches, bool isAmdProcessor)
     {
-        if (!isAmdProcessor || caches.Length < 2)
-        {
-            return null;
-        }
+        if (!isAmdProcessor || caches.Length < 2) return null;
 
         var smallestCacheSize = uint.MaxValue;
         var largestCache = default(L3CacheTarget);
-
         foreach (var cache in caches)
         {
-            if (cache.ProcessorMask == 0)
-            {
-                continue;
-            }
-
+            if (cache.ProcessorMask == 0) continue;
             smallestCacheSize = Math.Min(smallestCacheSize, cache.CacheSizeInBytes);
-            if (cache.CacheSizeInBytes > largestCache.CacheSizeInBytes)
-            {
-                largestCache = cache;
-            }
+            if (cache.CacheSizeInBytes > largestCache.CacheSizeInBytes) largestCache = cache;
         }
 
-        if (smallestCacheSize == uint.MaxValue ||
-            largestCache.CacheSizeInBytes < Minimum3dVCacheSizeInBytes ||
-            largestCache.CacheSizeInBytes < (ulong)smallestCacheSize * 2)
-        {
+        if (smallestCacheSize == uint.MaxValue || largestCache.CacheSizeInBytes < Minimum3dVCacheSizeInBytes || largestCache.CacheSizeInBytes < (ulong)smallestCacheSize * 2)
             return null;
-        }
 
         return largestCache;
     }
 
-    internal static ThreadAffinityTarget? SelectConcurrentTarget(
-        ReadOnlySpan<L3CacheTarget> caches,
-        L3CacheTarget preferredCache)
+    internal static ThreadAffinityTarget? SelectConcurrentTarget(ReadOnlySpan<L3CacheTarget> caches, L3CacheTarget preferredCache)
     {
         nuint concurrentMask = 0;
 
-        // ponytail: One processor group covers the current host. Use one pool per
-        // group if this scheduler is later used on a multi-group machine.
+        // ponytail: One processor group covers the current host. Use one pool per group if this scheduler is later used on a multi-group machine.
         foreach (var cache in caches)
-        {
-            if (cache.Group == preferredCache.Group &&
-                (cache.ProcessorMask & preferredCache.ProcessorMask) == 0)
-            {
-                concurrentMask |= cache.ProcessorMask;
-            }
-        }
+            if (cache.Group == preferredCache.Group && (cache.ProcessorMask & preferredCache.ProcessorMask) == 0) concurrentMask |= cache.ProcessorMask;
 
-        return concurrentMask == 0
-            ? null
-            : new ThreadAffinityTarget(preferredCache.Group, concurrentMask);
+        return concurrentMask == 0 ? null : new ThreadAffinityTarget(preferredCache.Group, concurrentMask);
     }
 
-    internal static ThreadAffinityTarget SelectLogicalProcessor(
-        ThreadAffinityTarget target,
-        int logicalProcessorIndex)
+    internal static ThreadAffinityTarget SelectLogicalProcessor(ThreadAffinityTarget target, int logicalProcessorIndex)
     {
-        if ((uint)logicalProcessorIndex >= (uint)target.LogicalProcessorCount)
-        {
-            throw new ArgumentOutOfRangeException(nameof(logicalProcessorIndex));
-        }
-
+        if ((uint)logicalProcessorIndex >= (uint)target.LogicalProcessorCount) throw new ArgumentOutOfRangeException(nameof(logicalProcessorIndex));
         var remainingMask = (ulong)target.ProcessorMask;
-        for (var index = 0; index < logicalProcessorIndex; index++)
-        {
-            remainingMask &= remainingMask - 1;
-        }
-
-        var processorMask = remainingMask & (~remainingMask + 1);
-        return new(target.Group, (nuint)processorMask);
+        for (var index = 0; index < logicalProcessorIndex; index++) remainingMask &= remainingMask - 1;
+        return new(target.Group, (nuint)(remainingMask & (~remainingMask + 1)));
     }
 
     private static L3CacheTarget[] ReadL3Caches() => ReadRelationships<L3CacheTarget>(RelationCache, CacheRelationshipMinimumSize, &ReadCacheRelationship);
@@ -177,17 +112,12 @@ internal static unsafe partial class SchedulerAffinityDetector
     {
         uint bufferLength = 0;
         if (NativeMethods.GetLogicalProcessorInformationEx(relationship, null, ref bufferLength) || Marshal.GetLastWin32Error() != ErrorInsufficientBuffer || bufferLength == 0)
-        {
             return [];
-        }
 
         var buffer = (byte*)NativeMemory.Alloc(bufferLength);
         try
         {
-            if (!NativeMethods.GetLogicalProcessorInformationEx(relationship, buffer, ref bufferLength))
-            {
-                return [];
-            }
+            if (!NativeMethods.GetLogicalProcessorInformationEx(relationship, buffer, ref bufferLength)) return [];
 
             var entries = new List<T>();
             nuint offset = 0;
@@ -195,16 +125,8 @@ internal static unsafe partial class SchedulerAffinityDetector
             {
                 var entry = buffer + offset;
                 var entrySize = Unsafe.ReadUnaligned<uint>(entry + sizeof(int));
-                if (entrySize < RelationshipBodyOffset + minimumSize || offset + entrySize > bufferLength)
-                {
-                    return [];
-                }
-
-                if (Unsafe.ReadUnaligned<int>(entry) == relationship)
-                {
-                    read(entry + RelationshipBodyOffset, entries);
-                }
-
+                if (entrySize < RelationshipBodyOffset + minimumSize || offset + entrySize > bufferLength) return [];
+                if (Unsafe.ReadUnaligned<int>(entry) == relationship) read(entry + RelationshipBodyOffset, entries);
                 offset += entrySize;
             }
 
@@ -220,48 +142,23 @@ internal static unsafe partial class SchedulerAffinityDetector
     {
         const byte l3CacheLevel = 3;
         const int unifiedCacheType = 0;
+        if (cache[0] != l3CacheLevel || Unsafe.ReadUnaligned<int>(cache + 8) != unifiedCacheType) return;
 
-        var level = cache[0];
         var cacheSize = Unsafe.ReadUnaligned<uint>(cache + 4);
-        var cacheType = Unsafe.ReadUnaligned<int>(cache + 8);
-
-        if (level != l3CacheLevel || cacheType != unifiedCacheType)
-        {
-            return;
-        }
-
-        var groupCount = Unsafe.ReadUnaligned<ushort>(cache + 30);
-        if (groupCount == 0)
-        {
-            groupCount = 1;
-        }
-
-        for (var groupIndex = 0; groupIndex < groupCount; groupIndex++)
-        {
-            var groupAffinity = cache + 32 + (groupIndex * GroupAffinitySize);
-            var processorMask = Unsafe.ReadUnaligned<nuint>(groupAffinity);
-            var group = Unsafe.ReadUnaligned<ushort>(groupAffinity + sizeof(nuint));
-
-            if (processorMask != 0)
-            {
-                caches.Add(new(cacheSize, group, processorMask));
-            }
-        }
+        var groupCount = Math.Max((ushort)1, Unsafe.ReadUnaligned<ushort>(cache + 30));
+        ReadGroupAffinities(cache + 32, groupCount, caches, (group, mask) => new(cacheSize, group, mask));
     }
 
-    private static void ReadProcessorRelationship(byte* processor, List<ProcessorCoreTarget> cores)
+    private static void ReadProcessorRelationship(byte* processor, List<ProcessorCoreTarget> cores) =>
+        ReadGroupAffinities(processor + 24, Unsafe.ReadUnaligned<ushort>(processor + 22), cores, static (group, mask) => new(group, mask));
+
+    private static void ReadGroupAffinities<T>(byte* firstAffinity, int groupCount, List<T> entries, Func<ushort, nuint, T> create)
     {
-        var groupCount = Unsafe.ReadUnaligned<ushort>(processor + 22);
         for (var groupIndex = 0; groupIndex < groupCount; groupIndex++)
         {
-            var groupAffinity = processor + 24 + (groupIndex * GroupAffinitySize);
+            var groupAffinity = firstAffinity + (groupIndex * GroupAffinitySize);
             var processorMask = Unsafe.ReadUnaligned<nuint>(groupAffinity);
-            var group = Unsafe.ReadUnaligned<ushort>(groupAffinity + sizeof(nuint));
-
-            if (processorMask != 0)
-            {
-                cores.Add(new(group, processorMask));
-            }
+            if (processorMask != 0) entries.Add(create(Unsafe.ReadUnaligned<ushort>(groupAffinity + sizeof(nuint)), processorMask));
         }
     }
 
@@ -275,33 +172,22 @@ internal static unsafe partial class SchedulerAffinityDetector
     {
         [LibraryImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
-        internal static partial bool GetLogicalProcessorInformationEx(
-            int relationshipType,
-            void* buffer,
-            ref uint returnedLength);
+        internal static partial bool GetLogicalProcessorInformationEx(int relationshipType, void* buffer, ref uint returnedLength);
     }
 }
 
 internal static partial class SchedulerAffinity
 {
-    internal static WindowsGroupAffinity ApplyToCurrentThread(ThreadAffinityTarget target)
-    {
-        var requestedAffinity = new WindowsGroupAffinity(target.ProcessorMask, target.Group);
-        if (!NativeMethods.SetThreadGroupAffinity(NativeMethods.GetCurrentThread(), in requestedAffinity, out var previousAffinity))
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not apply the requested scheduler thread affinity.");
-        }
+    internal static WindowsGroupAffinity ApplyToCurrentThread(ThreadAffinityTarget target) =>
+        SetCurrentThread(new WindowsGroupAffinity(target.ProcessorMask, target.Group), "Could not apply the requested scheduler thread affinity.");
 
-        return previousAffinity;
-    }
+    internal static void RestoreCurrentThread(WindowsGroupAffinity affinity) =>
+        SetCurrentThread(affinity, "Could not restore the scheduler-creating thread's original affinity.");
 
-    internal static void RestoreCurrentThread(WindowsGroupAffinity affinity)
-    {
-        if (!NativeMethods.SetThreadGroupAffinity(NativeMethods.GetCurrentThread(), in affinity, out _))
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not restore the scheduler-creating thread's original affinity.");
-        }
-    }
+    private static WindowsGroupAffinity SetCurrentThread(WindowsGroupAffinity affinity, string errorMessage) =>
+        NativeMethods.SetThreadGroupAffinity(NativeMethods.GetCurrentThread(), in affinity, out var previous)
+            ? previous
+            : throw new Win32Exception(Marshal.GetLastWin32Error(), errorMessage);
 
     [StructLayout(LayoutKind.Explicit, Size = 16)]
     internal readonly struct WindowsGroupAffinity

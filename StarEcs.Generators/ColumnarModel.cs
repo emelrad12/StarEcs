@@ -40,16 +40,12 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
     {
         if (type.TypeKind != TypeKind.Struct || type.IsRefLikeType || StarEcsSymbols.IsInGenericType(type) || !StarEcsSymbols.IsColumnar(type) ||
             StarEcsSymbols.FindNonPartial(type) is not null)
-        {
             return null;
-        }
 
         // A field or nested type with a name the generated members take would not compile beside them; the runtime reports it instead (R5).
         if (type.GetMembers().OfType<IFieldSymbol>().Any(static field => ReservedNames.Contains(field.Name)) ||
             type.GetTypeMembers().Any(static nested => ReservedNames.Contains(nested.Name)))
-        {
             return null;
-        }
 
         var fields = type.GetMembers().OfType<IFieldSymbol>()
             .Where(static field => !field.IsStatic && !field.IsConst && !field.IsReadOnly && field.AssociatedSymbol is null && field.DeclaredAccessibility == Accessibility.Public &&
@@ -58,16 +54,10 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
         var ranks = fields.Select(static field => field.Name).OrderBy(static name => name, StringComparer.Ordinal).Select(static (name, rank) => (name, rank))
             .ToDictionary(static entry => entry.name, static entry => entry.rank, StringComparer.Ordinal);
 
-        var types = new List<INamedTypeSymbol>();
-        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
-        {
-            types.Insert(0, current);
-        }
-
         return new(
             StarEcsSymbols.GetFullMetadataName(type) + HintNameSuffix,
             StarEcsSymbols.GetNamespaceName(type),
-            new(types.Select(QueryModel.GetDeclaration).ToArray()),
+            StarEcsSymbols.GetContainingTypeDeclarations(type),
             type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat),
             new(fields.Select(field => new ColumnModel(field.Name, field.Type.ToDisplayString(FieldTypeFormat), ranks[field.Name])).ToArray()));
     }
@@ -80,37 +70,14 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
         foreach (var model in models.Distinct().OrderBy(static model => model.HintName, StringComparer.Ordinal))
         {
             var stem = model.HintName.Substring(0, model.HintName.Length - HintNameSuffix.Length);
-            var name = stem;
-            for (var suffix = 2; !hintNames.Add(name); suffix++)
-            {
-                name = stem + "_" + suffix;
-            }
-
-            unique.Add(model with { HintName = name + HintNameSuffix });
+            unique.Add(model with { HintName = EcsGenerator.UniqueHintName(stem, HintNameSuffix, hintNames) });
         }
 
         return unique.ToImmutable();
     }
 
-    internal string Emit()
+    internal string Emit() => EcsGenerator.EmitTypeWrapper(Namespace, TypeDeclarations, " : global::StarEcs.IColumnarComponent<" + Component + ", " + Component + ".Ref>", (source, indent) =>
     {
-        var source = new StringBuilder("#nullable enable\n\n");
-        var indent = 0;
-        if (Namespace.Length != 0)
-        {
-            source.Append("namespace ").Append(Namespace).AppendLine();
-            AppendLine(source, indent++, "{");
-        }
-
-        for (var index = 0; index < TypeDeclarations.Length; index++)
-        {
-            var declaration = TypeDeclarations[index];
-            AppendLine(source, indent, index == TypeDeclarations.Length - 1
-                ? declaration + " : global::StarEcs.IColumnarComponent<" + Component + ", " + Component + ".Ref>"
-                : declaration);
-            AppendLine(source, indent++, "{");
-        }
-
         EmitRef(source, indent, "Ref", "ref ", writable: true);
         source.AppendLine();
         EmitRef(source, indent, "ReadOnlyRef", "ref readonly ", writable: false);
@@ -121,31 +88,21 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
         source.AppendLine();
         EmitOf(source, indent);
         source.AppendLine();
-        AppendLine(source, indent, "static Ref global::StarEcs.IColumnarComponent<" + Component + ", Ref>.CreateRef(global::StarEcs.ColumnSlot slot) => new(slot);");
+        EcsGenerator.AppendLine(source, indent, "static Ref global::StarEcs.IColumnarComponent<" + Component + ", Ref>.CreateRef(global::StarEcs.ColumnSlot slot) => new(slot);");
         source.AppendLine();
-        AppendLine(source, indent, Inline);
-        AppendLine(source, indent, "static " + Component + " global::StarEcs.IColumnarComponent<" + Component + ", Ref>.Load(global::StarEcs.ColumnSlot slot)");
-        AppendLine(source, indent++, "{");
-        AppendLine(source, indent, "var __starEcsValue = default(" + Component + ");");
+        EcsGenerator.AppendLine(source, indent, Inline);
+        EcsGenerator.AppendLine(source, indent, "static " + Component + " global::StarEcs.IColumnarComponent<" + Component + ", Ref>.Load(global::StarEcs.ColumnSlot slot)");
+        EcsGenerator.AppendLine(source, indent++, "{");
+        EcsGenerator.AppendLine(source, indent, "var __starEcsValue = default(" + Component + ");");
         foreach (var column in Columns.OrderByDescending(static column => column.Index))
-        {
-            AppendLine(source, indent, "__starEcsValue." + EcsGenerator.EscapeIdentifier(column.Name) + " = slot.Read<" + column.Type + ">(" + column.Index + ");");
-        }
-
-        AppendLine(source, indent, "return __starEcsValue;");
-        AppendLine(source, --indent, "}");
+            EcsGenerator.AppendLine(source, indent, "__starEcsValue." + EcsGenerator.EscapeIdentifier(column.Name) + " = slot.Read<" + column.Type + ">(" + column.Index + ");");
+        EcsGenerator.AppendLine(source, indent, "return __starEcsValue;");
+        EcsGenerator.AppendLine(source, --indent, "}");
         source.AppendLine();
-        AppendLine(source, indent, Inline);
-        AppendLine(source, indent, "static void global::StarEcs.IColumnarComponent<" + Component + ", Ref>.Store(global::StarEcs.ColumnSlot slot, in " + Component +
+        EcsGenerator.AppendLine(source, indent, Inline);
+        EcsGenerator.AppendLine(source, indent, "static void global::StarEcs.IColumnarComponent<" + Component + ", Ref>.Store(global::StarEcs.ColumnSlot slot, in " + Component +
             " value) => new Ref(slot).Store(in value);");
-
-        while (indent > 0)
-        {
-            AppendLine(source, --indent, "}");
-        }
-
-        return source.ToString();
-    }
+    });
 
     /// <summary>
     /// The per-entity view (C3): a reference field into each column (D5, R3), taken once from a <c>ColumnSlot</c>. A per-entity query's visitor creates it
@@ -226,21 +183,13 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
     /// <summary>The constructor that <c>__StarEcsOffset</c> and the read-only conversion use: one reference per column, in declaration order.</summary>
     private void EmitColumnReferenceConstructor(StringBuilder source, int indent, string name, string reference)
     {
-        if (Columns.Length == 0)
-        {
-            return;
-        }
-
+        if (Columns.Length == 0) return;
         source.AppendLine();
-        AppendLine(source, indent, Inline);
-        AppendLine(source, indent, "private " + name + "(" + string.Join(", ", Columns.Select(column => reference + column.Type + " __starEcsColumn" + column.Index)) + ")");
-        AppendLine(source, indent++, "{");
-        foreach (var column in Columns)
-        {
-            AppendLine(source, indent, EcsGenerator.EscapeIdentifier(column.Name) + " = ref __starEcsColumn" + column.Index + ";");
-        }
-
-        AppendLine(source, --indent, "}");
+        EcsGenerator.AppendLine(source, indent, Inline);
+        EcsGenerator.AppendLine(source, indent, "private " + name + "(" + string.Join(", ", Columns.Select(column => reference + column.Type + " __starEcsColumn" + column.Index)) + ")");
+        EcsGenerator.AppendLine(source, indent++, "{");
+        foreach (var column in Columns) EcsGenerator.AppendLine(source, indent, EcsGenerator.EscapeIdentifier(column.Name) + " = ref __starEcsColumn" + column.Index + ";");
+        EcsGenerator.AppendLine(source, --indent, "}");
     }
 
     /// <summary>The vectorized view (C4): each column's start in the piece, and the piece's lanes once for all of them.</summary>
@@ -295,7 +244,7 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
 
     private static string EscapeXml(string text) => text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
 
-    private static void AppendLine(StringBuilder source, int indent, string value) => source.Append(' ', indent * 4).AppendLine(value);
+    private static void AppendLine(StringBuilder source, int indent, string value) => EcsGenerator.AppendLine(source, indent, value);
 }
 
 /// <summary>One column: its field's name and fully qualified type, and its index in the runtime's column order (R2).</summary>

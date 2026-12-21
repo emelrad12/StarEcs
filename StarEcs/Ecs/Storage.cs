@@ -193,9 +193,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         var nextGeneration = generation + 1;
         var count = ArchetypeState<TWorld, TArchetype>.FreeSlotCount;
         if (nextGeneration != 0 && count == ArchetypeState<TWorld, TArchetype>.FreeSlots.Length)
-        {
             Array.Resize(ref ArchetypeState<TWorld, TArchetype>.FreeSlots, Math.Max(16, count * 2));
-        }
 
         ResetSlot(slot);
         TagBits.ClearUnsynchronized(ArchetypeState<TWorld, TArchetype>.AliveWords, slot);
@@ -210,24 +208,16 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 
     internal override void Clear()
     {
-        foreach (var component in Components)
-        {
-            component.Clear();
-        }
+        foreach (var component in Components) component.Clear();
 
         // The bit arrays do not survive a world lifetime (P13); the lookup tables forget the archetype as the component tables do.
         ArchetypeState<TWorld, TArchetype>.AliveWords = Array.Empty<ulong>();
         ArchetypeState<TWorld, TArchetype>.ZeroWords = Array.Empty<ulong>();
-        foreach (var tag in Tags)
-        {
-            tag.Publish(null);
-        }
+        foreach (var tag in Tags) tag.Publish(null);
 
         var usedLength = ArchetypeState<TWorld, TArchetype>.UsedLength;
         if (ArchetypeState<TWorld, TArchetype>.GenerationHistory.Length < usedLength)
-        {
             Array.Resize(ref ArchetypeState<TWorld, TArchetype>.GenerationHistory, usedLength);
-        }
 
         var history = ArchetypeState<TWorld, TArchetype>.GenerationHistory;
         for (var slot = 0; slot < usedLength; slot++)
@@ -252,54 +242,31 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
     private void EnsureCapacity(int requiredCapacity)
     {
         var capacity = GetGrowthCapacity(requiredCapacity);
-        if (capacity == 0)
-        {
-            return;
-        }
+        if (capacity == 0) return;
 
         // Every array is allocated before any is published, so a failed allocation publishes nothing (core design, atomic operations).
         var generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
         var components = new object[Components.Length];
-        for (var index = 0; index < components.Length; index++)
-        {
-            components[index] = Components[index].Copy(capacity);
-        }
+        for (var index = 0; index < components.Length; index++) components[index] = Components[index].Copy(capacity);
 
         // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order (entity tags spec P13).
         var wordCount = TagBits.WordCount(capacity);
         var alive = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.AliveWords, wordCount);
         var zero = new ulong[wordCount];
         var tags = new ulong[Tags.Length][];
-        for (var index = 0; index < tags.Length; index++)
-        {
-            tags[index] = Tags[index].Copy(wordCount);
-        }
+        for (var index = 0; index < tags.Length; index++) tags[index] = Tags[index].Copy(wordCount);
 
         ArchetypeState<TWorld, TArchetype>.Generations = generations;
-        for (var index = 0; index < components.Length; index++)
-        {
-            Components[index].Publish(components[index]);
-        }
-
+        for (var index = 0; index < components.Length; index++) Components[index].Publish(components[index]);
         ArchetypeState<TWorld, TArchetype>.AliveWords = alive;
         ArchetypeState<TWorld, TArchetype>.ZeroWords = zero;
-        for (var index = 0; index < tags.Length; index++)
-        {
-            Tags[index].Publish(tags[index]);
-        }
+        for (var index = 0; index < tags.Length; index++) Tags[index].Publish(tags[index]);
     }
 
     private void ResetSlot(int slot)
     {
-        foreach (var component in Components)
-        {
-            component.Reset(slot);
-        }
-
-        foreach (var tag in Tags)
-        {
-            tag.Reset(slot);
-        }
+        foreach (var component in Components) component.Reset(slot);
+        foreach (var tag in Tags) tag.Reset(slot);
     }
 
     /// <summary>The capacity to grow to, or 0 when the arrays already fit. Retired slots that the growth would reach count as extra required slots.</summary>
@@ -307,29 +274,12 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
     {
         var history = ArchetypeState<TWorld, TArchetype>.GenerationHistory;
         for (var slot = ArchetypeState<TWorld, TArchetype>.UsedLength; slot < requiredCapacity && slot < history.Length; slot++)
-        {
-            if (history[slot] == uint.MaxValue)
-            {
-                requiredCapacity = checked(requiredCapacity + 1);
-            }
-        }
+            if (history[slot] == uint.MaxValue) requiredCapacity = checked(requiredCapacity + 1);
 
-        if (requiredCapacity <= ArchetypeState<TWorld, TArchetype>.Generations.Length)
-        {
-            return 0;
-        }
-
-        if (requiredCapacity <= StorageArrays.MinimumCapacity)
-        {
-            return StorageArrays.MinimumCapacity;
-        }
-
+        if (requiredCapacity <= ArchetypeState<TWorld, TArchetype>.Generations.Length) return 0;
+        if (requiredCapacity <= StorageArrays.MinimumCapacity) return StorageArrays.MinimumCapacity;
         var capacity = BitOperations.RoundUpToPowerOf2((uint)requiredCapacity);
-        if (capacity == 0 || capacity > Array.MaxLength)
-        {
-            throw new OutOfMemoryException($"StarEcs cannot grow an archetype to {requiredCapacity} slots.");
-        }
-
+        if (capacity == 0 || capacity > Array.MaxLength) throw new OutOfMemoryException($"StarEcs cannot grow an archetype to {requiredCapacity} slots.");
         return (int)capacity;
     }
 }
@@ -365,17 +315,9 @@ internal static class UntypedStorage<TWorld> where TWorld : struct, IWorld
         WorldState<TWorld>.ThrowIfInactive();
         Destruction<TWorld>.ThrowIfRunning();
         // A none handle names no archetype, so it is rejected before its archetype id is used.
-        if (generation == 0)
-        {
-            throw new InvalidEntityException();
-        }
-
+        if (generation == 0) throw new InvalidEntityException();
         ArchetypeStorage<TWorld> storage = WorldState<TWorld>.GetStorage(archetypeId);
-        if (!storage.IsAlive(slot, generation))
-        {
-            throw new InvalidEntityException();
-        }
-
+        if (!storage.IsAlive(slot, generation)) throw new InvalidEntityException();
         Destruction<TWorld>.Destroy(storage, slot, generation);
     }
 }
@@ -394,11 +336,7 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
         WorldState<TWorld>.ThrowIfInactive();
         Destruction<TWorld>.ThrowIfRunning();
         var storage = WorldState<TWorld>.GetStorage<TArchetype>();
-        if (!storage.IsAlive(entity.Slot, entity.Generation))
-        {
-            throw new InvalidEntityException();
-        }
-
+        if (!storage.IsAlive(entity.Slot, entity.Generation)) throw new InvalidEntityException();
         Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
     }
 }
@@ -422,11 +360,7 @@ internal static class ArchetypeTable<TWorld, TMember, TEntry> where TWorld : str
     /// <summary>Marks the archetype as having the member when its world's storage is created. A schema with a different archetype count gets a new table.</summary>
     internal static void Attach(int archetypeId, int archetypeCount, TEntry entry)
     {
-        if (_entries.Length != archetypeCount)
-        {
-            _entries = new TEntry?[archetypeCount];
-        }
-
+        if (_entries.Length != archetypeCount) _entries = new TEntry?[archetypeCount];
         _entries[archetypeId] = entry;
     }
 

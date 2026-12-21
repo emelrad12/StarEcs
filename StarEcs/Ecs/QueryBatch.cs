@@ -48,11 +48,7 @@ public readonly ref struct QueryBatch
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsSelected(int index)
     {
-        if ((uint)index >= (uint)Length)
-        {
-            ThrowIndexOutsidePiece(index, Length);
-        }
-
+        if ((uint)index >= (uint)Length) ThrowIndexOutsidePiece(index, Length);
         return (_mask[index >> 6] & (1UL << index)) != 0;
     }
 
@@ -65,11 +61,7 @@ public readonly ref struct QueryBatch
     public Vector256<T> LaneMask<T>(int index) where T : unmanaged
     {
         var lanes = Vector256<T>.Count;
-        if ((uint)index >= (uint)Length || (index & (lanes - 1)) != 0)
-        {
-            ThrowBadLaneIndex(index, lanes, Length);
-        }
-
+        if ((uint)index >= (uint)Length || (index & (lanes - 1)) != 0) ThrowBadLaneIndex(index, lanes, Length);
         return LaneMasks.Create<T>(_mask, index);
     }
 
@@ -158,15 +150,8 @@ public readonly ref struct QueryBatch<TWorld, TArchetype> where TWorld : struct,
 /// <summary>The slot and generation behind <c>GetEntity</c>, shared by the handle-carrying batches.</summary>
 internal static class QueryBatchEntities
 {
-    internal static int GetSlot(QueryBatch batch, int index)
-    {
-        if ((uint)index >= (uint)batch.Length)
-        {
-            throw new ArgumentOutOfRangeException(nameof(index), index, $"The piece has {batch.Length} entities.");
-        }
-
-        return batch.FirstSlot + index;
-    }
+    internal static int GetSlot(QueryBatch batch, int index) =>
+        (uint)index < (uint)batch.Length ? batch.FirstSlot + index : throw new ArgumentOutOfRangeException(nameof(index), index, $"The piece has {batch.Length} entities.");
 
     internal static uint GetGeneration(QueryBatch batch, uint[] generations, int index) => Volatile.Read(ref generations[batch.FirstSlot + index]);
 }

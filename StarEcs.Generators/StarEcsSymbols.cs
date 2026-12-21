@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -56,30 +57,25 @@ internal static class StarEcsSymbols
     internal static INamedTypeSymbol? FindNonPartial(INamedTypeSymbol type)
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
-        {
-            if (!IsPartial(current))
-            {
-                return current;
-            }
-        }
-
+            if (!IsPartial(current)) return current;
         return null;
+    }
+
+    /// <summary>The partial declaration lines of <paramref name="type"/> and its containing types, outermost first.</summary>
+    internal static EquatableArray<string> GetContainingTypeDeclarations(INamedTypeSymbol type)
+    {
+        var types = new List<INamedTypeSymbol>();
+        for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType) types.Insert(0, current);
+        return new(types.Select(QueryModel.GetDeclaration).ToArray());
     }
 
     /// <summary>The types named by a StarEcs attribute's <c>params Type[]</c> argument. A null list reads as one null entry.</summary>
     internal static ImmutableArray<ITypeSymbol?> GetTypeArguments(AttributeData attribute)
     {
-        if (attribute.ConstructorArguments.Length == 0)
-        {
-            return ImmutableArray<ITypeSymbol?>.Empty;
-        }
-
+        if (attribute.ConstructorArguments.Length == 0) return ImmutableArray<ITypeSymbol?>.Empty;
         var argument = attribute.ConstructorArguments[0];
         if (argument.Kind != TypedConstantKind.Array || argument.IsNull)
-        {
             return ImmutableArray.Create(argument.IsNull ? null : argument.Value as ITypeSymbol);
-        }
-
         return argument.Values.Select(static value => value.Value as ITypeSymbol).ToImmutableArray();
     }
 
@@ -107,13 +103,7 @@ internal static class StarEcsSymbols
     internal static bool IsInGenericType(INamedTypeSymbol type)
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
-        {
-            if (current.Arity != 0)
-            {
-                return true;
-            }
-        }
-
+            if (current.Arity != 0) return true;
         return false;
     }
 
@@ -122,10 +112,7 @@ internal static class StarEcsSymbols
     {
         var name = type.MetadataName;
         for (var containingType = type.ContainingType; containingType is not null; containingType = containingType.ContainingType)
-        {
             name = containingType.MetadataName + "+" + name;
-        }
-
         return type.ContainingNamespace.IsGlobalNamespace ? name : type.ContainingNamespace.ToDisplayString() + "." + name;
     }
 

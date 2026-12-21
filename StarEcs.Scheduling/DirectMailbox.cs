@@ -14,10 +14,7 @@ internal sealed unsafe class DirectMailboxStorage : IDisposable
 
     internal DirectMailboxStorage(int workerCount)
     {
-        if (workerCount <= 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Worker count must be positive.");
-        }
+        if (workerCount <= 0) throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Worker count must be positive.");
 
         WorkerCount = workerCount;
         QueueCapacity = Capacity;
@@ -37,11 +34,7 @@ internal sealed unsafe class DirectMailboxStorage : IDisposable
 
     internal DirectMailboxSlice GetWorkerSlice(int workerIndex)
     {
-        if ((uint)workerIndex >= (uint)WorkerCount)
-        {
-            throw new ArgumentOutOfRangeException(nameof(workerIndex));
-        }
-
+        if ((uint)workerIndex >= (uint)WorkerCount) throw new ArgumentOutOfRangeException(nameof(workerIndex));
         var workerStart = (DirectJobSlot*)((byte*)_storage + ((nuint)workerIndex * WorkerStrideInBytes));
         return new(workerStart, QueueCapacity);
     }
@@ -52,26 +45,16 @@ internal sealed unsafe class DirectMailboxStorage : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    ~DirectMailboxStorage()
-    {
-        ReleaseStorage();
-    }
+    ~DirectMailboxStorage() => ReleaseStorage();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static nuint AlignUpToCacheLine(nuint byteCount)
-    {
-        return checked((byteCount + CacheLineSizeInBytes - 1) & ~(nuint)(CacheLineSizeInBytes - 1));
-    }
+    private static nuint AlignUpToCacheLine(nuint byteCount) => checked((byteCount + CacheLineSizeInBytes - 1) & ~(nuint)(CacheLineSizeInBytes - 1));
 
     private void ReleaseStorage()
     {
         var storage = _storage;
         _storage = null;
-
-        if (storage != null)
-        {
-            NativeMemory.AlignedFree(storage);
-        }
+        if (storage != null) NativeMemory.AlignedFree(storage);
     }
 }
 
@@ -138,10 +121,7 @@ internal unsafe struct DirectJobSlot
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryPublish(SchedulerWorkItem item)
     {
-        if (Volatile.Read(ref _context) != 0)
-        {
-            return false;
-        }
+        if (Volatile.Read(ref _context) != 0) return false;
 
         _start = item.Start;
         _end = item.End;

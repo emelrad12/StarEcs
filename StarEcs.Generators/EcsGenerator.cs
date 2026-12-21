@@ -54,50 +54,46 @@ public sealed class EcsGenerator : IIncrementalGenerator
             ? "@" + identifier
             : identifier;
 
-    private static string EmitFile(QueryFileModel file)
+    private static string EmitFile(QueryFileModel file) => EmitTypeWrapper(file.Namespace, file.TypeDeclarations, innerSuffix: null, (source, indent) =>
     {
-        var source = new StringBuilder("#nullable enable\n\n");
-        var indent = 0;
-        if (file.Namespace.Length != 0)
-        {
-            source.Append("namespace ").Append(file.Namespace).AppendLine();
-            AppendLine(source, indent, "{");
-            indent++;
-        }
-
-        foreach (var declaration in file.TypeDeclarations)
-        {
-            AppendLine(source, indent, declaration);
-            AppendLine(source, indent, "{");
-            indent++;
-        }
-
         for (var index = 0; index < file.Queries.Length; index++)
         {
-            if (index != 0)
-            {
-                source.AppendLine();
-            }
-
+            if (index != 0) source.AppendLine();
             var query = file.Queries[index];
             var stateName = "__StarEcs" + query.MethodName + "State";
             EmitQueryState(source, indent, query, stateName);
             source.AppendLine();
             EmitQueryMethods(source, indent, query, stateName);
         }
+    });
 
-        for (var index = file.TypeDeclarations.Length - 1; index >= 0; index--)
+    internal static string EmitTypeWrapper(string ns, EquatableArray<string> typeDeclarations, string? innerSuffix, Action<StringBuilder, int> emitBody)
+    {
+        var source = new StringBuilder("#nullable enable\n\n");
+        var indent = 0;
+        if (ns.Length != 0)
         {
-            indent--;
-            AppendLine(source, indent, "}");
+            source.Append("namespace ").Append(ns).AppendLine();
+            AppendLine(source, indent++, "{");
         }
 
-        if (file.Namespace.Length != 0)
+        for (var index = 0; index < typeDeclarations.Length; index++)
         {
-            AppendLine(source, 0, "}");
+            var declaration = typeDeclarations[index];
+            AppendLine(source, indent, index == typeDeclarations.Length - 1 && innerSuffix is not null ? declaration + innerSuffix : declaration);
+            AppendLine(source, indent++, "{");
         }
 
+        emitBody(source, indent);
+        while (indent > 0) AppendLine(source, --indent, "}");
         return source.ToString();
+    }
+
+    internal static string UniqueHintName(string stem, string suffix, HashSet<string> used)
+    {
+        var name = stem;
+        for (var count = 2; !used.Add(name); count++) name = stem + "_" + count;
+        return name + suffix;
     }
 
     private static void EmitQueryState(StringBuilder source, int indent, QueryModel query, string stateName)
@@ -112,11 +108,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "{");
         indent++;
         var fields = new List<(string Type, string Name)>();
-        if (!query.IsStatic)
-        {
-            fields.Add((query.TargetType, "target"));
-        }
-
+        if (!query.IsStatic) fields.Add((query.TargetType, "target"));
         fields.AddRange(uniforms.Select(static (uniform, index) => (uniform.Type, "uniform" + index)));
         EmitFieldsAndConstructor(source, indent, stateName, fields);
 
@@ -128,18 +120,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
         AppendLine(source, indent, "{");
         indent++;
         var visitorArguments = new List<string>();
-        if (!query.IsStatic)
-        {
-            visitorArguments.Add("_target");
-        }
-
+        if (!query.IsStatic) visitorArguments.Add("_target");
         if (query.ReadsGenerations)
         {
             visitorArguments.Add("global::StarEcs.GeneratedQuery.GetGenerations<TWorld, " + archetype + ">()");
-            if (!query.HasSingleArchetype)
-            {
-                visitorArguments.Add("__starEcsArchetypeId");
-            }
+            if (!query.HasSingleArchetype) visitorArguments.Add("__starEcsArchetypeId");
         }
 
         visitorArguments.AddRange(components.Select(component => (component.IsColumnar ? "global::StarEcs.GeneratedColumns.GetColumns<TWorld, " : "global::StarEcs.GeneratedQuery.GetComponents<TWorld, ") +
@@ -175,24 +160,13 @@ public sealed class EcsGenerator : IIncrementalGenerator
     /// <summary>A readonly <c>_name</c> field per entry, then a constructor taking each as <c>name</c>, each followed by a blank line; nothing without fields.</summary>
     private static void EmitFieldsAndConstructor(StringBuilder source, int indent, string typeName, List<(string Type, string Name)> fields)
     {
-        foreach (var (type, name) in fields)
-        {
-            AppendLine(source, indent, "private readonly " + type + " _" + name + ";");
-        }
-
-        if (fields.Count == 0)
-        {
-            return;
-        }
+        foreach (var (type, name) in fields) AppendLine(source, indent, "private readonly " + type + " _" + name + ";");
+        if (fields.Count == 0) return;
 
         source.AppendLine();
         AppendLine(source, indent, "internal " + typeName + "(" + string.Join(", ", fields.Select(static field => field.Type + " " + field.Name)) + ")");
         AppendLine(source, indent, "{");
-        foreach (var (_, name) in fields)
-        {
-            AppendLine(source, indent + 1, "_" + name + " = " + name + ";");
-        }
-
+        foreach (var (_, name) in fields) AppendLine(source, indent + 1, "_" + name + " = " + name + ";");
         AppendLine(source, indent, "}");
         source.AppendLine();
     }
@@ -210,18 +184,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
     {
         var archetype = query.HasSingleArchetype ? query.Archetypes[0] : null;
         var fields = new List<(string Type, string Name)>();
-        if (!query.IsStatic)
-        {
-            fields.Add((query.TargetType, "target"));
-        }
-
+        if (!query.IsStatic) fields.Add((query.TargetType, "target"));
         if (query.ReadsGenerations)
         {
             fields.Add(("uint[]", "generations"));
-            if (archetype is null)
-            {
-                fields.Add(("int", "archetypeId"));
-            }
+            if (archetype is null) fields.Add(("int", "archetypeId"));
         }
 
         fields.AddRange(components.Select(static (component, index) => (component.IsColumnar ? "global::StarEcs.ColumnSet" : component.Type + "[]", "component" + index)));
@@ -304,25 +271,12 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
             var span = components[index].Kind == QueryParameterKind.Write ? "global::System.Span<" : "global::System.ReadOnlySpan<";
             AppendLine(source, indent, "var __starEcsComponent" + index + " = new " + span + components[index].Type + ">(_component" + index + ", first, " + length + ");");
-        }
-
-        if (query.ReadsGenerations)
-        {
-            AppendLine(source, indent, "var __starEcsGenerations = new global::System.Span<uint>(_generations, first, " + length + ");");
-        }
-
-        for (var index = 0; index < components.Length; index++)
-        {
-            if (components[index].IsColumnar)
-            {
-                continue;
-            }
-
             AppendLine(source, indent, "ref var __starEcsRef" + index + " = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent" + index + ");");
         }
 
         if (query.ReadsGenerations)
         {
+            AppendLine(source, indent, "var __starEcsGenerations = new global::System.Span<uint>(_generations, first, " + length + ");");
             AppendLine(source, indent, "ref var __starEcsGenerationRef = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsGenerations);");
         }
     }
@@ -437,16 +391,9 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var indexCountName = GetGeneratedName("__starEcsIndexCount", occupiedNames);
         var stateVariableName = GetGeneratedName("__starEcsState", occupiedNames);
         var stateArguments = new List<string>();
-        if (!query.IsStatic)
-        {
-            stateArguments.Add("this");
-        }
-
+        if (!query.IsStatic) stateArguments.Add("this");
         stateArguments.AddRange(uniformArguments);
-        if (!query.HasSingleArchetype)
-        {
-            EmitQueryTypeLists(source, indent, query, stateName);
-        }
+        if (!query.HasSingleArchetype) EmitQueryTypeLists(source, indent, query, stateName);
 
         EmitQueryMethodDeclaration(source, indent, staticKeyword, methodName, worldTypeName, uniformDeclarations);
         AppendLine(source, indent + 1, "where " + worldTypeName + " : struct, global::StarEcs.IWorld");
@@ -517,11 +464,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     private static string GetGeneratedName(string preferredName, ISet<string> occupiedNames)
     {
-        while (!occupiedNames.Add(preferredName))
-        {
-            preferredName += "_";
-        }
-
+        while (!occupiedNames.Add(preferredName)) preferredName += "_";
         return preferredName;
     }
 
@@ -534,11 +477,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
         }
 
         AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "<" + worldTypeName + ">(");
-        for (var index = 0; index < declarations.Count; index++)
-        {
-            AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ")" : ","));
-        }
+        for (var index = 0; index < declarations.Count; index++) AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ")" : ","));
     }
 
-    private static void AppendLine(StringBuilder source, int indent, string value) => source.Append(' ', indent * 4).AppendLine(value);
+    internal static void AppendLine(StringBuilder source, int indent, string value) => source.Append(' ', indent * 4).AppendLine(value);
 }

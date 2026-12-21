@@ -23,11 +23,7 @@ internal abstract class WorldRuntime
         lock (Sync)
         {
             int count = ProgramState.Schema.Worlds.Count;
-            if (_active.Length != count)
-            {
-                Volatile.Write(ref _active, new WorldRuntime?[count]);
-            }
-
+            if (_active.Length != count) Volatile.Write(ref _active, new WorldRuntime?[count]);
             Volatile.Write(ref _active[worldId], runtime);
         }
     }
@@ -35,12 +31,7 @@ internal abstract class WorldRuntime
     internal static void Unregister(int worldId)
     {
         lock (Sync)
-        {
-            if ((uint)worldId < (uint)_active.Length)
-            {
-                Volatile.Write(ref _active[worldId], null);
-            }
-        }
+            if ((uint)worldId < (uint)_active.Length) Volatile.Write(ref _active[worldId], null);
     }
 
     internal abstract bool IsAlive(int archetypeId, int slot, uint generation);

@@ -21,16 +21,9 @@ internal static class JobNames
     /// <summary>A job's profiler name: its <see cref="JobNameAttribute"/>, the name of the job it adapts, or else its type name without generic arity.</summary>
     internal static string Resolve(Type jobType)
     {
-        if (jobType.GetCustomAttribute<JobNameAttribute>() is { } named)
-        {
-            return named.Name;
-        }
-
+        if (jobType.GetCustomAttribute<JobNameAttribute>() is { } named) return named.Name;
         if (jobType.GetCustomAttribute<JobNameFromTypeArgumentAttribute>() is { } adapter && jobType.IsGenericType)
-        {
             return Resolve(jobType.GetGenericArguments()[adapter.Index]);
-        }
-
         var name = jobType.Name;
         var arity = name.IndexOf('`');
         return arity < 0 ? name : name[..arity];

@@ -211,10 +211,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     {
         lock (Sync)
         {
-            if (_active)
-            {
-                throw new InvalidOperationException($"World {typeof(TWorld)} is already active.");
-            }
+            if (_active) throw new InvalidOperationException($"World {typeof(TWorld)} is already active.");
 
             ProgramState.WorldCreated();
             try
@@ -307,12 +304,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
 
     internal static MutationBuffer<TWorld> GetDefaultBuffer()
     {
-        var buffer = Volatile.Read(ref _defaultBuffer);
-        if (buffer is not null)
-        {
-            return buffer;
-        }
-
+        if (Volatile.Read(ref _defaultBuffer) is { } buffer) return buffer;
         lock (Sync)
         {
             ThrowIfUnavailable();
@@ -331,10 +323,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
 
     internal static void UnregisterBuffer(MutationBuffer<TWorld> buffer)
     {
-        lock (Sync)
-        {
-            _explicitBuffers?.Remove(buffer);
-        }
+        lock (Sync) _explicitBuffers?.Remove(buffer);
     }
 
     /// <summary>
@@ -345,11 +334,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     {
         ThrowIfUnavailable();
         var id = t_nextPendingId;
-        if (id == t_pendingIdLimit)
-        {
-            id = ReservePendingIds();
-        }
-
+        if (id == t_pendingIdLimit) id = ReservePendingIds();
         t_nextPendingId = id + 1;
         return id;
     }
@@ -369,10 +354,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         lock (Sync)
         {
             _pendingResults ??= [];
-            foreach (var publication in publications)
-            {
-                _pendingResults.Add(publication.PendingId, publication.Result);
-            }
+            foreach (var publication in publications) _pendingResults.Add(publication.PendingId, publication.Result);
         }
     }
 
@@ -382,9 +364,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         {
             ThrowIfInactive();
             if (pendingId == 0 || _pendingResults is null || !_pendingResults.Remove(pendingId, out var result) || result.ArchetypeId != archetypeId)
-            {
                 throw new InvalidOperationException("The pending entity has not completed or was already resolved.");
-            }
 
             return result;
         }
@@ -399,18 +379,13 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static void ThrowIfBuffersNotEmptyCore()
     {
         _defaultBuffer?.ThrowIfNotEmpty();
-        foreach (var buffer in _explicitBuffers ?? [])
-        {
-            buffer.ThrowIfNotEmpty();
-        }
+        foreach (var buffer in _explicitBuffers ?? []) buffer.ThrowIfNotEmpty();
     }
 
     private static void ThrowIfUnavailable()
     {
         if (!Volatile.Read(ref _active) || Volatile.Read(ref _disposing))
-        {
             throw new InvalidOperationException($"World {typeof(TWorld)} is not active.");
-        }
     }
 
     private static void ThrowPendingFailures() => _jobs!.ThrowPendingFailures();

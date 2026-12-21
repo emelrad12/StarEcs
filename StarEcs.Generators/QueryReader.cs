@@ -43,53 +43,20 @@ internal enum QueryParameterKind
 }
 
 /// <summary>A query read from its method, still as symbols. <see cref="QueryReader"/> creates one only for a query whose shape is valid.</summary>
-internal sealed class QueryDeclaration(
-    IMethodSymbol method,
-    INamedTypeSymbol[] archetypes,
-    INamedTypeSymbol[] without,
-    TagFilters tagFilters,
-    QueryParameterDeclaration[] parameters,
-    int vectorSize)
+internal sealed record QueryDeclaration(IMethodSymbol Method, INamedTypeSymbol[] Archetypes, INamedTypeSymbol[] Without, TagFilters TagFilters, QueryParameterDeclaration[] Parameters,
+    int VectorSize)
 {
-    internal IMethodSymbol Method { get; } = method;
-
-    /// <summary>The entities one callback call receives, from <c>[VectorizedQuery(VectorSize = …)]</c>, or 0 for a per-entity <c>[Query]</c> (runtime weight hints spec D8).</summary>
-    internal int VectorSize { get; } = vectorSize;
-
-    /// <summary>The named archetypes: none for an argument-free query, which matches at runtime.</summary>
-    internal INamedTypeSymbol[] Archetypes { get; } = archetypes;
-
-    internal INamedTypeSymbol[] Without { get; } = without;
-
     /// <summary>The tags each visited entity must have set, from <c>[IfTag]</c>.</summary>
-    internal INamedTypeSymbol[] IfTags { get; } = tagFilters.IfTags;
+    internal INamedTypeSymbol[] IfTags => TagFilters.IfTags;
 
     /// <summary>The tags each visited entity must have clear, from <c>[IfNotTag]</c>.</summary>
-    internal INamedTypeSymbol[] IfNotTags { get; } = tagFilters.IfNotTags;
-
-    internal QueryParameterDeclaration[] Parameters { get; } = parameters;
+    internal INamedTypeSymbol[] IfNotTags => TagFilters.IfNotTags;
 }
 
 /// <summary>A query's <c>[IfTag]</c> and <c>[IfNotTag]</c> tags, each list in declaration order.</summary>
-internal sealed class TagFilters(INamedTypeSymbol[] ifTags, INamedTypeSymbol[] ifNotTags)
-{
-    internal INamedTypeSymbol[] IfTags { get; } = ifTags;
+internal sealed record TagFilters(INamedTypeSymbol[] IfTags, INamedTypeSymbol[] IfNotTags);
 
-    internal INamedTypeSymbol[] IfNotTags { get; } = ifNotTags;
-}
-
-internal sealed class QueryParameterDeclaration(IParameterSymbol parameter, QueryParameterKind kind, ITypeSymbol? component = null)
-{
-    internal IParameterSymbol Parameter { get; } = parameter;
-
-    internal QueryParameterKind Kind { get; } = kind;
-
-    /// <summary>
-    /// The component a parameter binds: its own type for <c>in</c> and <c>ref</c>, the element type for a span, the columnar component for one of its views;
-    /// null for any other parameter.
-    /// </summary>
-    internal ITypeSymbol? Component { get; } = component;
-}
+internal sealed record QueryParameterDeclaration(IParameterSymbol Parameter, QueryParameterKind Kind, ITypeSymbol? Component = null);
 
 /// <summary>
 /// Reads a <c>[Query]</c> method for both the generator and the analyzer (I2). The analyzer passes a report callback and a membership index, and every
@@ -138,22 +105,11 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         }
 
         var archetypes = ReadQueryArchetypes(method, attribute);
-        if (archetypes is null)
-        {
-            return null;
-        }
-
+        if (archetypes is null) return null;
         var without = ReadWithout(method, argumentFree: archetypes.Length == 0);
-        if (without is null)
-        {
-            return null;
-        }
-
+        if (without is null) return null;
         var tagFilters = ReadTagFilters(method, archetypes);
-        if (tagFilters is null)
-        {
-            return null;
-        }
+        if (tagFilters is null) return null;
 
         var parameters = new List<QueryParameterDeclaration>(method.Parameters.Length);
         var components = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -323,11 +279,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c> or a span, which has no struct to bind (columnar components spec D6).</summary>
     private bool IsColumnarStructWay(IMethodSymbol method, IParameterSymbol parameter, ITypeSymbol component)
     {
-        if (!StarEcsSymbols.IsColumnar(component))
-        {
-            return false;
-        }
-
+        if (!StarEcsSymbols.IsColumnar(component)) return false;
         Report(Diagnostics.ColumnarStructWay, GetLocation(parameter), component.ToDisplayString(), "bind",
             $"take {component.Name}.Ref or {component.Name}.ReadOnlyRef in a [Query], or {component.Name}.Columns or {component.Name}.ReadOnlyColumns in a [VectorizedQuery]");
         return true;
@@ -346,10 +298,9 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return false;
         }
 
-        if (!ProveQueryComponent(method, parameter, component, archetypes))
-        {
+        if (!ProveMembership(component, archetypes, GetLocation(parameter), isTag: false,
+            archetype => ReportInvalidQueryParameter(method, parameter, $"component '{component.ToDisplayString()}' does not belong to archetype '{archetype.ToDisplayString()}'")))
             return false;
-        }
 
         if (!components.Add(component))
         {
@@ -385,10 +336,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         }
 
         var batch = (INamedTypeSymbol)parameter.Type;
-        if (parameter.RefKind == RefKind.None && batch.Arity == 0)
-        {
-            return new(parameter, QueryParameterKind.Batch);
-        }
+        if (parameter.RefKind == RefKind.None && batch.Arity == 0) return new(parameter, QueryParameterKind.Batch);
 
         var valid = parameter.RefKind == RefKind.None && method.Arity == 1 && SymbolEqualityComparer.Default.Equals(batch.TypeArguments[0], method.TypeParameters[0]) &&
             (archetypes.Length == 1 ? batch.Arity == 2 && SymbolEqualityComparer.Default.Equals(batch.TypeArguments[1], archetypes[0]) : batch.Arity == 1);
@@ -415,13 +363,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     private static int GetIntArgument(AttributeData attribute, string name, int fallback)
     {
         foreach (var argument in attribute.NamedArguments)
-        {
-            if (argument.Key == name && argument.Value.Value is int value)
-            {
-                return value;
-            }
-        }
-
+            if (argument.Key == name && argument.Value.Value is int value) return value;
         return fallback;
     }
 
@@ -458,10 +400,10 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
                     return null;
                 }
 
-                if (!ProveFilterTag(attribute, method, tag, archetypes))
-                {
+                var location = GetLocation(attribute, method);
+                if (!ProveMembership(tag, archetypes, location, isTag: true,
+                    archetype => Report(Diagnostics.TagMembership, location, tag.ToDisplayString(), archetype.ToDisplayString())))
                     return null;
-                }
 
                 (name == "IfTag" ? ifTags : ifNotTags).Add(tag);
             }
@@ -470,26 +412,22 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         return new(ifTags.ToArray(), ifNotTags.ToArray());
     }
 
-    /// <summary>Whether every named archetype provably declares the filter's tag. The generator reads without a membership index and accepts every tag.</summary>
-    private bool ProveFilterTag(AttributeData attribute, IMethodSymbol method, INamedTypeSymbol tag, INamedTypeSymbol[] archetypes)
+    /// <summary>Whether every named archetype provably has the component or tag. The generator reads without a membership index and accepts every member.</summary>
+    private bool ProveMembership(INamedTypeSymbol member, INamedTypeSymbol[] archetypes, Location location, bool isTag, Action<INamedTypeSymbol> reportMissing)
     {
-        if (memberships is null)
-        {
-            return true;
-        }
-
+        if (memberships is null) return true;
         foreach (var archetype in archetypes)
         {
-            var proof = memberships.ProveTag(archetype, tag, out var cycle);
+            var proof = isTag ? memberships.ProveTag(archetype, member, out var cycle) : memberships.Prove(archetype, member, out cycle);
             if (proof == MembershipProof.GroupCycle)
             {
-                Report(Diagnostics.GroupCycle, GetLocation(attribute, method), tag.ToDisplayString(), archetype.ToDisplayString(), cycle);
+                Report(Diagnostics.GroupCycle, location, member.ToDisplayString(), archetype.ToDisplayString(), cycle);
                 return false;
             }
 
             if (proof == MembershipProof.NotProven)
             {
-                Report(Diagnostics.TagMembership, GetLocation(attribute, method), tag.ToDisplayString(), archetype.ToDisplayString());
+                reportMissing(archetype);
                 return false;
             }
         }
@@ -527,10 +465,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     private INamedTypeSymbol[]? ReadWithout(IMethodSymbol method, bool argumentFree)
     {
         var attributes = method.GetAttributes().Where(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "WithoutAttribute")).ToArray();
-        if (attributes.Length == 0)
-        {
-            return Array.Empty<INamedTypeSymbol>();
-        }
+        if (attributes.Length == 0) return Array.Empty<INamedTypeSymbol>();
 
         if (!argumentFree)
         {
@@ -570,36 +505,6 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         return without.ToArray();
     }
 
-    /// <summary>
-    /// Whether every named archetype provably has the component. An argument-free query matches at runtime, so it needs no proof, and the generator, which
-    /// reads without a membership index, accepts every component.
-    /// </summary>
-    private bool ProveQueryComponent(IMethodSymbol method, IParameterSymbol parameter, INamedTypeSymbol component, INamedTypeSymbol[] archetypes)
-    {
-        if (memberships is null)
-        {
-            return true;
-        }
-
-        foreach (var archetype in archetypes)
-        {
-            var proof = memberships.Prove(archetype, component, out var cycle);
-            if (proof == MembershipProof.GroupCycle)
-            {
-                Report(Diagnostics.GroupCycle, GetLocation(parameter), component.ToDisplayString(), archetype.ToDisplayString(), cycle);
-                return false;
-            }
-
-            if (proof == MembershipProof.NotProven)
-            {
-                ReportInvalidQueryParameter(method, parameter, $"component '{component.ToDisplayString()}' does not belong to archetype '{archetype.ToDisplayString()}'");
-                return false;
-            }
-        }
-
-        return true;
-    }
-
     private void ReportInvalidQueryParameter(IMethodSymbol method, IParameterSymbol parameter, string violation) =>
         Report(Diagnostics.InvalidQueryParameter, GetLocation(parameter), method.ToDisplayString(), parameter.Name, violation);
 
@@ -609,49 +514,20 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     {
         if (method.MethodKind != MethodKind.Ordinary || method.IsAbstract || method.IsExtern || method.IsVirtual || method.IsOverride ||
             method.ExplicitInterfaceImplementations.Length != 0)
-        {
             return "it must be a concrete ordinary method";
-        }
-
-        if (method.IsAsync)
-        {
-            return "it must not be async";
-        }
-
+        if (method.IsAsync) return "it must not be async";
         // An iterator fails here too: a void method cannot be one.
-        if (!method.ReturnsVoid)
-        {
-            return "it must return void";
-        }
-
+        if (!method.ReturnsVoid) return "it must return void";
         if (method.Arity > 1 || method.Arity == 1 && !IsWorldConstrained(method.TypeParameters[0]))
-        {
             return "it may declare only one world type parameter, constrained exactly to struct, IWorld";
-        }
-
         if (method.ContainingType is null || method.ContainingType.TypeKind is not (TypeKind.Class or TypeKind.Struct) || StarEcsSymbols.IsInGenericType(method.ContainingType))
-        {
             return "it must be declared in a non-generic containing type";
-        }
-
         if (!method.IsStatic && method.ContainingType.TypeKind != TypeKind.Class)
-        {
             return "an instance callback must be declared in a class so the exact target can be retained";
-        }
-
-        for (var containingType = method.ContainingType; containingType is not null; containingType = containingType.ContainingType)
-        {
-            if (!StarEcsSymbols.IsPartial(containingType))
-            {
-                return $"containing type '{containingType.ToDisplayString()}' must be declared partial";
-            }
-        }
-
+        if (StarEcsSymbols.FindNonPartial(method.ContainingType) is { } nonPartial)
+            return $"containing type '{nonPartial.ToDisplayString()}' must be declared partial";
         if (method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>().Count(static member => member.GetAttributes().Any(StarEcsSymbols.IsAnyQueryAttribute)) > 1)
-        {
             return "it must not share its name with another query callback in this type";
-        }
-
         return null;
     }
 
@@ -661,54 +537,25 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
     private static bool ContainsTypeParameter(ITypeSymbol type, ITypeParameterSymbol parameter)
     {
-        if (SymbolEqualityComparer.Default.Equals(type, parameter))
-        {
-            return true;
-        }
-
-        if (type is IArrayTypeSymbol array)
-        {
-            return ContainsTypeParameter(array.ElementType, parameter);
-        }
-
+        if (SymbolEqualityComparer.Default.Equals(type, parameter)) return true;
+        if (type is IArrayTypeSymbol array) return ContainsTypeParameter(array.ElementType, parameter);
         return type is INamedTypeSymbol named && named.TypeArguments.Any(argument => ContainsTypeParameter(argument, parameter));
     }
 
     private static string? GetArchetypeViolation(INamedTypeSymbol archetype)
     {
-        if (archetype.TypeKind != TypeKind.Struct)
-        {
-            return "it must be a struct";
-        }
-
-        if (StarEcsSymbols.IsInGenericType(archetype))
-        {
-            return "it and its containing types must be non-generic";
-        }
-
-        if (archetype.IsRefLikeType)
-        {
-            return "it must not be a ref struct";
-        }
-
-        if (!IsAccessibleFromModule(archetype))
-        {
-            return "it and its containing types must be accessible from generated code";
-        }
-
+        if (archetype.TypeKind != TypeKind.Struct) return "it must be a struct";
+        if (StarEcsSymbols.IsInGenericType(archetype)) return "it and its containing types must be non-generic";
+        if (archetype.IsRefLikeType) return "it must not be a ref struct";
+        if (!IsAccessibleFromModule(archetype)) return "it and its containing types must be accessible from generated code";
         return null;
     }
 
     private static bool IsAccessibleFromModule(INamedTypeSymbol type)
     {
         for (INamedTypeSymbol? current = type; current is not null; current = current.ContainingType)
-        {
             if (current.IsFileLocal || current.DeclaredAccessibility is not (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal))
-            {
                 return false;
-            }
-        }
-
         return true;
     }
 

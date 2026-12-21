@@ -29,13 +29,7 @@ internal sealed class MutationCommandList
         get
         {
             for (var chunk = Volatile.Read(ref _newest); chunk is not null; chunk = chunk.Previous)
-            {
-                if (chunk.Count != 0)
-                {
-                    return false;
-                }
-            }
-
+                if (chunk.Count != 0) return false;
             return true;
         }
     }
@@ -45,11 +39,7 @@ internal sealed class MutationCommandList
     internal void Append(in MutationCommand command)
     {
         var chunks = t_chunks;
-        if (chunks is null || chunks[_slot] is not { } chunk || !ReferenceEquals(chunk.Owner, this) || chunk.Count >= chunk.Limit)
-        {
-            chunk = Start();
-        }
-
+        if (chunks is null || chunks[_slot] is not { } chunk || !ReferenceEquals(chunk.Owner, this) || chunk.Count >= chunk.Limit) chunk = Start();
         chunk.Commands[chunk.Count] = command;
         chunk.Count++;
     }
@@ -100,11 +90,7 @@ internal sealed class MutationCommandList
         {
             chunk.Previous = newest;
             var observed = Interlocked.CompareExchange(ref _newest, chunk, newest);
-            if (ReferenceEquals(observed, newest))
-            {
-                return chunks[_slot] = chunk;
-            }
-
+            if (ReferenceEquals(observed, newest)) return chunks[_slot] = chunk;
             newest = observed;
         }
     }
