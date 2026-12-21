@@ -103,7 +103,7 @@ public sealed class ContactList
 
 /// <summary>
 /// A ray for <see cref="PhysicsSpace.RayCast"/>: from an origin in world metres along the unit vector <paramref name="Direction"/> for
-/// <paramref name="Length"/> metres. A positive <paramref name="Radius"/> makes it a moving sphere. It hits bodies whose layers meet
+/// <paramref name="Length"/> metres, at most <see cref="PhysicsSpace.MaxRayLength"/>. A positive <paramref name="Radius"/> makes it a moving sphere. It hits bodies whose layers meet
 /// <paramref name="Mask"/>, except those in its nonzero <paramref name="Group"/>.
 /// </summary>
 public readonly record struct Ray(double OriginX, double OriginY, double OriginZ, Vector3 Direction, float Length, float Radius, uint Mask, uint Group);
@@ -124,7 +124,8 @@ public struct RayHit
 }
 
 /// <summary>
-/// A sphere for <see cref="PhysicsSpace.QueryRange"/>: everything within <paramref name="Radius"/> metres of a centre in world metres. It finds bodies whose
+/// A sphere for <see cref="PhysicsSpace.QueryRange"/>: everything within <paramref name="Radius"/> metres of a centre in world metres, or, with a radius of
+/// zero, everything containing the centre. It finds bodies whose
 /// layers meet <paramref name="Mask"/>, except those in its nonzero <paramref name="Group"/>.
 /// </summary>
 public readonly record struct RangeQuery(double CentreX, double CentreY, double CentreZ, float Radius, uint Mask, uint Group);

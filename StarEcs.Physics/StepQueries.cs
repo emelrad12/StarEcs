@@ -209,6 +209,11 @@ internal static partial class StepQueries
     /// through the standing particles too. At its first hit it applies its own half of the response and goes on with its new velocity for the rest of the
     /// tick; the other half is recorded with the contact and applied once the phase's queries are done. That second leg is cast too, and at a second hit the
     /// particle stops there, with no contact and its velocity unchanged. A particle that hits nothing moves to the end of its path.
+    /// <para>
+    /// The second leg is cast against the bodies' motion from before this phase's impulses, since their halves land only after it. So a particle that hits a
+    /// light body with little restitution is still closing on that body's old motion, meets it again at once and stops at the contact for the rest of the
+    /// tick. It never sinks in, and from the next tick on the two move apart or together as the impulse left them.
+    /// </para>
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Cast<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities, MassComponent.ReadOnlyColumns masses,

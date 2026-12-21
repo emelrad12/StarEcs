@@ -89,6 +89,12 @@ public sealed class PhysicsSpace
     /// <summary>The shortest and longest tick a step accepts, in seconds (physics spec D23).</summary>
     public const double MinStepSeconds = 0.02, MaxStepSeconds = 0.2;
 
+    /// <summary>
+    /// The longest ray <see cref="RayCast"/> accepts, in metres: a million kilometres, far beyond any body's reach of the origin. The cast works on the ray's
+    /// path in floats, and the square of a much longer path is infinite.
+    /// </summary>
+    public const float MaxRayLength = 1e12f;
+
     private enum Phase
     {
         /// <summary>No body step has completed, or the last one failed.</summary>
@@ -235,11 +241,20 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Finds the closest rigid or immovable body along <paramref name="ray"/> (physics spec C14). Bodies stand where the most recent
-    /// <see cref="StepBodies{TWorld}"/> left them; particles are not seen, and a body destroyed since then is skipped. May be called from any number of
-    /// threads at once, but not while a step call runs, and allocates nothing. Throws <see cref="InvalidOperationException"/> before the first
-    /// <see cref="StepBodies{TWorld}"/> and <see cref="ArgumentException"/> for a ray with a direction that is not a unit vector, a number that is not
-    /// finite, or a negative length or radius.
+    /// Finds the closest rigid or immovable body along <paramref name="ray"/> (physics spec C14); of two at the same distance, the one with the lower index
+    /// entry, every time. Particles are not seen, and a body destroyed since the step is skipped.
+    /// <para>
+    /// Bodies stand where the most recent <see cref="StepBodies{TWorld}"/> left them, so the answers hold from the end of one <see cref="StepBodies{TWorld}"/>
+    /// until the next one starts. The particle phases do not move bodies, so the answers are the same before and after them. A body that game code moves or
+    /// spawns in that time is seen where the step left it, or not at all, until the next <see cref="StepBodies{TWorld}"/>.
+    /// </para>
+    /// <para>
+    /// May be called from any number of threads at once, and allocates nothing. Calling it while a step call of this space runs on another thread is not
+    /// supported: the step rewrites what the cast reads, and the check that throws for it is a courtesy, not a lock.
+    /// </para>
+    /// Throws <see cref="InvalidOperationException"/> before the first <see cref="StepBodies{TWorld}"/>, <see cref="ArgumentException"/> for a ray with a
+    /// direction that is not a unit vector, a number that is not finite, or a negative length or radius, and <see cref="ArgumentOutOfRangeException"/> for a
+    /// ray longer than <see cref="MaxRayLength"/>.
     /// </summary>
     public bool RayCast(in Ray ray, out RayHit hit)
     {
@@ -247,6 +262,7 @@ public sealed class PhysicsSpace
             throw new ArgumentException("The ray's origin is not finite.", nameof(ray));
         if (!(MathF.Abs(ray.Direction.Length() - 1) <= 1e-4f)) throw new ArgumentException("The ray's direction is not a unit vector.", nameof(ray));
         if (!(float.IsFinite(ray.Length) && ray.Length >= 0)) throw new ArgumentException("The ray's length is not a finite number of at least zero.", nameof(ray));
+        if (ray.Length > MaxRayLength) throw new ArgumentOutOfRangeException(nameof(ray), ray.Length, $"The ray is longer than MaxRayLength, {MaxRayLength} m.");
         if (!(float.IsFinite(ray.Radius) && ray.Radius >= 0)) throw new ArgumentException("The ray's radius is not a finite number of at least zero.", nameof(ray));
         EnsureQueryable(nameof(RayCast));
 
@@ -275,11 +291,17 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Finds every rigid or immovable body whose shape comes within the query's radius of its centre (physics spec C15). It writes as many hits as fit into
-    /// <paramref name="hits"/>, in no particular order, and returns the number of bodies found, which is larger than <c>hits.Length</c> when the buffer was
-    /// too small. It sees what <see cref="RayCast"/> sees and may be called as <see cref="RayCast"/> may. Throws <see cref="InvalidOperationException"/>
-    /// before the first <see cref="StepBodies{TWorld}"/> and <see cref="ArgumentException"/> for a number that is not finite or a radius that is not greater
-    /// than zero.
+    /// Finds every rigid or immovable body whose shape, not its bounding sphere, comes within the query's radius of its centre (physics spec C15). A radius of
+    /// zero asks which bodies contain the centre. It writes as many hits as fit into <paramref name="hits"/> and returns the number of bodies found, which is
+    /// larger than <c>hits.Length</c> when the buffer was too small. Hits come in index order, not by distance; the same query on the same index gives the
+    /// same order.
+    /// <para>
+    /// It sees what <see cref="RayCast"/> sees, its answers hold for as long, and it may be called as <see cref="RayCast"/> may. Any finite radius works:
+    /// the index is searched in doubles and distances are measured in floats from each body's own position, so even <see cref="float.MaxValue"/> does not
+    /// overflow.
+    /// </para>
+    /// Throws <see cref="InvalidOperationException"/> before the first <see cref="StepBodies{TWorld}"/> and <see cref="ArgumentException"/> for a number that
+    /// is not finite or a negative radius.
     /// </summary>
     public int QueryRange(in RangeQuery query, Span<RangeHit> hits)
     {
@@ -292,10 +314,14 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// As <see cref="QueryRange"/>, for the particles the interceptor phase indexed: those not tagged <see cref="Interceptor"/> whose layers some interceptor's
-    /// mask met, where they stood when <see cref="StepInterceptors{TWorld}"/> began (physics spec O6). It finds none in a tick without interceptors. Callable
-    /// only between <see cref="StepInterceptors{TWorld}"/> and <see cref="StepParticles{TWorld}"/>; otherwise it throws
-    /// <see cref="InvalidOperationException"/>.
+    /// As <see cref="QueryRange"/>, for the particles the interceptor phase indexed (physics spec O6), where they stood when
+    /// <see cref="StepInterceptors{TWorld}"/> began. That is not every particle: only those not tagged <see cref="Interceptor"/> whose layers some
+    /// interceptor's mask covered this tick. A particle on a layer no interceptor aims at is never found, and in a tick without interceptors nothing is.
+    /// A target destroyed since the phase is skipped.
+    /// <para>
+    /// Callable only between <see cref="StepInterceptors{TWorld}"/> and <see cref="StepParticles{TWorld}"/>, from any number of threads at once; otherwise it
+    /// throws <see cref="InvalidOperationException"/>. As for <see cref="RayCast"/>, a call while a step call runs on another thread is not supported.
+    /// </para>
     /// </summary>
     public int QueryParticleRange(in RangeQuery query, Span<RangeHit> hits)
     {
@@ -313,7 +339,7 @@ public sealed class PhysicsSpace
     {
         if (!(double.IsFinite(query.CentreX) && double.IsFinite(query.CentreY) && double.IsFinite(query.CentreZ)))
             throw new ArgumentException("The range query's centre is not finite.", nameof(query));
-        if (!(float.IsFinite(query.Radius) && query.Radius > 0)) throw new ArgumentException("The range query's radius is not a finite number greater than zero.", nameof(query));
+        if (!(float.IsFinite(query.Radius) && query.Radius >= 0)) throw new ArgumentException("The range query's radius is not a finite number of at least zero.", nameof(query));
     }
 
     private void EnsureQueryable(string call)
