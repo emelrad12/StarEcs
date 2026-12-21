@@ -4,7 +4,12 @@ using StarEcs.UpdateFixtures;
 
 namespace StarEcs.Tests.Updates;
 
+/// <summary>
+/// Ticks share the process-wide scheduler, and a thread waiting for any job runs queued work, which may be another test's update method. Tests here check
+/// which threads run methods, so they run alone.
+/// </summary>
 [TestClass]
+[DoNotParallelize]
 public sealed class UpdateRuntimeTests
 {
     [TestMethod]
@@ -80,7 +85,7 @@ public sealed class UpdateRuntimeTests
     }
 
     [TestMethod]
-    public async Task RunTick_TwoMethodsInOneStage_CallingThreadRunsOneAndPoolRunsTheOther()
+    public async Task RunTick_TwoMethodsInOneStage_CallingThreadRunsOneAndAWorkerRunsTheOther()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
         using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], rules);
@@ -102,6 +107,42 @@ public sealed class UpdateRuntimeTests
         Assert.HasCount(2, threads);
         Assert.AreEqual(1, threads.Count(thread => thread == caller));
         Assert.AreNotEqual(threads[0], threads[1]);
+        Assert.AreEqual(1, gate.WorkerEntries);
+    }
+
+    [TestMethod]
+    public void RunTick_WideStage_NoMethodRunsOnAThreadPoolThread()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(WideRecordingManager)], rules);
+        var context = new UpdateContext();
+        var poolThreads = new ConcurrentQueue<bool>();
+        context.Set(poolThreads);
+
+        RunOnOwnThread(() =>
+        {
+            for (int tick = 0; tick < 100; tick++) runtime.RunTick(rules, context);
+        });
+
+        Assert.HasCount(100 * WideRecordingManager.MethodCount, poolThreads);
+        Assert.IsFalse(poolThreads.Any(onPool => onPool), "An update method ran on a .NET thread-pool thread.");
+    }
+
+    [TestMethod]
+    public void RunTick_MethodWaitsForAQueryWhileOtherMethodsAreQueued_Completes()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(QueryWaitingManager)], rules);
+        var context = new UpdateContext();
+        var counter = new QueryCounter();
+        context.Set(counter);
+
+        RunOnOwnThread(() =>
+        {
+            for (int tick = 0; tick < 200; tick++) runtime.RunTick(rules, context);
+        });
+
+        Assert.AreEqual(200L * QueryWaitingManager.MethodCount * QueryWaitingManager.Indices, counter.Visits);
     }
 
     [TestMethod]
@@ -318,6 +359,20 @@ public sealed class UpdateRuntimeTests
     /// <summary>Runs a tick on a thread of its own: the ticking thread runs a method itself, so a test that holds methods on a gate must not tick on its own thread.</summary>
     private static Task StartTick(UpdateRuntime runtime, UpdatesRules rules, UpdateContext context) => Task.Run(() => runtime.RunTick(rules, context));
 
+    /// <summary>Runs <paramref name="action"/> on a new thread that is neither a scheduler worker nor a .NET pool thread, and rethrows its failure.</summary>
+    private static void RunOnOwnThread(Action action)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { action(); }
+            catch (Exception exception) { failure = exception; }
+        }) { IsBackground = true };
+        thread.Start();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(60)), "The ticks did not finish in time.");
+        if (failure is not null) throw new AggregateException(failure);
+    }
+
     [IsStage] private sealed class BaseStage;
     [IsStageThatUpdatesBefore(typeof(BaseStage))] private sealed class BeforeStage;
     [IsStageThatUpdatesIn(typeof(BaseStage))] private sealed class InStage;
@@ -404,6 +459,50 @@ public sealed class UpdateRuntimeTests
         public ConcurrentMethodManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+    }
+
+    [IsManager]
+    private sealed class WideRecordingManager
+    {
+        public const int MethodCount = 8;
+        public WideRecordingManager(ManagerBag managers) { }
+        [UpdatesIn(typeof(ConcurrentStage))] private void M0(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M1(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M2(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M3(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M4(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M5(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M6(UpdateContext context) => Record(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M7(UpdateContext context) => Record(context);
+        private static void Record(UpdateContext context) => context.Get<ConcurrentQueue<bool>>().Enqueue(Thread.CurrentThread.IsThreadPoolThread);
+    }
+
+    /// <summary>Every method runs a parallel loop and waits for it, so waiting methods may pick up the stage's other queued methods.</summary>
+    [IsManager]
+    private sealed class QueryWaitingManager
+    {
+        public const int MethodCount = 8;
+        public const int Indices = 256;
+        public QueryWaitingManager(ManagerBag managers) { }
+        [UpdatesIn(typeof(ConcurrentStage))] private void M0(UpdateContext context) => Query(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M1(UpdateContext context) => Query(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M2(UpdateContext context) => Query(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M3(UpdateContext context) => Query(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M4(UpdateContext context) => Query(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M5(UpdateContext context) => Query(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M6(UpdateContext context) => Query(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void M7(UpdateContext context) => Query(context);
+
+        private static void Query(UpdateContext context)
+        {
+            QueryCounter counter = context.Get<QueryCounter>();
+            StarEcs.Scheduling.Scheduler.ParallelFor(0, Indices, _ => Interlocked.Increment(ref counter.Visits));
+        }
+    }
+
+    private sealed class QueryCounter
+    {
+        public long Visits;
     }
 
     [IsManager]
@@ -500,10 +599,12 @@ public sealed class UpdateRuntimeTests
         public int Finished;
         public int InStageCalls;
         public ConcurrentQueue<int> Threads { get; } = new();
+        public int WorkerEntries;
 
         public void EnterAndWait()
         {
             Threads.Enqueue(Environment.CurrentManagedThreadId);
+            if (StarEcs.Scheduling.Scheduler.CurrentEngine is { } engine && StarEcs.Scheduling.SchedulerWorker.IsWorkerOf(engine)) Interlocked.Increment(ref WorkerEntries);
             Entered.Signal();
             Release.Wait();
         }

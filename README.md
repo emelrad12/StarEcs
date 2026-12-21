@@ -229,7 +229,7 @@ context.Set(new FrameTime(1 / 60f));
 updates.RunTick(rules, context);
 ```
 
-`RunTick` blocks until the tick has finished. The calling thread runs methods itself and hands the methods ready alongside them to the .NET thread pool, so a tick allocates nothing and a chain of stages never leaves one thread. The methods in one stage run concurrently. Related stages run before, inside or after the stage they name, and stages unrelated to each other run in parallel.
+`RunTick` blocks until the tick has finished. The calling thread runs methods itself and hands the methods ready alongside them to the scheduler's workers, so a tick allocates nothing and a chain of stages never leaves one thread. While it waits, the calling thread runs queued work too, and so does a method waiting for an ECS job, which may then run another update method first. The methods in one stage run concurrently. Related stages run before, inside or after the stage they name, and stages unrelated to each other run in parallel.
 
 ## Things to know
 

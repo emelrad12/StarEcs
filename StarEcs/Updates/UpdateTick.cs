@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using StarEcs.Scheduling;
 
 namespace StarEcs;
@@ -5,15 +6,15 @@ namespace StarEcs;
 /// <summary>
 /// One profile's compiled stage event graph and the state of its tick (update runtime tick spec C1–C4). Each stage has three events, start, updated and
 /// finished, numbered <c>stage * 3</c> to <c>stage * 3 + 2</c> as <see cref="StageCatalog"/> builds them. A stage's start event completes when its update
-/// methods have run; the other two are joins. The thread whose propagation readies methods keeps one to run itself and queues the rest to the .NET thread
-/// pool, so a chain of stages never leaves the thread running it. The runtime runs one tick at a time, so the per-tick state is reset, never allocated.
+/// methods have run; the other two are joins. The thread whose propagation readies methods keeps one to run itself and queues the rest to the scheduler
+/// (worker-only threading spec C5), so a chain of stages never leaves the thread running it. The runtime runs one tick at a time, so the per-tick state is
+/// reset, never allocated.
 /// </summary>
-internal sealed class UpdateTick
+internal sealed unsafe class UpdateTick : IDisposable
 {
     private readonly int[] _predecessorCounts;
     private readonly int[][] _successors;
     private readonly UpdateMethod[][] _methods;
-    private readonly ManualResetEventSlim _finished;
     private readonly int[] _remaining;
     private readonly int[] _methodsLeft;
     private int _eventsLeft;
@@ -21,7 +22,7 @@ internal sealed class UpdateTick
     private JobFailure? _failures;
     private UpdateContext? _context;
 
-    internal UpdateTick(StagePlan plan, Action<UpdateContext>[][] callbacks, ManualResetEventSlim finished)
+    internal UpdateTick(StagePlan plan, Action<UpdateContext>[][] callbacks)
     {
         int[][] prerequisites = plan.Prerequisites;
         _predecessorCounts = new int[prerequisites.Length];
@@ -47,12 +48,14 @@ internal sealed class UpdateTick
             _methods[stage] = Array.ConvertAll(callbacks[stage], callback => new UpdateMethod(this, stage, callback));
         }
 
-        _finished = finished;
         _remaining = new int[prerequisites.Length];
         _methodsLeft = new int[callbacks.Length];
     }
 
-    /// <summary>Runs the tick to the end on the calling thread and the thread pool, and returns the methods' failures, if any (C3, C4).</summary>
+    /// <summary>
+    /// Runs the tick to the end on the calling thread and the scheduler's workers, and returns the methods' failures, if any (C3, C4). Once the calling thread
+    /// has nothing of its own to run, it waits as a job's completion does, running queued work meanwhile (worker-only threading spec C5).
+    /// </summary>
     internal AggregateException? Run(UpdateContext context)
     {
         if (_remaining.Length == 0)
@@ -65,7 +68,6 @@ internal sealed class UpdateTick
         _failed = 0;
         Array.Copy(_predecessorCounts, _remaining, _remaining.Length);
         _eventsLeft = _remaining.Length;
-        _finished.Reset();
 
         UpdateMethod? kept = null;
         for (int node = 0; node < _predecessorCounts.Length; node++)
@@ -77,7 +79,12 @@ internal sealed class UpdateTick
         }
 
         RunFrom(kept);
-        _finished.Wait();
+        var waiter = CompletionWaiter.Create();
+        while (Volatile.Read(ref _eventsLeft) != 0)
+        {
+            waiter.Wait();
+        }
+
         _context = null;
         return _failures is { } failures ? new AggregateException("One or more update methods failed.", failures.OldestFirst()) : null;
     }
@@ -126,7 +133,7 @@ internal sealed class UpdateTick
                 }
                 else
                 {
-                    ThreadPool.UnsafeQueueUserWorkItem(method, preferLocal: false);
+                    Scheduler.QueueDetached(&UpdateMethod.Run, method.Handle);
                 }
             }
 
@@ -147,9 +154,18 @@ internal sealed class UpdateTick
             }
         }
 
-        if (Interlocked.Decrement(ref _eventsLeft) == 0)
+        Interlocked.Decrement(ref _eventsLeft);
+    }
+
+    /// <summary>Frees every method's handle. The runtime calls this once, when no tick is running.</summary>
+    public void Dispose()
+    {
+        foreach (UpdateMethod[] stage in _methods)
         {
-            _finished.Set();
+            foreach (UpdateMethod method in stage)
+            {
+                method.Free();
+            }
         }
     }
 
@@ -171,12 +187,34 @@ internal sealed class UpdateTick
     }
 }
 
-/// <summary>One update method of one stage, reused every tick as the thread-pool work item that runs it.</summary>
-internal sealed class UpdateMethod(UpdateTick tick, int stage, Action<UpdateContext> callback) : IThreadPoolWorkItem
+/// <summary>
+/// One update method of one stage, reused every tick as the scheduler work item that runs it. Its <see cref="Handle"/> is the item's context, allocated once
+/// and freed by <see cref="Free"/>.
+/// </summary>
+internal sealed class UpdateMethod
 {
-    internal int Stage { get; } = stage;
+    private readonly UpdateTick _tick;
 
-    internal Action<UpdateContext> Callback { get; } = callback;
+    internal UpdateMethod(UpdateTick tick, int stage, Action<UpdateContext> callback)
+    {
+        _tick = tick;
+        Stage = stage;
+        Callback = callback;
+        Handle = GCHandle.ToIntPtr(GCHandle.Alloc(this));
+    }
 
-    public void Execute() => tick.RunFrom(this);
+    internal int Stage { get; }
+
+    internal Action<UpdateContext> Callback { get; }
+
+    internal nint Handle { get; }
+
+    /// <summary>Runs the method whose <see cref="Handle"/> is <paramref name="context"/>, and the chain it readies, on a scheduler thread.</summary>
+    internal static void Run(nint context)
+    {
+        var method = (UpdateMethod)GCHandle.FromIntPtr(context).Target!;
+        method._tick.RunFrom(method);
+    }
+
+    internal void Free() => GCHandle.FromIntPtr(Handle).Free();
 }

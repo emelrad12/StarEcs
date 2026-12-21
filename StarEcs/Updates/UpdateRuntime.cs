@@ -5,14 +5,12 @@ namespace StarEcs;
 public sealed class UpdateRuntime : IDisposable
 {
     private readonly Dictionary<UpdatesRules, UpdateTick> _profiles;
-    private readonly ManualResetEventSlim _finished;
     private int _state;
 
-    private UpdateRuntime(ManagerBag managers, Dictionary<UpdatesRules, UpdateTick> profiles, ManualResetEventSlim finished)
+    private UpdateRuntime(ManagerBag managers, Dictionary<UpdatesRules, UpdateTick> profiles)
     {
         Managers = managers;
         _profiles = profiles;
-        _finished = finished;
     }
 
     public ManagerBag Managers { get; }
@@ -74,6 +72,7 @@ public sealed class UpdateRuntime : IDisposable
         }
 
         ManagerBag bag = ManagerBag.Create(managers);
+        var ticks = new Dictionary<UpdatesRules, UpdateTick>();
         try
         {
             var byStage = stages.ToDictionary(stage => stage, _ => new List<Action<UpdateContext>>());
@@ -82,18 +81,17 @@ public sealed class UpdateRuntime : IDisposable
                 byStage[stage].Add(method.CreateDelegate<Action<UpdateContext>>(bag.Get(manager)));
             }
 
-            var finished = new ManualResetEventSlim(false);
-            var ticks = new Dictionary<UpdatesRules, UpdateTick>();
             foreach (var (rules, plan) in compiled)
             {
                 Action<UpdateContext>[][] callbacks = plan.StageTypes.Select(stage => byStage[stage].ToArray()).ToArray();
-                ticks.Add(rules, new UpdateTick(plan, callbacks, finished));
+                ticks.Add(rules, new UpdateTick(plan, callbacks));
             }
 
-            return new UpdateRuntime(bag, ticks, finished);
+            return new UpdateRuntime(bag, ticks);
         }
         catch (Exception failure)
         {
+            foreach (UpdateTick tick in ticks.Values) tick.Dispose();
             try { bag.Dispose(); }
             catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
             throw;
@@ -116,8 +114,9 @@ public sealed class UpdateRuntime : IDisposable
 
     /// <summary>
     /// Runs one tick of a registered profile and returns once it has finished (update runtime tick spec D2). The calling thread runs update methods itself;
-    /// methods ready at the same time as one it runs go to the .NET thread pool (D1). If any method throws, methods already running finish, the rest are
-    /// skipped, this throws an <see cref="AggregateException"/> holding every failure, and the runtime refuses later ticks (D3).
+    /// methods ready at the same time as one it runs go to the scheduler's workers, and the calling thread runs queued work while it waits (worker-only
+    /// threading spec C5). If any method throws, methods already running finish, the rest are skipped, this throws an <see cref="AggregateException"/>
+    /// holding every failure, and the runtime refuses later ticks (D3).
     /// </summary>
     public void RunTick(UpdatesRules rules, UpdateContext context)
     {
@@ -152,7 +151,7 @@ public sealed class UpdateRuntime : IDisposable
             if (Interlocked.CompareExchange(ref _state, 3, state) == state) break;
         }
 
-        _finished.Dispose();
+        foreach (UpdateTick tick in _profiles.Values) tick.Dispose();
         Managers.Dispose();
     }
 }

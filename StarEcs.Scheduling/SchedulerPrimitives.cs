@@ -23,6 +23,16 @@ internal readonly unsafe struct SchedulerWorkItem
         StealPollInterval = stealPollInterval;
     }
 
+    private SchedulerWorkItem(delegate* managed<nint, void> run, nint context)
+    {
+        _execute = (delegate* managed<int, int, nint, void>)run;
+        Context = context;
+        IsDetached = true;
+    }
+
+    /// <summary>An item with no job behind it, which runs <paramref name="run"/> once with <paramref name="context"/> (worker-only threading spec C4).</summary>
+    internal static SchedulerWorkItem Detached(delegate* managed<nint, void> run, nint context) => new(run, context);
+
     internal int Start { get; }
 
     internal int End { get; }
@@ -31,10 +41,16 @@ internal readonly unsafe struct SchedulerWorkItem
 
     internal int StealPollInterval { get; }
 
+    /// <summary>Whether this item has no job: <see cref="Context"/> belongs to its function, and nothing completes when it finishes.</summary>
+    internal bool IsDetached { get; }
+
     internal delegate* managed<int, int, nint, void> ExecutePointer => _execute;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute() => _execute(Start, End, Context);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ExecuteDetached() => ((delegate* managed<nint, void>)_execute)(Context);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(int start, int end) => _execute(start, end, Context);
