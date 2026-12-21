@@ -18,6 +18,7 @@ You write a function that handles one entity. A source generator turns it into a
 - **Isolated worlds.** Each world is a type, and its storage lives in generic static fields. Worlds never share state and need no lookup, so several can run side by side, including in parallel test suites.
 - **Lock-free scheduler.** [`StarEcs.Scheduling`](StarEcs.Scheduling/README.md) is a work-stealing job scheduler that uses no locks. You can use it on its own through `Scheduler.ParallelFor` and `Scheduler.ParallelForEach`.
 - **Staged game updates.** You can optionally run a game tick as a graph of stages and managers. Stages that do not depend on each other run at the same time.
+- **Physics.** The optional [`StarEcs.Physics`](#physics) library moves and collides rigid bodies, immovable bodies and fast particles stored as ordinary entities.
 
 ## Requirements
 
@@ -231,6 +232,104 @@ updates.RunTick(rules, context);
 
 `RunTick` blocks until the tick has finished. The calling thread runs methods itself and hands the methods ready alongside them to the scheduler's workers, so a tick allocates nothing and a chain of stages never leaves one thread. While it waits, the calling thread runs queued work too, and so does a method waiting for an ECS job, which may then run another update method first. The methods in one stage run concurrently. Related stages run before, inside or after the stage they name, and stages unrelated to each other run in parallel.
 
+## Physics
+
+`StarEcs.Physics` is a collision and motion library for space games built on StarEcs. Bodies are ordinary entities: an archetype opts in with one component
+group, and the library's queries step every archetype that has it. It is meant for a million particles and tens of thousands of bodies a tick, with no
+allocation once warm.
+
+### Body kinds
+
+An archetype includes exactly one of three groups. Including two fails `Ecs.Initialize`.
+
+| Group | What it is | Its components |
+|---|---|---|
+| `RigidBody` | A ship or a crate: forces, torques and collisions move and turn it | position, rotation, linear and angular velocity, mass, inertia, drag, wrench, shape, collision filter |
+| `ImmovableBody` | An asteroid or a station: it collides as an infinite mass and is never written | position, rotation, shape, collision filter |
+| `Particle` | A projectile: a point with a sphere around it, moved as a ray along its velocity | position, linear velocity, mass, particle (radius, restitution, friction), collision filter |
+
+```csharp
+[WithGroup(typeof(RigidBody))] public partial struct Ship : IArchetype;
+[WithGroup(typeof(ImmovableBody))] public partial struct Asteroid : IArchetype;
+[WithGroup(typeof(Particle))] public partial struct Shell : IArchetype;
+```
+
+A particle with the `Interceptor` tag is an interceptor, such as a point-defence round: it moves before the other particles and can hit them.
+
+Positions are doubles, so a body can be a billion kilometres from the origin. Everything else is a float. The units are metres, kilograms, seconds and
+radians. Velocities are in world space, and angular velocity, inertia, drag and torque are in the body's frame.
+
+### Shapes
+
+A shape is a set of spheres, capsules and boxes placed in the body's frame, registered once with the space's registry. A body names its shape by id in
+`ShapeComponent`. Restitution and friction belong to the shape. Registration checks the definition and lists every problem in one exception.
+
+```csharp
+var space = new PhysicsSpace();
+int hull = space.Shapes.Register(new ShapeDefinition(
+    new[] { Primitive.Capsule(new Vector3(0, 0, -40), new Vector3(0, 0, 40), 12), Primitive.Box(new Vector3(0, 15, 0), Quaternion.Identity, new Vector3(10, 4, 20)) },
+    Restitution: 0.2f, Friction: 0.5f));
+```
+
+### A tick
+
+A tick is three calls in this order, all with the same world. Each call runs its work on the StarEcs workers and returns when it is done.
+
+```csharp
+space.StepBodies<MainWorld>(1 / 20.0);  // move rigid bodies, find and resolve their contacts
+// Read space.Contacts here: collision damage, effects.
+
+space.StepInterceptors<MainWorld>();     // interceptors hit the particles where they stand
+for (int buffer = 0; buffer < space.Contacts.BufferCount; buffer++)
+{
+    foreach (Contact hit in space.Contacts.GetBuffer(buffer))
+    {
+        if (hit.A.IsAlive) Ecs.Destroy(hit.A);  // the interceptor
+        if (hit.B.IsAlive) Ecs.Destroy(hit.B);  // what it hit, which then takes no part in the particle phase
+    }
+}
+
+space.StepParticles<MainWorld>();        // the other particles hit the bodies
+// Read space.Contacts again: projectile hits.
+```
+
+`Contacts` holds the latest call's contacts, in one or more buffers: walk `GetBuffer(0)` to `GetBuffer(BufferCount - 1)`. A contact names both entities, and
+gives the world point, the normal, the time within the tick, the overlap depth, the closing speed and the impulse. The step has already applied the response.
+Game code reads contacts to apply damage or play effects. A tick may be 20 to 200 ms.
+
+### Filters
+
+`CollisionFilterComponent` holds the layers a body is on, the layers it collides with, and an optional group. Two bodies collide when each one's mask
+covers the other's layers and they do not share a nonzero group. A ship and its own shells share a group so they never hit each other.
+
+### Ray casts and range queries
+
+`RayCast` finds the closest rigid or immovable body along a ray, optionally with a radius. `QueryRange` finds every body whose shape comes within a
+radius of a point, and writes the hits into a buffer you supply. Both see bodies where the latest `StepBodies` left them: their answers hold from the end
+of one `StepBodies` until the next starts. A body the game moves in between is seen where the step left it. Both may be called from any number of threads,
+allocate nothing, and must not run while a step call is running. A ray's precision does not depend on its length.
+
+`QueryParticleRange` does the same for particles, but only between `StepInterceptors` and `StepParticles`. It sees only the particles that some
+interceptor's mask covered this tick, and with no interceptors it finds nothing.
+
+### Determinism
+
+With the scheduler single-threaded (`Ecs.Initialize(settings, SchedulerThreadingMode.SingleThreaded)`), two runs from the same state give the same
+results bit for bit, contact lists included. Multi-threaded, contacts are found in an order that depends on timing, so results may differ slightly between
+runs while each is valid.
+
+### Limits
+
+- **Spin is ignored in sweeps.** A body sweeps along its path turned as it was when the tick began; its new rotation takes effect next tick.
+- **A contact ends a body's first path.** After its first contact a body goes on with its new velocity for the rest of the tick. If that second leg meets
+  another body, both stop there with no contact and keep their velocities; the next tick reports the contact. A third body can still run into a stopped
+  one, by at most one tick's travel, and is pushed out the next tick.
+- **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with
+  little restitution stops at the contact for the rest of the tick. It never sinks in.
+- **One contact point per pair a tick**, at the middle of the touching patch.
+- **No joints, no sleeping, no continuous rotation.** Every body is stepped every tick.
+- **Touching tolerance.** Surfaces count as touching within 1 cm, or 0.1% of the smaller shape for large ones.
+
 ## Things to know
 
 - **You own synchronization.** StarEcs does not detect conflicting access. Do not run queries that write the same component at the same time. Finish an archetype's queries before you spawn or destroy entities in it directly, or use buffered mutation instead.
@@ -246,5 +345,6 @@ updates.RunTick(rules, context);
 | `StarEcs` | Runtime: schema, storage, entity handles, mutation, staged updates |
 | `StarEcs.Generators` | Query source generator and the analyzer that proves component access |
 | `StarEcs.Scheduling` | Standalone lock-free job scheduler |
-| `StarEcs.Tests`, `StarEcs.Generators.Tests`, `StarEcs.Scheduling.Tests` | MSTest suites |
+| `StarEcs.Physics` | Optional collision and motion library |
+| `StarEcs.Tests`, `StarEcs.Generators.Tests`, `StarEcs.Scheduling.Tests`, `StarEcs.Physics.Tests` | MSTest suites |
 | `StarEcs.Benchmarks` | BenchmarkDotNet suites (run in Release) |
