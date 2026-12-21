@@ -19,9 +19,19 @@ public static class SchedulerProfiler
 
     internal const int NameCapacity = 65_536;
 
+    /// <summary>The largest power-of-two marker buffer capacity that fits in a signed 32-bit integer.</summary>
+    internal const int MaxCaptureEventsPerWorker = 1 << 30;
+
     private const int Off = 0;
     private const int Live = 1;
     private const int Capturing = 2;
+
+    private const int ControlOff = 0;
+    private const int ControlStartingLive = 1;
+    private const int ControlLive = 2;
+    private const int ControlStoppingLive = 3;
+    private const int ControlStartingCapture = 4;
+    private const int ControlCapturing = 5;
 
     private static readonly string?[] s_names = CreateNameTable();
     private static int s_nameCount = 1;
@@ -48,10 +58,10 @@ public static class SchedulerProfiler
     private static int t_workerSlot;
 
     /// <summary>True while live mode is on.</summary>
-    public static bool IsLive => Volatile.Read(ref s_control) == Live;
+    public static bool IsLive => Volatile.Read(ref s_control) == ControlLive;
 
     /// <summary>True while a capture waits for its first tick or records.</summary>
-    public static bool IsCapturing => Volatile.Read(ref s_control) == Capturing;
+    public static bool IsCapturing => Volatile.Read(ref s_control) == ControlCapturing;
 
     /// <summary>
     /// Registers a name for events and markers. Never locks; register once and keep the result. The same text registered twice gets two ids, which the
@@ -80,38 +90,56 @@ public static class SchedulerProfiler
     public static void StartLive()
     {
         var engine = Scheduler.CurrentEngine ?? throw new InvalidOperationException("The scheduler is not initialized.");
-        ClaimControl(Live);
-        var lanes = EnsureLanes(engine.WorkerCount);
-        foreach (var lane in lanes)
+        ClaimControl(ControlStartingLive);
+        try
         {
-            lane.Ring ??= new ProfilerEventRing(LiveEventsPerWorker);
-            lane.LiveStart = lane.Ring.Sequence;
+            var lanes = EnsureLanes(engine.WorkerCount);
+            foreach (var lane in lanes)
+            {
+                lane.Ring ??= new ProfilerEventRing(LiveEventsPerWorker);
+                lane.LiveStart = lane.Ring.Sequence;
+            }
+
+            s_liveMarkers ??= new ProfilerMarkerBuffer(LiveMarkerCapacity, overwrite: true);
+            s_liveMarkerStart = s_liveMarkers.Sequence;
+            Volatile.Write(ref s_sessionStart, Stopwatch.GetTimestamp());
+        }
+        catch
+        {
+            Volatile.Write(ref s_control, ControlOff);
+            throw;
         }
 
-        s_liveMarkers ??= new ProfilerMarkerBuffer(LiveMarkerCapacity, overwrite: true);
-        s_liveMarkerStart = s_liveMarkers.Sequence;
-        Volatile.Write(ref s_sessionStart, Stopwatch.GetTimestamp());
         Volatile.Write(ref s_session, Live);
+        Volatile.Write(ref s_control, ControlLive);
     }
 
     /// <summary>Stops live recording. Throws when live mode is not on.</summary>
     public static void StopLive()
     {
-        if (Interlocked.CompareExchange(ref s_control, Off, Live) != Live)
+        if (Interlocked.CompareExchange(ref s_control, ControlStoppingLive, ControlLive) != ControlLive)
         {
             throw new InvalidOperationException("Live profiling is not on.");
         }
 
         Volatile.Write(ref s_session, Off);
+        Volatile.Write(ref s_control, ControlOff);
     }
 
     /// <summary>
     /// Copies the live events, markers and names newer than <paramref name="since"/> (D3). A cursor from an earlier session, or one ahead of the recording,
     /// reads from the start of the current session. Throws when live mode is not on.
     /// </summary>
-    public static ProfileWindow ReadLive(ProfileCursor since)
+    public static ProfileWindow ReadLive(ProfileCursor since) => ReadLive(since, int.MaxValue);
+
+    /// <summary>
+    /// Copies at most <paramref name="maxTotalEvents"/> newest live events across all worker lanes (split evenly per lane), plus markers and names newer than
+    /// <paramref name="since"/> (D3). Events skipped to stay within the budget count in <see cref="ProfileWindow.LostEvents"/>. Throws when live mode is not on.
+    /// </summary>
+    public static ProfileWindow ReadLive(ProfileCursor since, int maxTotalEvents)
     {
         ArgumentNullException.ThrowIfNull(since);
+        ArgumentOutOfRangeException.ThrowIfNegative(maxTotalEvents);
         if (!IsLive)
         {
             throw new InvalidOperationException("Live profiling is not on.");
@@ -119,23 +147,24 @@ public static class SchedulerProfiler
 
         var sessionStart = Volatile.Read(ref s_sessionStart);
         var lanes = Volatile.Read(ref s_lanes);
+        var maxEventsPerLane = lanes.Length > 0 ? maxTotalEvents / lanes.Length : 0;
         var events = new ProfileEvent[lanes.Length][];
         var lost = new long[lanes.Length];
         var sequences = new long[lanes.Length];
         for (var index = 0; index < lanes.Length; index++)
         {
             var lane = lanes[index];
-            var ring = lane.Ring!;
+            var ring = Volatile.Read(ref lane.Ring) ?? throw new InvalidOperationException("Live profiling is not on.");
             var from = index < since.LaneSequences.Count ? since.LaneSequences[index] : lane.LiveStart;
             if (from < lane.LiveStart || from > ring.Sequence)
             {
                 from = lane.LiveStart;
             }
 
-            events[index] = ring.Read(from, out sequences[index], out lost[index]).Where(profileEvent => profileEvent.Start >= sessionStart).ToArray();
+            events[index] = ring.Read(from, maxEventsPerLane, out sequences[index], out lost[index]).Where(profileEvent => profileEvent.Start >= sessionStart).ToArray();
         }
 
-        var markerBuffer = s_liveMarkers!;
+        var markerBuffer = Volatile.Read(ref s_liveMarkers) ?? throw new InvalidOperationException("Live profiling is not on.");
         var markerFrom = since.MarkerSequence;
         if (markerFrom < s_liveMarkerStart || markerFrom > markerBuffer.Sequence)
         {
@@ -166,10 +195,22 @@ public static class SchedulerProfiler
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(ticks);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(eventsPerWorker);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(eventsPerWorker, MaxCaptureEventsPerWorker);
         var engine = Scheduler.CurrentEngine ?? throw new InvalidOperationException("The scheduler is not initialized.");
-        ClaimControl(Capturing);
-        var lanes = EnsureLanes(engine.WorkerCount);
-        var capture = new CaptureSession(rules.Id, ticks, eventsPerWorker, lanes);
+        ClaimControl(ControlStartingCapture);
+        CaptureSession capture;
+        try
+        {
+            var lanes = EnsureLanes(engine.WorkerCount);
+            capture = new CaptureSession(rules.Id, ticks, eventsPerWorker, lanes);
+        }
+        catch
+        {
+            Volatile.Write(ref s_control, ControlOff);
+            throw;
+        }
+
+        Volatile.Write(ref s_control, ControlCapturing);
         Volatile.Write(ref s_capture, capture);
         return capture.Handle;
     }
@@ -258,9 +299,10 @@ public static class SchedulerProfiler
     internal static void OnSchedulerStopped()
     {
         FailCapture(new InvalidOperationException("The scheduler stopped before the capture finished."));
-        if (Interlocked.CompareExchange(ref s_control, Off, Live) == Live)
+        if (Interlocked.CompareExchange(ref s_control, ControlStoppingLive, ControlLive) == ControlLive)
         {
             Volatile.Write(ref s_session, Off);
+            Volatile.Write(ref s_control, ControlOff);
         }
     }
 
@@ -306,12 +348,14 @@ public static class SchedulerProfiler
         return (uint)slot < (uint)lanes.Length ? lanes[slot] : null;
     }
 
-    private static void ClaimControl(int mode)
+    private static void ClaimControl(int startingState)
     {
-        var observed = Interlocked.CompareExchange(ref s_control, mode, Off);
-        if (observed != Off)
+        var observed = Interlocked.CompareExchange(ref s_control, startingState, ControlOff);
+        if (observed != ControlOff)
         {
-            throw new InvalidOperationException(observed == Live ? "Live profiling is on." : "A profiler capture is running.");
+            throw new InvalidOperationException(observed is ControlStartingLive or ControlLive or ControlStoppingLive
+                ? "Live profiling is on."
+                : "A profiler capture is running.");
         }
     }
 
@@ -357,7 +401,7 @@ public static class SchedulerProfiler
         var end = Stopwatch.GetTimestamp();
         Volatile.Write(ref s_session, Off);
         var lanes = Array.ConvertAll(capture.Buffers, buffer => (ReadOnlyMemory<ProfileEvent>)buffer.Snapshot(capture.Start));
-        var markers = capture.Markers.Read(0, out _, out _).Where(marker => marker.Timestamp >= capture.Start).ToArray();
+        var markers = capture.Markers.ReadCapture().Where(marker => marker.Timestamp >= capture.Start).ToArray();
         var names = SnapshotNames(0);
         Release(capture);
         capture.Handle.Finish(new ProfileCapture(Stopwatch.Frequency, capture.Start, end, names, lanes, markers));
@@ -399,7 +443,7 @@ public static class SchedulerProfiler
         }
 
         Interlocked.CompareExchange(ref s_capture, null, capture);
-        Interlocked.CompareExchange(ref s_control, Off, Capturing);
+        Interlocked.CompareExchange(ref s_control, ControlOff, ControlCapturing);
     }
 
     /// <summary>The published names from id <paramref name="first"/> up to the first one still being registered.</summary>
@@ -445,10 +489,13 @@ public static class SchedulerProfiler
             for (var index = 0; index < lanes.Length; index++)
             {
                 Buffers[index] = new ProfilerCaptureBuffer(eventsPerWorker);
-                Volatile.Write(ref lanes[index].Capture, Buffers[index]);
             }
 
             Markers = new ProfilerMarkerBuffer((int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(2, eventsPerWorker)), overwrite: false);
+            for (var index = 0; index < lanes.Length; index++)
+            {
+                Volatile.Write(ref lanes[index].Capture, Buffers[index]);
+            }
         }
 
         internal int RulesId { get; }

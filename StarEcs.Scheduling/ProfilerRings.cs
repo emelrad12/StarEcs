@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Scheduling;
 
@@ -42,11 +43,19 @@ internal sealed class ProfilerEventRing
     /// slot of the current sequence, which shares its slot with the event one capacity older, so that event is never kept; nor is any the writer passed while
     /// this copied. <paramref name="lost"/> counts the events from <paramref name="from"/> that were not kept.
     /// </summary>
-    internal ProfileEvent[] Read(long from, out long next, out long lost)
+    internal ProfileEvent[] Read(long from, out long next, out long lost) => Read(from, int.MaxValue, out next, out lost);
+
+    /// <summary>
+    /// Copies at most <paramref name="maxEvents"/> newest events from sequence <paramref name="from"/> to the current sequence, which becomes
+    /// <paramref name="next"/>. Older events beyond <paramref name="maxEvents"/> or overwritten by the writer count in <paramref name="lost"/>.
+    /// </summary>
+    internal ProfileEvent[] Read(long from, int maxEvents, out long next, out long lost)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(maxEvents);
         var end = Volatile.Read(ref _sequence);
         from = Math.Clamp(from, 0, end);
-        var first = Math.Max(from, end - _slots.Length + 1);
+        var keep = Math.Min(_slots.Length - 1, maxEvents);
+        var first = Math.Max(from, end - keep);
         var copy = new ProfileEvent[end - first];
         for (var sequence = first; sequence < end; sequence++)
         {
@@ -89,7 +98,10 @@ internal sealed class ProfilerMarkerBuffer
     /// <summary>The number of positions ever reserved.</summary>
     internal long Sequence => Volatile.Read(ref _head);
 
-    /// <summary>Writes one marker, or returns false when a capture buffer is full.</summary>
+    /// <summary>
+    /// Writes one marker, or returns false when a capture buffer is full. Each slot's sequence is strictly monotonic (odd while writing, even once published),
+    /// so a stale writer that resumes after a full wrap never clobbers a newer marker or stalls readers.
+    /// </summary>
     internal bool TryWrite(in ProfileMarker marker)
     {
         var position = Interlocked.Increment(ref _head) - 1;
@@ -99,9 +111,30 @@ internal sealed class ProfilerMarkerBuffer
         }
 
         ref var slot = ref _slots[position & _mask];
-        Interlocked.Exchange(ref slot.Sequence, 0);
+        var writing = (position + 1) * 2 - 1;
+        var published = writing + 1;
+        while (true)
+        {
+            var current = Volatile.Read(ref slot.Sequence);
+            if (current >= writing)
+            {
+                return true;
+            }
+
+            if ((current & 1) != 0)
+            {
+                X86Base.Pause();
+                continue;
+            }
+
+            if (Interlocked.CompareExchange(ref slot.Sequence, writing, current) == current)
+            {
+                break;
+            }
+        }
+
         slot.Marker = marker;
-        Volatile.Write(ref slot.Sequence, position + 1);
+        Volatile.Write(ref slot.Sequence, published);
         return true;
     }
 
@@ -120,15 +153,16 @@ internal sealed class ProfilerMarkerBuffer
         for (; position < head; position++)
         {
             ref var slot = ref _slots[position & _mask];
+            var expected = (position + 1) * 2;
             var before = Volatile.Read(ref slot.Sequence);
-            if (before < position + 1)
+            if (before < expected)
             {
                 break;
             }
 
             var marker = slot.Marker;
             Interlocked.MemoryBarrier();
-            if (before != position + 1 || Volatile.Read(ref slot.Sequence) != before)
+            if (before != expected || Volatile.Read(ref slot.Sequence) != expected)
             {
                 lost++;
                 continue;
@@ -139,6 +173,29 @@ internal sealed class ProfilerMarkerBuffer
 
         next = position;
         return [.. markers];
+    }
+
+    /// <summary>
+    /// Copies every marker reserved so far in a capture buffer, waiting for any concurrent writer that already reserved its slot to finish publishing so
+    /// trailing markers such as <see cref="ProfileMarkerKind.TickEnd"/> are never truncated.
+    /// </summary>
+    internal ProfileMarker[] ReadCapture()
+    {
+        var head = (int)Math.Min(Volatile.Read(ref _head), _slots.Length);
+        var markers = new ProfileMarker[head];
+        for (var position = 0; position < head; position++)
+        {
+            ref var slot = ref _slots[position];
+            var expected = (position + 1L) * 2;
+            while (Volatile.Read(ref slot.Sequence) != expected)
+            {
+                X86Base.Pause();
+            }
+
+            markers[position] = slot.Marker;
+        }
+
+        return markers;
     }
 
     private struct Slot

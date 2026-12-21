@@ -181,6 +181,49 @@ public class SchedulerProfilerTest
 
             Assert.IsFalse(SchedulerProfiler.IsLive);
         }
+
+        [TestMethod]
+        public void ReadLive_WithMaxTotalEventsCap_LimitsReturnedEventsAndCountsSkippedAsLost() => SchedulerScenario.Run(group =>
+        {
+            SchedulerProfiler.StartLive();
+            RunWorkerJob(group, openSpans: true);
+
+            var window = SchedulerProfiler.ReadLive(ProfileCursor.Start, maxTotalEvents: 4);
+
+            Assert.IsLessThanOrEqualTo(4, window.Lanes.Sum(static lane => lane.Length));
+            Assert.IsGreaterThan(0L, window.LostEvents.Sum());
+        });
+
+        [TestMethod]
+        public void StartLiveStopLiveAndReadLive_ConcurrentCallers_NeverThrowNullReferenceOrLeaveSessionDisabled() => SchedulerScenario.Run(group =>
+        {
+            using var stop = new CancellationTokenSource();
+            var readers = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+            {
+                while (!stop.IsCancellationRequested)
+                {
+                    try
+                    {
+                        SchedulerProfiler.ReadLive(ProfileCursor.Start);
+                    }
+                    catch (InvalidOperationException)
+                    {
+                    }
+                }
+            })).ToArray();
+
+            for (var round = 0; round < 50; round++)
+            {
+                SchedulerProfiler.StartLive();
+                RunWorkerJob(group);
+                var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+                Assert.IsNotEmpty(EventsNamed(window, "Test.WorkerJob", ProfileEventKind.Range).ToArray());
+                SchedulerProfiler.StopLive();
+            }
+
+            stop.Cancel();
+            Task.WaitAll(readers);
+        });
     }
 
     [TestClass]
@@ -298,6 +341,47 @@ public class SchedulerProfilerTest
             Assert.ThrowsExactly<InvalidOperationException>(() => handle.GetCapture());
             Assert.IsFalse(SchedulerProfiler.IsCapturing);
         }
+
+        [TestMethod]
+        public void CaptureTicks_EventsPerWorkerAboveMax_ThrowsWithoutLeakingControl() => SchedulerScenario.Run(() =>
+        {
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => SchedulerProfiler.CaptureTicks(TestRules, 1, SchedulerProfiler.MaxCaptureEventsPerWorker + 1));
+
+            Assert.IsFalse(SchedulerProfiler.IsCapturing);
+            SchedulerProfiler.StartLive();
+            SchedulerProfiler.StopLive();
+        });
+
+        [TestMethod]
+        public void CaptureTicks_ConcurrentMarkersAtTickEnd_AlwaysIncludesTickEnd() => SchedulerScenario.Run(() =>
+        {
+            for (var round = 0; round < 20; round++)
+            {
+                var handle = SchedulerProfiler.CaptureTicks(TestRules, 1, 65_536);
+                using var stop = new CancellationTokenSource();
+                var markerNoise = Enumerable.Range(0, 4).Select(_ => Task.Run(() =>
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        SchedulerProfiler.MarkStage(TestSpan, start: true);
+                        SchedulerProfiler.MarkStage(TestSpan, start: false);
+                        Thread.SpinWait(50);
+                    }
+                })).ToArray();
+
+                SchedulerProfiler.MarkTickStart(TestRules, round + 1);
+                Thread.SpinWait(10_000);
+                SchedulerProfiler.MarkTickEnd(TestRules, round + 1);
+                stop.Cancel();
+                Task.WaitAll(markerNoise);
+
+                var capture = handle.GetCapture();
+                var tickMarkers = capture.Markers.ToArray().Where(marker => marker.NameId == TestRules.Id).ToArray();
+                CollectionAssert.AreEqual(
+                    new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.TickEnd },
+                    tickMarkers.Select(static marker => marker.Kind).ToArray());
+            }
+        });
     }
 
     [JobName("Test.WorkerJob")]
