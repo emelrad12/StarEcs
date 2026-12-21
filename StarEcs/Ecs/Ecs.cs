@@ -31,7 +31,12 @@ public static class Ecs
 {
     public static void Initialize(EcsSettings settings) => Initialize(settings, SchedulerThreadingMode.MultiThreaded);
 
-    internal static void Initialize(EcsSettings settings, SchedulerThreadingMode mode)
+    /// <summary>
+    /// Initializes StarEcs with the scheduler in <paramref name="mode"/>. In <see cref="SchedulerThreadingMode.SingleThreaded"/> mode every job and query runs
+    /// on the calling thread in slot order, so a program that only reads its own state gives the same results on every run; tests and replays use it. The
+    /// one-argument overload starts the scheduler multi-threaded. The settings and the mode are checked before anything starts.
+    /// </summary>
+    public static void Initialize(EcsSettings settings, SchedulerThreadingMode mode)
     {
         ArgumentNullException.ThrowIfNull(settings);
         Assembly[] assemblies = settings.ReadAssemblies();
