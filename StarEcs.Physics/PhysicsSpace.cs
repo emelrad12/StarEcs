@@ -30,6 +30,9 @@ internal struct BodyEntry
     /// <summary>When the body's first contact of the tick happened, or infinity. Later contacts found along its old path are dropped.</summary>
     public float ContactTime;
 
+    /// <summary>When a second-leg hit stopped the body for the rest of the tick, or 1.</summary>
+    public float StopTime;
+
     /// <summary>How far overlaps at the start of the tick push the body.</summary>
     public Vector3 Push;
 
@@ -43,15 +46,15 @@ internal struct BodyEntry
 
     /// <summary>
     /// Where the body's origin is, relative to its start, at <paramref name="time"/> in the tick. A body without a contact follows its path; one with a
-    /// contact follows its first path until then and goes straight on to its end afterwards. That is exact for the second leg as long as it is not cut
-    /// short; a leg stopped by a second hit is seen as a slower straight line to where it stopped.
+    /// contact follows its first path until then and goes straight on afterwards. Either stands still from the moment a second-leg hit stopped it.
     /// </summary>
     public readonly Vector3 OffsetAt(float time)
     {
-        if (float.IsPositiveInfinity(ContactTime)) return Path * time;
+        if (float.IsPositiveInfinity(ContactTime)) return StopTime > 0 ? Path * (MathF.Min(time, StopTime) / StopTime) : Path;
         if (time <= ContactTime) return FirstPath * time;
+        if (StopTime <= ContactTime) return Path;
         Vector3 atContact = AtContact;
-        return atContact + (Path - atContact) * ((time - ContactTime) / (1 - ContactTime));
+        return atContact + (Path - atContact) * (MathF.Min(time - ContactTime, StopTime - ContactTime) / (StopTime - ContactTime));
     }
 
     /// <summary>
@@ -516,9 +519,10 @@ public sealed class PhysicsSpace
 
         foreach (int entry in touched) SweepSecondLeg(entry, table);
 
-        foreach (int entry in touched)
+        // A second-leg hit may have stopped bodies without a contact, which join the bodies written back.
+        for (int index = 0; index < _touchedCount; index++)
         {
-            ref readonly BodyEntry body = ref Bodies[entry];
+            ref readonly BodyEntry body = ref Bodies[_touched[index]];
             PositionComponent.Ref position = PositionComponent.Of(body.Entity);
             (position.X, position.Y, position.Z) = (body.StartX + body.Path.X, body.StartY + body.Path.Y, body.StartZ + body.Path.Z);
             WriteVelocities(body);
@@ -538,14 +542,21 @@ public sealed class PhysicsSpace
 
     /// <summary>
     /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. At the first
-    /// hit the body stops for the rest of the tick: no impulse and no contact, so the next tick finds the pair touching at time 0. Bodies are swept in entry
-    /// order, and each sees the legs of those before it as they were cut short.
+    /// hit both bodies stop for the rest of the tick, with no impulse and no contact, so the next tick finds the pair touching at time 0. The other body stops
+    /// where it is at that moment: one without a contact on its path, one with a contact no later on its second leg. One whose contact comes later was
+    /// already resolved, and that cannot be undone: only the swept body stops.
     /// </summary>
+    /// <remarks>
+    /// This is one pass in entry order, and it does not follow what a stop sets off. Each sweep sees the paths of the bodies before it as they were cut
+    /// short, but a stop also changes a path that other bodies were already swept against: a third body can still run into a body that stopped, which the
+    /// next tick finds as an overlap, or which goes unnoticed when the third body clears it within the tick. The other body's motion is the line from where
+    /// it is when the leg begins to where it is when the leg ends, exact except for a body whose contact comes later than the leg's start.
+    /// </remarks>
     private void SweepSecondLeg(int entry, ShapeTable table)
     {
         ref BodyEntry body = ref Bodies[entry];
         Vector3 from = body.AtContact, leg = body.Path - from;
-        if (leg == Vector3.Zero) return;
+        if (leg == Vector3.Zero || body.StopTime <= body.ContactTime) return;
 
         float boundRadius = table.Shapes[body.Shape].BoundRadius;
         double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
@@ -553,18 +564,30 @@ public sealed class PhysicsSpace
         var visitor = new LegVisitor(this, table, entry, from, leg);
         BodyTree.QueryBox(Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
             Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref visitor);
-        if (visitor.Found) body.Path = from + leg * visitor.Time;
+        if (!visitor.Found) return;
+
+        float stop = body.ContactTime + visitor.Time * (body.StopTime - body.ContactTime);
+        body.Path = from + leg * visitor.Time;
+        body.StopTime = stop;
+
+        ref BodyEntry other = ref Bodies[visitor.Other];
+        bool contactLater = !float.IsPositiveInfinity(other.ContactTime) && other.ContactTime > stop;
+        if (!other.IsRigid || contactLater || other.StopTime <= stop) return;
+        other.Path = other.OffsetAt(stop);
+        other.StopTime = stop;
+        Touch(visitor.Other, ref other);
     }
 
     /// <summary>
-    /// Tests one second leg against a body the index found. The other body's motion over the rest of the tick is taken as the straight line from where it is
-    /// when the leg begins to where it ends. That is exact for a body without a contact, and for one whose contact came no later than the leg's; for a body
-    /// whose contact comes later, its turn is smoothed into one line, and the test is an approximation.
+    /// Tests one second leg against a body the index found. The other body's motion is taken as the straight line from where it is when the leg begins to
+    /// where it is when the leg ends. That is exact for a body without a contact, and for one whose contact came no later than the leg's; for a body whose
+    /// contact comes later, its turn is smoothed into one line, and the test is an approximation.
     /// </summary>
     private struct LegVisitor(PhysicsSpace space, ShapeTable table, int first, Vector3 from, Vector3 leg) : IBoxVisitor
     {
         public bool Found;
         public float Time;
+        public int Other;
 
         public void Visit(int second)
         {
@@ -576,9 +599,9 @@ public sealed class PhysicsSpace
 
             Vector3 atStart = b.OffsetAt(a.ContactTime);
             Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
-            Vector3 motion = b.Path - atStart - leg;
+            Vector3 motion = b.OffsetAt(a.StopTime) - atStart - leg;
             if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
-            if (!Found || hit.Time < Time) (Found, Time) = (true, hit.Time);
+            if (!Found || hit.Time < Time) (Found, Time, Other) = (true, hit.Time, second);
         }
     }
 

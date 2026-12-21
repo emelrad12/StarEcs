@@ -76,11 +76,10 @@ public partial class PhysicsSpaceTest
 
         /// <remarks>
         /// B's contact with C, found along B's old path, is dropped once A turns B away early. C keeps its path and crosses B's new one, so B's second leg
-        /// stops where it meets C. C has no contact, so it is not stopped: it goes on through the place B stopped at. These cases check what the rule
-        /// does promise; that C ends inside B, or passes through it when fast, is the open question reported with this stage.
+        /// meets C, and both stop there: C had no contact, so it stops where it is at that moment rather than going on into or through B.
         /// </remarks>
         [TestMethod]
-        public void StepBodies_StaleContactPartnerCrossingTheNewPath_StopsTheTurnedBodyWhereItMeetsThePartner()
+        public void StepBodies_StaleContactPartnerCrossingTheNewPath_StopsBothWhereTheyMeet()
         {
             foreach ((Vector3D start, Vector3 velocity) in new[] { (new Vector3D(-40, 0, 0), new Vector3(800, 100, 0)), (new Vector3D(-9.85, 0, 0), new Vector3(250, 100, 0)) })
             {
@@ -95,15 +94,41 @@ public partial class PhysicsSpaceTest
                 Contact contact = RunTick<StaleCrossWorld>(space, 0.1).Single();
 
                 Assert.AreEqual((Entity)b, contact.B, $"{what}: only A against B");
-                Assert.AreEqual(start + velocity * 0.1f, c.Position(), $"{what}: C keeps its path");
-                Assert.AreEqual(velocity, c.Linear(), what);
-                Assert.IsLessThan(16.09, b.Position().X, $"{what}: B's second leg stops short of its end at x = 16.09");
-                Vector3 bVelocity = b.Linear();
-                List<Contact> next = RunTick<StaleCrossWorld>(space, 0.1);
-                Assert.IsTrue(next.All(found => found.Time == 0), $"{what}: anything left is found at the start of the next tick");
-                Assert.IsGreaterThanOrEqualTo(-0.02f, space.Gap(b, c), $"{what}: and resolved there");
-                if (next.Count == 0) Assert.AreEqual(bVelocity, b.Linear(), what);
+                float gap = space.Gap(b, c);
+                Assert.IsTrue(gap is >= -0.01f and <= 0.02f, $"{what}: B and C end touching, gap {gap}");
+                Assert.IsLessThan(start.X + velocity.X * 0.1 - 0.1, c.Position().X, $"{what}: C stopped short of its end");
+                Assert.AreEqual(velocity, c.Linear(), $"{what}: C keeps its velocity");
+
+                Contact next = RunTick<StaleCrossWorld>(space, 0.1).Single();
+                Assert.AreEqual(0f, next.Time, what);
+                CollectionAssert.AreEquivalent(new[] { (Entity)b, (Entity)c }, new[] { next.A, next.B }, $"{what}: the next tick finds B against C");
+                Assert.IsGreaterThan(0f, next.ClosingSpeed, what);
+                Assert.IsGreaterThanOrEqualTo(-0.02f, space.Gap(b, c), what);
             }
+        }
+
+        [TestMethod]
+        public void StepBodies_SecondLegsMeeting_CutsBothWhereTheyMeet()
+        {
+            // Two balls bounce off their own walls at 0.05 and come back toward each other at 100 m/s each, so they meet at 0.15. Without the cut the second
+            // ball, swept after the first had stopped, would go on through it.
+            using WorldLifetime<MeetWorld> world = Ecs.CreateWorld<MeetWorld>();
+            var space = new PhysicsSpace();
+            int ball = space.Shapes.Sphere(0.5f, restitution: 1), wall = space.Shapes.Box(new Vector3(1, 10, 10));
+            TestBodies.Rock<MeetWorld>(wall, new Vector3D(-3, 0, 0));
+            TestBodies.Rock<MeetWorld>(wall, new Vector3D(3, 0, 0));
+            Entity<MeetWorld> left = TestBodies.Ship<MeetWorld>(ball, new Vector3D(-1, 0, 0), new Vector3(-100, 0, 0));
+            Entity<MeetWorld> right = TestBodies.Ship<MeetWorld>(ball, new Vector3D(1, 0, 0), new Vector3(100, 0, 0));
+
+            Assert.HasCount(2, RunTick<MeetWorld>(space, 0.1), "the two wall hits");
+
+            Assert.AreEqual(-0.5, left.Position().X, 0.011);
+            Assert.AreEqual(0.5, right.Position().X, 0.011);
+            Assert.AreEqual(100f, left.Linear().X, 1e-3f);
+            Assert.AreEqual(-100f, right.Linear().X, 1e-3f);
+            Contact next = RunTick<MeetWorld>(space, 0.1).Single();
+            Assert.AreEqual(0f, next.Time);
+            Assert.AreEqual(200f, next.ClosingSpeed, 0.01f);
         }
 
         /// <summary>
@@ -124,5 +149,7 @@ public partial class PhysicsSpaceTest
         private readonly struct NextWorld : IWorld;
 
         private readonly struct StaleCrossWorld : IWorld;
+
+        private readonly struct MeetWorld : IWorld;
     }
 }

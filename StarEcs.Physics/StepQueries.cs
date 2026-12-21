@@ -121,6 +121,7 @@ internal static partial class StepQueries
         body.Shape = shape;
         (body.Layers, body.Mask, body.Group) = (layers, mask, group);
         body.ContactTime = float.PositiveInfinity;
+        body.StopTime = 1;
         body.Push = Vector3.Zero;
         body.TouchedIn = 0;
         space.SetBodyBounds(index, body, table.Shapes[shape].BoundRadius);
