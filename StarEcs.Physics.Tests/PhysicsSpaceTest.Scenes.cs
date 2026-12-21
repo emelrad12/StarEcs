@@ -63,7 +63,7 @@ public partial class PhysicsSpaceTest
         {
             long allocated = -1;
 
-            SingleThreaded(() => allocated = SteadyScene.AllocatedOverTicks<SteadySingleWorld>());
+            SingleThreaded(() => allocated = SteadyScene.AllocatedOverTicks<SteadySingleWorld>(countThisThreadOnly: true));
 
             Assert.AreEqual(0, allocated);
         }
@@ -114,10 +114,10 @@ public partial class PhysicsSpaceTest
         private static bool SamePair(in Contact contact, Entity a, Entity b) => (contact.A == a && contact.B == b) || (contact.A == b && contact.B == a);
 
         [TestMethod]
-        [Ignore("StarEcs.Scheduling's SlotPool creates each 256-slot block of job records the first time its FIFO ring reaches it, hundreds of ticks in; awaiting a decision on the scheduler.")]
+        [Ignore("With the slot pools warmed, a scheduler worker still allocates 56 bytes once per process, without physics too, and tiered compilation 24 bytes; awaiting a decision.")]
         public void StepCalls_SteadySceneAfterWarmUp_AllocateNothing()
         {
-            Assert.AreEqual(0, SteadyScene.AllocatedOverTicks<SteadyMultiWorld>());
+            Assert.AreEqual(0, SteadyScene.AllocatedOverTicks<SteadyMultiWorld>(warmSchedulerSlotPools: true));
         }
 
         private readonly struct InvariantWorld : IWorld;
@@ -154,7 +154,7 @@ file sealed class SceneRecord
 file sealed class DenseScene<TWorld> where TWorld : struct, IWorld
 {
     private const double Seconds = PhysicsSpaceTest.SceneSeconds;
-    private const uint BodyLayer = 1, TargetLayer = 2, InterceptorLayer = 4, ParticleLayer = 8;
+    internal const uint BodyLayer = 1, TargetLayer = 2, InterceptorLayer = 4, ParticleLayer = 8;
 
     private readonly PhysicsSpace _space;
     private readonly List<(Entity Entity, Type Archetype)> _spawned = [];
@@ -447,8 +447,17 @@ file sealed class DenseScene<TWorld> where TWorld : struct, IWorld
 /// </summary>
 file static class SteadyScene
 {
-    public static long AllocatedOverTicks<TWorld>() where TWorld : struct, IWorld
+    /// <summary>The slots StarEcs.Scheduling keeps per job type (<c>SlotPool&lt;T&gt;.Capacity</c>), and how many it creates at once.</summary>
+    private const int SchedulerSlotsPerPool = 4096, SchedulerSlotBlock = 256;
+
+    /// <summary>
+    /// The bytes 20 ticks of a steady dense scene allocate after warm-up. With <paramref name="countThisThreadOnly"/>, only this thread's allocations count:
+    /// right for a single-threaded scheduler, which runs every job on the calling thread, and immune to the test host's own threads, which allocate while
+    /// they report earlier tests. Otherwise every thread in the process counts.
+    /// </summary>
+    public static long AllocatedOverTicks<TWorld>(bool warmSchedulerSlotPools = false, bool countThisThreadOnly = false) where TWorld : struct, IWorld
     {
+        if (warmSchedulerSlotPools) WarmSchedulerSlotPools<TWorld>();
         using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
         var space = new PhysicsSpace();
         var scene = DenseScene<TWorld>.Build(space, seed: 3, particles: 2000, particleDistance: 90);
@@ -457,10 +466,50 @@ file static class SteadyScene
 
         for (int tick = 0; tick < 5; tick++) Tick(space, scene, start, counts);
         Assert.IsTrue(counts.All(count => count > 0), $"contacts of every kind: {string.Join(", ", counts)}");
-        long before = GC.GetTotalAllocatedBytes(precise: true);
+        long before = Allocated(countThisThreadOnly);
         for (int tick = 0; tick < 20; tick++) Tick(space, scene, start, counts);
-        return GC.GetTotalAllocatedBytes(precise: true) - before;
+        return Allocated(countThisThreadOnly) - before;
     }
+
+    /// <summary>
+    /// Warms StarEcs.Scheduling, not the physics. On a multi-threaded scheduler every scheduled job rents a slot from a pool of 4,096 for its job type, and a
+    /// record from one more such pool. A pool hands its free slots out first in, first out, and creates each block of 256 the first time it reaches one, so
+    /// until all 4,096 have been rented once, every 256 rents of a job type allocate a block. The physics job types are generic over the world, so only
+    /// ticks in this world type rent from their pools; a world with one body of each kind runs every job the dense scene runs, at a fraction of the cost.
+    /// Every tick rents each of those job types at least once, so a round of 256 ticks that allocates nothing means every pool the tick uses has all its
+    /// blocks. At most 4,096 / 256 rounds can allocate.
+    /// </summary>
+    private static void WarmSchedulerSlotPools<TWorld>() where TWorld : struct, IWorld
+    {
+        const uint bodies = DenseScene<TWorld>.BodyLayer, targets = DenseScene<TWorld>.TargetLayer, interceptors = DenseScene<TWorld>.InterceptorLayer;
+        const uint particles = DenseScene<TWorld>.ParticleLayer;
+        const int maxRounds = SchedulerSlotsPerPool / SchedulerSlotBlock + 2;
+        using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
+        var space = new PhysicsSpace();
+        int shape = space.Shapes.Sphere(1);
+        TestBodies.Ship<TWorld>(shape, new Vector3D(0, 0, 0), layers: bodies, mask: bodies | particles);
+        TestBodies.Rock<TWorld>(shape, new Vector3D(100, 0, 0), bodies, bodies | particles);
+        TestBodies.Bullet<TWorld>(new Vector3D(0, 200, 0), radius: 0.3f, layers: targets, mask: interceptors);
+        TestBodies.Bullet<TWorld>(new Vector3D(0, -200, 0), radius: 0.1f, layers: interceptors, mask: targets, interceptor: true);
+        TestBodies.Bullet<TWorld>(new Vector3D(-300, 0, 0), radius: 0.05f, layers: particles, mask: bodies);
+
+        for (int round = 1; ; round++)
+        {
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            for (int tick = 0; tick < SchedulerSlotBlock; tick++)
+            {
+                space.StepBodies<TWorld>(PhysicsSpaceTest.SceneSeconds);
+                space.StepInterceptors<TWorld>();
+                space.StepParticles<TWorld>();
+            }
+
+            long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+            if (allocated == 0) return;
+            if (round == maxRounds) Assert.Fail($"The scheduler's slot pools still allocated {allocated} bytes in round {round} of {SchedulerSlotBlock} ticks.");
+        }
+    }
+
+    private static long Allocated(bool thisThreadOnly) => thisThreadOnly ? GC.GetAllocatedBytesForCurrentThread() : GC.GetTotalAllocatedBytes(precise: true);
 
     private static void Tick<TWorld>(PhysicsSpace space, DenseScene<TWorld> scene, (PositionComponent, RotationComponent, LinearVelocityComponent, AngularVelocityComponent)[] start,
         int[] counts) where TWorld : struct, IWorld

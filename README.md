@@ -235,8 +235,7 @@ updates.RunTick(rules, context);
 ## Physics
 
 `StarEcs.Physics` is a collision and motion library for space games built on StarEcs. Bodies are ordinary entities: an archetype opts in with one component
-group, and the library's queries step every archetype that has it. It is meant for a million particles and tens of thousands of bodies a tick, with no
-allocation once warm.
+group, and the library's queries step every archetype that has it. It is designed for a million bodies or more in a world, most of them particles.
 
 ### Body kinds
 
