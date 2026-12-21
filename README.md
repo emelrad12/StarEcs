@@ -12,7 +12,8 @@ You write a function that handles one entity. A source generator turns it into a
 - **Moddable.** Any assembly can add components, tags or whole groups to an existing archetype with `[PartOf(...)]`. Queries that match by component pick up modded archetypes automatically.
 - **Vectorized queries.** A `[VectorizedQuery]` callback receives `Span<T>` slices of consecutive entities plus a match mask, ready for AVX2.
 - **Bitset tags.** Tags are per-entity on/off flags stored as one bit per entity, and parallel jobs can set them. Queries filter on tags 256 entities at a time, so skipping an entity costs almost nothing.
-- **Direct and buffered mutation.** Spawn and destroy entities immediately, or record those changes from any thread and replay them later as one validated transaction.
+- **Direct and buffered mutation.** Spawn and destroy entities immediately, or record those changes from any thread and replay them later in one batch.
+- **Spawn reservations and hooks.** An entity is reserved, written and then committed, so components and archetypes can validate its values and react to its creation at commit.
 - **Component destructors.** A component can run cleanup when its entity is destroyed, such as destroying linked entities.
 - **Three entity handles.** A typed 8-byte handle, a world-bound 12-byte handle and a plain 16-byte handle share one API. Each fixes more types at compile time and is faster. Generation counters detect stale handles.
 - **Isolated worlds.** Each world is a type, and its storage lives in generic static fields. Worlds never share state and need no lookup, so several can run side by side, including in parallel test suites.
@@ -71,9 +72,13 @@ An entity keeps its archetype for life, so you cannot add or remove components a
 Ecs.Initialize(new EcsSettings { Assemblies = [typeof(Ship).Assembly] });
 using (var world = Ecs.CreateWorld<MainWorld>())
 {
-    Entity<MainWorld, Ship> ship = Ecs.Spawn<MainWorld, Ship>();
-    ship.Get<Fuel>().Value = 100;      // a ref into the component array, checked at compile time
-    ship.SetTag<Docked>();
+    Entity<MainWorld, Ship> ship;
+    using (var reservation = Ecs.Spawn<MainWorld, Ship>())
+    {
+        reservation.Get<Fuel>().Value = 100;   // a ref into the component array, checked at compile time
+        reservation.SetTag<Docked>();
+        ship = reservation.Commit();           // runs the spawn hooks; the entity is alive from here
+    }
 
     // ... run the game ...
 }
@@ -117,7 +122,7 @@ Ecs.Replay<MainWorld>();                               // apply the queued destr
 - `[IfTag(...)]` and `[IfNotTag(...)]` filter entities by their tags.
 - `Weight = JobWeightHint.Tiny` through `Huge` tells the scheduler how long the whole query takes on one thread, from about 0.5 µs (`Tiny`) to 5 ms (`Huge`). The scheduler uses it to decide how many threads share the query; a `Tiny` query runs on the calling thread. Without a weight, a query is treated as `Huge` and spread over every thread, so declare quick queries.
 - Instance methods on classes work too: `manager.MoveQuery<MainWorld>(dt)`.
-- If a callback throws, `Complete()` reports the exception in an `AggregateException`. If you never call `Complete()`, the next operation on the world reports it.
+- If a callback throws, `Complete()` reports the exception in an `AggregateException`, and the world is faulted: every later operation on it throws, with the failure as the inner exception, until you dispose it. StarEcs never tries to repair a world after a fatal error.
 
 ### Vectorized queries
 
@@ -149,16 +154,20 @@ To get entity handles in a vectorized query, take `QueryBatch<TWorld, TArchetype
 
 | | Direct | Buffered |
 |---|---|---|
-| Spawn | `Ecs.Spawn<MainWorld, Ship>()` | `Ecs.SpawnBuffered<MainWorld, Ship>()` |
+| Spawn | `Ecs.Spawn<MainWorld, Ship>()` … `Commit()` | `Ecs.SpawnBuffered<MainWorld, Ship>()` … `Commit()` |
 | Destroy | `Ecs.Destroy(entity)` | `Ecs.DestroyBuffered(entity)` |
 | Applied | immediately | at `Ecs.Replay<MainWorld>()` |
 
-Direct mutations take effect immediately. Do not run them while a query is running on the same archetype. Buffered commands can be recorded concurrently from any thread, including from inside queries. A replay checks every command before it applies any, so an invalid command makes the whole replay throw without changing anything.
+Direct mutations take effect immediately. Do not run them while a query is running on the same archetype. Buffered commands can be recorded concurrently from any thread, including from inside queries. A replay applies commands in order. A buffered destroy of an entity that is not alive, or a buffered spawn that fails validation, faults the world: the replay throws, and every later operation on that world throws until it is disposed. A buffered spawn stages its values with `Set` and gets them at replay.
 
 To get the handle of a buffered spawn, ask for a receipt:
 
 ```csharp
-Ecs.SpawnBuffered<MainWorld, Ship>(out var pending);
+using (var reservation = Ecs.SpawnBuffered<MainWorld, Ship>())
+{
+    reservation.Set(new Fuel { Value = 100 });
+    reservation.Commit(out var pending);
+}
 Ecs.Replay<MainWorld>();
 Entity<MainWorld, Ship> ship = pending.Resolve();
 ```
@@ -168,7 +177,7 @@ The calls above use each world's default buffer. `Ecs.CreateBuffer<MainWorld>()`
 ### Entity handles
 
 ```csharp
-Entity<MainWorld, Ship> typed = Ecs.Spawn<MainWorld, Ship>();   // fastest; Get<T>() is proven at compile time
+Entity<MainWorld, Ship> typed = reservation.Commit();            // fastest; Get<T>() is proven at compile time
 Entity<MainWorld> inWorld = typed;                              // any archetype; Has<T>() / Get<T>() checked at runtime
 Entity anywhere = typed;                                        // any world; the kind to store inside components
 
@@ -193,6 +202,23 @@ public struct TrailLink : IComponentDestructor
 ```
 
 Destructors run whenever their entity is destroyed: directly, by a replay, or when the world is disposed. The entity is still alive and readable while they run. Destroys a destructor queues run before the original destroy returns.
+
+### Spawn hooks
+
+```csharp
+[Component]
+public struct Hull : IComponentValidator<Hull>
+{
+    public float Integrity;
+
+    public static void Validate<TWorld>(in Hull hull, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (hull.Integrity <= 0) context.Fail("Integrity must be positive.");
+    }
+}
+```
+
+At commit, every validator of the entity's components and archetype runs first, read-only. If any calls `Fail`, the reservation is aborted and `Commit` throws `SpawnValidationException` listing every failure. Then the entity becomes alive and its `OnSpawned` hooks run (`IComponentSpawned<TSelf>`, `IArchetypeSpawned<TSelf>`), for effects outside the entity such as registering it with a tracker. Hooks do not write the entity, so their order does not matter.
 
 ### Extending archetypes from a mod
 

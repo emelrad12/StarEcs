@@ -103,14 +103,14 @@ Diagnostics come from two places, and the split matters when you change a rule:
 
 | Check | Where | Reported as |
 |---|---|---|
-| Role markers, `PartOf` paths, group cycles, component and tag validity, duplicate full names | `RuntimeSchema` at `Initialize` | One `InvalidOperationException` |
+| Role markers, `PartOf` paths, group cycles, component and tag validity, destructor and spawn hook forms, duplicate full names | `RuntimeSchema` at `Initialize` | One `InvalidOperationException` |
 | Query declaration shape, repeated types in `[Query]` or `[Without]`, membership proofs, columnar `partial` | `EcsAnalyzer` at compile time | `SECS0xx` diagnostics that fail the build |
 
 The generator reports nothing itself; it emits code.
 
 ## Membership proof
 
-Typed access (`Entity<TWorld, TArchetype>.Get<T>()`, generated query parameters and `Of` on a typed handle) reads the component array directly. The analyzer proves that the archetype has the component before the code compiles. The proof counts:
+Typed access (`Entity<TWorld, TArchetype>.Get<T>()`, the same members on `SpawnReservation<TWorld, TArchetype>`, `Read<T>()` on `ReadOnlyEntity<TWorld, TArchetype>`, `Set<T>()` on `BufferedSpawn<TWorld, TArchetype>`, generated query parameters and `Of` on a typed handle) reads or writes the component array directly, or stages a value for it. The analyzer proves that the archetype has the component before the code compiles. The proof counts:
 
 - the archetype's own `[WithComponent]` and `[WithTag]` declarations and its expanded `[WithGroup]` declarations;
 - every `[PartOf]` naming the archetype, in the compiling assembly and in every referenced assembly that uses StarEcs.
@@ -135,7 +135,7 @@ public struct MainWorld : IWorld;
 - There is no default world. Every spawn, destroy, query call and handle narrowing names its world.
 - Each world marker has at most one live lifetime. `Ecs.CreateWorld<TWorld>()` returns a `WorldLifetime<TWorld>` disposable token. Creating a second live lifetime throws "World ... is already active."
 - Creating a world requires an initialized program. A world outside the schema cannot be created or narrowed to: `CreateWorld` and `As<TWorld>()` throw, naming the world and `EcsSettings.Assemblies`.
-- Disposal completes the world's outstanding jobs, runs the destructors of its live entities, and then releases its storage. It throws if a registered mutation buffer still holds commands. After successful disposal the same marker may be created again. Storage and disposal mechanics are in [storage.md](storage.md) and [entities.md](entities.md).
+- Disposal completes the world's outstanding jobs, runs the destructors of its live entities, and then releases its storage. It throws and changes nothing if a registered mutation buffer still holds commands. A fatal error during disposal, or an earlier one, faults the world; a faulted world is still released, without running destructors. After disposal the same marker may be created again, from clean per-world state. Storage and disposal mechanics are in [storage.md](storage.md) and [entities.md](entities.md).
 - Parallel tests use a distinct world marker per test class or method, so their storage stays separate. A private nested world struct serves this purpose.
 
 ## Rules and invariants
@@ -154,6 +154,7 @@ public struct MainWorld : IWorld;
 - `StarEcs/Ecs/Columns.cs`: `ComponentLayout`, `ColumnarLayout` (the field rules) and `IColumnarComponent<TSelf, TRef>`.
 - `StarEcs/Ecs/Ecs.cs`: `IWorld`, `Ecs.CreateWorld`, `WorldLifetime<TWorld>` and `WorldState<TWorld>`.
 - `StarEcs/Ecs/ComponentDestructor.cs`: `IComponentDestructor` and `IColumnarDestructor<TRef>`.
+- `StarEcs/Ecs/SpawnHooks.cs`: the component, columnar and archetype validator and spawned interfaces, whose forms `RuntimeSchema` checks.
 - `StarEcs.Generators/EcsAnalyzer.cs`: the membership proof and the query diagnostics.
 - `StarEcs.Generators/Diagnostics.cs`: the `SECS` descriptors.
 - `StarEcs.Generators/MembershipIndex.cs`: the membership index the analyzer builds from the compiling assembly and its references.

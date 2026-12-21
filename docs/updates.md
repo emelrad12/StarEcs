@@ -21,7 +21,7 @@ The relation kinds mean:
 
 ## Declaring managers and update methods
 
-A manager is a concrete class marked `[IsManager]`. It needs exactly one constructor that takes a `ManagerBag`, and it may declare `[RequiresManager(...)]` attributes naming other managers it depends on. `ManagerBag` (`StarEcs/Updates/ManagerBag.cs`) constructs each manager once, in dependency order, and rejects a dependency cycle. A constructor can fetch only the managers it declared, and only while the bag is constructing it. Disposal runs in reverse construction order.
+A manager is a concrete class marked `[IsManager]`. It needs exactly one constructor that takes a `ManagerBag`, and it may declare `[RequiresManager(...)]` attributes naming other managers it depends on. `ManagerBag` (`StarEcs/Updates/ManagerBag.cs`) constructs each manager once, in dependency order, and rejects a dependency cycle. A constructor can fetch only the managers it declared, and only while the bag is constructing it. Disposal runs in reverse construction order. A constructor that throws propagates at once, and the managers already built are not disposed. A `Dispose` that throws propagates at once, and the managers after it in disposal order are not disposed. A failure at startup or shutdown is a bug the host stops on, so StarEcs adds no clean-up to make the half-built or half-disposed set consistent (see the error-handling rules in [architecture.md](architecture.md)).
 
 An update method is a method on a manager marked `[UpdatesIn(typeof(Stage))]`. It must be an instance method, `void`, non-generic, not `async`, and take exactly one `UpdateContext` parameter. It may be private. Annotated methods inherited from a base class are rejected, so an update method is always declared on the manager that runs it. The stage must be a registered stage.
 
@@ -67,7 +67,7 @@ Thread placement follows from this. A chain of stages with one method each never
 
 **Execution context.** The host's `ExecutionContext`, including `AsyncLocal` values, does not flow to scheduler workers. Methods must not rely on it.
 
-**Disposal.** `Dispose` refuses to run during a tick. It frees each method's `GCHandle`, then disposes the managers.
+**Disposal.** `Dispose` refuses to run during a tick. It frees each method's `GCHandle`, then disposes the managers. If `UpdateRuntime.Create` fails after discovery, it propagates the failure without disposing what it had built.
 
 ## UpdateContext
 
