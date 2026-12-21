@@ -1,0 +1,175 @@
+# Queries
+
+A query is a static or instance method marked `[Query]` (per entity) or `[VectorizedQuery]` (per vector of entities). The source generator (`StarEcs.Generators`) turns each one into a generic method on the declaring type that schedules a job over the matching archetypes' slots and returns a `JobHandle`. The analyzer (`EcsAnalyzer`) reports every invalid query and every unproven component or tag access as a `SECS` diagnostic. This document covers how a query is declared, what the generator emits, the diagnostics, filters, vectorized queries, weight hints and scheduling. Schema membership is in [schema.md](schema.md). Columnar views are in [storage.md](storage.md). Entity handles and tags are in [entities.md](entities.md). Job splitting and completion are in [scheduler.md](scheduler.md).
+
+## Declaring a query
+
+```csharp
+public static partial class MovementSystem
+{
+    [Query(typeof(Ship), Weight = JobWeightHint.Small)]
+    private static void Integrate<TWorld>(ref Position position, in Velocity velocity, float dt) where TWorld : struct, IWorld =>
+        position.Value += velocity.Value * dt;
+
+    [VectorizedQuery(typeof(Ship), VectorSize = 8)]
+    private static void Scale<TWorld>(QueryBatch batch, Span<float> x, ReadOnlySpan<float> dx) where TWorld : struct, IWorld { /* ... */ }
+}
+```
+
+The class must be `partial`, and so must every containing type. A `[Query]` callback can be `static` or an instance method of a class. An instance callback's target is retained by the generated method.
+
+**Attribute arguments.** `[Query]` and `[VectorizedQuery]` take the archetypes to visit (`params Type[]`). With none, the query visits every archetype in the world that has all of its components and none of its `[Without]` components. With archetypes, it visits exactly those. Both attributes take `Weight` (`JobWeightHint`, default `Huge`). `[VectorizedQuery]` also requires `VectorSize`. A method may carry one of the two attributes, never both (`StarEcs/Ecs/Schema.cs`).
+
+**Callback rules** (`QueryReader.GetQueryDeclarationViolation`). The method must be a concrete, ordinary, non-async method that returns `void`. It declares at most one type parameter, and that parameter is the world, constrained exactly to `struct, IWorld`. Its containing type is non-generic and `partial`. An instance callback must be in a class. A type cannot hold two query callbacks with the same name, because the generated members are named after the callback.
+
+**Parameter kinds.** The reader classifies each parameter:
+
+| Parameter | Kind | Notes |
+|---|---|---|
+| `in T` | Read component | `T` must be a struct proven to belong to every named archetype |
+| `ref T` | Write component | Same proof as `in T` |
+| `T` by value | Uniform | Not a component. It is an argument passed to every call, stored in the job |
+| `Entity<TWorld, TArchetype>` by value | Typed handle | Only with exactly one named archetype |
+| `Entity<TWorld>` by value | World handle | Otherwise. At most one entity parameter |
+| `Span<T>` / `ReadOnlySpan<T>` | Write or read span | `[VectorizedQuery]` only |
+| `QueryBatch`, `QueryBatch<TWorld>`, `QueryBatch<TWorld, TArchetype>` | Batch | `[VectorizedQuery]` only, exactly one |
+| `Body.Ref` / `Body.ReadOnlyRef` | Columnar view | Per entity; `Columns` / `ReadOnlyColumns` for vectorized |
+
+The by-value rule is the easy one to get wrong. A component taken by value is a uniform, so the query reads a copy and does not bind the component. Use `in` for reads and `ref` for writes. Uniforms must be storable independently of the world, so a uniform containing the world type parameter, a pointer, or a ref struct is rejected. A component may be bound once per query. A component excluded by `[Without]` cannot also be a queried component.
+
+**Argument-free queries** need at least one `in` or `ref` component. They match archetypes at runtime, which is why their components must be named `in` or `ref` for the generator to know them. `[Without]` is allowed only here.
+
+## What the generator emits
+
+`EcsGenerator` is an `IIncrementalGenerator`. For each query it emits, in a file named after the declaring type:
+
+- A job state struct `__StarEcs<Method>State<TWorld>`, implementing `IRangeJob` for a single archetype or `IArchetypeRangeJob` for several. It holds the target, the uniforms and the arrays the walk needs.
+- A visitor struct `__StarEcs<Method>Visitor<TWorld>`, implementing `ISlotVisitor` (per entity) or `IBatchVisitor` (vectorized). Its `VisitWord` or `Visit` method holds the callback's inlined body. The vector size is a constant of the visitor type, so the JIT compiles the loop for that size.
+- For a multi-archetype query, the type lists `__StarEcs<Method>StateComponents`, `__StarEcs<Method>StateWithout`, `__StarEcs<Method>StateArchetypes`, and `IfTags` and `IfNotTags` when the query has filters.
+- The public method `<Method>Query<TWorld>(uniforms...)`, which returns `JobHandle`. It is `static` when the callback is. If the active count of a single archetype is 0, it returns `default` without scheduling. Otherwise it validates the world, sizes the job, and calls `GeneratedQuery.Schedule`, `ScheduleNamed` or `ScheduleMatching`.
+
+Generated names follow fixed patterns so that diagnostics and profiler labels stay stable. The job's profiler name is the declaring type's short name and the method, `Manager.Method`.
+
+**One file per declaring type.** Each type that declares an emitted query gets its own file, named `<namespace>.<outer>+<inner>.Queries.g.cs` (`QueryFileModel`, `StarEcs.Generators/QueryModel.cs`). Hint names that differ only in case are made unique. A type's file changes only when its own queries change.
+
+**Incremental pipeline.** The pipeline (`StarEcs.Generators/EcsGenerator.cs`) uses `ForAttributeWithMetadataName` for `[Query]` and `[VectorizedQuery]`. Each query becomes a `QueryModel` made only of strings, enums, bools and `EquatableArray` values. The models hold no `ISymbol`, `Location`, `SyntaxNode` or `Compilation`, so equal models produce equal output and Roslyn reuses the cached output. The generator emits no diagnostics. It emits only queries whose shape is valid. A query that fails only a membership proof is still emitted, and the analyzer's error fails the build.
+
+Calling the generated method is the only public surface. The generated code is a contract with the generator, not an API for consumers to call directly.
+
+**Walk.** The visitor reaches the walk through `GeneratedQuery.WalkSlots` (per entity) or `WalkBatches` (vectorized) (`StarEcs/Ecs/Jobs.cs`). The walk takes the archetype's alive words, the filter tags' words, and a slot range. It combines them in aligned 256-slot blocks with AVX2 (`Vector256`, `Avx2.ShiftLeftLogicalVariable`), clips the blocks at the range's edges, and skips empty blocks. Each non-empty word goes to the visitor whole. For a per-entity query the visitor loops over the set bits with `TrailingZeroCount`, and unrolls a full word. A generation is read only when the callback takes an entity handle, so queries that do not need handles never touch the generation array.
+
+## Analyzer diagnostics
+
+All `SECS` diagnostics are reported by `EcsAnalyzer` (`StarEcs.Generators/EcsAnalyzer.cs`), so the generator stays incremental. Each diagnostic has severity Error and category `StarEcs.Schema`. The definitions are in `StarEcs.Generators/Diagnostics.cs`.
+
+| ID | Title | Meaning |
+|---|---|---|
+| SECS005 | Component does not belong to entity archetype | A typed handle's `Get`, `Set` or `Read` names a component the archetype cannot be proven to have. Also reported for a method group or a conditional access. |
+| SECS006 | Invalid query callback | The method breaks a declaration rule: not void, async, generic beyond the world, non-partial container, shared name, both attributes, a vectorized query with no `QueryBatch` or no `VectorSize`, or a `VectorSize` that is not a power of two from 1 to 256. |
+| SECS007 | Query target is not an archetype | A named target is null, not a struct, generic, a ref struct, or not accessible from generated code. |
+| SECS008 | Invalid query parameter | A parameter breaks a parameter rule: a component that is not a struct or is not proven in an archetype, a `ref` or `in` uniform, a span in a per-entity query, a `QueryBatch` in a per-entity query, a columnar view passed by reference, an entity parameter that does not match the archetype count, or a uniform that cannot be stored. |
+| SECS009 | Duplicate query component | The same component is bound by two parameters. |
+| SECS011 | Repeated attribute type | A type appears twice in one attribute list: an archetype in `[Query]`, a `[Without]` component, or a tag across `[IfTag]` and `[IfNotTag]`. |
+| SECS013 | Component group cycle | Membership cannot be proven because component groups form a cycle. The message lists the cycle. |
+| SECS014 | Invalid [Without] | `[Without]` on a query with archetypes, an empty `[Without]`, a non-struct or generic type, or a component that is also queried. |
+| SECS015 | Tag does not belong to entity archetype | A typed handle's `HasTag`, `SetTag` or `ClearTag` names a tag the archetype cannot be proven to declare, or a named query's `[IfTag]`/`[IfNotTag]` tag is not declared by one of its archetypes. |
+| SECS016 | Invalid tag filter | A filter has no tag, names a non-tag, or appears on a method without `[Query]` or `[VectorizedQuery]`. |
+| SECS017 | Columnar component is not partial | A columnar component, or one of its containing types, is not `partial`, so its generated views cannot be emitted. |
+| SECS018 | Columnar component used as a struct | A columnar component is taken as `in`, `ref`, a span, or by `Get`, which has no single element to return. The message names the view to use instead. |
+| SECS019 | Columnar view in the wrong query form | A `Ref` or `ReadOnlyRef` view in a vectorized query, or a `Columns` or `ReadOnlyColumns` view in a per-entity query. |
+
+`SECS010` and `SECS012` are not defined. Roslyn's release tracking lists diagnostics in `StarEcs.Generators/AnalyzerReleases.Unshipped.md`; it holds SECS005 to SECS014 only, so SECS015 to SECS019 still need entries there.
+
+The analyzer also reports a stray `[IfTag]` or `[IfNotTag]` on a method that is not a query (SECS016). This is an error rather than a silent no-op.
+
+Analyzers must stay enabled. Running a consumer with analyzers disabled removes every SECS error. An invalid bare `Get<T>()` would then compile and read an unchecked array. This is unsupported.
+
+## Membership proofs
+
+The analyzer proves that a component or tag belongs to an archetype by counting that archetype's own `[WithComponent]` and `[WithTag]` declarations, its expanded `[WithGroup]` declarations, and every `[PartOf]` that names the archetype, in the compiling assembly and in every referenced assembly that uses StarEcs. Group cycles are reported as SECS013 instead of a result. A query component that fails the proof is SECS008, and typed bare access that fails it is SECS005. The proof rules and the mod extension model are in [schema.md](schema.md). The analyzer summarizes each referenced assembly once and reuses it while that reference is unchanged (`MembershipIndex`).
+
+## Filters and tags
+
+`[IfTag(...)]` visits only entities whose tags are all set. `[IfNotTag(...)]` visits only entities whose tags are all clear. Both attributes take any number of tag types, and a tag may appear in one list only (SECS011).
+
+The generated code passes each filter tag's word array to the walk. Required tags are combined with the alive words by AND, and excluded tags by AND NOT. An excluded tag that an archetype lacks reads that archetype's all-zero words, so every archetype runs the same loop shape.
+
+- **Named archetypes.** Each named archetype must provably declare every filter tag (SECS015).
+- **Argument-free queries.** An archetype that lacks an `[IfTag]` tag cannot match and is skipped. An archetype that lacks an `[IfNotTag]` tag matches, with every entity untagged. A filter tag that no archetype in the schema declares throws `InvalidOperationException` when the query is first scheduled, because it is a typo rather than an empty match.
+- **Empty filters** are SECS016.
+
+## Vectorized queries
+
+A `[VectorizedQuery]` callback receives one `QueryBatch` per piece of `VectorSize` entities. Its component parameters are `Span<T>` or `ReadOnlySpan<T>`, one element per entity in the piece. The callback writes only the elements whose mask bit is set, because dead slots must keep their default values and filtered-out entities must not change.
+
+`QueryBatch` (`StarEcs/Ecs/QueryBatch.cs`) exposes:
+
+- `FirstSlot`: the slot of the piece's first entity, where every span starts.
+- `Length`: always `VectorSize`.
+- `Mask`: one bit per entity. Bit `i` of word `i / 64` is set when entity `i` matched. For a piece of fewer than 64 entities the low `Length` bits of one word are used.
+- `IsFull`: whether every entity matched, so whole vectors can be written without blending.
+- `IsSelected(index)`: the match bit of one entity.
+- `LaneMask<T>(index)`: a `Vector256<T>` of all-ones in each lane whose entity matched. `index` must be a multiple of the lane count inside the piece.
+
+`QueryBatch<TWorld>` and `QueryBatch<TWorld, TArchetype>` add `GetEntity(index)`, which returns a world or typed handle. The generation is read from the archetype's generation array when the entity is requested. A plain `QueryBatch` has no handles. A vectorized query gets handles only through a batch parameter.
+
+**Vector sizes.** `VectorSize` must be a power of two from 1 to 256. A piece is one aligned block, so its mask is one `Vector256` of four words. Capacity is a power of two from 256 (`StorageArrays.MinimumCapacity`), so every piece lies inside the arrays. Ranges start and end on piece boundaries, so no piece straddles a range. A piece is always full length, and slots past the used length are simply unmatched.
+
+**Why the mask rule exists.** Writing a full vector to a lane that did not match would change a dead slot or a filtered-out entity. The rule is documented on `QueryBatch` and nothing checks it at runtime.
+
+## Weight hints
+
+`Weight` on `[Query]` and `[VectorizedQuery]` is a `JobWeightHint`. It names the expected single-threaded runtime of the whole query, which the scheduler uses to decide how to split the ranges. The default is `Huge`. The values are:
+
+| Value | Expected runtime |
+|---|---|
+| `Tiny` | About 0.5 µs; runs on the calling thread |
+| `Small` | About 8 µs |
+| `Medium` | About 60 µs |
+| `Large` | About 600 µs |
+| `Huge` | About 5 ms or more |
+
+A quick query should say `Tiny`. Declaring a heavy query lighter than it is causes too few ranges and poor balance. The split and the handoff costs are in [scheduler.md](scheduler.md). The generator writes the chosen value into each schedule call as a member access on `JobWeightHint`.
+
+## Scheduling
+
+- **Single archetype.** `GeneratedQuery.Schedule` takes the archetype's index count, `ceil(UsedLength / slotsPerIndex)`, where `slotsPerIndex` is 1 for a per-entity query and `VectorSize` for a vectorized one (`GeneratedQuery.GetIndexCount`).
+- **Argument-free.** `ScheduleMatching` resolves the archetypes that have every queried component, none of the `[Without]` components and the filter tags, once per world type and query, then caches the result (`QueryArchetypes<TJob>.Match`). The job covers the concatenated ranges of those archetypes.
+- **Named.** `ScheduleNamed` resolves the listed archetypes once and caches them. An archetype outside the schema throws.
+- All three validate that the world is active. A query over no live entities returns `default` without scheduling.
+- The job's ranges are cut at any slot, so even a few heavy entities spread across threads. A vectorized query is cut only between pieces.
+
+The generated query does not synchronize with other work. Callers must not run a structural change on an archetype while its query is in flight. The job completes through the returned `JobHandle`, which callers `Complete` or chain. See [entities.md](entities.md) for the synchronization rules and [scheduler.md](scheduler.md) for the job system.
+
+## Rules and invariants
+
+- Analyzers must be enabled. Membership proofs and typed bare access are unchecked at runtime.
+- Use `in` for read components and `ref` for write components. A by-value component is a uniform, not a binding.
+- Vector sizes are powers of two from 1 to 256. Capacities stay multiples of 256, which the last piece relies on.
+- A vectorized callback must write only matched lanes, or whole vectors when `IsFull` is true.
+- Generated names are part of the profiler and the diagnostics. Renaming a callback or a type changes them.
+- Filters name tags only, and each tag appears in one list.
+
+## Code map
+
+- `StarEcs/Ecs/Schema.cs`: `QueryAttribute`, `VectorizedQueryAttribute`, `WithoutAttribute`, `IfTagAttribute`, `IfNotTagAttribute`, `PartOfAttribute`.
+- `StarEcs/Ecs/Jobs.cs`: `GeneratedQuery` (walk, index counts, schedule calls, batch and handle factories), `ISlotVisitor`, `IArchetypeRangeJob`, `ArchetypeRanges`.
+- `StarEcs/Ecs/QueryBatch.cs`: `QueryBatch`, `QueryBatch<TWorld>`, `QueryBatch<TWorld, TArchetype>`, `IBatchVisitor`, `LaneMasks`.
+- `StarEcs/Ecs/Storage.cs`: `StorageArrays` (minimum capacity, index counts), the archetype arrays the walk reads.
+- `StarEcs.Scheduling/JobWeightHint.cs`: `JobWeightHint` and the split constants.
+- `StarEcs.Generators/EcsGenerator.cs`: incremental pipeline and emission of states, visitors and query methods.
+- `StarEcs.Generators/QueryModel.cs`: `QueryModel`, `QueryParameterModel`, `QueryFileModel`.
+- `StarEcs.Generators/QueryReader.cs`: query shape and parameter rules, shared by the generator and the analyzer.
+- `StarEcs.Generators/EcsAnalyzer.cs`: diagnostics for queries, tag filters, columnar declarations and typed bare access.
+- `StarEcs.Generators/MembershipIndex.cs`: membership proofs for components and tags, with group expansion and cycle detection.
+- `StarEcs.Generators/Diagnostics.cs`: the `SECS` descriptors.
+- `StarEcs.Generators/AnalyzerReleases.Unshipped.md`: release tracking for the diagnostics.
+
+## Testing
+
+- `StarEcs.Generators.Tests/QueryGeneratorTests.cs`: declaration rules, parameter rules, membership, groups, cycles and generated surface.
+- `StarEcs.Generators.Tests/EcsAnalyzerTest*.cs`: the analyzer's diagnostics, including tag filters and typed access.
+- `StarEcs.Generators.Tests/EcsGeneratorTest*.cs`: emitted code for indices, tags, vectorized queries, weights, columnar views and job names, and incrementality (`EcsGeneratorTest.Incrementality.cs`).
+- `StarEcs.Tests/Ecs/GeneratedQueryTest*.cs`: per-entity and vectorized queries, filters, walks over slots and batches, weights, and scheduling of named and argument-free queries.
+- `StarEcs.Tests/Ecs/QueryBatchTest.cs`: the batch's mask, lane and handle behaviour.
+- `StarEcs.Tests/Ecs/ColumnarQueryTest.cs`: columnar views in queries.
