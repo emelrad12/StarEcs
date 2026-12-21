@@ -3,10 +3,16 @@ using static System.FormattableString;
 
 namespace StarEcs.Physics;
 
+/// <summary>The kinds of primitive a shape is made of.</summary>
 public enum PrimitiveKind : byte
 {
+    /// <summary>A sphere around its centre.</summary>
     Sphere,
+
+    /// <summary>A segment with a radius around it: a cylinder with hemispherical ends.</summary>
     Capsule,
+
+    /// <summary>An oriented box.</summary>
     Box,
 }
 
@@ -17,8 +23,13 @@ public enum PrimitiveKind : byte
 /// </summary>
 public readonly record struct Primitive(PrimitiveKind Kind, Vector3 Centre, Quaternion Rotation, float Radius, float HalfLength, Vector3 HalfExtents)
 {
+    /// <summary>A sphere of <paramref name="radius"/> around <paramref name="centre"/>.</summary>
     public static Primitive Sphere(Vector3 centre, float radius) => new(PrimitiveKind.Sphere, centre, Quaternion.Identity, radius, 0, Vector3.Zero);
 
+    /// <summary>
+    /// A capsule around <paramref name="centre"/> whose segment runs <paramref name="halfLength"/> each way along its local Y axis, turned by
+    /// <paramref name="rotation"/>, with <paramref name="radius"/> around it.
+    /// </summary>
     public static Primitive Capsule(Vector3 centre, Quaternion rotation, float halfLength, float radius) => new(PrimitiveKind.Capsule, centre, rotation, radius, halfLength, Vector3.Zero);
 
     /// <summary>A capsule around the segment from <paramref name="from"/> to <paramref name="to"/>, which must differ.</summary>
@@ -30,6 +41,7 @@ public readonly record struct Primitive(PrimitiveKind Kind, Vector3 Centre, Quat
         return new(PrimitiveKind.Capsule, (from + to) * 0.5f, rotation, radius, length * 0.5f, Vector3.Zero);
     }
 
+    /// <summary>A box around <paramref name="centre"/> reaching <paramref name="halfExtents"/> each way along its local axes, turned by <paramref name="rotation"/>.</summary>
     public static Primitive Box(Vector3 centre, Quaternion rotation, Vector3 halfExtents) => new(PrimitiveKind.Box, centre, rotation, 0, 0, halfExtents);
 
     /// <summary>The shortest rotation that turns unit vector <paramref name="from"/> onto unit vector <paramref name="to"/>.</summary>
@@ -102,7 +114,7 @@ public sealed class ShapeRegistry
     internal ShapeTable Table => Volatile.Read(ref _table);
 
     /// <summary>The number of registered shapes. Their ids are 1 to this number.</summary>
-    public int Count => Table.ShapeCount - 1;
+    internal int Count => Table.ShapeCount - 1;
 
     /// <summary>
     /// Registers <paramref name="definition"/> and returns its id, which is 1 for the first shape. Throws <see cref="ArgumentException"/> listing every problem

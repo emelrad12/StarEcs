@@ -175,7 +175,10 @@ public partial class PhysicsSpaceTest
             body.Set(new MassComponent { Kilograms = mass });
             body.Set(new InertiaComponent { X = inertia.X, Y = inertia.Y, Z = inertia.Z });
             body.Set(new DragComponent { LinearX = linearDrag.X, LinearY = linearDrag.Y, LinearZ = linearDrag.Z, AngularX = angularDrag.X, AngularY = angularDrag.Y, AngularZ = angularDrag.Z });
-            body.Set(new WrenchComponent { ForceX = applied.Force.X, ForceY = applied.Force.Y, ForceZ = applied.Force.Z, TorqueX = applied.Torque.X, TorqueY = applied.Torque.Y, TorqueZ = applied.Torque.Z });
+            body.Set(new WrenchComponent
+            {
+                ForceX = applied.Force.X, ForceY = applied.Force.Y, ForceZ = applied.Force.Z, TorqueX = applied.Torque.X, TorqueY = applied.Torque.Y, TorqueZ = applied.Torque.Z,
+            });
             body.Set(new ShapeComponent { Id = shape });
             body.Set(new CollisionFilterComponent { Layers = TestBodies.AllLayers, Mask = TestBodies.AllLayers });
 

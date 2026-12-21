@@ -4,8 +4,13 @@ namespace StarEcs.Physics;
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct PositionComponent
 {
+    /// <summary>Along the world X axis, in metres.</summary>
     public double X;
+
+    /// <summary>Along the world Y axis, in metres.</summary>
     public double Y;
+
+    /// <summary>Along the world Z axis, in metres.</summary>
     public double Z;
 }
 
@@ -13,9 +18,16 @@ public partial struct PositionComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct RotationComponent
 {
+    /// <summary>The quaternion's X component.</summary>
     public float X;
+
+    /// <summary>The quaternion's Y component.</summary>
     public float Y;
+
+    /// <summary>The quaternion's Z component.</summary>
     public float Z;
+
+    /// <summary>The quaternion's scalar component.</summary>
     public float W;
 }
 
@@ -23,8 +35,13 @@ public partial struct RotationComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct LinearVelocityComponent
 {
+    /// <summary>Along the world X axis, in metres per second.</summary>
     public float X;
+
+    /// <summary>Along the world Y axis, in metres per second.</summary>
     public float Y;
+
+    /// <summary>Along the world Z axis, in metres per second.</summary>
     public float Z;
 }
 
@@ -32,8 +49,13 @@ public partial struct LinearVelocityComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct AngularVelocityComponent
 {
+    /// <summary>About the body X axis, in radians per second.</summary>
     public float X;
+
+    /// <summary>About the body Y axis, in radians per second.</summary>
     public float Y;
+
+    /// <summary>About the body Z axis, in radians per second.</summary>
     public float Z;
 }
 
@@ -41,6 +63,7 @@ public partial struct AngularVelocityComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct MassComponent
 {
+    /// <summary>The mass, in kilograms.</summary>
     public double Kilograms;
 }
 
@@ -48,8 +71,13 @@ public partial struct MassComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct InertiaComponent
 {
+    /// <summary>About the body X axis, in kg·m².</summary>
     public float X;
+
+    /// <summary>About the body Y axis, in kg·m².</summary>
     public float Y;
+
+    /// <summary>About the body Z axis, in kg·m².</summary>
     public float Z;
 }
 
@@ -60,11 +88,22 @@ public partial struct InertiaComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct DragComponent
 {
+    /// <summary>Against motion along the body X axis, in N·s²/m².</summary>
     public float LinearX;
+
+    /// <summary>Against motion along the body Y axis, in N·s²/m².</summary>
     public float LinearY;
+
+    /// <summary>Against motion along the body Z axis, in N·s²/m².</summary>
     public float LinearZ;
+
+    /// <summary>Against spin about the body X axis, in N·m·s².</summary>
     public float AngularX;
+
+    /// <summary>Against spin about the body Y axis, in N·m·s².</summary>
     public float AngularY;
+
+    /// <summary>Against spin about the body Z axis, in N·m·s².</summary>
     public float AngularZ;
 }
 
@@ -75,11 +114,22 @@ public partial struct DragComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct WrenchComponent
 {
+    /// <summary>Along the body X axis, in newtons.</summary>
     public float ForceX;
+
+    /// <summary>Along the body Y axis, in newtons.</summary>
     public float ForceY;
+
+    /// <summary>Along the body Z axis, in newtons.</summary>
     public float ForceZ;
+
+    /// <summary>About the body X axis, in newton metres.</summary>
     public float TorqueX;
+
+    /// <summary>About the body Y axis, in newton metres.</summary>
     public float TorqueY;
+
+    /// <summary>About the body Z axis, in newton metres.</summary>
     public float TorqueZ;
 }
 
@@ -87,6 +137,7 @@ public partial struct WrenchComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct ShapeComponent
 {
+    /// <summary>The id <see cref="ShapeRegistry.Register"/> returned.</summary>
     public int Id;
 }
 
@@ -97,28 +148,41 @@ public partial struct ShapeComponent
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct CollisionFilterComponent
 {
+    /// <summary>The layers the body is on, one bit each.</summary>
     public uint Layers;
+
+    /// <summary>The layers the body collides with.</summary>
     public uint Mask;
+
+    /// <summary>Bodies that share a nonzero group never collide; zero is no group.</summary>
     public uint Group;
 }
 
 /// <summary>The filter rule of <see cref="CollisionFilterComponent"/>.</summary>
-public static class CollisionFilter
+internal static class CollisionFilter
 {
     /// <summary>Whether two filters let their bodies collide: each mask meets the other's layers, and they share no nonzero group.</summary>
-    public static bool Allows(uint layersA, uint maskA, uint groupA, uint layersB, uint maskB, uint groupB) =>
+    internal static bool Allows(uint layersA, uint maskA, uint groupA, uint layersB, uint maskB, uint groupB) =>
         (maskA & layersB) != 0 && (maskB & layersA) != 0 && (groupA == 0 || groupA != groupB);
 
-    /// <summary>Whether a ray or range query with <paramref name="mask"/> and <paramref name="group"/> sees a body: its mask meets the body's layers, and the body is not in its nonzero group.</summary>
-    public static bool Sees(uint mask, uint group, uint bodyLayers, uint bodyGroup) => (mask & bodyLayers) != 0 && (group == 0 || group != bodyGroup);
+    /// <summary>
+    /// Whether a ray or range query with <paramref name="mask"/> and <paramref name="group"/> sees a body: its mask meets the body's layers, and the body is
+    /// not in its nonzero group.
+    /// </summary>
+    internal static bool Sees(uint mask, uint group, uint bodyLayers, uint bodyGroup) => (mask & bodyLayers) != 0 && (group == 0 || group != bodyGroup);
 }
 
 /// <summary>A particle's sphere and surface: its radius in metres, how much it bounces (0 to 1) and its friction coefficient.</summary>
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct ParticleComponent
 {
+    /// <summary>The radius of the sphere around the particle, in metres; zero for a point.</summary>
     public float Radius;
+
+    /// <summary>How much it bounces, from 0 to 1.</summary>
     public float Restitution;
+
+    /// <summary>Its friction coefficient, at least zero.</summary>
     public float Friction;
 }
 

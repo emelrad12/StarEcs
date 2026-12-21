@@ -220,7 +220,6 @@ internal static partial class StepQueries
         ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space, bool hitsParticles) where TWorld : struct, IWorld
     {
         float seconds = (float)space.Seconds;
-        ContactBuffer? buffer = null;
         for (ulong bits = batch.Mask[0]; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
         {
             int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
@@ -275,8 +274,7 @@ internal static partial class StepQueries
             (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (moved.X, moved.Y, moved.Z);
             (velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]) = (particle.Linear.X, particle.Linear.Y, particle.Linear.Z);
 
-            buffer ??= space.ThreadContacts.Get();
-            buffer.Add(
+            space.ThreadContacts.Add(
                 new Contact
                 {
                     A = batch.GetEntity(lane),

@@ -22,6 +22,31 @@ public sealed class PhysicsTestHost
     /// <summary>What initializing StarEcs with the schema fixtures threw, or null if it did not throw.</summary>
     internal static Exception? TwoBodyGroupsFailure { get; private set; }
 
+    /// <summary>The settings StarEcs is initialized with for the tests.</summary>
+    internal static EcsSettings Settings => new() { Assemblies = [typeof(PhysicsSpace).Assembly, typeof(PhysicsTestHost).Assembly] };
+
+    /// <summary>
+    /// Runs <paramref name="action"/> on the thread that initialized StarEcs, which alone may dispose and initialize it again, and waits for it. Only a
+    /// <see cref="DoNotParallelizeAttribute"/> test may use it to reinitialize StarEcs, and it must leave StarEcs initialized as it found it.
+    /// </summary>
+    internal static void RunOnOwner(Action action)
+    {
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        OwnerActions.Add(() =>
+        {
+            try
+            {
+                action();
+                completion.SetResult();
+            }
+            catch (Exception exception)
+            {
+                completion.SetException(exception);
+            }
+        });
+        completion.Task.GetAwaiter().GetResult();
+    }
+
     [AssemblyInitialize]
     public static void Initialize(TestContext _)
     {
@@ -47,7 +72,7 @@ public sealed class PhysicsTestHost
         try
         {
             TwoBodyGroupsFailure = TryInitialize(typeof(PhysicsSpace).Assembly, typeof(RigidParticle).Assembly);
-            Ecs.Initialize(new EcsSettings { Assemblies = [typeof(PhysicsSpace).Assembly, typeof(PhysicsTestHost).Assembly] });
+            Ecs.Initialize(Settings);
         }
         catch (Exception exception)
         {

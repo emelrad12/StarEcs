@@ -188,7 +188,8 @@ internal sealed class BoxTree
 
             Vector256<double> enter = Vector256.Max(Vector256.Max(Vector256.Min(nearX, farX), Vector256.Min(nearY, farY)), Vector256.Min(nearZ, farZ));
             Vector256<double> leave = Vector256.Min(Vector256.Min(Vector256.Max(nearX, farX), Vector256.Max(nearY, farY)), Vector256.Max(nearZ, farZ));
-            Vector256<double> reached = Vector256.LessThanOrEqual(enter, leave) & Vector256.GreaterThanOrEqual(leave, Vector256<double>.Zero) & Vector256.LessThanOrEqual(enter, Vector256.Create(latest));
+            Vector256<double> reached = Vector256.LessThanOrEqual(enter, leave) & Vector256.GreaterThanOrEqual(leave, Vector256<double>.Zero)
+                & Vector256.LessThanOrEqual(enter, Vector256.Create(latest));
             uint mask = reached.ExtractMostSignificantBits();
             while (mask != 0)
             {

@@ -509,7 +509,8 @@ public partial class PhysicsSpaceTest
             var far = Oblique<FarWorld>(new Vector3D(1e9, -1e9, 1e9));
 
             Assert.AreEqual(near.Contact.Time, far.Contact.Time, 1e-5f);
-            TestPrimitives.AreNear(new Vector3(near.Contact.NormalX, near.Contact.NormalY, near.Contact.NormalZ), new Vector3(far.Contact.NormalX, far.Contact.NormalY, far.Contact.NormalZ), 1e-5f, "normal");
+            var nearNormal = new Vector3(near.Contact.NormalX, near.Contact.NormalY, near.Contact.NormalZ);
+            TestPrimitives.AreNear(nearNormal, new Vector3(far.Contact.NormalX, far.Contact.NormalY, far.Contact.NormalZ), 1e-5f, "normal");
             TestPrimitives.AreNear(near.LinearA, far.LinearA, 1e-3f, "A's velocity");
             TestPrimitives.AreNear(near.AngularB, far.AngularB, 1e-3f, "B's spin");
             TestPrimitives.AreNear(near.OffsetA, far.OffsetA, 1e-3f, "A's end position");

@@ -24,7 +24,10 @@ public class BoxTreeTest
             (MaxX[item], MaxY[item], MaxZ[item]) = (x + half, y + half, z + half);
         }
 
-        /// <summary>Boxes with centres spread over <paramref name="spread"/> around <paramref name="centre"/> and sizes from <paramref name="smallest"/> to <paramref name="largest"/>, evenly in log scale.</summary>
+        /// <summary>
+        /// Boxes with centres spread over <paramref name="spread"/> around <paramref name="centre"/> and sizes from <paramref name="smallest"/> to
+        /// <paramref name="largest"/>, evenly in log scale.
+        /// </summary>
         public static Scene Random(int count, int seed, double spread, double smallest = 1, double largest = 1, double centre = 0)
         {
             var random = new Random(seed);

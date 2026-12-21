@@ -192,9 +192,12 @@ public static class RigidMotion
 
             // Euler's equations with diagonal inertia and the gyroscopic term ω × (I·ω), integrated with RK4 so tumbling stays stable.
             (Vector256<float> k1x, Vector256<float> k1y, Vector256<float> k1z) = AngularAcceleration(wx, wy, wz, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
-            (Vector256<float> k2x, Vector256<float> k2y, Vector256<float> k2z) = AngularAcceleration(wx + k1x * halfH, wy + k1y * halfH, wz + k1z * halfH, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
-            (Vector256<float> k3x, Vector256<float> k3y, Vector256<float> k3z) = AngularAcceleration(wx + k2x * halfH, wy + k2y * halfH, wz + k2z * halfH, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
-            (Vector256<float> k4x, Vector256<float> k4y, Vector256<float> k4z) = AngularAcceleration(wx + k3x * h, wy + k3y * h, wz + k3z * h, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
+            (Vector256<float> k2x, Vector256<float> k2y, Vector256<float> k2z) =
+                AngularAcceleration(wx + k1x * halfH, wy + k1y * halfH, wz + k1z * halfH, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
+            (Vector256<float> k3x, Vector256<float> k3y, Vector256<float> k3z) =
+                AngularAcceleration(wx + k2x * halfH, wy + k2y * halfH, wz + k2z * halfH, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
+            (Vector256<float> k4x, Vector256<float> k4y, Vector256<float> k4z) =
+                AngularAcceleration(wx + k3x * h, wy + k3y * h, wz + k3z * h, ix, iy, iz, invIx, invIy, invIz, dax, day, daz, tx, ty, tz);
             Vector256<float> nwx = wx + (k1x + twoF * k2x + twoF * k3x + k4x) * sixthH;
             Vector256<float> nwy = wy + (k1y + twoF * k2y + twoF * k3y + k4y) * sixthH;
             Vector256<float> nwz = wz + (k1z + twoF * k2z + twoF * k3z + k4z) * sixthH;

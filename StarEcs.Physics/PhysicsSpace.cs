@@ -133,7 +133,7 @@ public sealed class PhysicsSpace
     internal Entity InvalidShapeEntity;
     internal int InvalidShapeId;
 
-    internal readonly PerThread<ContactBuffer> ThreadContacts = new();
+    internal readonly ContactChunks ThreadContacts = new();
     private readonly ContactBuffer _pending = new(), _resolved = new();
     private ContactOrder[] _order = [];
     private int[] _touched = new int[16];
@@ -373,7 +373,7 @@ public sealed class PhysicsSpace
 
         _call++;
         Contacts.Clear();
-        foreach (ContactBuffer buffer in ThreadContacts.Created) buffer.Count = 0;
+        ThreadContacts.Reset();
     }
 
     private void EndCall() => Volatile.Write(ref _stepping, 0);
@@ -431,16 +431,15 @@ public sealed class PhysicsSpace
     /// </summary>
     private void FindPairs(int start, int end)
     {
-        ContactBuffer buffer = ThreadContacts.Get();
         for (int index = start; index < end; index++)
         {
             if (!Bodies[index].IsRigid) continue;
-            var visitor = new PairVisitor(this, index, buffer);
+            var visitor = new PairVisitor(this, index);
             BodyTree.QueryBox(BodyMinX[index], BodyMinY[index], BodyMinZ[index], BodyMaxX[index], BodyMaxY[index], BodyMaxZ[index], ref visitor);
         }
     }
 
-    private readonly struct PairVisitor(PhysicsSpace space, int first, ContactBuffer buffer) : IBoxVisitor
+    private readonly struct PairVisitor(PhysicsSpace space, int first) : IBoxVisitor
     {
         public void Visit(int second)
         {
@@ -456,7 +455,7 @@ public sealed class PhysicsSpace
             if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
 
             Vector3 fromA = a.Path * hit.Time + hit.Point;
-            buffer.Add(
+            space.ThreadContacts.Add(
                 new Contact
                 {
                     A = a.Entity,
@@ -482,7 +481,7 @@ public sealed class PhysicsSpace
     private void ResolveBodyContacts()
     {
         _pending.Count = 0;
-        foreach (ContactBuffer buffer in ThreadContacts.Created)
+        foreach (ContactBuffer buffer in ThreadContacts.Used)
         {
             for (int index = 0; index < buffer.Count; index++) _pending.Add(buffer.Items[index], buffer.Extras[index]);
         }
@@ -644,7 +643,8 @@ public sealed class PhysicsSpace
     {
         _touchedCount = 0;
         _touchedTargetCount = 0;
-        foreach (ContactBuffer buffer in ThreadContacts.Created)
+        Contacts.EnsureCapacity(ThreadContacts.Capacity);
+        foreach (ContactBuffer buffer in ThreadContacts.Used)
         {
             for (int index = 0; index < buffer.Count; index++)
             {
