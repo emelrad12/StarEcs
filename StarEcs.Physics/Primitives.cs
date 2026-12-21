@@ -82,7 +82,12 @@ internal static class HitOrder
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsBetter(in SweepHit candidate, int candidateEntry, in SweepHit best, int bestEntry) =>
-        candidate.Time < best.Time || (candidate.Time == best.Time && (candidate.Depth > best.Depth || (candidate.Depth == best.Depth && candidateEntry < bestEntry)));
+        IsBetter(candidate.Time, candidate.Depth, candidateEntry, best.Time, best.Depth, bestEntry);
+
+    /// <summary>As the hits of a cast are ordered, whose times are fractions of a leg in doubles.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsBetter(double candidateTime, float candidateDepth, int candidateEntry, double bestTime, float bestDepth, int bestEntry) =>
+        candidateTime < bestTime || (candidateTime == bestTime && (candidateDepth > bestDepth || (candidateDepth == bestDepth && candidateEntry < bestEntry)));
 }
 
 /// <summary>
@@ -319,11 +324,7 @@ internal static class PrimitiveMath
     {
         Vector3 local = box.ToLocal(point - box.Centre);
         Vector3 clamped = Vector3.Clamp(local, -box.HalfExtents, box.HalfExtents);
-        if (clamped != local)
-        {
-            Vector3 nearest = box.Centre + box.FromLocal(clamped);
-            return PointPoint(point, nearest);
-        }
+        if (clamped != local) return OutsideBox(point, local, clamped, box);
 
         Vector3 room = box.HalfExtents - Vector3.Abs(local);
         Vector3 axis;
@@ -342,6 +343,18 @@ internal static class PrimitiveMath
         }
 
         return new Separation { Distance = -depth, Normal = axis * -sign, PointA = point, PointB = point + axis * (sign * depth) };
+    }
+
+    /// <summary>
+    /// The separation of a point outside a box from it, measured in the box's frame. There the gap is exactly zero along every axis on which the point lies
+    /// within the box, so near a face the normal is the face's own axis; a difference of world positions would leave rounding noise in those components,
+    /// and a point that has just come to rest on the face would get a normal in a random direction.
+    /// </summary>
+    private static Separation OutsideBox(Vector3 point, Vector3 local, Vector3 clamped, in WorldPrimitive box)
+    {
+        Vector3 gap = clamped - local;
+        float distance = gap.Length();
+        return new Separation { Distance = distance, Normal = box.FromLocal(gap / distance), PointA = point, PointB = box.Centre + box.FromLocal(clamped) };
     }
 
     /// <summary>
@@ -390,7 +403,7 @@ internal static class PrimitiveMath
         Vector3 local = start + along * t;
         Vector3 clamped = Vector3.Clamp(local, -half, half);
         Vector3 onSegment = from + (to - from) * t;
-        if ((local - clamped).LengthSquared() > Epsilon) return PointPoint(onSegment, box.Centre + box.FromLocal(clamped));
+        if ((local - clamped).LengthSquared() > Epsilon) return OutsideBox(onSegment, local, clamped, box);
 
         return SegmentInBox(from, to, box, t);
     }

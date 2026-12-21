@@ -110,7 +110,7 @@ public sealed class PhysicsSpace
     private int _stepping;
     private int _call;
 
-    internal float Seconds;
+    internal double Seconds;
     internal ShapeTable Table = ShapeTable.Empty;
 
     internal BodyEntry[] Bodies = [];
@@ -162,7 +162,7 @@ public sealed class PhysicsSpace
         try
         {
             _phase = Phase.None;
-            Seconds = (float)seconds;
+            Seconds = seconds;
             Table = Shapes.Table;
 
             Counter = 0;
@@ -242,7 +242,9 @@ public sealed class PhysicsSpace
 
     /// <summary>
     /// Finds the closest rigid or immovable body along <paramref name="ray"/> (physics spec C14); of two at the same distance, the one with the lower index
-    /// entry, every time. Particles are not seen, and a body destroyed since the step is skipped.
+    /// entry, every time. Particles are not seen, and a body destroyed since the step is skipped. The ray is tested against each body only along the stretch within the body's reach, in
+    /// doubles, so a hit is as precise far along a long ray as near its start: within the touching tolerance of a body that size. The distance is a float,
+    /// so far along a long ray it is only as precise as a float of that size; the hit's point, in doubles, is not.
     /// <para>
     /// Bodies stand where the most recent <see cref="StepBodies{TWorld}"/> left them, so the answers hold from the end of one <see cref="StepBodies{TWorld}"/>
     /// until the next one starts. The particle phases do not move bodies, so the answers are the same before and after them. A body that game code moves or
@@ -266,23 +268,24 @@ public sealed class PhysicsSpace
         if (!(float.IsFinite(ray.Radius) && ray.Radius >= 0)) throw new ArgumentException("The ray's radius is not a finite number of at least zero.", nameof(ray));
         EnsureQueryable(nameof(RayCast));
 
-        Vector3 path = ray.Direction * ray.Length;
-        var cast = new BodyCast(this, ray.OriginX, ray.OriginY, ray.OriginZ, Vector3.Zero, path, 0, 1, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
-        BodyTree.QueryRay(ray.OriginX, ray.OriginY, ray.OriginZ, path.X, path.Y, path.Z, ray.Radius, 1, ref cast);
+        var origin = new Double3(ray.OriginX, ray.OriginY, ray.OriginZ);
+        Double3 path = Double3.Of(ray.Direction) * ray.Length;
+        var cast = new BodyCast(this, origin, path, 0, 1, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
+        BodyTree.QueryRay(origin.X, origin.Y, origin.Z, path.X, path.Y, path.Z, ray.Radius, 1, ref cast);
         if (!cast.Found)
         {
             hit = default;
             return false;
         }
 
-        Vector3 along = path * cast.Hit.Time + cast.Hit.Point;
+        Double3 point = origin + path * cast.Time + cast.Hit.Point;
         hit = new RayHit
         {
             Entity = Bodies[cast.Entry].Entity,
-            Distance = cast.Hit.Time * ray.Length,
-            PointX = ray.OriginX + along.X,
-            PointY = ray.OriginY + along.Y,
-            PointZ = ray.OriginZ + along.Z,
+            Distance = (float)(cast.Time * ray.Length),
+            PointX = point.X,
+            PointY = point.Y,
+            PointZ = point.Z,
             NormalX = -cast.Hit.Normal.X,
             NormalY = -cast.Hit.Normal.Y,
             NormalZ = -cast.Hit.Normal.Z,
@@ -533,7 +536,7 @@ public sealed class PhysicsSpace
 
         // Every body with a contact goes on with its new velocity for the rest of the tick. All second legs are placed, and the index grown to hold them,
         // before any is swept, so each sweep sees where every other body is going.
-        float seconds = Seconds;
+        float seconds = (float)Seconds;
         Span<int> touched = _touched.AsSpan(0, _touchedCount);
         touched.Sort();
         foreach (int entry in touched)
@@ -705,15 +708,16 @@ public sealed class PhysicsSpace
 
 /// <summary>
 /// The search of one ray, or one leg of a particle's tick, through the body index. It keeps the first hit, as <see cref="HitOrder"/> orders them. A leg runs
-/// from <paramref name="from"/>, relative to the origin, along <paramref name="path"/>, over the part of the tick from <paramref name="startTime"/> to
-/// <paramref name="endTime"/>; a hit's time is the fraction of the leg.
+/// from <paramref name="start"/>, in world metres, along <paramref name="path"/>, over the part of the tick from <paramref name="startTime"/> to
+/// <paramref name="endTime"/>; a hit's <see cref="Time"/> is the fraction of the leg, and its point is relative to where the leg is at that time.
 /// </summary>
-internal struct BodyCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 from, Vector3 path, float startTime, float endTime, float radius,
-    uint layers, uint mask, uint group, bool moving) : IRayVisitor
+internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float startTime, float endTime, float radius, uint layers, uint mask, uint group, bool moving)
+    : IRayVisitor
 {
     public bool Found;
     public int Entry;
     public SweepHit Hit;
+    public double Time;
 
     /// <summary>
     /// A particle (<paramref name="moving"/>) meets each body where the body is at each moment of the leg, turned as it was when the tick began, and both
@@ -723,77 +727,110 @@ internal struct BodyCast(PhysicsSpace space, double originX, double originY, dou
     {
         ref readonly BodyEntry body = ref space.Bodies[item];
         SweepHit hit;
-        ShapeTable table = space.Table;
+        double time;
         if (moving)
         {
             if (!CollisionFilter.Allows(layers, mask, group, body.Layers, body.Mask, body.Group)) return latest;
-            if (!SweepPieces(body, (float)latest, out hit)) return latest;
+            if (!SweepPieces(body, latest, out hit, out time)) return latest;
         }
         else
         {
             if (!CollisionFilter.Sees(mask, group, body.Layers, body.Group)) return latest;
-            var offset = new Vector3((float)(body.StartX + body.Path.X - originX), (float)(body.StartY + body.Path.Y - originY), (float)(body.StartZ + body.Path.Z - originZ));
-            if (!ShapeMath.SweepBall(table, radius, table.Shapes[body.Shape], body.EndRotation, offset, -path, (float)latest, out hit)) return latest;
+            Double3 position = new Double3(body.StartX, body.StartY, body.StartZ) + body.Path;
+            if (!SweepPiece(body, body.EndRotation, start - position, path, latest, out hit, out time)) return latest;
         }
 
-        if (Found && !HitOrder.IsBetter(hit, item, Hit, Entry)) return latest;
+        if (Found && !HitOrder.IsBetter(time, hit.Depth, item, Time, Hit.Depth, Entry)) return latest;
         if (!body.Entity.IsAlive) return latest;
-        (Found, Entry, Hit) = (true, item, hit);
-        return hit.Time;
+        (Found, Entry, Hit, Time) = (true, item, hit, time);
+        return time;
     }
 
     /// <summary>
     /// Sweeps the leg against a body in the pieces of the tick in which the body moves in a straight line: its first path, its second leg after a contact,
     /// and standing still once a second-leg hit stopped it. The first piece with a hit has the earliest.
     /// </summary>
-    private readonly bool SweepPieces(in BodyEntry body, float latest, out SweepHit hit)
+    private readonly bool SweepPieces(in BodyEntry body, double latest, out SweepHit hit, out double time)
     {
-        ShapeTable table = space.Table;
-        float span = endTime - startTime, latestTime = startTime + latest * span;
-        var start = new Vector3((float)(body.StartX - originX), (float)(body.StartY - originY), (float)(body.StartZ - originZ));
+        double span = endTime - startTime, latestTime = startTime + latest * span;
+        var bodyStart = new Double3(body.StartX, body.StartY, body.StartZ);
         for (float pieceStart = startTime; pieceStart < endTime && pieceStart <= latestTime;)
         {
             float pieceEnd = endTime;
             if (body.ContactTime > pieceStart && body.ContactTime < pieceEnd) pieceEnd = body.ContactTime;
             if (body.StopTime > pieceStart && body.StopTime < pieceEnd) pieceEnd = body.StopTime;
 
-            float length = pieceEnd - pieceStart;
+            double from = (pieceStart - startTime) / span, to = (pieceEnd - startTime) / span;
             Vector3 bodyAt = body.OffsetAt(pieceStart);
-            Vector3 offset = start + bodyAt - (from + path * ((pieceStart - startTime) / span));
-            Vector3 motion = body.OffsetAt(pieceEnd) - bodyAt - path * (length / span);
-            float pieceLatest = MathF.Min(1, (latestTime - pieceStart) / length);
-            if (ShapeMath.SweepBall(table, radius, table.Shapes[body.Shape], body.StartRotation, offset, motion, pieceLatest, out hit))
+            Double3 relativeStart = start + path * from - (bodyStart + bodyAt);
+            Double3 relativeMotion = path * (to - from) - (body.OffsetAt(pieceEnd) - bodyAt);
+            if (SweepPiece(body, body.StartRotation, relativeStart, relativeMotion, Math.Min(1, (latest - from) / (to - from)), out hit, out double pieceTime))
             {
-                hit.Time = (pieceStart - startTime + hit.Time * length) / span;
+                time = from + pieceTime * (to - from);
                 return true;
             }
 
             pieceStart = pieceEnd;
         }
 
-        hit = default;
+        (hit, time) = (default, 0);
         return false;
+    }
+
+    /// <summary>
+    /// Sweeps a stretch over which the leg moves by <paramref name="motion"/> relative to the body, starting at <paramref name="relativeStart"/> from its
+    /// origin. Only the part within the body's reach is swept, in floats from where it begins, so the sweep's tolerance is that of the body's own size; the
+    /// hit's time comes back as the fraction of the whole stretch.
+    /// </summary>
+    private readonly bool SweepPiece(in BodyEntry body, Quaternion rotation, Double3 relativeStart, Double3 motion, double latest, out SweepHit hit, out double time)
+    {
+        ShapeTable table = space.Table;
+        ref readonly ShapeData shape = ref table.Shapes[body.Shape];
+        if (!Reach.Clip(relativeStart, motion, Reach.Of(shape.BoundRadius, radius), out double from, out double to) || from > latest)
+        {
+            (hit, time) = (default, 0);
+            return false;
+        }
+
+        Vector3 offset = (relativeStart + motion * from).ToVector3(), stretch = (motion * (to - from)).ToVector3();
+        if (!ShapeMath.SweepBall(table, radius, shape, rotation, -offset, -stretch, Reach.Latest(from, to, latest), out hit))
+        {
+            time = 0;
+            return false;
+        }
+
+        time = from + hit.Time * (to - from);
+        return time <= latest;
     }
 }
 
-/// <summary>The search of one interceptor along its path through the particles that stand still for it. It keeps the first hit, as <see cref="HitOrder"/> orders them.</summary>
-internal struct TargetCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 from, Vector3 path, float radius, uint layers, uint mask, uint group)
-    : IRayVisitor
+/// <summary>
+/// The search of one interceptor's leg through the particles that stand still for it, as <see cref="BodyCast"/> searches the bodies. It keeps the first hit,
+/// as <see cref="HitOrder"/> orders them.
+/// </summary>
+internal struct TargetCast(PhysicsSpace space, Double3 start, Double3 path, float radius, uint layers, uint mask, uint group) : IRayVisitor
 {
     public bool Found;
     public int Entry;
     public SweepHit Hit;
+    public double Time;
 
     public double Visit(int item, double latest)
     {
         ref readonly TargetEntry target = ref space.Targets[item];
         if (!CollisionFilter.Allows(layers, mask, group, target.Layers, target.Mask, target.Group)) return latest;
-        var offset = new Vector3((float)(target.X - originX), (float)(target.Y - originY), (float)(target.Z - originZ)) - from;
-        if (!PrimitiveMath.Sweep(WorldPrimitive.Ball(Vector3.Zero, radius), WorldPrimitive.Ball(offset, target.Radius), -path, (float)latest, out SweepHit hit)) return latest;
-        if (Found && !HitOrder.IsBetter(hit, item, Hit, Entry)) return latest;
+        Double3 relativeStart = start - new Double3(target.X, target.Y, target.Z);
+        if (!Reach.Clip(relativeStart, path, Reach.Of(target.Radius, radius), out double from, out double to) || from > latest) return latest;
+
+        Vector3 offset = (relativeStart + path * from).ToVector3(), stretch = (path * (to - from)).ToVector3();
+        if (!PrimitiveMath.Sweep(WorldPrimitive.Ball(Vector3.Zero, radius), WorldPrimitive.Ball(-offset, target.Radius), -stretch, Reach.Latest(from, to, latest), out SweepHit hit))
+            return latest;
+        double time = from + hit.Time * (to - from);
+        if (time > latest) return latest;
+        if (Found && !HitOrder.IsBetter(time, hit.Depth, item, Time, Hit.Depth, Entry)) return latest;
         if (!target.Entity.IsAlive) return latest;
-        (Found, Entry, Hit) = (true, item, hit);
-        return hit.Time;
+        (Found, Entry, Hit, Time) = (true, item, hit, time);
+        return time;
     }
 }
 

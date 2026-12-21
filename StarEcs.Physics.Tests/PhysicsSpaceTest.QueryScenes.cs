@@ -24,12 +24,8 @@ public partial class PhysicsSpaceTest
                 {
                     string what = $"seed {seed}, {kind} ray {ray}";
                     bool found = space.RayCast(ray, out RayHit hit);
-                    (bool bruteFound, int entry, SweepHit bruteHit) = QueryScene.BruteRay(space, ray);
-                    Assert.AreEqual(bruteFound, found, what);
-                    if (!found) continue;
-                    hits++;
-                    Assert.AreEqual(space.Bodies[entry].Entity, hit.Entity, what);
-                    Assert.AreEqual(bruteHit.Time * ray.Length, hit.Distance, 1e-6f * MathF.Max(1, hit.Distance), what);
+                    QueryScene.AssertMatchesBruteForce(space, ray, found, hit, what);
+                    if (found) hits++;
                 }
 
                 Assert.IsGreaterThan(scene.Rays.Count / 4, hits, $"seed {seed}: most targeted rays hit something");
@@ -196,34 +192,99 @@ file sealed class QueryScene
                 // Along an axis in either sign, so every zero component of the direction carries a sign, and from outside the whole index.
                 Vector3 axis = random.Next(3) switch { 0 => Vector3.UnitX, 1 => Vector3.UnitY, _ => Vector3.UnitZ } * (random.Next(2) == 0 ? 1 : -1);
                 Rays.Add((MakeRay(Offset(position, -axis * (float)(size * 3)), axis, (float)(size * 6), 0, mask, group), "axis-parallel"));
-                // The stop tolerance grows with the ray's reach (physics spec C11): 1.2 km for a ray from 3e9 m away, within which a small body may be
-                // counted as touched by the sweep but culled by the index's exact bounds. So the ray from outside is aimed at the centre of a body large
-                // enough that it is clearly hit, and the other points away from everything.
-                (Vector3D large, _) = Body(random, minimumSize: 1e4);
-                Vector3D beyond = Offset(large, outward * 3e9f);
-                Rays.Add((MakeRay(beyond, -outward, 6e9f, 0, mask, group), "from outside the index"));
+                // From outside the whole index: from 1e10 m away straight at a body, and from 6e9 m away passing three sizes beside one.
+                Vector3D beyond = Offset(position, outward * 1e10f);
+                Rays.Add((MakeRay(beyond, -outward, 2e10f, 0, mask, group), "from outside the index"));
+                Vector3D aside = Offset(Offset(position, outward * 3e9f), Square(outward) * (float)(size * 3));
+                Rays.Add((MakeRay(aside, -outward, 6e9f, 0, mask, group), "from outside the index, passing beside"));
                 Rays.Add((MakeRay(beyond, outward, 6e9f, 0, mask, group), "from outside the index, pointing away"));
                 break;
         }
     }
 
-    public static (bool Found, int Entry, SweepHit Hit) BruteRay(PhysicsSpace space, Ray ray)
+    /// <summary>The entry of the first body the ray touches and how far along it, or -1, from the reference in doubles over every body.</summary>
+    /// <summary>
+    /// Checks a cast against the reference in doubles over every body. A ray that starts inside a body, or touching it and moving in, hits at zero the body it
+    /// is deepest in. Otherwise the cast finds the first body it touches: within the touching band of its surface, never past a surface that the ray reaches,
+    /// and never beyond the first such surface. A ray that comes within the band of a body without reaching its surface may hit it or pass it by: both are
+    /// within the tolerance.
+    /// </summary>
+    public static void AssertMatchesBruteForce(PhysicsSpace space, Ray ray, bool found, in RayHit hit, string what)
     {
-        ShapeTable table = space.Table;
-        Vector3 path = ray.Direction * ray.Length;
-        (bool found, int best, SweepHit bestHit) = (false, -1, default);
+        List<Touch> touches = BruteRay(space, ray);
+        if (touches.Where(touch => touch.Along == 0).OrderByDescending(touch => touch.Depth).ThenBy(touch => touch.Entry).Select(touch => (Touch?)touch).FirstOrDefault()
+            is { } inside)
+        {
+            Assert.IsTrue(found, $"{what}: it starts in body {inside.Entry}");
+            Assert.AreEqual(space.Bodies[inside.Entry].Entity, hit.Entity, $"{what}: the body it is deepest in");
+            Assert.AreEqual(0f, hit.Distance, what);
+            return;
+        }
+
+        double firstSurface = touches.Select(touch => touch.Surface ?? double.PositiveInfinity).DefaultIfEmpty(double.PositiveInfinity).Min();
+        if (!found)
+        {
+            Assert.IsTrue(double.IsPositiveInfinity(firstSurface), $"{what}: it reaches a surface {firstSurface} along it");
+            return;
+        }
+
+        Entity entity = hit.Entity;
+        Touch touched = touches.SingleOrDefault(touch => space.Bodies[touch.Entry].Entity == entity);
+        Assert.AreEqual(entity, space.Bodies[touched.Entry].Entity, $"{what}: it comes within the band of the body it hit");
+        double centreAlong = AssertTouching(space, touched.Entry, ray, hit, what);
+        Assert.IsLessThanOrEqualTo(firstSurface + 2 * Band(space, space.Bodies[touched.Entry], ray), centreAlong, $"{what}: no later than the first surface at {firstSurface}");
+    }
+
+    /// <summary>Every body the ray comes within the touching band of: where it does, where it reaches the surface if it does, and how deep it starts.</summary>
+    private static List<Touch> BruteRay(PhysicsSpace space, Ray ray)
+    {
+        var origin = new Vector3D(ray.OriginX, ray.OriginY, ray.OriginZ);
+        Vector3D direction = DoubleGeometry.Of(ray.Direction);
+        var touches = new List<Touch>();
         for (int index = 0; index < space.BodyCount; index++)
         {
             ref readonly BodyEntry body = ref space.Bodies[index];
             if (!CollisionFilter.Sees(ray.Mask, ray.Group, body.Layers, body.Group) || !body.Entity.IsAlive) continue;
-            var offset = new Vector3((float)(body.StartX + body.Path.X - ray.OriginX), (float)(body.StartY + body.Path.Y - ray.OriginY), (float)(body.StartZ + body.Path.Z - ray.OriginZ));
-            if (!ShapeMath.SweepBall(table, ray.Radius, table.Shapes[body.Shape], body.EndRotation, offset, -path, 1, out SweepHit hit)) continue;
-            if (found && !HitOrder.IsBetter(hit, index, bestHit, best)) continue;
-            (found, best, bestHit) = (true, index, hit);
+            double bound = space.Table.Shapes[body.Shape].BoundRadius, band = Band(space, body, ray);
+            var position = new Vector3D(body.StartX + body.Path.X, body.StartY + body.Path.Y, body.StartZ + body.Path.Z);
+            double nearest = Math.Clamp(DoubleGeometry.Along(position, origin, direction), 0, ray.Length);
+            Vector3D gap = DoubleGeometry.Minus(position, DoubleGeometry.At(origin, direction, nearest));
+            if (Math.Sqrt(DoubleGeometry.Dot(gap, gap)) > bound + ray.Radius + 1) continue;
+            if (DoubleGeometry.Enter(space, body, origin, direction, ray.Length, ray.Radius, band) is not { } along) continue;
+
+            double? surface = DoubleGeometry.Enter(space, body, origin, direction, ray.Length, ray.Radius, band, level: 0);
+            double depth = along == 0 ? Math.Max(-DoubleGeometry.DistanceAlong(space, body, origin, direction, 0, ray.Radius), 0) : 0;
+            touches.Add(new Touch(index, along, surface, depth));
         }
 
-        return (found, best, bestHit);
+        return touches;
     }
+
+    /// <summary>
+    /// The ray's ball at the hit, found from the hit's point and normal, is on the ray, touches the body's surface within the band and has not passed the
+    /// surface, which advancement never does; its distance is the hit's. Returns how far along the ray the ball is.
+    /// </summary>
+    private static double AssertTouching(PhysicsSpace space, int entry, Ray ray, in RayHit hit, string what)
+    {
+        ref readonly BodyEntry body = ref space.Bodies[entry];
+        double band = Band(space, body, ray), allowed = 2 * band;
+        var origin = new Vector3D(ray.OriginX, ray.OriginY, ray.OriginZ);
+        Vector3D direction = DoubleGeometry.Of(ray.Direction);
+        var centre = new Vector3D(hit.PointX + hit.NormalX * ray.Radius, hit.PointY + hit.NormalY * ray.Radius, hit.PointZ + hit.NormalZ * ray.Radius);
+        double centreAlong = DoubleGeometry.Along(centre, origin, direction);
+        Assert.AreEqual(0, DoubleGeometry.FromLine(centre, origin, direction), allowed, $"{what}: the ball is on the ray");
+        Assert.AreEqual(0, DoubleGeometry.DistanceAlong(space, body, origin, direction, centreAlong, ray.Radius), allowed, $"{what}: the ball touches the surface");
+        if (DoubleGeometry.Enter(space, body, origin, direction, ray.Length, ray.Radius, band, level: 0) is { } surface)
+            Assert.IsLessThanOrEqualTo(surface + allowed, centreAlong, $"{what}: no later than the surface at {surface}");
+        Assert.AreEqual(centreAlong, hit.Distance, allowed + 2 * (MathF.BitIncrement(hit.Distance) - hit.Distance), $"{what}: the distance is the ball's");
+        return centreAlong;
+    }
+
+    private readonly record struct Touch(int Entry, double Along, double? Surface, double Depth);
+
+    /// <summary>How near a surface counts as touching: the casts' tolerance for a ball of the ray's radius against the body's primitives, at their own scale.</summary>
+    private static double Band(PhysicsSpace space, in BodyEntry body, Ray ray) =>
+        Math.Max(0.01, 0.001 * ray.Radius) + 1e-6 * (space.Table.Shapes[body.Shape].BoundRadius + ray.Radius);
 
     public static Dictionary<Entity, float> BruteRange(PhysicsSpace space, RangeQuery query)
     {
@@ -241,14 +302,7 @@ file sealed class QueryScene
         return found;
     }
 
-    private (Vector3D Position, double Size) Body(Random random, double minimumSize = 0)
-    {
-        while (true)
-        {
-            (Vector3D Position, double Size) body = _bodies[random.Next(_bodies.Count)];
-            if (body.Size >= minimumSize) return body;
-        }
-    }
+    private (Vector3D Position, double Size) Body(Random random) => _bodies[random.Next(_bodies.Count)];
 
     private static int RandomShape(PhysicsSpace space, Random random, float size) => random.Next(4) switch
     {
@@ -263,6 +317,8 @@ file sealed class QueryScene
         new(origin.X, origin.Y, origin.Z, Vector3.Normalize(direction), length, radius, mask, group);
 
     private static Vector3D Offset(Vector3D position, Vector3 by) => new(position.X + by.X, position.Y + by.Y, position.Z + by.Z);
+
+    private static Vector3 Square(Vector3 direction) => Vector3.Normalize(Vector3.Cross(direction, MathF.Abs(direction.X) < 0.5f ? Vector3.UnitX : Vector3.UnitY));
 
     private static double Spread(Random random) => (random.NextDouble() - 0.5) * 2e5;
 
