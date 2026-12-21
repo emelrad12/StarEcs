@@ -379,8 +379,9 @@ internal static class ArchetypeTable<TMember, TEntry> where TMember : struct whe
     internal static TEntry? Find(int worldId, int archetypeId)
     {
         Table table = Volatile.Read(ref _table);
-        int index = worldId * table.ArchetypeCount + archetypeId;
-        return (uint)index < (uint)table.Entries.Length ? table.Entries[index] : null;
+        if (worldId < 0 || (uint)archetypeId >= (uint)table.ArchetypeCount) return null;
+        long index = (long)worldId * table.ArchetypeCount + archetypeId;
+        return (ulong)index < (ulong)table.Entries.Length ? table.Entries[(int)index] : null;
     }
 
     /// <summary>Marks the archetype as having the member when a world's storage is created. A schema with different counts gets a new table, which only happens while no world is active.</summary>

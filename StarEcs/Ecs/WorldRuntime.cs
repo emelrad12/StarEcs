@@ -34,6 +34,8 @@ internal abstract class WorldRuntime
             if ((uint)worldId < (uint)_active.Length) Volatile.Write(ref _active[worldId], null);
     }
 
+    internal abstract void ThrowIfInactive();
+
     internal abstract bool IsAlive(int archetypeId, int slot, uint generation);
 
     internal abstract void DestroyDirect(int archetypeId, int slot, uint generation);
@@ -43,6 +45,8 @@ internal abstract class WorldRuntime
 
 internal sealed class WorldRuntime<TWorld> : WorldRuntime where TWorld : struct, IWorld
 {
+    internal override void ThrowIfInactive() => WorldState<TWorld>.ThrowIfInactive();
+
     internal override bool IsAlive(int archetypeId, int slot, uint generation)
     {
         WorldState<TWorld>.ThrowIfInactive();

@@ -32,8 +32,24 @@ internal sealed unsafe class UpdateTick : IDisposable
         _predecessorCounts = plan.PredecessorCounts;
         _successors = plan.Successors;
         _methods = new UpdateMethod[callbacks.Length][];
-        for (int stage = 0; stage < callbacks.Length; stage++)
-            _methods[stage] = Array.ConvertAll(callbacks[stage], callback => new UpdateMethod(this, stage, callback));
+        try
+        {
+            for (int stage = 0; stage < callbacks.Length; stage++)
+            {
+                Action<UpdateContext>[] stageCallbacks = callbacks[stage];
+                var stageMethods = new UpdateMethod[stageCallbacks.Length];
+                _methods[stage] = stageMethods;
+                for (int index = 0; index < stageCallbacks.Length; index++)
+                {
+                    stageMethods[index] = new UpdateMethod(this, stage, stageCallbacks[index]);
+                }
+            }
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
 
         _remaining = new int[_predecessorCounts.Length];
         _methodsLeft = new int[callbacks.Length];
@@ -132,8 +148,11 @@ internal sealed unsafe class UpdateTick : IDisposable
     /// <summary>Frees every method's handle. The runtime calls this once, when no tick is running.</summary>
     public void Dispose()
     {
-        foreach (UpdateMethod[] stage in _methods)
-            foreach (UpdateMethod method in stage) method.Free();
+        foreach (UpdateMethod?[]? stage in _methods)
+        {
+            if (stage is null) continue;
+            foreach (UpdateMethod? method in stage) method?.Free();
+        }
     }
 
     /// <summary>Pushes a failure with one compare-exchange, then stops methods that have not started yet (D3).</summary>
@@ -151,6 +170,7 @@ internal sealed unsafe class UpdateTick : IDisposable
 internal sealed class UpdateMethod
 {
     private readonly UpdateTick _tick;
+    private nint _handle;
 
     internal UpdateMethod(UpdateTick tick, int stage, Action<UpdateContext> callback)
     {
@@ -158,7 +178,7 @@ internal sealed class UpdateMethod
         Stage = stage;
         Callback = callback;
         ProfilerName = SchedulerProfiler.RegisterName($"{callback.Method.DeclaringType?.Name}.{callback.Method.Name}");
-        Handle = GCHandle.ToIntPtr(GCHandle.Alloc(this));
+        _handle = GCHandle.ToIntPtr(GCHandle.Alloc(this));
     }
 
     internal int Stage { get; }
@@ -168,7 +188,7 @@ internal sealed class UpdateMethod
     /// <summary>The method's profiler name, <c>Manager.Method</c> (scheduler profiler spec D2).</summary>
     internal ProfilerName ProfilerName { get; }
 
-    internal nint Handle { get; }
+    internal nint Handle => _handle;
 
     /// <summary>Runs the method whose <see cref="Handle"/> is <paramref name="context"/>, and the chain it readies, on a scheduler thread.</summary>
     internal static void Run(nint context)
@@ -177,5 +197,9 @@ internal sealed class UpdateMethod
         method._tick.RunFrom(method);
     }
 
-    internal void Free() => GCHandle.FromIntPtr(Handle).Free();
+    internal void Free()
+    {
+        nint handle = Interlocked.Exchange(ref _handle, 0);
+        if (handle != 0) GCHandle.FromIntPtr(handle).Free();
+    }
 }

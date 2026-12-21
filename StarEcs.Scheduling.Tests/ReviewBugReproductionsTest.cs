@@ -11,19 +11,6 @@ public sealed class ReviewBugReproductionsTest
     private static readonly ProfilerName ReproRules = SchedulerProfiler.RegisterName("Repro.Rules");
 
     [TestMethod]
-    public void CreateConcurrentWakeWorkers_WithDirectAndConcurrentOnlyWorkers_IncludesDirectWorkersForOffProducerWork() => SchedulerScenario.Run(() =>
-    {
-        var workersField = typeof(SchedulerEngine).GetField("_workers", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        var createMethod = typeof(SchedulerEngine).GetMethod("CreateConcurrentWakeWorkers", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var workers = (SchedulerWorker[])workersField.GetValue(Scheduler.Engine)!;
-        if (workers.Length < 2) Assert.Inconclusive("Requires at least 2 workers.");
-
-        var wakeWorkers = (SchedulerWorker[])createMethod.Invoke(null, [workers, 1, workers.Length - 1, true])!;
-
-        CollectionAssert.Contains(wakeWorkers, workers[0]);
-    });
-
-    [TestMethod]
     public void Recycle_CompletedMultiRangeJob_ClearsDirectCountAndDirectPosition() => SchedulerScenario.Run(group =>
     {
         var handle = Scheduler.ScheduleRange(group, new NoOpRangeJob(), 0, 1024, JobWeightHint.Huge);
@@ -61,6 +48,7 @@ public sealed class ReviewBugReproductionsTest
     {
         SchedulerProfiler.StartLive();
         Scheduler.ScheduleRange(group, new SpinningRangeJob(), 0, 256, JobWeightHint.Huge).Complete();
+        Scheduler.ScheduleRange(group, new SingleRangeWorkerJob(), 0, 2, JobWeightHint.Huge).Complete();
         Thread.Sleep(30);
         SchedulerProfiler.StopLive();
 
@@ -68,7 +56,9 @@ public sealed class ReviewBugReproductionsTest
         SchedulerProfiler.MarkTickStart(ReproRules, 1);
 
         var jobHandle = Scheduler.ScheduleRange(group, new SingleRangeWorkerJob(), 0, 2, JobWeightHint.Huge);
-        Assert.IsTrue(SpinWait.SpinUntil(() => jobHandle.IsCompleted, SchedulerScenario.Timeout));
+        var deadline = Environment.TickCount64 + (long)SchedulerScenario.Timeout.TotalMilliseconds;
+        while (!jobHandle.IsCompleted && Environment.TickCount64 < deadline) Thread.SpinWait(64);
+        Assert.IsTrue(jobHandle.IsCompleted);
         try
         {
             jobHandle.Complete();

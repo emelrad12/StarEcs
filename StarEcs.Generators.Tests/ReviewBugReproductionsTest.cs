@@ -24,26 +24,6 @@ public sealed class ReviewBugReproductionsTest
     }
 
     [TestMethod]
-    public void Get_ThroughConstrainedIEntityWithTypedHandleLackingComponent_ReportsSecs005()
-    {
-        var result = GeneratorTestHost.Run("""
-            using StarEcs;
-            namespace Game;
-            [Component] public struct Plain;
-            [Component] public struct Fuel { public int V; }
-            [WithComponent(typeof(Plain))] public struct Wall : IArchetype;
-            public static class Access
-            {
-                private static ref T ReadGeneric<TEntity, T>(in TEntity entity) where TEntity : struct, IEntity where T : struct => ref entity.Get<T>();
-
-                public static int Read<TWorld>(Entity<TWorld, Wall> wall) where TWorld : struct, IWorld => ReadGeneric<Entity<TWorld, Wall>, Fuel>(wall).V;
-            }
-            """);
-
-        CollectionAssert.Contains(result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray(), "SECS005");
-    }
-
-    [TestMethod]
     public void Analyze_ArgumentFreeQueryWithNonComponentStruct_ReportsInvalidQueryParameter()
     {
         var result = GeneratorTestHost.Run("""

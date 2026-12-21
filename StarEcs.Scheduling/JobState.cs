@@ -49,9 +49,10 @@ internal readonly unsafe struct JobState(ulong id)
         data.PayloadIndex = payloadIndex;
         data.NameId = JobName<TJob>.Id;
         data.RemainingRanges = 1;
+        data.DirectPosition = 0;
         data.DirectCount = 0;
         data.Execute = &ExecutePayload<TJob>;
-        data.CompletePayload = &CompletePayload<TJob>;
+        data.CompletePayload = PayloadCompletion<TJob>.Complete;
         data.ReleasePayload = &ReleasePayload<TJob>;
         data.Group = group;
         var generation = (uint)(Volatile.Read(ref data.Status) >> 32);
@@ -86,7 +87,7 @@ internal readonly unsafe struct JobState(ulong id)
 
         try
         {
-            data.CompletePayload(data.PayloadIndex);
+            if (data.CompletePayload != null) data.CompletePayload(data.PayloadIndex);
         }
         catch (Exception completionFailure)
         {
@@ -113,16 +114,19 @@ internal readonly unsafe struct JobState(ulong id)
     /// </summary>
     internal AggregateException? Complete()
     {
+        ref var data = ref Data;
+        if ((uint)(Volatile.Read(ref data.Status) >> 32) != Generation) return null;
+
         if (Scheduler.CurrentEngine is { } engine)
         {
-            ref var data = ref Data;
             engine.RunUnstartedDirectRanges(this, data.DirectPosition, data.DirectCount);
+            if ((uint)(Volatile.Read(ref data.Status) >> 32) != Generation) return null;
         }
 
-        ref var status = ref Data.Status;
+        ref var status = ref data.Status;
         var waiter = CompletionWaiter.Create();
         var profile = SchedulerProfiler.Begin();
-        var nameId = profile.IsActive ? Data.NameId : 0;
+        var nameId = profile.IsActive ? data.NameId : 0;
         var waited = false;
         try
         {
@@ -189,7 +193,8 @@ internal readonly unsafe struct JobState(ulong id)
         data.CompletePayload = null;
         data.ReleasePayload = null;
         data.PayloadIndex = 0;
-        data.NameId = 0;
+        data.DirectPosition = 0;
+        data.DirectCount = 0;
         var next = Generation + 1;
         Volatile.Write(ref data.Status, (ulong)next << 32);
         if (next != uint.MaxValue) SlotPool<JobRecord>.Return(Index);
@@ -197,15 +202,25 @@ internal readonly unsafe struct JobState(ulong id)
 
     private static void ExecutePayload<TJob>(int start, int end, int index) where TJob : struct, IRangeJob => SlotPool<TJob>.Get(index).ExecuteRange(start, end);
 
-    private static void CompletePayload<TJob>(int index) where TJob : struct
-    {
-        if (SlotPool<TJob>.Get(index) is IDisposable disposable) disposable.Dispose();
-    }
+    private static void CompleteDisposable<TDisposable>(int index) where TDisposable : struct, IDisposable => SlotPool<TDisposable>.Get(index).Dispose();
 
     private static void ReleasePayload<TJob>(int index) where TJob : struct
     {
         SlotPool<TJob>.Get(index) = default;
         SlotPool<TJob>.Return(index);
+    }
+
+    private static class PayloadCompletion<TJob> where TJob : struct
+    {
+        internal static readonly delegate* managed<int, void> Complete = Create();
+
+        private static delegate* managed<int, void> Create()
+        {
+            if (!typeof(IDisposable).IsAssignableFrom(typeof(TJob))) return null;
+            var method = typeof(JobState).GetMethod(nameof(CompleteDisposable), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                .MakeGenericMethod(typeof(TJob));
+            return (delegate* managed<int, void>)method.MethodHandle.GetFunctionPointer();
+        }
     }
 }
 

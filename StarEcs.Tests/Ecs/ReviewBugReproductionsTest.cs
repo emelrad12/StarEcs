@@ -165,9 +165,14 @@ public sealed class ReviewBugReproductionsTest
         {
             FieldInfo nameCountField = typeof(SchedulerProfiler).GetField("s_nameCount", BindingFlags.NonPublic | BindingFlags.Static)!;
             FieldInfo namesField = typeof(SchedulerProfiler).GetField("s_names", BindingFlags.NonPublic | BindingFlags.Static)!;
+            FieldInfo bucketsField = typeof(SchedulerProfiler).GetField("s_nameBuckets", BindingFlags.NonPublic | BindingFlags.Static)!;
             int savedNameCount = (int)nameCountField.GetValue(null)!;
             string?[] names = (string?[])namesField.GetValue(null)!;
-            var plan = new StagePlan([typeof(SampleStage)], [0, 1, 1], [[1], [2], []]);
+            Array buckets = (Array)bucketsField.GetValue(null)!;
+            Type bucketType = buckets.GetType().GetElementType()!;
+            FieldInfo bucketNameField = bucketType.GetField("Name", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            object emptyBucket = Activator.CreateInstance(bucketType)!;
+            var plan = new StagePlan([typeof(CapacityReproStage)], [0, 1, 1], [[1], [2], []]);
 
             WeakReference weak;
             nameCountField.SetValue(null, SchedulerProfiler.NameCapacity - 2);
@@ -177,9 +182,11 @@ public sealed class ReviewBugReproductionsTest
             }
             finally
             {
-                nameCountField.SetValue(null, savedNameCount);
+                ClearTemporaryBucket(buckets, bucketNameField, emptyBucket, names[SchedulerProfiler.NameCapacity - 2]);
+                ClearTemporaryBucket(buckets, bucketNameField, emptyBucket, names[SchedulerProfiler.NameCapacity - 1]);
                 Volatile.Write(ref names[SchedulerProfiler.NameCapacity - 2], null);
                 Volatile.Write(ref names[SchedulerProfiler.NameCapacity - 1], null);
+                nameCountField.SetValue(null, savedNameCount);
             }
 
             GC.Collect();
@@ -189,15 +196,37 @@ public sealed class ReviewBugReproductionsTest
             Assert.IsFalse(weak.IsAlive, "Leaked GCHandle kept UpdateMethod and its target alive.");
         }
 
+        private static void ClearTemporaryBucket(Array buckets, FieldInfo bucketNameField, object emptyBucket, string? name)
+        {
+            if (name is null) return;
+            int mask = buckets.Length - 1;
+            int start = name.GetHashCode(StringComparison.Ordinal) & mask;
+            for (int probe = 0; probe < buckets.Length; probe++)
+            {
+                int slot = (start + probe) & mask;
+                object bucket = buckets.GetValue(slot)!;
+                string? candidate = (string?)bucketNameField.GetValue(bucket);
+                if (candidate is null) return;
+                if (string.Equals(candidate, name, StringComparison.Ordinal))
+                {
+                    buckets.SetValue(emptyBucket, slot);
+                    return;
+                }
+            }
+        }
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static WeakReference ConstructFailingUpdateTickAndReturnWeakTarget(StagePlan plan)
         {
             var tracker = new object();
-            Action<UpdateContext> callback = _ => GC.KeepAlive(tracker);
-            Action<UpdateContext>[][] callbacks = [[callback, callback]];
+            Action<UpdateContext> first = _ => GC.KeepAlive(tracker);
+            Action<UpdateContext> second = _ => GC.KeepAlive(tracker);
+            Action<UpdateContext>[][] callbacks = [[first, second]];
             Assert.ThrowsExactly<InvalidOperationException>(() => _ = new UpdateTick(plan, callbacks, default));
             return new WeakReference(tracker);
         }
+
+        private sealed class CapacityReproStage;
     }
 
     private sealed class SampleStage;
