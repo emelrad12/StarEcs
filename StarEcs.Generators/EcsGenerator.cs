@@ -127,8 +127,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
             if (!query.HasSingleArchetype) visitorArguments.Add("__starEcsArchetypeId");
         }
 
-        visitorArguments.AddRange(components.Select(component => (component.IsColumnar ? "global::StarEcs.GeneratedColumns.GetColumns<TWorld, " : "global::StarEcs.GeneratedQuery.GetComponents<TWorld, ") +
-            archetype + ", " + component.Type + ">()"));
+        visitorArguments.AddRange(components.Select(component =>
+            (component.IsColumnar ? "global::StarEcs.GeneratedColumns.GetColumns<TWorld, " : "global::StarEcs.GeneratedQuery.GetComponents<TWorld, ") + archetype + ", " + component.Type + ">()"));
         visitorArguments.AddRange(uniforms.Select(static (_, index) => "_uniform" + index));
         AppendLine(source, indent, "var __starEcsVisitor = new " + VisitorName(query) + "<TWorld>(" + string.Join(", ", visitorArguments) + ");");
         AppendLine(source, indent, query.IsVectorized ? "global::StarEcs.GeneratedQuery.WalkBatches(" : "global::StarEcs.GeneratedQuery.WalkSlots(");

@@ -25,12 +25,12 @@ public sealed class JobNamesTest
     }
 
     [TestMethod]
-    public void RegisterName_SameTextTwice_ReturnsDistinctIncreasingIds()
+    public void RegisterName_SameTextTwice_ReturnsTheSameId()
     {
         var first = SchedulerProfiler.RegisterName("Twice");
         var second = SchedulerProfiler.RegisterName("Twice");
 
-        Assert.IsGreaterThan(first.Id, second.Id);
+        Assert.AreEqual(first, second);
     }
 
     [JobName("Manager.Method")]

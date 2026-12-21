@@ -60,19 +60,14 @@ public readonly ref struct QueryBatch
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector256<T> LaneMask<T>(int index) where T : unmanaged
     {
-        var lanes = Vector256<T>.Count;
-        if ((uint)index >= (uint)Length || (index & (lanes - 1)) != 0) ThrowBadLaneIndex(index, lanes, Length);
+        ColumnLanes.Check<T>(index, Length);
         return LaneMasks.Create<T>(_mask, index);
     }
 
-    // Throws live outside IsSelected and LaneMask, so they stay small enough to inline into the callback's loops.
+    // Throws live outside IsSelected so it stays small enough to inline into the callback's loops.
     [DoesNotReturn]
     private static void ThrowIndexOutsidePiece(int index, int length) =>
         throw new ArgumentOutOfRangeException(nameof(index), index, $"The piece has {length} entities.");
-
-    [DoesNotReturn]
-    private static void ThrowBadLaneIndex(int index, int lanes, int length) =>
-        throw new ArgumentOutOfRangeException(nameof(index), index, $"A lane mask starts at a multiple of {lanes} inside the piece of {length}.");
 }
 
 /// <summary>A piece of a batch for a vectorized query over several archetypes, with world handles for its entities (batched queries spec D10, D14).</summary>
@@ -108,8 +103,13 @@ public readonly ref struct QueryBatch<TWorld> where TWorld : struct, IWorld
     /// <inheritdoc cref="QueryBatch.IsSelected"/>
     public bool IsSelected(int index) => _batch.IsSelected(index);
 
-    /// <summary>The world handle of entity <paramref name="index"/> of the piece, read from its slot's current generation. Meant for matched entities.</summary>
-    public Entity<TWorld> GetEntity(int index) => new(_archetypeId, QueryBatchEntities.GetSlot(_batch, index), QueryBatchEntities.GetGeneration(_batch, _generations, index));
+    /// <summary>The world handle of entity <paramref name="index"/> of the piece, read from its slot's current generation, or none for a dead slot. Meant for matched entities.</summary>
+    public Entity<TWorld> GetEntity(int index)
+    {
+        int slot = QueryBatchEntities.GetSlot(_batch, index);
+        uint generation = Volatile.Read(ref _generations[slot]);
+        return generation == 0 ? default : new(_archetypeId, slot, generation);
+    }
 }
 
 /// <summary>A piece of a batch for a vectorized query over one archetype, with typed handles for its entities (batched queries spec D10, D14).</summary>
@@ -143,17 +143,20 @@ public readonly ref struct QueryBatch<TWorld, TArchetype> where TWorld : struct,
     /// <inheritdoc cref="QueryBatch.IsSelected"/>
     public bool IsSelected(int index) => _batch.IsSelected(index);
 
-    /// <summary>The typed handle of entity <paramref name="index"/> of the piece, read from its slot's current generation. Meant for matched entities.</summary>
-    public Entity<TWorld, TArchetype> GetEntity(int index) => new(QueryBatchEntities.GetSlot(_batch, index), QueryBatchEntities.GetGeneration(_batch, _generations, index));
+    /// <summary>The typed handle of entity <paramref name="index"/> of the piece, read from its slot's current generation, or none for a dead slot. Meant for matched entities.</summary>
+    public Entity<TWorld, TArchetype> GetEntity(int index)
+    {
+        int slot = QueryBatchEntities.GetSlot(_batch, index);
+        uint generation = Volatile.Read(ref _generations[slot]);
+        return generation == 0 ? default : new(slot, generation);
+    }
 }
 
-/// <summary>The slot and generation behind <c>GetEntity</c>, shared by the handle-carrying batches.</summary>
+/// <summary>The slot validation behind <c>GetEntity</c>, shared by the handle-carrying batches.</summary>
 internal static class QueryBatchEntities
 {
     internal static int GetSlot(QueryBatch batch, int index) =>
         (uint)index < (uint)batch.Length ? batch.FirstSlot + index : throw new ArgumentOutOfRangeException(nameof(index), index, $"The piece has {batch.Length} entities.");
-
-    internal static uint GetGeneration(QueryBatch batch, uint[] generations, int index) => Volatile.Read(ref generations[batch.FirstSlot + index]);
 }
 
 /// <summary>A vectorized query's per-piece work: the walk calls <see cref="Visit"/> for each piece with a match, specialized per visitor struct.</summary>

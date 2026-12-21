@@ -98,11 +98,16 @@ public sealed class UpdateRuntime : IDisposable
         }
     }
 
-    /// <summary>Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/>.</summary>
+    /// <summary>
+    /// Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/>,
+    /// <see cref="RequiresManagerAttribute"/> or an <see cref="UpdatesInAttribute"/> method.
+    /// </summary>
     internal static (Type[] Stages, Type[] Managers) Discover(IReadOnlyList<Assembly> assemblies) =>
         ([.. TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(IsStageAttribute), typeof(IsStageThatUpdatesBeforeAttribute), typeof(IsStageThatUpdatesInAttribute),
                 typeof(IsStageThatUpdatesAfterAttribute))],
-            [.. TypeHelper.GetAllTypesWithAttributeIn<IsManagerAttribute>(assemblies)]);
+            [.. TypeHelper.GetTypesIn(assemblies).Where(static type => type.IsDefined(typeof(IsManagerAttribute), true) || type.IsDefined(typeof(RequiresManagerAttribute), true) ||
+                type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+                    .Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
 
     /// <summary>
     /// Runs one tick of a registered profile and returns once it has finished (update runtime tick spec D2). The calling thread runs update methods itself;
