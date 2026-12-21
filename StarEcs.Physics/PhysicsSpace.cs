@@ -74,6 +74,7 @@ public sealed class PhysicsSpace
 
     private Phase _phase;
     private Type? _world;
+    private SchemaSupport _support;
     private int _stepping;
     private int _call;
 
@@ -131,14 +132,16 @@ public sealed class PhysicsSpace
             Table = Shapes.Table;
 
             Counter = 0;
-            StepQueries.CountShapedQuery<TWorld>(this).Complete();
-            ReserveBodies(Counter);
-            BodyCount = 0;
             InvalidShapeFound = 0;
-            StepQueries.MoveRigidQuery<TWorld>(this).Complete();
-            StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
+            StepQueries.CountShapedQuery<TWorld>(this).Complete();
             if (InvalidShapeFound != 0)
                 throw new InvalidOperationException($"{InvalidShapeEntity} has shape id {InvalidShapeId}, which is not registered in this space's ShapeRegistry.");
+
+            ReserveBodies(Counter);
+            BodyCount = 0;
+            StepQueries.MoveRigidQuery<TWorld>(this).Complete();
+            if (_support.AnyLinearVelocity) StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
+            else StepQueries.GatherShapedQuery<TWorld>(this).Complete();
 
             BodyTree.Build(BodyCount, BodyMinX, BodyMinY, BodyMinZ, BodyMaxX, BodyMaxY, BodyMaxZ);
             if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
@@ -163,7 +166,7 @@ public sealed class PhysicsSpace
             InterceptorCount = 0;
             InterceptorMask = 0;
             TargetCount = 0;
-            StepQueries.SurveyInterceptorsQuery<TWorld>(this).Complete();
+            if (_support.AnyInterceptor) StepQueries.SurveyInterceptorsQuery<TWorld>(this).Complete();
             if (InterceptorCount > 0)
             {
                 Counter = 0;
@@ -192,7 +195,8 @@ public sealed class PhysicsSpace
         BeginCall<TWorld>(nameof(StepParticles), _phase == Phase.Interceptors, "after StepInterceptors");
         try
         {
-            StepQueries.CastParticlesQuery<TWorld>(this).Complete();
+            if (_support.AnyInterceptor) StepQueries.CastParticlesQuery<TWorld>(this).Complete();
+            else StepQueries.CastEveryParticleQuery<TWorld>(this).Complete();
             FinishParticleContacts();
             _phase = Phase.Particles;
         }
@@ -296,7 +300,12 @@ public sealed class PhysicsSpace
         try
         {
             if (!inOrder) throw new InvalidOperationException($"{call} was called out of order: its place is {place}.");
-            _world ??= typeof(TWorld);
+            if (_world is null)
+            {
+                _support = SchemaSupport.OfSchema();
+                _world = typeof(TWorld);
+            }
+
             if (_world != typeof(TWorld)) throw new InvalidOperationException($"This space steps world {_world}; it cannot also step {typeof(TWorld)}.");
         }
         catch
@@ -553,7 +562,7 @@ public sealed class PhysicsSpace
 }
 
 /// <summary>
-/// The search of one ball along a path through the body index: a particle's move, or a public ray cast. It keeps the earliest hit.
+/// The search of one ball along a path through the body index: a particle's move, or a public ray cast. It keeps the first hit, as <see cref="HitOrder"/> orders them.
 /// </summary>
 internal struct BodyCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 path, float radius, uint layers, uint mask, uint group, bool moving) : IRayVisitor
 {
@@ -587,14 +596,14 @@ internal struct BodyCast(PhysicsSpace space, double originX, double originY, dou
 
         ShapeTable table = space.Table;
         if (!ShapeMath.SweepBall(table, radius, table.Shapes[body.Shape], rotation, offset, motion, (float)latest, out SweepHit hit)) return latest;
-        if (Found && hit.Time == Hit.Time && !(hit.Depth > Hit.Depth)) return latest;
+        if (Found && !HitOrder.IsBetter(hit, item, Hit, Entry)) return latest;
         if (!body.Entity.IsAlive) return latest;
         (Found, Entry, Hit) = (true, item, hit);
         return hit.Time;
     }
 }
 
-/// <summary>The search of one interceptor along its path through the particles that stand still for it. It keeps the earliest hit.</summary>
+/// <summary>The search of one interceptor along its path through the particles that stand still for it. It keeps the first hit, as <see cref="HitOrder"/> orders them.</summary>
 internal struct TargetCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 path, float radius, uint layers, uint mask, uint group) : IRayVisitor
 {
     public bool Found;
@@ -607,7 +616,7 @@ internal struct TargetCast(PhysicsSpace space, double originX, double originY, d
         if (!CollisionFilter.Allows(layers, mask, group, target.Layers, target.Mask, target.Group)) return latest;
         var offset = new Vector3((float)(target.X - originX), (float)(target.Y - originY), (float)(target.Z - originZ));
         if (!PrimitiveMath.Sweep(WorldPrimitive.Ball(Vector3.Zero, radius), WorldPrimitive.Ball(offset, target.Radius), -path, (float)latest, out SweepHit hit)) return latest;
-        if (Found && hit.Time == Hit.Time && !(hit.Depth > Hit.Depth)) return latest;
+        if (Found && !HitOrder.IsBetter(hit, item, Hit, Entry)) return latest;
         if (!target.Entity.IsAlive) return latest;
         (Found, Entry, Hit) = (true, item, hit);
         return hit.Time;

@@ -75,6 +75,17 @@ internal struct SweepHit
 }
 
 /// <summary>
+/// Which of two hits a search keeps: the earlier one; at the same time the deeper one; and at the same time and depth the one with the lower entry index.
+/// The last rule makes the choice independent of the order in which the index visits its items, so a search over the same entries always keeps the same hit.
+/// </summary>
+internal static class HitOrder
+{
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsBetter(in SweepHit candidate, int candidateEntry, in SweepHit best, int bestEntry) =>
+        candidate.Time < best.Time || (candidate.Time == best.Time && (candidate.Depth > best.Depth || (candidate.Depth == best.Depth && candidateEntry < bestEntry)));
+}
+
+/// <summary>
 /// Distances between primitives and swept tests of one primitive against another (physics spec C7). A sphere is a point with a radius, a capsule a segment
 /// with a radius and a box has none, so every distance is the distance between two of point, segment and box, less the radii. Those distances are exact,
 /// except between two boxes, which are tested along their separating axes.
@@ -359,13 +370,59 @@ internal static class PrimitiveMath
         Vector3 onSegment = from + (to - from) * t;
         if ((local - clamped).LengthSquared() > Epsilon) return PointPoint(onSegment, box.Centre + box.FromLocal(clamped));
 
-        // The segment passes through the box: take the middle of the part inside and push it out through its nearest face.
+        return SegmentInBox(from, to, box, t);
+    }
+
+    /// <summary>
+    /// The overlap of a segment that reaches into <paramref name="box"/>. The shortest move that frees it is along one of the separating axes of a segment and
+    /// a box, the box's three axes and the segment's direction crossed with each, so the axis of least overlap gives the depth and the normal. The point on
+    /// the segment is the end of its part inside the box that reaches farthest along the normal, or that part's middle when the normal is square to it.
+    /// </summary>
+    private static Separation SegmentInBox(Vector3 from, Vector3 to, in WorldPrimitive box, float nearest)
+    {
+        Vector3 halfSegment = (to - from) * 0.5f;
+        Vector3 between = box.Centre - (from + halfSegment);
+        float length = halfSegment.Length();
+        Vector3 direction = length > Epsilon ? halfSegment / length : Vector3.Zero;
+
+        float depth = float.PositiveInfinity;
+        Vector3 normal = box.AxisX;
+        for (int index = 0; index < 6; index++)
+        {
+            Vector3 axis = index switch
+            {
+                0 => box.AxisX,
+                1 => box.AxisY,
+                2 => box.AxisZ,
+                3 => Vector3.Cross(direction, box.AxisX),
+                4 => Vector3.Cross(direction, box.AxisY),
+                _ => Vector3.Cross(direction, box.AxisZ),
+            };
+
+            if (index >= 3)
+            {
+                float axisLength = axis.Length();
+                if (axisLength < 1e-4f) continue;
+                axis /= axisLength;
+            }
+
+            float offset = Vector3.Dot(between, axis);
+            float overlap = MathF.Abs(Vector3.Dot(halfSegment, axis)) + ProjectedRadius(box, axis) - MathF.Abs(offset);
+            if (overlap < depth) (depth, normal) = (overlap, offset < 0 ? -axis : axis);
+        }
+
+        Vector3 start = box.ToLocal(from - box.Centre), along = box.ToLocal(to - from);
         float enter = 0, leave = 1;
-        ClipToSlab(start.X, along.X, half.X, ref enter, ref leave);
-        ClipToSlab(start.Y, along.Y, half.Y, ref enter, ref leave);
-        ClipToSlab(start.Z, along.Z, half.Z, ref enter, ref leave);
-        float middle = leave >= enter ? (enter + leave) * 0.5f : t;
-        return PointBox(from + (to - from) * middle, box);
+        ClipToSlab(start.X, along.X, box.HalfExtents.X, ref enter, ref leave);
+        ClipToSlab(start.Y, along.Y, box.HalfExtents.Y, ref enter, ref leave);
+        ClipToSlab(start.Z, along.Z, box.HalfExtents.Z, ref enter, ref leave);
+        if (leave < enter) enter = leave = nearest;
+        float reach = Vector3.Dot(to - from, normal) * (leave - enter);
+        float at = MathF.Abs(reach) <= 1e-4f * MathF.Max(length, 1) ? (enter + leave) * 0.5f : reach > 0 ? leave : enter;
+
+        Vector3 onSegment = from + (to - from) * at;
+        depth = MathF.Max(depth, 0);
+        return new Separation { Distance = -depth, Normal = normal, PointA = onSegment, PointB = onSegment - normal * depth };
     }
 
     private static void AddCrossings(Span<float> times, ref int count, float start, float along, float half)
@@ -460,14 +517,14 @@ internal static class PrimitiveMath
             // to an edge direction.
             if (shallowestEdge < shallowest * 0.95f - 1e-4f) (shallowest, shallowestAxis) = (shallowestEdge, shallowestEdgeAxis);
             if (shallowest <= tolerance && -Vector3.Dot(motion, shallowestAxis) <= 0) return false;
-            hit = new SweepHit { Time = 0, Normal = shallowestAxis, Depth = shallowest, Point = BoxContact(a, b, shallowestAxis) + shallowestAxis * (shallowest * 0.5f) };
+            hit = new SweepHit { Time = 0, Normal = shallowestAxis, Depth = shallowest, Point = BoxContact(a, b, shallowestAxis, shallowest) };
             return true;
         }
 
         if (!(enter <= latest) || leave < 0 || enter < 0) return false;
         WorldPrimitive moved = b;
         moved.Centre = b.Centre + motion * enter;
-        hit = new SweepHit { Time = enter, Normal = enterAxis, Point = BoxContact(a, moved, enterAxis) };
+        hit = new SweepHit { Time = enter, Normal = enterAxis, Point = BoxContact(a, moved, enterAxis, 0) };
         return true;
     }
 
@@ -476,12 +533,13 @@ internal static class PrimitiveMath
         MathF.Abs(Vector3.Dot(box.AxisX, axis)) * box.HalfExtents.X + MathF.Abs(Vector3.Dot(box.AxisY, axis)) * box.HalfExtents.Y + MathF.Abs(Vector3.Dot(box.AxisZ, axis)) * box.HalfExtents.Z;
 
     /// <summary>
-    /// One point for the contact of two touching boxes, on the surface of <paramref name="b"/> that faces <paramref name="a"/>. Each box offers the corners
-    /// that reach farthest toward the other: one corner, an edge or a face. Two edges meet at their nearest points; otherwise the smaller feature gives the
-    /// point, kept inside the other box.
+    /// One point for the contact of two boxes that touch, or overlap by <paramref name="depth"/> along <paramref name="normal"/>: halfway between their
+    /// surfaces. Each box offers the corners that reach farthest toward the other: one corner, an edge or a face. Two edges meet at their nearest points;
+    /// otherwise the smaller feature, which reaches deepest into the other box, gives the point, moved back by half the depth; two faces give the middle of
+    /// their centres, kept inside both boxes.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Vector3 BoxContact(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal)
+    private static Vector3 BoxContact(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal, float depth)
     {
         Span<Vector3> cornersA = stackalloc Vector3[4], cornersB = stackalloc Vector3[4];
         int countA = SupportCorners(a, normal, cornersA);
@@ -489,12 +547,12 @@ internal static class PrimitiveMath
         if (countA == 2 && countB == 2)
         {
             Separation edges = SegmentSegment(cornersA[0], cornersA[1], cornersB[0], cornersB[1]);
-            return edges.PointB;
+            return (edges.PointA + edges.PointB) * 0.5f;
         }
 
         Vector3 centreA = Average(cornersA[..countA]), centreB = Average(cornersB[..countB]);
-        if (countB < countA) return centreB;
-        if (countA < countB) return centreA;
+        if (countB < countA) return centreB + normal * (depth * 0.5f);
+        if (countA < countB) return centreA - normal * (depth * 0.5f);
         return ClampToBox(ClampToBox((centreA + centreB) * 0.5f, a), b);
     }
 

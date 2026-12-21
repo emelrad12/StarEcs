@@ -1,3 +1,4 @@
+using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
@@ -107,6 +108,24 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_UnknownShapeId_ThrowsBeforeMovingAnything()
+        {
+            using WorldLifetime<StillWorld> world = Ecs.CreateWorld<StillWorld>();
+            Entity<StillWorld, TestShip> good = TestBodies.Ship<StillWorld>(_space.Shapes.Sphere(1), new Vector3D(1, 2, 3), new Vector3(10, 0, 0));
+            good.Set(new WrenchComponent { ForceX = 5, TorqueZ = 2 });
+            good.Set(new AngularVelocityComponent { Y = 1 });
+            TestBodies.Ship<StillWorld>(9);
+
+            Assert.ThrowsExactly<InvalidOperationException>(() => _space.StepBodies<StillWorld>(0.1));
+
+            Assert.AreEqual(new PositionComponent { X = 1, Y = 2, Z = 3 }, good.Read<PositionComponent>());
+            Assert.AreEqual(new RotationComponent { W = 1 }, good.Read<RotationComponent>());
+            Assert.AreEqual(new LinearVelocityComponent { X = 10 }, good.Read<LinearVelocityComponent>());
+            Assert.AreEqual(new AngularVelocityComponent { Y = 1 }, good.Read<AngularVelocityComponent>());
+            Assert.AreEqual(new WrenchComponent { ForceX = 5, TorqueZ = 2 }, good.Read<WrenchComponent>());
+        }
+
+        [TestMethod]
         public void StepBodies_AfterUnknownShapeId_NeedsAnotherStepBodiesBeforeTheParticlePhases()
         {
             using WorldLifetime<RetryWorld> world = Ecs.CreateWorld<RetryWorld>();
@@ -144,5 +163,7 @@ public partial class PhysicsSpaceTest
         private readonly struct ZeroWorld : IWorld;
 
         private readonly struct RetryWorld : IWorld;
+
+        private readonly struct StillWorld : IWorld;
     }
 }

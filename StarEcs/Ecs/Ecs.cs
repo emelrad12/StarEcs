@@ -55,6 +55,16 @@ public static class Ecs
         return (ProgramState.Schema.Find(archetype) ?? throw new ArgumentException($"{archetype.FullName} is not an archetype of the schema.", nameof(archetype))).Components;
     }
 
+    /// <summary>
+    /// The tags of <paramref name="archetype"/> in the schema, however they arrived, in the ordinal order of their full names. Throws while StarEcs is not
+    /// initialized, and for an archetype outside the schema.
+    /// </summary>
+    public static IReadOnlyList<Type> GetTags(Type archetype)
+    {
+        ArgumentNullException.ThrowIfNull(archetype);
+        return (ProgramState.Schema.Find(archetype) ?? throw new ArgumentException($"{archetype.FullName} is not an archetype of the schema.", nameof(archetype))).Tags;
+    }
+
     /// <summary>Creates the world. A world outside the schema throws before anything is created.</summary>
     public static WorldLifetime<TWorld> CreateWorld<TWorld>() where TWorld : struct, IWorld
     {

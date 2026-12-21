@@ -10,10 +10,25 @@ namespace StarEcs.Physics;
 /// </summary>
 internal static partial class StepQueries
 {
-    /// <summary>Adds the number of rigid and immovable bodies, everything with a shape, to <see cref="PhysicsSpace.Counter"/>.</summary>
+    /// <summary>
+    /// Adds the number of rigid and immovable bodies, everything with a shape, to <see cref="PhysicsSpace.Counter"/>, and records the first body found whose
+    /// shape id the table does not hold, so <see cref="PhysicsSpace.StepBodies{TWorld}"/> throws before it moves anything.
+    /// </summary>
     [VectorizedQuery(VectorSize = 64)]
-    private static void CountShaped(QueryBatch batch, ShapeComponent.ReadOnlyColumns shapes, PhysicsSpace space) =>
-        Interlocked.Add(ref space.Counter, BitOperations.PopCount(batch.Mask[0]));
+    private static void CountShaped<TWorld>(QueryBatch<TWorld> batch, ShapeComponent.ReadOnlyColumns shapes, PhysicsSpace space) where TWorld : struct, IWorld
+    {
+        ulong mask = batch.Mask[0];
+        ShapeTable table = space.Table;
+        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            int shape = shapes.Id.Span[lane];
+            if (!table.Contains(shape) && Interlocked.CompareExchange(ref space.InvalidShapeFound, 1, 0) == 0)
+                (space.InvalidShapeEntity, space.InvalidShapeId) = (batch.GetEntity(lane), shape);
+        }
+
+        Interlocked.Add(ref space.Counter, BitOperations.PopCount(mask));
+    }
 
     /// <summary>
     /// Moves the rigid bodies of a piece under their wrench and drag (physics spec C5), and writes an index entry for each, with its start pose, its path and
@@ -66,6 +81,17 @@ internal static partial class StepQueries
     /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass (physics spec C6, D14).</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(LinearVelocityComponent))]
     private static void GatherImmovable<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
+        ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld =>
+        Gather(batch, positions, rotations, shapes, filters, space);
+
+    /// <summary>As <see cref="GatherImmovable{TWorld}"/>, for a schema in which no archetype has a velocity, so every body with a shape is immovable.</summary>
+    [VectorizedQuery(VectorSize = 64)]
+    private static void GatherShaped<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
+        ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld =>
+        Gather(batch, positions, rotations, shapes, filters, space);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Gather<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
         ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld
     {
         ulong mask = batch.Mask[0];
@@ -88,10 +114,7 @@ internal static partial class StepQueries
         }
     }
 
-    /// <summary>
-    /// Fills what rigid and immovable entries share, and records the entry's bounds. A shape id the table does not hold is recorded for
-    /// <see cref="PhysicsSpace.StepBodies{TWorld}"/> to throw on, and never indexes the table.
-    /// </summary>
+    /// <summary>Fills what rigid and immovable entries share, and records the entry's bounds. <see cref="CountShaped{TWorld}"/> has checked the shape id.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void FinishEntry(PhysicsSpace space, ShapeTable table, int index, ref BodyEntry body, int shape, uint layers, uint mask, uint group)
     {
@@ -100,10 +123,7 @@ internal static partial class StepQueries
         body.ContactTime = float.PositiveInfinity;
         body.Push = Vector3.Zero;
         body.TouchedIn = 0;
-        float boundRadius = 0;
-        if (table.Contains(shape)) boundRadius = table.Shapes[shape].BoundRadius;
-        else if (Interlocked.CompareExchange(ref space.InvalidShapeFound, 1, 0) == 0) (space.InvalidShapeEntity, space.InvalidShapeId) = (body.Entity, shape);
-        space.SetBodyBounds(index, body, boundRadius);
+        space.SetBodyBounds(index, body, table.Shapes[shape].BoundRadius);
     }
 
     /// <summary>Counts the interceptors into <see cref="PhysicsSpace.InterceptorCount"/> and gathers the layers their masks can hit.</summary>
@@ -172,6 +192,13 @@ internal static partial class StepQueries
     /// <summary>Moves the other particles of a piece, each to the first body its path meets (physics spec C9).</summary>
     [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Interceptor))]
     private static void CastParticles<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities,
+        MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
+        where TWorld : struct, IWorld =>
+        Cast(batch, positions, velocities, masses, particles, filters, space, hitsParticles: false);
+
+    /// <summary>As <see cref="CastParticles{TWorld}"/>, for a schema in which no archetype has the <see cref="Interceptor"/> tag, so every particle is ordinary.</summary>
+    [VectorizedQuery(VectorSize = 64)]
+    private static void CastEveryParticle<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities,
         MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
         where TWorld : struct, IWorld =>
         Cast(batch, positions, velocities, masses, particles, filters, space, hitsParticles: false);

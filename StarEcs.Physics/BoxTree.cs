@@ -135,14 +135,28 @@ internal sealed class BoxTree
     /// Visits every item whose box, grown by <paramref name="radius"/>, the segment from the origin to <c>origin + direction</c> passes through no later than
     /// the fraction the visitor last returned. <paramref name="latest"/> is the fraction to start from, usually 1.
     /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
     internal void QueryRay<TVisitor>(double originX, double originY, double originZ, double directionX, double directionY, double directionZ, double radius, double latest,
         ref TVisitor visitor) where TVisitor : struct, IRayVisitor, allows ref struct
+    {
+        if (directionX == 0 || directionY == 0 || directionZ == 0)
+            QueryRay<TVisitor, AxisParallel>(originX, originY, originZ, directionX, directionY, directionZ, radius, latest, ref visitor);
+        else
+            QueryRay<TVisitor, Oblique>(originX, originY, originZ, directionX, directionY, directionZ, radius, latest, ref visitor);
+    }
+
+    /// <summary>
+    /// The slab test, four children at a time. A direction component of zero has an infinite inverse, so a box's slab on that axis is all or nothing; when
+    /// the origin lies exactly on the slab's face, zero times infinity gives not-a-number, which <typeparamref name="TDirection"/> then counts as inside. A
+    /// direction without zero components never needs that, and its form leaves the check out.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void QueryRay<TVisitor, TDirection>(double originX, double originY, double originZ, double directionX, double directionY, double directionZ, double radius,
+        double latest, ref TVisitor visitor) where TVisitor : struct, IRayVisitor, allows ref struct where TDirection : struct, IRayDirection
     {
         if (_levels == 0) return;
         Vector256<double> grow = Vector256.Create(radius);
         Vector256<double> ox = Vector256.Create(originX), oy = Vector256.Create(originY), oz = Vector256.Create(originZ);
-        Vector256<double> ix = Vector256.Create(1 / Nonzero(directionX)), iy = Vector256.Create(1 / Nonzero(directionY)), iz = Vector256.Create(1 / Nonzero(directionZ));
+        Vector256<double> ix = Vector256.Create(1 / directionX), iy = Vector256.Create(1 / directionY), iz = Vector256.Create(1 / directionZ);
         ref double nodeMinX = ref MemoryMarshal.GetArrayDataReference(_minX), nodeMinY = ref MemoryMarshal.GetArrayDataReference(_minY), nodeMinZ = ref MemoryMarshal.GetArrayDataReference(_minZ);
         ref double nodeMaxX = ref MemoryMarshal.GetArrayDataReference(_maxX), nodeMaxY = ref MemoryMarshal.GetArrayDataReference(_maxY), nodeMaxZ = ref MemoryMarshal.GetArrayDataReference(_maxZ);
 
@@ -159,6 +173,16 @@ internal sealed class BoxTree
             Vector256<double> nearX = (Vector256.LoadUnsafe(ref nodeMinX, (nuint)at) - grow - ox) * ix, farX = (Vector256.LoadUnsafe(ref nodeMaxX, (nuint)at) + grow - ox) * ix;
             Vector256<double> nearY = (Vector256.LoadUnsafe(ref nodeMinY, (nuint)at) - grow - oy) * iy, farY = (Vector256.LoadUnsafe(ref nodeMaxY, (nuint)at) + grow - oy) * iy;
             Vector256<double> nearZ = (Vector256.LoadUnsafe(ref nodeMinZ, (nuint)at) - grow - oz) * iz, farZ = (Vector256.LoadUnsafe(ref nodeMaxZ, (nuint)at) + grow - oz) * iz;
+            if (TDirection.MayBeOnAFace)
+            {
+                nearX = OnFaceIsInside(nearX, double.NegativeInfinity);
+                farX = OnFaceIsInside(farX, double.PositiveInfinity);
+                nearY = OnFaceIsInside(nearY, double.NegativeInfinity);
+                farY = OnFaceIsInside(farY, double.PositiveInfinity);
+                nearZ = OnFaceIsInside(nearZ, double.NegativeInfinity);
+                farZ = OnFaceIsInside(farZ, double.PositiveInfinity);
+            }
+
             Vector256<double> enter = Vector256.Max(Vector256.Max(Vector256.Min(nearX, farX), Vector256.Min(nearY, farY)), Vector256.Min(nearZ, farZ));
             Vector256<double> leave = Vector256.Min(Vector256.Min(Vector256.Max(nearX, farX), Vector256.Max(nearY, farY)), Vector256.Max(nearZ, farZ));
             Vector256<double> reached = Vector256.LessThanOrEqual(enter, leave) & Vector256.GreaterThanOrEqual(leave, Vector256<double>.Zero) & Vector256.LessThanOrEqual(enter, Vector256.Create(latest));
@@ -173,12 +197,29 @@ internal sealed class BoxTree
         }
     }
 
+    /// <summary>Replaces the not-a-number lanes of a slab bound, where the origin lies on a face square to a zero direction, with an unbounded one.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector256<double> OnFaceIsInside(Vector256<double> bound, double unbounded) =>
+        Vector256.ConditionalSelect(Vector256.Equals(bound, bound), bound, Vector256.Create(unbounded));
+
+    /// <summary>Whether a ray's direction may have a zero component, so that a slab bound may be not-a-number.</summary>
+    private interface IRayDirection
+    {
+        static abstract bool MayBeOnAFace { get; }
+    }
+
+    private struct Oblique : IRayDirection
+    {
+        public static bool MayBeOnAFace => false;
+    }
+
+    private struct AxisParallel : IRayDirection
+    {
+        public static bool MayBeOnAFace => true;
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int Pack(int level, int node) => (level << 27) | node;
-
-    /// <summary>A direction component that can be divided by: zero becomes a number too small to matter.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static double Nonzero(double value) => value == 0 ? 1e-300 : value;
 
     private static int Padded(int count) => (count + 3) & ~3;
 
