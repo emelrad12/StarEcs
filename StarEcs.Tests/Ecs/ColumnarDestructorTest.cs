@@ -87,7 +87,7 @@ public class ColumnarDestructorTest
 
     private static Entity<TWorld, ColumnarDestructibleArchetype> Spawn<TWorld>(ColumnarDestroyAction<TWorld> behavior, int value) where TWorld : struct, IWorld
     {
-        var entity = global::StarEcs.Ecs.Spawn<TWorld, ColumnarDestructibleArchetype>();
+        var entity = global::StarEcs.Ecs.Spawn<TWorld, ColumnarDestructibleArchetype>().Commit();
         entity.Set(new ColumnarDestructor { Behavior = behavior, Value = value });
         return entity;
     }

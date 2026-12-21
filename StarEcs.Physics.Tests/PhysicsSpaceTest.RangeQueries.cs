@@ -164,6 +164,26 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual((Entity)far, hits[0].Entity);
         }
 
+        [TestMethod]
+        public void QueryRange_BodiesPastSquaredFloatLimit_StillFindsThem()
+        {
+            using WorldLifetime<ExtremeRangeWorld> world = Ecs.CreateWorld<ExtremeRangeWorld>();
+            var space = new PhysicsSpace();
+            int sphere = space.Shapes.Sphere(1);
+            Entity<ExtremeRangeWorld> mid = TestBodies.Rock<ExtremeRangeWorld>(sphere, new Vector3D(1.5e19, 1.5e19, 0), layers: 1);
+            Entity<ExtremeRangeWorld> max = TestBodies.Rock<ExtremeRangeWorld>(sphere, new Vector3D(1.5e38, 1.5e38, 1.5e38), layers: 2);
+            space.StepBodies<ExtremeRangeWorld>(0.1);
+            var hits = new RangeHit[2];
+
+            Assert.AreEqual(1, space.QueryRange(RangeAt(default, 3e19f, mask: 1), hits));
+            Assert.AreEqual((Entity)mid, hits[0].Entity);
+            Assert.AreEqual(MathF.Sqrt(2) * 1.5e19f, hits[0].Distance, 1e13f);
+
+            Assert.AreEqual(1, space.QueryRange(RangeAt(default, float.MaxValue, mask: 2), hits));
+            Assert.AreEqual((Entity)max, hits[0].Entity);
+            Assert.AreEqual(MathF.Sqrt(3) * 1.5e38f, hits[0].Distance, 1e32f);
+        }
+
         private readonly struct RangeKindsWorld : IWorld;
 
         private readonly struct PointWorld : IWorld;
@@ -177,6 +197,8 @@ public partial class PhysicsSpaceTest
         private readonly struct OrderWorld : IWorld;
 
         private readonly struct InvalidRangeWorld : IWorld;
+
+        private readonly struct ExtremeRangeWorld : IWorld;
     }
 
     [TestClass]

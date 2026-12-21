@@ -29,8 +29,9 @@ internal sealed class ColumnarDestructorInvoker<TWorld, TArchetype, TComponent, 
 
 /// <summary>
 /// One world's destroys with destructors. A destroy runs the entity's destructors while it is still alive, frees it, then destroys the entities they
-/// queued, first in, first out, until none are left (C2). While that runs, direct structural changes and disposal of this world throw (C5, C11);
-/// other worlds are unaffected (C9). Structural changes are already synchronized per world by the caller, so the state needs no lock.
+/// queued, first in, first out, until none are left (C2). While that runs, <see cref="WorldGuard{TWorld}"/> makes direct structural changes and disposal
+/// of this world throw (C5, C11); other worlds are unaffected (C9). Structural changes are already synchronized per world by the caller, so the state needs
+/// no lock. A destructor that throws propagates, and nothing is undone: the queue and the guard stay as they were.
 /// </summary>
 internal static class Destruction<TWorld> where TWorld : struct, IWorld
 {
@@ -38,15 +39,6 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
 
     // Every entity queued or destroyed by the running operation, so each is queued once and the entity being destroyed cannot queue itself (C7).
     private static readonly HashSet<Entity<TWorld>> Seen = [];
-
-    private static bool _running;
-
-    internal static void ThrowIfRunning()
-    {
-        if (_running)
-            throw new InvalidOperationException(
-                $"A destructor cannot spawn, destroy or replay directly in world {typeof(TWorld)}, or dispose it. Queue destroys through its DestroyContext, or record into a mutation buffer.");
-    }
 
     /// <summary>Destroys a live entity with its destructors and the destroys they queue. The caller checks liveness and the guard.</summary>
     internal static void Destroy(ArchetypeStorage<TWorld> storage, int slot, uint generation)
@@ -57,104 +49,66 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
             return;
         }
 
-        Begin();
-        try
-        {
-            RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
-            storage.DestroyDirect(slot, generation);
-            Drain();
-        }
-        finally
-        {
-            End();
-        }
+        WorldGuard<TWorld>.Enter();
+        RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
+        storage.DestroyDirect(slot, generation);
+        Drain();
+        End();
     }
 
-    /// <summary>Starts an operation that runs destructors, which guards the world until <see cref="End"/>.</summary>
-    internal static void Begin() => _running = true;
-
-    /// <summary>Ends the operation, dropping anything still queued when a destructor threw.</summary>
+    /// <summary>Ends an operation that ran destructors or hooks: forgets what it queued and destroyed, and lifts the guard.</summary>
     internal static void End()
     {
         Pending.Clear();
         Seen.Clear();
-        _running = false;
+        WorldGuard<TWorld>.Exit();
     }
 
     /// <summary>
     /// Destroys every live entity that has destructors, each through the normal path with its queue, for world disposal (C3, P4). Entities without
-    /// destructors stay alive unless a destructor queues them. A destructor that throws does not stop the rest: its exception is returned instead (C10).
+    /// destructors stay alive unless a destructor queues them. A destructor that throws stops the rest, and its exception propagates to the disposal.
     /// </summary>
-    internal static IReadOnlyList<Exception> DestroyAllForDisposal(ArchetypeStorage<TWorld>[] archetypes)
+    internal static void DestroyAllForDisposal(ArchetypeStorage<TWorld>[] archetypes)
     {
-        if (archetypes.All(storage => storage.Destructors.Length == 0)) return [];
+        if (archetypes.All(storage => storage.Destructors.Length == 0)) return;
 
-        var failures = new List<Exception>();
-        Begin();
-        try
+        WorldGuard<TWorld>.Enter();
+        foreach (var storage in archetypes.Where(storage => storage.Destructors.Length != 0))
         {
-            foreach (var storage in archetypes.Where(storage => storage.Destructors.Length != 0))
+            // Destructors cannot spawn, so the used length cannot grow. A slot that a queued destroy already freed, or a reserved one, reads as free and is
+            // skipped.
+            for (var slot = 0; slot < storage.UsedLength; slot++)
             {
-                // Destructors cannot spawn, so the used length cannot grow. A slot that a queued destroy already freed reads as free and is skipped.
-                for (var slot = 0; slot < storage.UsedLength; slot++)
+                var generation = storage.GetGeneration(slot);
+                if (generation != 0)
                 {
-                    var generation = storage.GetGeneration(slot);
-                    if (generation != 0)
-                    {
-                        RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation), failures);
-                        storage.DestroyDirect(slot, generation);
-                        Drain(failures);
-                    }
+                    RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
+                    storage.DestroyDirect(slot, generation);
+                    Drain();
                 }
             }
         }
-        finally
-        {
-            End();
-        }
 
-        return failures;
+        End();
     }
 
-    /// <summary>
-    /// Runs a live entity's destructors without freeing it, for a caller that frees it next. Exceptions propagate, unless <paramref name="failures"/> is
-    /// given, which collects them so the remaining destructors still run (C10).
-    /// </summary>
-    internal static void RunDestructors(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity, List<Exception>? failures = null)
+    /// <summary>Runs a live entity's destructors without freeing it, for a caller that frees it next. Exceptions propagate.</summary>
+    internal static void RunDestructors(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
         Seen.Add(entity);
         var context = new DestroyContext<TWorld>(valid: true);
-        foreach (var destructor in storage.Destructors)
-        {
-            if (failures is null)
-            {
-                destructor.Invoke(entity, context);
-                continue;
-            }
-
-            try
-            {
-                destructor.Invoke(entity, context);
-            }
-            catch (Exception exception)
-            {
-                failures.Add(exception);
-            }
-        }
+        foreach (var destructor in storage.Destructors) destructor.Invoke(entity, context);
     }
 
-    /// <summary>
-    /// Destroys the queued entities, first in, first out, including those their own destructors queue. One that died meanwhile is skipped. Exceptions are
-    /// handled as in <see cref="RunDestructors"/>.
-    /// </summary>
-    internal static void Drain(List<Exception>? failures = null)
+    /// <summary>Destroys the queued entities, first in, first out, including those their own destructors queue. One that died meanwhile is skipped.</summary>
+    internal static void Drain()
     {
         while (Pending.TryDequeue(out var queued))
         {
             var storage = WorldState<TWorld>.GetStorage(queued.ArchetypeId);
             if (storage.IsAlive(queued.Slot, queued.Generation))
             {
-                RunDestructors(storage, queued, failures);
+                RunDestructors(storage, queued);
                 storage.DestroyDirect(queued.Slot, queued.Generation);
             }
         }

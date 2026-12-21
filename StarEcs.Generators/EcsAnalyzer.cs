@@ -41,11 +41,17 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // A tag filter only means something on a query, so a stray one is an error rather than silently ignored (entity tags spec C13).
+        // A tag filter or [Without] exclusion only means something on a query, so a stray one is an error rather than silently ignored (entity tags spec C13).
         foreach (var filter in method.GetAttributes().Where(StarEcsSymbols.IsTagFilterAttribute))
         {
             var location = filter.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation() ?? method.Locations.FirstOrDefault() ?? Location.None;
             context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidTagFilter, location, method.ToDisplayString(), "[IfTag] and [IfNotTag] are allowed only on a [Query] or [VectorizedQuery]"));
+        }
+
+        foreach (var without in method.GetAttributes().Where(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "WithoutAttribute")))
+        {
+            var location = without.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation() ?? method.Locations.FirstOrDefault() ?? Location.None;
+            context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidWithout, location, method.ToDisplayString(), "[Without] is allowed only on an argument-free [Query] or [VectorizedQuery]"));
         }
     }
 
@@ -61,17 +67,25 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c>, <c>Set</c> and <c>Read</c> (columnar components spec C7), and its
-    /// <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including method groups and conditional access. <c>Set</c> may infer its component from its argument,
-    /// so it is also read without type arguments. <c>ArchetypeHasTag</c> asks the question, so like <c>Has</c> it needs no proof.
+    /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c>, <c>Set</c>, <c>Read</c> and <c>TColumnar.Of(entity)</c> (columnar
+    /// components spec C6, C7), and its <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including method groups and conditional access. The same members of
+    /// a spawn reservation, a buffered spawn and an archetype validator's read-only view are proven the same way. <c>Set</c> and
+    /// <c>Of</c> may infer type arguments from their arguments, so they are also read without type arguments. <c>ArchetypeHasTag</c> asks the question, so like
+    /// <c>Has</c> it needs no proof.
     /// </summary>
     private static void AnalyzeTypedAccess(SyntaxNodeAnalysisContext context, MembershipIndex memberships)
     {
         var name = (SimpleNameSyntax)context.Node;
         var text = name.Identifier.ValueText;
+        var generic = name as GenericNameSyntax;
+        if (text == "Of")
+        {
+            AnalyzeColumnarOf(context, name, generic, memberships);
+            return;
+        }
+
         var isTag = text is "HasTag" or "SetTag" or "ClearTag";
         var isComponent = text is "Get" or "Set" or "Read";
-        var generic = name as GenericNameSyntax;
         if (!isTag && !isComponent || generic is null && text != "Set" || generic is not null && generic.TypeArgumentList.Arguments.Count != 1 ||
             name.Parent is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax) || name.Parent is MemberAccessExpressionSyntax { Name: var accessed } && accessed != name)
             return;
@@ -94,7 +108,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         var entityType = context.SemanticModel.GetTypeInfo(receiver, context.CancellationToken).Type as INamedTypeSymbol;
         if (name.Parent is MemberBindingExpressionSyntax && entityType?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
             entityType = entityType.TypeArguments[0] as INamedTypeSymbol;
-        if (entityType is null || !StarEcsSymbols.IsTypedEntity(entityType)) return;
+        if (entityType is null || !StarEcsSymbols.IsTypedAccess(entityType)) return;
 
         var archetype = entityType.TypeArguments[1];
         SyntaxNode componentSyntax;
@@ -128,5 +142,36 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
 
         context.ReportDiagnostic(Diagnostic.Create(isTag ? Diagnostics.TagMembership : Diagnostics.ComponentMembership, componentSyntax.GetLocation(),
             component?.ToDisplayString() ?? componentSyntax.ToString(), archetype.ToDisplayString()));
+    }
+
+    private static void AnalyzeColumnarOf(SyntaxNodeAnalysisContext context, SimpleNameSyntax name, GenericNameSyntax? generic, MembershipIndex memberships)
+    {
+        if (generic is not null && generic.TypeArgumentList.Arguments.Count != 2 ||
+            name.Parent is not MemberAccessExpressionSyntax { Name: var accessed } || accessed != name)
+            return;
+
+        var symbolInfo = context.SemanticModel.GetSymbolInfo(name, context.CancellationToken);
+        var method = symbolInfo.Symbol as IMethodSymbol ?? symbolInfo.CandidateSymbols.OfType<IMethodSymbol>()
+            .FirstOrDefault(static candidate => candidate is { IsStatic: true, Name: "Of", TypeArguments.Length: 2, Parameters.Length: 1 });
+        if (method is not { IsStatic: true, Name: "Of", TypeArguments.Length: 2, Parameters.Length: 1, ContainingType: { } component } ||
+            !StarEcsSymbols.IsColumnar(component) || !StarEcsSymbols.IsTypedEntity(method.OriginalDefinition.Parameters[0].Type))
+            return;
+
+        var archetype = method.TypeArguments[1];
+        if (archetype.TypeKind == TypeKind.Error || SymbolEqualityComparer.Default.Equals(archetype, method.TypeParameters[1])) return;
+
+        var location = generic is not null ? generic.TypeArgumentList.Arguments[1].GetLocation() : name.GetLocation();
+        if (archetype is INamedTypeSymbol namedArchetype)
+        {
+            var proof = memberships.Prove(namedArchetype, component, out var cycle);
+            if (proof == MembershipProof.Proven) return;
+            if (proof == MembershipProof.GroupCycle)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.GroupCycle, location, component.ToDisplayString(), namedArchetype.ToDisplayString(), cycle));
+                return;
+            }
+        }
+
+        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ComponentMembership, location, component.ToDisplayString(), archetype.ToDisplayString()));
     }
 }

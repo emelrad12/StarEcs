@@ -10,7 +10,7 @@ internal static class TestBodies
     internal static Entity<TWorld, TestShip> Ship<TWorld>(int shape, Vector3D position = default, Vector3 velocity = default, double mass = 1, uint layers = AllLayers,
         uint mask = AllLayers, uint group = 0, float inertia = 1) where TWorld : struct, IWorld
     {
-        Entity<TWorld, TestShip> ship = Ecs.Spawn<TWorld, TestShip>();
+        SpawnReservation<TWorld, TestShip> ship = Ecs.Spawn<TWorld, TestShip>();
         ship.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
         ship.Set(new RotationComponent { W = 1 });
         ship.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
@@ -18,31 +18,31 @@ internal static class TestBodies
         ship.Set(new InertiaComponent { X = inertia, Y = inertia, Z = inertia });
         ship.Set(new ShapeComponent { Id = shape });
         ship.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
-        return ship;
+        return ship.Commit();
     }
 
     internal static Entity<TWorld, TestRock> Rock<TWorld>(int shape, Vector3D position = default, uint layers = AllLayers, uint mask = AllLayers, uint group = 0)
         where TWorld : struct, IWorld
     {
-        Entity<TWorld, TestRock> rock = Ecs.Spawn<TWorld, TestRock>();
+        SpawnReservation<TWorld, TestRock> rock = Ecs.Spawn<TWorld, TestRock>();
         rock.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
         rock.Set(new RotationComponent { W = 1 });
         rock.Set(new ShapeComponent { Id = shape });
         rock.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
-        return rock;
+        return rock.Commit();
     }
 
     internal static Entity<TWorld, TestBullet> Bullet<TWorld>(Vector3D position = default, Vector3 velocity = default, float radius = 0, double mass = 1, uint layers = AllLayers,
         uint mask = AllLayers, uint group = 0, bool interceptor = false, float restitution = 0, float friction = 0) where TWorld : struct, IWorld
     {
-        Entity<TWorld, TestBullet> bullet = Ecs.Spawn<TWorld, TestBullet>();
+        SpawnReservation<TWorld, TestBullet> bullet = Ecs.Spawn<TWorld, TestBullet>();
         bullet.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
         bullet.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
         bullet.Set(new MassComponent { Kilograms = mass });
         bullet.Set(new ParticleComponent { Radius = radius, Restitution = restitution, Friction = friction });
         bullet.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
         if (interceptor) bullet.SetTag<Interceptor>();
-        return bullet;
+        return bullet.Commit();
     }
 
     /// <summary>Registers a capsule around the body origin, its segment along local <paramref name="axis"/>.</summary>

@@ -41,6 +41,23 @@ public static class RigidMotion
     /// </summary>
     public static void Step(ref MotionState state, in BodyProperties body, in Wrench applied, double seconds)
     {
+        if (!(double.IsFinite(seconds) && seconds > 0))
+            throw new ArgumentOutOfRangeException(nameof(seconds), seconds, "The step duration must be finite and greater than zero.");
+        if (!PhysicsValidation.IsValidMass(body.Mass))
+            throw new ArgumentException($"Mass {body.Mass} kg must be finite, greater than zero and invertible in float.", nameof(body));
+        if (!PhysicsValidation.IsValidInertia(body.Inertia))
+            throw new ArgumentException("Body inertia must have finite positive components invertible in float.", nameof(body));
+        if (!(PhysicsValidation.IsNonNegativeFinite(body.LinearDrag) && PhysicsValidation.IsNonNegativeFinite(body.AngularDrag)))
+            throw new ArgumentException("Drag coefficients must be finite and at least zero.", nameof(body));
+        if (!PhysicsValidation.IsFinite(state.X, state.Y, state.Z))
+            throw new ArgumentException("State position must be finite.", nameof(state));
+        if (!PhysicsValidation.IsUnitQuaternion(state.Rotation))
+            throw new ArgumentException("State rotation must be a finite unit quaternion.", nameof(state));
+        if (!(PhysicsValidation.IsFinite(state.Linear) && PhysicsValidation.IsFinite(state.Angular)))
+            throw new ArgumentException("State velocities must be finite.", nameof(state));
+        if (!(PhysicsValidation.IsFinite(applied.Force) && PhysicsValidation.IsFinite(applied.Torque)))
+            throw new ArgumentException("Applied wrench must be finite.", nameof(applied));
+
         float h = (float)(seconds / Substeps);
         float halfH = 0.5f * h, sixthH = h / 6f, halfHSq = 0.5f * h * h;
         float invMass = (float)(1.0 / body.Mass);

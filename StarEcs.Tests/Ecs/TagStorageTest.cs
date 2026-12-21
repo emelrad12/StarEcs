@@ -22,7 +22,7 @@ public class TagStorageTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<FirstWorld>();
 
-            global::StarEcs.Ecs.Spawn<FirstWorld, GameShip>();
+            global::StarEcs.Ecs.Spawn<FirstWorld, GameShip>().Commit();
 
             Assert.HasCount(256, ArchetypeState<FirstWorld, GameShip>.Generations);
             Assert.HasCount(4, ArchetypeState<FirstWorld, GameShip>.AliveWords);
@@ -36,7 +36,7 @@ public class TagStorageTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<UntaggedWorld>();
 
-            global::StarEcs.Ecs.Spawn<UntaggedWorld, StorageArchetype>();
+            global::StarEcs.Ecs.Spawn<UntaggedWorld, StorageArchetype>().Commit();
 
             Assert.HasCount(4, ArchetypeState<UntaggedWorld, StorageArchetype>.AliveWords);
             Assert.HasCount(4, ArchetypeState<UntaggedWorld, StorageArchetype>.ZeroWords);
@@ -50,7 +50,7 @@ public class TagStorageTest
 
             for (var index = 0; index < 300; index++)
             {
-                global::StarEcs.Ecs.Spawn<GrowWordsWorld, GameShip>();
+                global::StarEcs.Ecs.Spawn<GrowWordsWorld, GameShip>().Commit();
             }
 
             Assert.HasCount(512, ArchetypeState<GrowWordsWorld, GameShip>.Generations);
@@ -74,7 +74,7 @@ public class TagStorageTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<FreshWorld>();
 
-            var ship = global::StarEcs.Ecs.Spawn<FreshWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<FreshWorld, GameShip>().Commit();
 
             Assert.IsFalse(TagFamily.HasTag<Entity<FreshWorld, GameShip>, GameDocked>(ship));
             Assert.IsFalse(TagFamily.HasTag<Entity<FreshWorld, GameShip>, ModTargeted>(ship));
@@ -93,18 +93,18 @@ public class TagStorageTest
         private static void SetsAliveBit<TAliveWorld>(bool buffered) where TAliveWorld : struct, IWorld
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TAliveWorld>();
-            global::StarEcs.Ecs.Spawn<TAliveWorld, GameShip>();
+            global::StarEcs.Ecs.Spawn<TAliveWorld, GameShip>().Commit();
 
             Entity<TAliveWorld, GameShip> second;
             if (buffered)
             {
-                global::StarEcs.Ecs.SpawnBuffered<TAliveWorld, GameShip>(out var pending);
+                global::StarEcs.Ecs.SpawnBuffered<TAliveWorld, GameShip>().Commit(out var pending);
                 global::StarEcs.Ecs.Replay<TAliveWorld>();
                 second = pending.Resolve();
             }
             else
             {
-                second = global::StarEcs.Ecs.Spawn<TAliveWorld, GameShip>();
+                second = global::StarEcs.Ecs.Spawn<TAliveWorld, GameShip>().Commit();
             }
 
             Assert.AreEqual(1, second.Slot);
@@ -114,15 +114,15 @@ public class TagStorageTest
         private static void Grow<TGrowWorld>(bool buffered) where TGrowWorld : struct, IWorld
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TGrowWorld>();
-            var first = global::StarEcs.Ecs.Spawn<TGrowWorld, WideTagged>();
+            var first = global::StarEcs.Ecs.Spawn<TGrowWorld, WideTagged>().Commit();
             TagFamily.SetTag<Entity<TGrowWorld, WideTagged>, Wide64>(first);
             TagFamily.SetTag<Entity<TGrowWorld, WideTagged>, Wide00>(first);
             int capacity = ArchetypeState<TGrowWorld, WideTagged>.Generations.Length;
 
             for (var index = 0; index < 300; index++)
             {
-                if (buffered) global::StarEcs.Ecs.SpawnBuffered<TGrowWorld, WideTagged>();
-                else global::StarEcs.Ecs.Spawn<TGrowWorld, WideTagged>();
+                if (buffered) global::StarEcs.Ecs.SpawnBuffered<TGrowWorld, WideTagged>().Commit();
+                else global::StarEcs.Ecs.Spawn<TGrowWorld, WideTagged>().Commit();
             }
 
             if (buffered) global::StarEcs.Ecs.Replay<TGrowWorld>();
@@ -177,11 +177,11 @@ public class TagStorageTest
         public void Replay_DestroyThenSpawnReusingTheSlot_StartsUntagged()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<ReplayWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<ReplayWorld, WideTagged>();
+            var ship = global::StarEcs.Ecs.Spawn<ReplayWorld, WideTagged>().Commit();
             TagFamily.SetTag<Entity<ReplayWorld, WideTagged>, Wide64>(ship);
 
             global::StarEcs.Ecs.DestroyBuffered(ship);
-            global::StarEcs.Ecs.SpawnBuffered<ReplayWorld, WideTagged>(out var pending);
+            global::StarEcs.Ecs.SpawnBuffered<ReplayWorld, WideTagged>().Commit(out var pending);
             global::StarEcs.Ecs.Replay<ReplayWorld>();
 
             var replacement = pending.Resolve();
@@ -193,8 +193,8 @@ public class TagStorageTest
         private static void Clears<TClearWorld>(bool buffered) where TClearWorld : struct, IWorld
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TClearWorld>();
-            var kept = global::StarEcs.Ecs.Spawn<TClearWorld, GameShip>();
-            var destroyed = global::StarEcs.Ecs.Spawn<TClearWorld, GameShip>();
+            var kept = global::StarEcs.Ecs.Spawn<TClearWorld, GameShip>().Commit();
+            var destroyed = global::StarEcs.Ecs.Spawn<TClearWorld, GameShip>().Commit();
             foreach (var ship in new[] { kept, destroyed })
             {
                 TagFamily.SetTag<Entity<TClearWorld, GameShip>, GameDocked>(ship);
@@ -211,12 +211,12 @@ public class TagStorageTest
         private static void Reuse<TReuseWorld>(bool buffered) where TReuseWorld : struct, IWorld
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TReuseWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<TReuseWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<TReuseWorld, GameShip>().Commit();
             TagFamily.SetTag<Entity<TReuseWorld, GameShip>, GameDocked>(ship);
 
             DestroyShip(ship, buffered);
 
-            var replacement = global::StarEcs.Ecs.Spawn<TReuseWorld, GameShip>();
+            var replacement = global::StarEcs.Ecs.Spawn<TReuseWorld, GameShip>().Commit();
             Assert.AreEqual(ship.Slot, replacement.Slot);
             Assert.IsFalse(TagFamily.HasTag<Entity<TReuseWorld, GameShip>, GameDocked>(replacement));
         }
@@ -252,7 +252,7 @@ public class TagStorageTest
         public void Dispose_World_ReleasesTheBitArrays()
         {
             var world = global::StarEcs.Ecs.CreateWorld<ReleaseWorld>();
-            global::StarEcs.Ecs.Spawn<ReleaseWorld, GameShip>();
+            global::StarEcs.Ecs.Spawn<ReleaseWorld, GameShip>().Commit();
 
             world.Dispose();
 
@@ -266,11 +266,11 @@ public class TagStorageTest
         {
             using (global::StarEcs.Ecs.CreateWorld<RecreateWorld>())
             {
-                TagFamily.SetTag<Entity<RecreateWorld, GameShip>, GameDocked>(global::StarEcs.Ecs.Spawn<RecreateWorld, GameShip>());
+                TagFamily.SetTag<Entity<RecreateWorld, GameShip>, GameDocked>(global::StarEcs.Ecs.Spawn<RecreateWorld, GameShip>().Commit());
             }
 
             using var world = global::StarEcs.Ecs.CreateWorld<RecreateWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<RecreateWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<RecreateWorld, GameShip>().Commit();
 
             Assert.IsFalse(TagFamily.HasTag<Entity<RecreateWorld, GameShip>, GameDocked>(ship));
             Assert.IsFalse(TagFamily.HasTag<Entity<RecreateWorld>, GameDocked>(ship));
@@ -292,7 +292,7 @@ public class TagStorageTest
             Entity<LayoutWorld, GameShip> slot64 = default;
             for (var index = 0; index <= 64; index++)
             {
-                slot64 = global::StarEcs.Ecs.Spawn<LayoutWorld, GameShip>();
+                slot64 = global::StarEcs.Ecs.Spawn<LayoutWorld, GameShip>().Commit();
             }
 
             TagFamily.SetTag<Entity<LayoutWorld, GameShip>, GameDocked>(slot64);
@@ -306,7 +306,7 @@ public class TagStorageTest
         public void SetTag_AnyTag_LeavesTheZeroWordsZero()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<ZeroWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<ZeroWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<ZeroWorld, GameShip>().Commit();
 
             TagFamily.SetTag<Entity<ZeroWorld, GameShip>, GameDocked>(ship);
             TagFamily.SetTag<Entity<ZeroWorld, GameShip>, ModTargeted>(ship);
@@ -326,7 +326,7 @@ public class TagStorageTest
         public void OnDestroy_DestructorReadingAndSettingTags_SeesItsOwnTagAndSetsAnotherEntitysTag()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DestructorWorld>();
-            var target = global::StarEcs.Ecs.Spawn<DestructorWorld, DestructibleArchetype>();
+            var target = global::StarEcs.Ecs.Spawn<DestructorWorld, DestructibleArchetype>().Commit();
             var sawOwnTag = new StrongBox<bool>();
             Entity<DestructorWorld> targetHandle = target;
             var destroyed = global::StarEcs.Tests.Ecs.Destructors.Spawn<DestructorWorld>((entity, _) =>

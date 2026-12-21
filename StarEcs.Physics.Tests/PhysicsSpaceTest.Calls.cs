@@ -1,5 +1,6 @@
 using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Physics.Tests;
 
@@ -96,15 +97,22 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_RockWithShapeIdZero_ThrowsNamingTheEntity()
+        public void Spawn_RockWithShapeIdZero_ThrowsSpawnValidationException()
         {
-            using WorldLifetime<ZeroWorld> world = Ecs.CreateWorld<ZeroWorld>();
-            Entity bad = TestBodies.Rock<ZeroWorld>(0);
+            using OffPathWorld.Scope<ZeroWorld> world = OffPathWorld.Create<ZeroWorld>();
+            SpawnReservation<ZeroWorld, TestRock> rock = Ecs.Spawn<ZeroWorld, TestRock>();
+            rock.Set(new RotationComponent { W = 1 });
+            rock.Set(new ShapeComponent { Id = 0 });
 
-            InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => _space.StepBodies<ZeroWorld>(0.1));
-
-            StringAssert.Contains(failure.Message, bad.ToString());
-            StringAssert.Contains(failure.Message, "shape id 0");
+            try
+            {
+                rock.Commit();
+                Assert.Fail("Expected SpawnValidationException.");
+            }
+            catch (SpawnValidationException failure)
+            {
+                Assert.AreEqual(typeof(ShapeComponent), failure.Failures.Single().Owner);
+            }
         }
 
         [TestMethod]

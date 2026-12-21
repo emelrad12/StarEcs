@@ -150,50 +150,62 @@ public sealed class ShapeRegistry
     {
         var problems = new List<string>();
         if (primitives.IsEmpty) problems.Add("it has no primitives");
-        if (!(definition.Restitution >= 0 && definition.Restitution <= 1)) problems.Add(Invariant($"restitution {definition.Restitution} is not from 0 to 1"));
-        if (!(float.IsFinite(definition.Friction) && definition.Friction >= 0)) problems.Add(Invariant($"friction {definition.Friction} is not a finite number of at least 0"));
+        if (!PhysicsValidation.IsRestitution(definition.Restitution)) problems.Add(Invariant($"restitution {definition.Restitution} is not from 0 to 1"));
+        if (!PhysicsValidation.IsNonNegativeFinite(definition.Friction)) problems.Add(Invariant($"friction {definition.Friction} is not a finite number of at least 0"));
         for (int index = 0; index < primitives.Length; index++)
         {
             Primitive primitive = primitives[index];
             string name = Invariant($"primitive {index}");
-            if (!IsFinite(primitive.Centre)) problems.Add(Invariant($"{name} has a centre that is not finite"));
+            bool finiteCentre = PhysicsValidation.IsFinite(primitive.Centre);
+            if (!finiteCentre) problems.Add(Invariant($"{name} has a centre that is not finite"));
+            float boundRadius = 0;
+            bool sizesValid = primitive.Kind switch
+            {
+                PrimitiveKind.Sphere => CheckSize(problems, name, "radius", primitive.Radius),
+                PrimitiveKind.Capsule => CheckSize(problems, name, "radius", primitive.Radius) & CheckSize(problems, name, "half length", primitive.HalfLength),
+                PrimitiveKind.Box => CheckSize(problems, name, "half extent X", primitive.HalfExtents.X) & CheckSize(problems, name, "half extent Y", primitive.HalfExtents.Y)
+                    & CheckSize(problems, name, "half extent Z", primitive.HalfExtents.Z),
+                _ => false,
+            };
+
             switch (primitive.Kind)
             {
                 case PrimitiveKind.Sphere:
-                    CheckSize(problems, name, "radius", primitive.Radius);
+                    boundRadius = primitive.Radius;
                     break;
                 case PrimitiveKind.Capsule:
-                    CheckSize(problems, name, "radius", primitive.Radius);
-                    CheckSize(problems, name, "half length", primitive.HalfLength);
                     CheckRotation(problems, name, primitive.Rotation);
+                    boundRadius = primitive.HalfLength + primitive.Radius;
                     break;
                 case PrimitiveKind.Box:
-                    CheckSize(problems, name, "half extent X", primitive.HalfExtents.X);
-                    CheckSize(problems, name, "half extent Y", primitive.HalfExtents.Y);
-                    CheckSize(problems, name, "half extent Z", primitive.HalfExtents.Z);
                     CheckRotation(problems, name, primitive.Rotation);
+                    boundRadius = primitive.HalfExtents.Length();
                     break;
                 default:
                     problems.Add(Invariant($"{name} has the unknown kind {primitive.Kind}"));
                     break;
             }
+
+            if (sizesValid && !float.IsFinite(boundRadius))
+                problems.Add(Invariant($"{name} has a bound radius that is not finite"));
+            else if (sizesValid && finiteCentre && !float.IsFinite(primitive.Centre.Length() + boundRadius))
+                problems.Add(Invariant($"{name} has a centre plus bound radius that is not finite"));
         }
 
         return problems;
     }
 
-    private static void CheckSize(List<string> problems, string name, string what, float value)
+    private static bool CheckSize(List<string> problems, string name, string what, float value)
     {
-        if (!(float.IsFinite(value) && value > 0)) problems.Add(Invariant($"{name} has a {what} of {value}, which is not a finite number greater than zero"));
+        if (float.IsFinite(value) && value > 0) return true;
+        problems.Add(Invariant($"{name} has a {what} of {value}, which is not a finite number greater than zero"));
+        return false;
     }
 
     private static void CheckRotation(List<string> problems, string name, Quaternion rotation)
     {
-        float length = rotation.Length();
-        if (!(float.IsFinite(length) && MathF.Abs(length - 1) <= 1e-4f)) problems.Add(Invariant($"{name} has a rotation that is not a unit quaternion"));
+        if (!PhysicsValidation.IsUnitQuaternion(rotation)) problems.Add(Invariant($"{name} has a rotation that is not a unit quaternion"));
     }
-
-    private static bool IsFinite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
 
     private static PrimitiveData Convert(in Primitive primitive)
     {

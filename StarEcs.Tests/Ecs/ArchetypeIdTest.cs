@@ -24,7 +24,7 @@ public class ArchetypeIdTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SpawnWorld>();
 
-            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.Spawn), [typeof(SpawnWorld), Stray]));
+            AssertOutsideSchema(() => InvokeHelper(nameof(SpawnAndCommit), [typeof(SpawnWorld), Stray]));
         }
 
         [TestMethod]
@@ -40,7 +40,7 @@ public class ArchetypeIdTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SpawnBufferedWorld>();
 
-            AssertOutsideSchema(() => InvokeEcs(nameof(global::StarEcs.Ecs.SpawnBuffered), [typeof(SpawnBufferedWorld), Stray]));
+            AssertOutsideSchema(() => InvokeHelper(nameof(SpawnBufferedAndCommit), [typeof(SpawnBufferedWorld), Stray]));
         }
 
         [TestMethod]
@@ -83,6 +83,16 @@ public class ArchetypeIdTest
     }
 
     private static object DefaultEntity(Type world) => Activator.CreateInstance(typeof(Entity<,>).MakeGenericType(world, Stray))!;
+
+    // Reflection cannot invoke a method that returns a ref struct, so the spawns are reached through these generic helpers.
+    private static void SpawnAndCommit<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
+        global::StarEcs.Ecs.Spawn<TWorld, TArchetype>().Commit();
+
+    private static void SpawnBufferedAndCommit<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
+        global::StarEcs.Ecs.SpawnBuffered<TWorld, TArchetype>().Commit();
+
+    private static void InvokeHelper(string name, Type[] typeArguments) =>
+        typeof(ArchetypeIdTest).GetMethod(name, BindingFlags.NonPublic | BindingFlags.Static)!.MakeGenericMethod(typeArguments).Invoke(null, null);
 
     /// <summary>Invokes the overload of the named <see cref="global::StarEcs.Ecs"/> method that has one type parameter per <paramref name="typeArguments"/> entry and takes <paramref name="arguments"/>.</summary>
     private static void InvokeEcs(string name, Type[] typeArguments, params object[] arguments)

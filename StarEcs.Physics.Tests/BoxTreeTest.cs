@@ -331,6 +331,17 @@ public class BoxTreeTest
             }
         }
 
+        [TestMethod]
+        public void QueryRay_OriginOnFaceWithSubnormalDirection_FindsTheBox()
+        {
+            var scene = new Scene(1);
+            scene.Set(0, 5, 5, 5, 5);
+            Build(scene);
+
+            CollectionAssert.AreEqual(new[] { 0 }, QueryRay(0, 5, 5, -1e-320, 1, 0, 0));
+            CollectionAssert.AreEqual(new[] { 0 }, QueryRay(10, 5, 5, 1e-320, 1, 0, 0));
+        }
+
         /// <summary>Keeps the earliest entry time of any reached box, and narrows the search to it, as a particle's ray cast does.</summary>
         private struct Nearest(Scene scene, double ox, double oy, double oz, double dx, double dy, double dz) : IRayVisitor
         {

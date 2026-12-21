@@ -43,6 +43,15 @@ public partial class PrimitiveMathTest
             AssertMeasures(Box(Vector3.Zero, About(Vector3.UnitZ, 45), Vector3.One), Sphere(3, 0, 0, 0.5f), 3 - Root2 - 0.5f, Vector3.UnitX);
 
         [TestMethod]
+        public void Measure_TinyGapOutsideBox_GivesFiniteUnitNormal()
+        {
+            Separation separation = PrimitiveMath.Measure(Box(Vector3.Zero, new Vector3(1e-23f)), Sphere(2e-23f, 0, 0, 1e-24f));
+
+            Assert.AreEqual(9e-24f, separation.Distance, 1e-25f);
+            AreNear(Vector3.UnitX, separation.Normal, 1e-5f, "finite unit normal");
+        }
+
+        [TestMethod]
         public void Sweep_TowardAFace_HitsTheFace() => AssertSweepHits(_box, Sphere(5, 0, 0, 0.5f), new Vector3(-10, 0, 0), 0.35f, Vector3.UnitX);
 
         [TestMethod]

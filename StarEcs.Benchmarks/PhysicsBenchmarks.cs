@@ -11,7 +11,7 @@ namespace StarEcs.Benchmarks;
 /// loop. Each case builds only its own scene. The environment variable <c>STARECS_PHYSICS_BENCHMARK_SCALE</c> scales every count, 1 when unset; a smoke run
 /// that only proves the scenes run sets it to a few hundredths.
 /// </summary>
-[Config(typeof(QuickJobConfig))]
+[Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
 public class PhysicsBenchmarks
 {
@@ -216,7 +216,7 @@ public class PhysicsBenchmarks
 
     private void Ship(int shape, Vector3 at, Vector3 velocity)
     {
-        Entity<PhysicsBenchmarkWorld, PhysicsBenchmarkShip> ship = Ecs.Spawn<PhysicsBenchmarkWorld, PhysicsBenchmarkShip>();
+        SpawnReservation<PhysicsBenchmarkWorld, PhysicsBenchmarkShip> ship = Ecs.Spawn<PhysicsBenchmarkWorld, PhysicsBenchmarkShip>();
         ship.Set(new PositionComponent { X = at.X, Y = at.Y, Z = at.Z });
         ship.Set(new RotationComponent { W = 1 });
         ship.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
@@ -224,17 +224,19 @@ public class PhysicsBenchmarks
         ship.Set(new InertiaComponent { X = 1000, Y = 1000, Z = 1000 });
         ship.Set(new ShapeComponent { Id = shape });
         ship.Set(new CollisionFilterComponent { Layers = BodyLayer, Mask = BodyLayer | ParticleLayer });
+        ship.Commit();
     }
 
     private void Bullet(Vector3 at, Vector3 velocity, uint layers, uint mask, bool interceptor)
     {
-        Entity<PhysicsBenchmarkWorld, PhysicsBenchmarkBullet> bullet = Ecs.Spawn<PhysicsBenchmarkWorld, PhysicsBenchmarkBullet>();
+        SpawnReservation<PhysicsBenchmarkWorld, PhysicsBenchmarkBullet> bullet = Ecs.Spawn<PhysicsBenchmarkWorld, PhysicsBenchmarkBullet>();
         bullet.Set(new PositionComponent { X = at.X, Y = at.Y, Z = at.Z });
         bullet.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
         bullet.Set(new MassComponent { Kilograms = 0.1 });
         bullet.Set(new ParticleComponent { Radius = 0.05f, Restitution = 0.2f });
         bullet.Set(new CollisionFilterComponent { Layers = layers, Mask = mask });
         if (interceptor) bullet.SetTag<Interceptor>();
+        bullet.Commit();
     }
 
     private static int Count(int full) => Math.Max(1, (int)(full * Scale));

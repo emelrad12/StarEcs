@@ -184,4 +184,106 @@ public class RigidMotionTest
         [TestMethod]
         public void TerminalSpeed_ZeroCoefficient_IsInfinite() => Assert.AreEqual(double.PositiveInfinity, RigidMotion.TerminalSpeed(800, 0));
     }
+
+    [TestClass]
+    public class StepInvalid
+    {
+        private static readonly BodyProperties ValidBody = new(1000, new Vector3(100, 200, 300), Vector3.Zero, Vector3.Zero);
+        private static readonly MotionState ValidState = new() { X = 10, Y = 20, Z = 30, Rotation = Quaternion.Identity };
+
+        [TestMethod]
+        [DataRow(0.0)]
+        [DataRow(-0.1)]
+        [DataRow(double.NaN)]
+        [DataRow(double.PositiveInfinity)]
+        [DataRow(double.NegativeInfinity)]
+        public void Step_NonPositiveOrNonFiniteSeconds_ThrowsArgumentOutOfRange(double seconds)
+        {
+            MotionState state = ValidState;
+
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RigidMotion.Step(ref state, ValidBody, Wrench.Zero, seconds));
+        }
+
+        [TestMethod]
+        [DataRow(0.0)]
+        [DataRow(-1.0)]
+        [DataRow(double.NaN)]
+        [DataRow(double.PositiveInfinity)]
+        [DataRow(double.NegativeInfinity)]
+        [DataRow(1e46)]
+        [DataRow(1e-40)]
+        public void Step_InvalidMass_ThrowsArgumentException(double mass)
+        {
+            MotionState state = ValidState;
+            BodyProperties body = ValidBody with { Mass = mass };
+
+            Assert.ThrowsExactly<ArgumentException>(() => RigidMotion.Step(ref state, body, Wrench.Zero, Tick));
+        }
+
+        [TestMethod]
+        [DataRow(0f, 1f, 1f)]
+        [DataRow(1f, -1f, 1f)]
+        [DataRow(1f, 1f, float.NaN)]
+        [DataRow(float.PositiveInfinity, 1f, 1f)]
+        [DataRow(1e-40f, 1f, 1f)]
+        public void Step_InvalidInertia_ThrowsArgumentException(float ix, float iy, float iz)
+        {
+            MotionState state = ValidState;
+            BodyProperties body = ValidBody with { Inertia = new Vector3(ix, iy, iz) };
+
+            Assert.ThrowsExactly<ArgumentException>(() => RigidMotion.Step(ref state, body, Wrench.Zero, Tick));
+        }
+
+        [TestMethod]
+        [DataRow(-0.1f, 0f, 0f, 0f, 0f, 0f)]
+        [DataRow(0f, 0f, 0f, -0.1f, 0f, 0f)]
+        [DataRow(float.NaN, 0f, 0f, 0f, 0f, 0f)]
+        [DataRow(0f, 0f, 0f, float.PositiveInfinity, 0f, 0f)]
+        public void Step_InvalidDrag_ThrowsArgumentException(float lx, float ly, float lz, float ax, float ay, float az)
+        {
+            MotionState state = ValidState;
+            BodyProperties body = ValidBody with { LinearDrag = new Vector3(lx, ly, lz), AngularDrag = new Vector3(ax, ay, az) };
+
+            Assert.ThrowsExactly<ArgumentException>(() => RigidMotion.Step(ref state, body, Wrench.Zero, Tick));
+        }
+
+        [TestMethod]
+        [DataRow(0f, 0f, 0f, 0f)]
+        [DataRow(0f, 0f, 0f, 2f)]
+        [DataRow(float.NaN, 0f, 0f, 1f)]
+        public void Step_InvalidRotation_ThrowsArgumentException(float x, float y, float z, float w)
+        {
+            MotionState state = ValidState with { Rotation = new Quaternion(x, y, z, w) };
+
+            Assert.ThrowsExactly<ArgumentException>(() => RigidMotion.Step(ref state, ValidBody, Wrench.Zero, Tick));
+        }
+
+        [TestMethod]
+        public void Step_NonFiniteStateOrWrench_ThrowsArgumentException()
+        {
+            MotionState[] badStates =
+            [
+                ValidState with { X = double.NaN },
+                ValidState with { Y = double.PositiveInfinity },
+                ValidState with { Linear = new Vector3(float.NaN, 0, 0) },
+                ValidState with { Angular = new Vector3(0, float.NegativeInfinity, 0) },
+            ];
+            foreach (MotionState bad in badStates)
+            {
+                MotionState state = bad;
+                Assert.ThrowsExactly<ArgumentException>(() => RigidMotion.Step(ref state, ValidBody, Wrench.Zero, Tick));
+            }
+
+            Wrench[] badWrenches =
+            [
+                new(new Vector3(float.NaN, 0, 0), Vector3.Zero),
+                new(Vector3.Zero, new Vector3(0, float.PositiveInfinity, 0)),
+            ];
+            foreach (Wrench bad in badWrenches)
+            {
+                MotionState state = ValidState;
+                Assert.ThrowsExactly<ArgumentException>(() => RigidMotion.Step(ref state, ValidBody, bad, Tick));
+            }
+        }
+    }
 }

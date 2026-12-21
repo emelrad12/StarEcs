@@ -28,7 +28,7 @@ public partial class EntityFamilyTest
         public void IsNone_LiveEntity_ReturnsFalseForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LiveWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>().Commit();
 
             Assert.IsFalse(Family.IsNone(ship));
             Assert.IsFalse(Family.IsNone<Entity<LiveWorld>>(ship));
@@ -47,7 +47,7 @@ public partial class EntityFamilyTest
         public void IsAlive_LiveEntity_ReturnsTrueForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LiveWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>().Commit();
 
             Assert.IsTrue(Family.IsAlive(ship));
             Assert.IsTrue(Family.IsAlive<Entity<LiveWorld>>(ship));
@@ -58,7 +58,7 @@ public partial class EntityFamilyTest
         public void IsAlive_DestroyedEntity_ReturnsFalseForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DeadWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<DeadWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<DeadWorld, GameShip>().Commit();
             Entity<DeadWorld> worldHandle = ship;
             Entity plain = ship;
 
@@ -73,11 +73,11 @@ public partial class EntityFamilyTest
         public void IsAlive_StaleHandleOfAReusedSlot_ReturnsFalseForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<StaleWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<StaleWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<StaleWorld, GameShip>().Commit();
             Entity<StaleWorld> worldHandle = ship;
             Entity plain = ship;
             global::StarEcs.Ecs.Destroy(ship);
-            var replacement = global::StarEcs.Ecs.Spawn<StaleWorld, GameShip>();
+            var replacement = global::StarEcs.Ecs.Spawn<StaleWorld, GameShip>().Commit();
 
             Assert.AreEqual(ship.Slot, replacement.Slot);
             Assert.IsTrue(Family.IsAlive(replacement));
@@ -112,7 +112,7 @@ public partial class EntityFamilyTest
         public void Has_ComponentOfTheArchetype_ReturnsTrueForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<MemberWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<MemberWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<MemberWorld, GameShip>().Commit();
 
             Assert.IsTrue(Family.Has<Entity<MemberWorld, GameShip>, GameHealth>(ship));
             Assert.IsTrue(Family.Has<Entity<MemberWorld>, GameHealth>(ship));
@@ -123,7 +123,7 @@ public partial class EntityFamilyTest
         public void Has_ComponentTheArchetypeLacks_ReturnsFalseForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
 
             Assert.IsFalse(Family.Has<Entity<LacksWorld, GameWall>, GameHealth>(wall));
             Assert.IsFalse(Family.Has<Entity<LacksWorld>, GameHealth>(wall));
@@ -154,7 +154,7 @@ public partial class EntityFamilyTest
         public void Get_ComponentOfTheArchetype_ReadsTheSameSlotThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SlotWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<SlotWorld, GameShip>().Commit();
 
             Family.Get<Entity<SlotWorld>, ModShield>(ship).Strength = 9;
 
@@ -168,7 +168,7 @@ public partial class EntityFamilyTest
         public void Get_ComponentTheArchetypeLacks_ThrowsNamingItThroughTheRuntimeCheckedHandles()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>();
+            var wall = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
             Entity<LacksWorld> worldHandle = wall;
             Entity plain = wall;
 
@@ -199,9 +199,9 @@ public partial class EntityFamilyTest
         public void Destroy_LiveEntity_DestroysItThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LiveWorld>();
-            var viaPlain = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>();
-            var viaWorld = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>();
-            var viaTyped = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>();
+            var viaPlain = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>().Commit();
+            var viaWorld = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>().Commit();
+            var viaTyped = global::StarEcs.Ecs.Spawn<LiveWorld, GameShip>().Commit();
 
             Family.Destroy<Entity>(viaPlain);
             Family.Destroy<Entity<LiveWorld>>(viaWorld);
@@ -242,7 +242,7 @@ public partial class EntityFamilyTest
         public void Destroy_DeadEntity_ThrowsInvalidEntityForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DeadWorld>();
-            var typed = global::StarEcs.Ecs.Spawn<DeadWorld, PlainArchetype>();
+            var typed = global::StarEcs.Ecs.Spawn<DeadWorld, PlainArchetype>().Commit();
             Entity<DeadWorld> worldHandle = typed;
             Entity plain = typed;
             global::StarEcs.Ecs.Destroy(typed);
@@ -256,7 +256,7 @@ public partial class EntityFamilyTest
         public void Destroy_InsideADestructor_ThrowsForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GuardWorld>();
-            var other = global::StarEcs.Ecs.Spawn<GuardWorld, PlainArchetype>();
+            var other = global::StarEcs.Ecs.Spawn<GuardWorld, PlainArchetype>().Commit();
             Entity<GuardWorld> worldHandle = other;
             Entity plain = other;
             var checkedGuard = false;
@@ -297,9 +297,9 @@ public partial class EntityFamilyTest
         public void DestroyBuffered_LiveEntity_DestroysItOnReplayThroughEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<BufferedWorld>();
-            var viaPlain = global::StarEcs.Ecs.Spawn<BufferedWorld, GameShip>();
-            var viaWorld = global::StarEcs.Ecs.Spawn<BufferedWorld, GameShip>();
-            var viaTyped = global::StarEcs.Ecs.Spawn<BufferedWorld, GameShip>();
+            var viaPlain = global::StarEcs.Ecs.Spawn<BufferedWorld, GameShip>().Commit();
+            var viaWorld = global::StarEcs.Ecs.Spawn<BufferedWorld, GameShip>().Commit();
+            var viaTyped = global::StarEcs.Ecs.Spawn<BufferedWorld, GameShip>().Commit();
 
             Family.DestroyBuffered<Entity>(viaPlain);
             Family.DestroyBuffered<Entity<BufferedWorld>>(viaWorld);
@@ -344,8 +344,8 @@ public partial class EntityFamilyTest
         public void Equals_OneEntityInEachForm_IsEqualToTheSameFormOfItselfOnly()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<EqualityWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<EqualityWorld, GameShip>();
-            var other = global::StarEcs.Ecs.Spawn<EqualityWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<EqualityWorld, GameShip>().Commit();
+            var other = global::StarEcs.Ecs.Spawn<EqualityWorld, GameShip>().Commit();
             Entity<EqualityWorld> worldHandle = ship;
             Entity plain = ship;
 
@@ -390,7 +390,7 @@ public partial class EntityFamilyTest
         public void ToString_LiveEntity_PrintsTheTypeArgumentsEachHandleKnowsAndTheIdsItStores()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<PrintWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<PrintWorld, GameShip>();
+            var ship = global::StarEcs.Ecs.Spawn<PrintWorld, GameShip>().Commit();
             Entity<PrintWorld> worldHandle = ship;
             Entity plain = ship;
             int archetypeId = ArchetypeId<GameShip>.Get();

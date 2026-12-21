@@ -87,6 +87,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
         // Only a [VectorizedQuery] has a vector size, and it must state one (runtime weight hints spec D8).
         var vectorized = StarEcsSymbols.IsVectorizedQueryAttribute(attribute);
+        var queryAttributeName = vectorized ? "VectorizedQuery" : "Query";
         var vectorSize = 0;
         if (vectorized)
         {
@@ -104,9 +105,9 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             }
         }
 
-        var archetypes = ReadQueryArchetypes(method, attribute);
+        var archetypes = ReadQueryArchetypes(method, attribute, queryAttributeName);
         if (archetypes is null) return null;
-        var without = ReadWithout(method, argumentFree: archetypes.Length == 0);
+        var without = ReadWithout(method, argumentFree: archetypes.Length == 0, queryAttributeName);
         if (without is null) return null;
         var tagFilters = ReadTagFilters(method, archetypes);
         if (tagFilters is null) return null;
@@ -298,6 +299,12 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return false;
         }
 
+        if (!StarEcsSymbols.IsComponent(component))
+        {
+            ReportInvalidQueryParameter(method, parameter, $"component '{component.ToDisplayString()}' is not marked [Component]");
+            return false;
+        }
+
         if (!ProveMembership(component, archetypes, GetLocation(parameter), isTag: false,
             archetype => ReportInvalidQueryParameter(method, parameter, $"component '{component.ToDisplayString()}' does not belong to archetype '{archetype.ToDisplayString()}'")))
             return false;
@@ -436,7 +443,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     }
 
     /// <summary>The named archetypes, none for an argument-free query. A repeated, null or invalid archetype is a diagnostic.</summary>
-    private INamedTypeSymbol[]? ReadQueryArchetypes(IMethodSymbol method, AttributeData attribute)
+    private INamedTypeSymbol[]? ReadQueryArchetypes(IMethodSymbol method, AttributeData attribute, string queryAttributeName)
     {
         var targets = StarEcsSymbols.GetTypeArguments(attribute);
         var seen = new HashSet<ITypeSymbol>(SymbolEqualityComparer.Default);
@@ -445,7 +452,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         {
             if (target is not null && !seen.Add(target))
             {
-                Report(Diagnostics.RepeatedAttributeType, GetLocation(attribute, method), method.ToDisplayString(), target.ToDisplayString(), "Query");
+                Report(Diagnostics.RepeatedAttributeType, GetLocation(attribute, method), method.ToDisplayString(), target.ToDisplayString(), queryAttributeName);
                 return null;
             }
 
@@ -462,14 +469,14 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     }
 
     /// <summary>The components the query's <c>[Without]</c> attributes exclude, which only an argument-free query may have.</summary>
-    private INamedTypeSymbol[]? ReadWithout(IMethodSymbol method, bool argumentFree)
+    private INamedTypeSymbol[]? ReadWithout(IMethodSymbol method, bool argumentFree, string queryAttributeName)
     {
         var attributes = method.GetAttributes().Where(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "WithoutAttribute")).ToArray();
         if (attributes.Length == 0) return Array.Empty<INamedTypeSymbol>();
 
         if (!argumentFree)
         {
-            Report(Diagnostics.InvalidWithout, GetLocation(attributes[0], method), method.ToDisplayString(), "[Without] is allowed only on an argument-free [Query]");
+            Report(Diagnostics.InvalidWithout, GetLocation(attributes[0], method), method.ToDisplayString(), $"[Without] is allowed only on an argument-free [{queryAttributeName}]");
             return null;
         }
 
@@ -486,7 +493,8 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
             foreach (var type in types)
             {
-                if (type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, IsRefLikeType: false } component || StarEcsSymbols.IsInGenericType(component))
+                if (type is not INamedTypeSymbol { TypeKind: TypeKind.Struct, IsRefLikeType: false } component || StarEcsSymbols.IsInGenericType(component) ||
+                    !StarEcsSymbols.IsComponent(component))
                 {
                     Report(Diagnostics.InvalidWithout, GetLocation(attribute, method), method.ToDisplayString(), $"'{type?.ToDisplayString() ?? "<null>"}' is not an eligible component type");
                     return null;

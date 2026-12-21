@@ -236,18 +236,24 @@ internal static class PrimitiveMath
     internal static Separation PointPoint(Vector3 a, Vector3 b)
     {
         Vector3 delta = b - a;
-        float length = delta.Length();
-        return new Separation { Distance = length, Normal = length > Epsilon ? delta / length : Vector3.UnitX, PointA = a, PointB = b };
+        if (InFloatRange(delta))
+        {
+            float length = delta.Length();
+            return new Separation { Distance = length, Normal = length > Epsilon ? delta / length : Vector3.UnitX, PointA = a, PointB = b };
+        }
+
+        double lengthD = LengthD(delta);
+        return new Separation { Distance = (float)lengthD, Normal = lengthD > Epsilon ? Divide(delta, lengthD) : Vector3.UnitX, PointA = a, PointB = b };
     }
 
     internal static Separation PointSegment(Vector3 point, Vector3 from, Vector3 to)
     {
         Vector3 along = to - from;
-        float lengthSquared = along.LengthSquared();
-        float t = lengthSquared > Epsilon ? Math.Clamp(Vector3.Dot(point - from, along) / lengthSquared, 0, 1) : 0;
-        Separation result = PointPoint(point, from + along * t);
+        double lengthSquared = LengthSquaredD(along);
+        double t = lengthSquared > Epsilon ? Math.Clamp(DotD(point - from, along) / lengthSquared, 0, 1) : 0;
+        Separation result = PointPoint(point, from + along * (float)t);
         // A point on the segment has no direction to it; the way out is square to the segment, never along it.
-        if (lengthSquared > Epsilon && result.Distance <= MeetSlack * MathF.Max(1, MathF.Sqrt(lengthSquared))) result.Normal = SquareTo(along);
+        if (lengthSquared > Epsilon && result.Distance <= MeetSlack * Math.Max(1, Math.Sqrt(lengthSquared))) result.Normal = SquareTo(along);
         return result;
     }
 
@@ -256,15 +262,16 @@ internal static class PrimitiveMath
     {
         Vector3 size = Vector3.Abs(direction);
         Vector3 axis = size.X <= size.Y && size.X <= size.Z ? Vector3.UnitX : size.Y <= size.Z ? Vector3.UnitY : Vector3.UnitZ;
-        return Vector3.Normalize(Vector3.Cross(direction, axis));
+        Vector3 cross = Vector3.Cross(direction, axis);
+        return Divide(cross, LengthD(cross));
     }
 
     /// <summary>The nearest points of segments <paramref name="a0"/>–<paramref name="a1"/> and <paramref name="b0"/>–<paramref name="b1"/>.</summary>
     internal static Separation SegmentSegment(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
     {
         Vector3 d1 = a1 - a0, d2 = b1 - b0, r = a0 - b0;
-        float a = d1.LengthSquared(), e = d2.LengthSquared(), f = Vector3.Dot(d2, r);
-        float s, t;
+        double a = LengthSquaredD(d1), e = LengthSquaredD(d2), f = DotD(d2, r);
+        double s, t;
         if (a <= Epsilon && e <= Epsilon)
         {
             s = t = 0;
@@ -276,7 +283,7 @@ internal static class PrimitiveMath
         }
         else
         {
-            float c = Vector3.Dot(d1, r);
+            double c = DotD(d1, r);
             if (e <= Epsilon)
             {
                 t = 0;
@@ -284,8 +291,8 @@ internal static class PrimitiveMath
             }
             else
             {
-                float b = Vector3.Dot(d1, d2);
-                float denominator = a * e - b * b;
+                double b = DotD(d1, d2);
+                double denominator = a * e - b * b;
                 s = denominator > Epsilon * a * e ? Math.Clamp((b * f - c * e) / denominator, 0, 1) : 0;
                 t = (b * s + f) / e;
                 if (t < 0)
@@ -301,15 +308,15 @@ internal static class PrimitiveMath
             }
         }
 
-        Vector3 onA = a0 + d1 * s, onB = b0 + d2 * t;
+        Vector3 onA = a0 + d1 * (float)s, onB = b0 + d2 * (float)t;
         Separation result = PointPoint(onA, onB);
-        if (result.Distance <= MeetSlack * MathF.Max(1, MathF.Sqrt(MathF.Max(a, e))))
+        if (result.Distance <= MeetSlack * Math.Max(1, Math.Sqrt(Math.Max(a, e))))
         {
             // Crossing segments have no direction between them: use the one square to both. Segments along one line have none either, and the cross
             // product of nearly parallel ones is rounding; the way out of them is square to their line, never along it.
-            Vector3 cross = Vector3.Cross(d1, d2);
-            float length = cross.Length();
-            if (length > FeatureSlack * MathF.Sqrt(a * e)) result.Normal = cross / length;
+            (double cx, double cy, double cz) = CrossD(d1, d2);
+            double length = Math.Sqrt(cx * cx + cy * cy + cz * cz);
+            if (length > FeatureSlack * Math.Sqrt(a * e)) result.Normal = new Vector3((float)(cx / length), (float)(cy / length), (float)(cz / length));
             else if (a > Epsilon || e > Epsilon) result.Normal = SquareTo(a >= e ? d1 : d2);
         }
 
@@ -353,8 +360,15 @@ internal static class PrimitiveMath
     private static Separation OutsideBox(Vector3 point, Vector3 local, Vector3 clamped, in WorldPrimitive box)
     {
         Vector3 gap = clamped - local;
-        float distance = gap.Length();
-        return new Separation { Distance = distance, Normal = box.FromLocal(gap / distance), PointA = point, PointB = box.Centre + box.FromLocal(clamped) };
+        if (InFloatRange(gap))
+        {
+            float distance = gap.Length();
+            return new Separation { Distance = distance, Normal = box.FromLocal(gap / distance), PointA = point, PointB = box.Centre + box.FromLocal(clamped) };
+        }
+
+        double distanceD = LengthD(gap);
+        Vector3 localNormal = distanceD > 0 ? Divide(gap, distanceD) : Vector3.UnitX;
+        return new Separation { Distance = (float)distanceD, Normal = box.FromLocal(localNormal), PointA = point, PointB = box.Centre + box.FromLocal(clamped) };
     }
 
     /// <summary>
@@ -630,12 +644,13 @@ internal static class PrimitiveMath
     private static Vector3 EdgesMeeting(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
     {
         Vector3 alongA = a1 - a0, alongB = b1 - b0;
-        float lengthA = alongA.Length(), lengthB = alongB.Length();
-        if (lengthA > Epsilon && Vector3.Cross(alongA, alongB).Length() <= FeatureSlack * lengthA * lengthB)
+        double lengthA = LengthD(alongA), lengthB = LengthD(alongB);
+        (double cx, double cy, double cz) = CrossD(alongA, alongB);
+        if (lengthA > Epsilon && Math.Sqrt(cx * cx + cy * cy + cz * cz) <= FeatureSlack * lengthA * lengthB)
         {
-            Vector3 direction = alongA / lengthA;
+            Vector3 direction = Divide(alongA, lengthA);
             float atB0 = Vector3.Dot(b0 - a0, direction), atB1 = Vector3.Dot(b1 - a0, direction);
-            float low = MathF.Max(0, MathF.Min(atB0, atB1)), high = MathF.Min(lengthA, MathF.Max(atB0, atB1));
+            float low = MathF.Max(0, MathF.Min(atB0, atB1)), high = MathF.Min((float)lengthA, MathF.Max(atB0, atB1));
             if (low <= high)
             {
                 float middle = (low + high) * 0.5f;
@@ -673,7 +688,7 @@ internal static class PrimitiveMath
     /// <summary>The middle of the part of face <paramref name="clipped"/> that lies over face <paramref name="face"/>, seen square to them.</summary>
     private static bool ClipFace(ReadOnlySpan<Vector3> clipped, ReadOnlySpan<Vector3> face, out Vector3 middle)
     {
-        Span<Vector3> polygon = stackalloc Vector3[8], next = stackalloc Vector3[8];
+        Span<Vector3> polygon = stackalloc Vector3[16], next = stackalloc Vector3[16];
         clipped.CopyTo(polygon);
         int count = clipped.Length;
         Vector3 centre = Average(face);
@@ -772,4 +787,28 @@ internal static class PrimitiveMath
         foreach (Vector3 point in points) sum += point;
         return sum / points.Length;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool InFloatRange(Vector3 v)
+    {
+        Vector3 abs = Vector3.Abs(v);
+        float max = MathF.Max(abs.X, MathF.Max(abs.Y, abs.Z));
+        return max >= 1e-15f && max <= 1e15f;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double LengthSquaredD(Vector3 v) => (double)v.X * v.X + (double)v.Y * v.Y + (double)v.Z * v.Z;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double LengthD(Vector3 v) => Math.Sqrt(LengthSquaredD(v));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static double DotD(Vector3 a, Vector3 b) => (double)a.X * b.X + (double)a.Y * b.Y + (double)a.Z * b.Z;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static (double X, double Y, double Z) CrossD(Vector3 a, Vector3 b) =>
+        ((double)a.Y * b.Z - (double)a.Z * b.Y, (double)a.Z * b.X - (double)a.X * b.Z, (double)a.X * b.Y - (double)a.Y * b.X);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 Divide(Vector3 v, double divisor) => new((float)(v.X / divisor), (float)(v.Y / divisor), (float)(v.Z / divisor));
 }

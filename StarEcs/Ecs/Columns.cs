@@ -40,6 +40,18 @@ public interface IColumnarComponent<TSelf, TRef> where TSelf : struct, IColumnar
 }
 
 /// <summary>
+/// What the StarEcs generator adds to a columnar component's <c>ReadOnlyRef</c> view, so the runtime can create the view that a columnar spawn hook takes.
+/// Implemented only by generated code.
+/// </summary>
+/// <typeparam name="TSelf">The generated <c>ReadOnlyRef</c> view itself.</typeparam>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public interface IColumnarReadOnlyRef<TSelf> where TSelf : IColumnarReadOnlyRef<TSelf>, allows ref struct
+{
+    /// <summary>The read-only view over the slot.</summary>
+    static abstract TSelf Create(ColumnSlot slot);
+}
+
+/// <summary>
 /// A columnar component's columns for one archetype in one world (columnar components spec C2, R13): each column's array, the element at which the column
 /// starts in it, and the capacity, which every column holds from its start. The object stays the same while the world lives; growth publishes new arrays and
 /// starts into it, and disposal releases them. Part of the generator contract: generated code only passes it to <see cref="GeneratedColumns"/>.
@@ -385,14 +397,28 @@ public static class GeneratedColumns
     public static ColumnSlot Locate<TWorld, TComponent>(Entity<TWorld> entity) where TWorld : struct, IWorld where TComponent : struct
     {
         EntityHandle.ThrowIfNone(entity.Generation);
-        return new(ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(entity.ArchetypeId) ?? throw Columnar<TComponent>.Missing(), entity.Slot, 1);
+        ColumnSet? columns = ArchetypeTable<TWorld, TComponent, ColumnSet>.Find(entity.ArchetypeId);
+        if (columns is null)
+        {
+            WorldState<TWorld>.ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
+        return new(columns, entity.Slot, 1);
     }
 
     /// <summary>The entity's slot, checked as <c>Get&lt;TComponent&gt;()</c> is on the plain handle.</summary>
     public static ColumnSlot Locate<TComponent>(Entity entity) where TComponent : struct
     {
         EntityHandle.ThrowIfNone(entity.Generation);
-        return new(ArchetypeTable<TComponent, ColumnSet>.Find(entity.WorldId, entity.ArchetypeId) ?? throw Columnar<TComponent>.Missing(), entity.Slot, 1);
+        ColumnSet? columns = ArchetypeTable<TComponent, ColumnSet>.Find(entity.WorldId, entity.ArchetypeId);
+        if (columns is null)
+        {
+            WorldRuntime.Get(entity.WorldId).ThrowIfInactive();
+            throw Columnar<TComponent>.Missing();
+        }
+
+        return new(columns, entity.Slot, 1);
     }
 }
 
@@ -500,6 +526,15 @@ internal static class ColumnarLayout
         foreach (Type nested in component.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
             if (ReservedNames.Contains(nested.Name) && (refType is null || nested.Name is "Of" or "Load" or "Store"))
                 yield return $"nested type {nested.Name} uses a name the generated views take";
+
+        if (refType is null)
+        {
+            foreach (PropertyInfo property in component.GetProperties(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                if (ReservedNames.Contains(property.Name)) yield return $"property {property.Name} uses a name the generated views take";
+
+            foreach (MethodInfo method in component.GetMethods(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                if (!method.IsSpecialName && ReservedNames.Contains(method.Name)) yield return $"method {method.Name} uses a name the generated views take";
+        }
 
         if (typeof(IComponentDestructor).IsAssignableFrom(component))
             yield return $"a columnar component's destructor implements IColumnarDestructor<{component.Name}.Ref>, not IComponentDestructor";
@@ -609,8 +644,11 @@ internal sealed class ColumnarComponentStorage<TWorld, TArchetype, TComponent> :
         ArchetypeTable<TComponent, ColumnSet>.Attach(_worldId, archetypeId, ProgramState.Schema.Worlds.Count, archetypeCount, _columns);
     }
 
-    /// <summary>A grown copy of every column, each placed at its target (R15), as the <see cref="ColumnArrays"/> that <see cref="Publish"/> takes.</summary>
-    internal override object Copy(int capacity)
+    /// <summary>
+    /// Grows every column, each placed at its target (R15), and publishes them together, so a reader never sees the component's columns at two
+    /// capacities.
+    /// </summary>
+    internal override void Grow(int capacity)
     {
         var arrays = new Array[_allocators.Length];
         var starts = new int[_allocators.Length];
@@ -621,10 +659,8 @@ internal sealed class ColumnarComponentStorage<TWorld, TArchetype, TComponent> :
             Array.Copy(_columns.GetArray(column), _columns.GetStart(column), arrays[column], starts[column], _columns.Capacity);
         }
 
-        return new ColumnArrays(arrays, starts, bases, capacity);
+        _columns.Publish(new ColumnArrays(arrays, starts, bases, capacity));
     }
-
-    internal override void Publish(object items) => _columns.Publish((ColumnArrays)items);
 
     internal override void Reset(int slot) => _columns.Reset(slot);
 

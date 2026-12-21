@@ -28,7 +28,7 @@ public sealed class GeneratedQueryTests
 
         for (var index = 0; index < count; index++)
         {
-            var entity = global::StarEcs.Ecs.Spawn<DenseWorld, EntityWithQueryComponents>();
+            var entity = global::StarEcs.Ecs.Spawn<DenseWorld, EntityWithQueryComponents>().Commit();
             entity.Get<FirstQueryComponent>() = new() { Id = index, Value = index };
             entity.Get<SecondQueryComponent>().Value = 3;
             entities[index] = entity;
@@ -59,7 +59,7 @@ public sealed class GeneratedQueryTests
 
         for (var index = 0; index < count; index++)
         {
-            var entity = global::StarEcs.Ecs.Spawn<SparseWorld, EntityWithQueryComponents>();
+            var entity = global::StarEcs.Ecs.Spawn<SparseWorld, EntityWithQueryComponents>().Commit();
             entity.Get<FirstQueryComponent>() = new() { Id = index };
             entity.Get<SecondQueryComponent>().Value = 1;
             entities[index] = entity;
@@ -234,13 +234,13 @@ public sealed class GeneratedQueryTests
             if (buffered)
             {
                 buffer.Destroy(entity);
-                buffer.Spawn<EntityWithQueryComponents>();
+                buffer.Spawn<EntityWithQueryComponents>().Commit();
                 buffer.Replay();
             }
             else
             {
                 global::StarEcs.Ecs.Destroy(entity);
-                global::StarEcs.Ecs.Spawn<CallerMutationWorld, EntityWithQueryComponents>();
+                global::StarEcs.Ecs.Spawn<CallerMutationWorld, EntityWithQueryComponents>().Commit();
             }
 
             Assert.IsFalse(entity.IsAlive);
@@ -274,7 +274,7 @@ public sealed class GeneratedQueryTests
     public void Managed_reference_component_supports_read_and_write_queries()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ManagedWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<ManagedWorld, EntityWithQueryComponents>();
+        var entity = global::StarEcs.Ecs.Spawn<ManagedWorld, EntityWithQueryComponents>().Commit();
         entity.Get<ManagedQueryComponent>() = new() { Text = "value", Values = [3, 4] };
 
         StaticQuerySystem.ReadManagedQuery<ManagedWorld>().Complete();
@@ -322,18 +322,18 @@ public sealed class GeneratedQueryTests
         using var world = global::StarEcs.Ecs.CreateWorld<FailureWorld>();
         for (var id = 0; id < 2; id++)
         {
-            var entity = global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>();
+            var entity = global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit();
             entity.Get<FirstQueryComponent>().Id = id;
         }
 
         var handle = StaticQuerySystem.ThrowWhenIdMatchesQuery<FailureWorld>(1);
         Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing query never completed.");
 
-        var worldFailure = Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>());
+        var worldFailure = Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit());
         Assert.IsInstanceOfType<QueryCallbackException>(worldFailure.InnerExceptions.Single());
         handle.Complete();
         Assert.IsTrue(handle.IsCompleted);
-        Assert.IsTrue(global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().IsAlive);
+        Assert.IsTrue(global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit().IsAlive);
     }
 
     /// <summary>The entities the hold tests spawn, across two 64-entity words, so the last, where the hold queries wait, sits in a range a worker runs.</summary>
@@ -342,10 +342,10 @@ public sealed class GeneratedQueryTests
     /// <summary>Spawns <see cref="TwoWords"/> entities and returns the first, at slot 0, which the calling thread visits before the query method returns.</summary>
     private static Entity<TWorld, EntityWithQueryComponents> SpawnAcrossTwoWords<TWorld>() where TWorld : struct, IWorld
     {
-        var first = global::StarEcs.Ecs.Spawn<TWorld, EntityWithQueryComponents>();
+        var first = global::StarEcs.Ecs.Spawn<TWorld, EntityWithQueryComponents>().Commit();
         for (var count = 1; count < TwoWords; count++)
         {
-            global::StarEcs.Ecs.Spawn<TWorld, EntityWithQueryComponents>();
+            global::StarEcs.Ecs.Spawn<TWorld, EntityWithQueryComponents>().Commit();
         }
 
         return first;

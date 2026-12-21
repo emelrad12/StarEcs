@@ -28,14 +28,15 @@ public partial class PhysicsSpaceTest
             using WorldLifetime<VelocityWorld> world = Ecs.CreateWorld<VelocityWorld>();
             int shape = _space.Shapes.Sphere(1);
             Entity<VelocityWorld> ship = TestBodies.Ship<VelocityWorld>(shape, new Vector3D(0, 0, 0), new Vector3(10, 0, 0));
-            Entity<VelocityWorld> crate = Ecs.Spawn<VelocityWorld, TestCrate>();
-            crate.Set(new PositionComponent { Y = 1000 });
-            crate.Set(new RotationComponent { W = 1 });
-            crate.Set(new LinearVelocityComponent { Z = -10 });
-            crate.Set(new MassComponent { Kilograms = 5 });
-            crate.Set(new InertiaComponent { X = 1, Y = 1, Z = 1 });
-            crate.Set(new ShapeComponent { Id = shape });
-            crate.Set(new CollisionFilterComponent { Layers = 1, Mask = 1 });
+            SpawnReservation<VelocityWorld, TestCrate> crateReservation = Ecs.Spawn<VelocityWorld, TestCrate>();
+            crateReservation.Set(new PositionComponent { Y = 1000 });
+            crateReservation.Set(new RotationComponent { W = 1 });
+            crateReservation.Set(new LinearVelocityComponent { Z = -10 });
+            crateReservation.Set(new MassComponent { Kilograms = 5 });
+            crateReservation.Set(new InertiaComponent { X = 1, Y = 1, Z = 1 });
+            crateReservation.Set(new ShapeComponent { Id = shape });
+            crateReservation.Set(new CollisionFilterComponent { Layers = 1, Mask = 1 });
+            Entity<VelocityWorld, TestCrate> crate = crateReservation.Commit();
 
             RunTick<VelocityWorld>(0.1);
 
@@ -98,7 +99,7 @@ public partial class PhysicsSpaceTest
             int shape = _space.Shapes.Sphere(0.5f);
             var random = new Random(20261221);
             var ships = new Entity<SeededWorld, TestShip>[200];
-            for (int index = 0; index < ships.Length; index++) ships[index] = Ecs.Spawn<SeededWorld, TestShip>();
+            for (int index = 0; index < ships.Length; index++) ships[index] = SpawnDefaultRigid<SeededWorld, TestShip>(shape);
             var live = new List<Entity<SeededWorld>>();
             for (int index = 0; index < ships.Length; index++)
             {
@@ -108,7 +109,7 @@ public partial class PhysicsSpaceTest
                 else live.Add(ships[index]);
             }
 
-            for (int index = 0; index < 13; index++) live.Add(Ecs.Spawn<SeededWorld, TestCrate>());
+            for (int index = 0; index < 13; index++) live.Add(SpawnDefaultRigid<SeededWorld, TestCrate>(shape));
 
             foreach (double seconds in new[] { PhysicsSpace.MinStepSeconds, 0.1, PhysicsSpace.MaxStepSeconds })
             {
@@ -129,8 +130,9 @@ public partial class PhysicsSpaceTest
             var ships = new Entity<HoleWorld, TestShip>[150];
             for (int index = 0; index < ships.Length; index++)
             {
-                ships[index] = Ecs.Spawn<HoleWorld, TestShip>();
-                Randomize<HoleWorld>(ships[index], random, shape, 0.1);
+                SpawnReservation<HoleWorld, TestShip> ship = Ecs.Spawn<HoleWorld, TestShip>();
+                Randomize<HoleWorld>(ship.Entity, random, shape, 0.1);
+                ships[index] = ship.Commit();
             }
 
             for (int index = 0; index < ships.Length; index++)
@@ -147,6 +149,17 @@ public partial class PhysicsSpaceTest
             var violations = new List<int>();
             MotionTestQueries.CheckDeadSentinelsQuery<HoleWorld>(doubleSentinel, floatSentinel, violations).Complete();
             Assert.IsEmpty(violations, $"Destroyed slots changed: {string.Join(", ", violations)}");
+        }
+
+        private static Entity<TWorld, TArchetype> SpawnDefaultRigid<TWorld, TArchetype>(int shape) where TWorld : struct, IWorld where TArchetype : struct, IArchetype
+        {
+            SpawnReservation<TWorld, TArchetype> reservation = Ecs.Spawn<TWorld, TArchetype>();
+            Entity<TWorld> entity = reservation.Entity;
+            entity.Set(new RotationComponent { W = 1 });
+            entity.Set(new MassComponent { Kilograms = 1 });
+            entity.Set(new InertiaComponent { X = 1, Y = 1, Z = 1 });
+            entity.Set(new ShapeComponent { Id = shape });
+            return reservation.Commit();
         }
 
         /// <summary>Gives <paramref name="body"/> random state far from the others, and returns where <see cref="RigidMotion.Step"/> takes it.</summary>

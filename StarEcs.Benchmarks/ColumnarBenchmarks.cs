@@ -4,6 +4,7 @@ using System.Runtime.Intrinsics;
 using BenchmarkDotNet.Attributes;
 using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Configs;
+using BenchmarkDotNet.Jobs;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
 
@@ -50,16 +51,16 @@ public class ColumnarBenchmarks
         for (var index = 0; index < Count; index++)
         {
             var body = Body(index);
-            _columnar[index] = Ecs.Spawn<ColumnarBenchWorld, ColumnarBodyEntity>();
+            _columnar[index] = Ecs.Spawn<ColumnarBenchWorld, ColumnarBodyEntity>().Commit();
             _columnar[index].Set(new ColumnarBenchBody { X = body.X, Y = body.Y, Z = body.Z, VX = body.VX, VY = body.VY, VZ = body.VZ });
-            var fields = Ecs.Spawn<ColumnarBenchWorld, FieldBodyEntity>();
+            var fields = Ecs.Spawn<ColumnarBenchWorld, FieldBodyEntity>().Commit();
             fields.Get<PositionX>().Value = body.X;
             fields.Get<PositionY>().Value = body.Y;
             fields.Get<PositionZ>().Value = body.Z;
             fields.Get<VelocityX>().Value = body.VX;
             fields.Get<VelocityY>().Value = body.VY;
             fields.Get<VelocityZ>().Value = body.VZ;
-            _structs[index] = Ecs.Spawn<ColumnarBenchWorld, StructBodyEntity>();
+            _structs[index] = Ecs.Spawn<ColumnarBenchWorld, StructBodyEntity>().Commit();
             _structs[index].Set(body);
             _rawX[_startX + index] = body.X;
             _rawY[_startY + index] = body.Y;
@@ -248,16 +249,12 @@ public class ColumnarBenchmarks
     }
 }
 
-/// <summary>Uses <see cref="MultiLaunchSteadyStateConfig"/>'s job and adds effective throughput and comparison against the Ryzen 9 9955HX3D DDR5-5600 peak.</summary>
+/// <summary>Uses <see cref="BenchmarkJobs.SteadyState"/> across three launches and adds effective throughput and comparison against the Ryzen 9 9955HX3D DDR5-5600 peak.</summary>
 public sealed class ColumnarBenchConfig : ManualConfig
 {
     public ColumnarBenchConfig()
     {
-        foreach (var job in new MultiLaunchSteadyStateConfig().GetJobs())
-        {
-            AddJob(job);
-        }
-
+        AddJob(BenchmarkJobs.SteadyState.WithLaunchCount(3));
         AddColumn(new ThroughputColumn());
         AddColumn(new TheoreticalBandwidthColumn());
     }

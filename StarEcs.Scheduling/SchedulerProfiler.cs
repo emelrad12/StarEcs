@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Scheduling;
 
@@ -19,6 +20,9 @@ public static class SchedulerProfiler
 
     internal const int NameCapacity = 65_536;
 
+    private const int NameBucketCount = NameCapacity * 2;
+    private const int NameBucketMask = NameBucketCount - 1;
+
     /// <summary>The largest power-of-two marker buffer capacity that fits in a signed 32-bit integer.</summary>
     internal const int MaxCaptureEventsPerWorker = 1 << 30;
 
@@ -34,6 +38,7 @@ public static class SchedulerProfiler
     private const int ControlCapturing = 5;
 
     private static readonly string?[] s_names = CreateNameTable();
+    private static readonly NameBucket[] s_nameBuckets = CreateNameBuckets();
     private static int s_nameCount = 1;
     private static readonly ProfilerName s_spinning = RegisterName("Spinning");
     private static readonly ProfilerName s_sleeping = RegisterName("Sleeping");
@@ -64,17 +69,47 @@ public static class SchedulerProfiler
     public static bool IsCapturing => Volatile.Read(ref s_control) == ControlCapturing;
 
     /// <summary>
-    /// Registers a name for events and markers. Never locks; register once and keep the result. The same text registered twice gets two ids, which the
-    /// viewer shows as one name. Throws once <see cref="NameCapacity"/> names exist.
+    /// Registers a name for events and markers. Never locks; the same text registered more than once returns the same id. Throws once
+    /// <see cref="NameCapacity"/> distinct names exist.
     /// </summary>
     public static ProfilerName RegisterName(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        var id = Interlocked.Increment(ref s_nameCount) - 1;
-        if (id >= NameCapacity) throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
+        var slot = HashName(name) & NameBucketMask;
+        for (var probe = 0; probe < NameBucketCount; probe++)
+        {
+            ref var bucket = ref s_nameBuckets[(slot + probe) & NameBucketMask];
+            var existing = Volatile.Read(ref bucket.Name);
+            if (existing is null)
+            {
+                if (Volatile.Read(ref s_nameCount) >= NameCapacity) throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
 
-        Volatile.Write(ref s_names[id], name);
-        return new ProfilerName(id);
+                existing = Interlocked.CompareExchange(ref bucket.Name, name, null);
+                if (existing is null)
+                {
+                    var id = Interlocked.Increment(ref s_nameCount) - 1;
+                    if (id >= NameCapacity)
+                    {
+                        Volatile.Write(ref bucket.IdPlusOne, -1);
+                        throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
+                    }
+
+                    Volatile.Write(ref s_names[id], name);
+                    Volatile.Write(ref bucket.IdPlusOne, id + 1);
+                    return new ProfilerName(id);
+                }
+            }
+
+            if (string.Equals(existing, name, StringComparison.Ordinal))
+            {
+                int idPlusOne;
+                while ((idPlusOne = Volatile.Read(ref bucket.IdPlusOne)) == 0) X86Base.Pause();
+                if (idPlusOne < 0) throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
+                return new ProfilerName(idPlusOne - 1);
+            }
+        }
+
+        throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
     }
 
     /// <summary>Times the code until the span is disposed, as a <see cref="ProfileEventKind.Span"/> event when the calling thread is a worker.</summary>
@@ -152,7 +187,8 @@ public static class SchedulerProfiler
         var markerFrom = since.MarkerSequence;
         if (markerFrom < s_liveMarkerStart || markerFrom > markerBuffer.Sequence) markerFrom = s_liveMarkerStart;
         var markers = markerBuffer.Read(markerFrom, out var markerNext, out var lostMarkers).Where(marker => marker.Timestamp >= sessionStart).ToArray();
-        var firstNameId = Math.Max(0, since.NameCount);
+        var currentNameCount = Math.Min(Volatile.Read(ref s_nameCount), NameCapacity);
+        var firstNameId = since.NameCount < 0 || since.NameCount > currentNameCount ? 0 : since.NameCount;
         var names = SnapshotNames(firstNameId);
         return new ProfileWindow(Stopwatch.Frequency, firstNameId, names, events, lost, markers, lostMarkers, new ProfileCursor(sequences, markerNext, firstNameId + names.Length));
     }
@@ -182,8 +218,8 @@ public static class SchedulerProfiler
             throw;
         }
 
-        Volatile.Write(ref s_control, ControlCapturing);
         Volatile.Write(ref s_capture, capture);
+        Volatile.Write(ref s_control, ControlCapturing);
         return capture.Handle;
     }
 
@@ -266,6 +302,10 @@ public static class SchedulerProfiler
     {
         FailCapture(new InvalidOperationException("The scheduler stopped before the capture finished."));
         TryStopLive();
+        if (Interlocked.CompareExchange(ref s_control, ControlOff, ControlCapturing) == ControlCapturing)
+        {
+            Volatile.Write(ref s_session, Off);
+        }
     }
 
     private static bool TryStopLive()
@@ -282,6 +322,7 @@ public static class SchedulerProfiler
     /// </summary>
     internal static void Write(ProfilerLane lane, in ProfileEvent profileEvent, bool throwOnOverflow)
     {
+        if (profileEvent.Start < Volatile.Read(ref s_sessionStart)) return;
         switch (Volatile.Read(ref s_session))
         {
             case Live:
@@ -402,6 +443,23 @@ public static class SchedulerProfiler
         var names = new string?[NameCapacity];
         names[0] = "Unnamed";
         return names;
+    }
+
+    private static NameBucket[] CreateNameBuckets()
+    {
+        var buckets = new NameBucket[NameBucketCount];
+        var slot = HashName("Unnamed") & NameBucketMask;
+        buckets[slot].Name = "Unnamed";
+        buckets[slot].IdPlusOne = 1;
+        return buckets;
+    }
+
+    private static int HashName(string name) => name.GetHashCode(StringComparison.Ordinal);
+
+    private struct NameBucket
+    {
+        internal string? Name;
+        internal int IdPlusOne;
     }
 
     private sealed class CaptureSession

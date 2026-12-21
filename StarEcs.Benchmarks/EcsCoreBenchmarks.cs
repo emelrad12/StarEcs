@@ -2,7 +2,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace StarEcs.Benchmarks;
 
-[Config(typeof(QuickJobConfig))]
+[Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 public class EcsCoreBenchmarks
@@ -82,7 +82,7 @@ public class EcsCoreBenchmarks
     {
         for (var index = 0; index < EntityCount; index++)
         {
-            var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>();
+            var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>().Commit();
             entity.Get<AccumulatedComponent>().Value = index;
             entity.Get<AddedComponent>().Value = 3;
         }
@@ -93,7 +93,7 @@ public class EcsCoreBenchmarks
     {
         for (var index = 0; index < EntityCount; index++)
         {
-            var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>();
+            var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>().Commit();
             entity.Get<AccumulatedComponent>().Value = index;
             entity.Get<AddedComponent>().Value = 3;
             if (index % 2 == 0)
@@ -108,7 +108,7 @@ public class EcsCoreBenchmarks
         var entities = new Entity<TWorld, EntityWithNumericComponents>[EntityCount];
         for (var index = 0; index < entities.Length; index++)
         {
-            var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>();
+            var entity = Ecs.Spawn<TWorld, EntityWithNumericComponents>().Commit();
             entity.Get<AccumulatedComponent>().Value = index;
             entity.Get<AddedComponent>().Value = 3;
             entities[index] = entity;
@@ -124,7 +124,7 @@ public class EcsCoreBenchmarks
     {
         for (var index = 0; index < EntityCount; index++)
         {
-            var entity = Ecs.Spawn<TWorld, EntityWithManagedReference>();
+            var entity = Ecs.Spawn<TWorld, EntityWithManagedReference>().Commit();
             entity.Get<ManagedReferenceComponent>().Value = "managed";
         }
     }
@@ -190,7 +190,7 @@ public class EcsCoreBenchmarks
     }
 }
 
-[Config(typeof(QuickJobConfig))]
+[Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 public class EcsMutationBenchmarks
@@ -219,7 +219,7 @@ public class EcsMutationBenchmarks
     {
         for (var index = 0; index < MutationBatchSize; index++)
         {
-            _directEntities[index] = Ecs.Spawn<DirectMutationWorld, EntityWithNumericComponents>();
+            _directEntities[index] = Ecs.Spawn<DirectMutationWorld, EntityWithNumericComponents>().Commit();
         }
 
         for (var index = 0; index < MutationBatchSize; index++)
@@ -235,7 +235,7 @@ public class EcsMutationBenchmarks
     {
         for (var index = 0; index < MutationBatchSize; index++)
         {
-            _buffer.Spawn<EntityWithNumericComponents>(out _pendingEntities[index]);
+            _buffer.Spawn<EntityWithNumericComponents>().Commit(out _pendingEntities[index]);
         }
 
         _buffer.Replay();

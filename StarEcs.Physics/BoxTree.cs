@@ -202,7 +202,7 @@ internal sealed class BoxTree
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static double PositiveZero(double value) => value == 0 ? 0.0 : value;
+    private static double PositiveZero(double value) => double.IsFinite(1 / value) ? value : 0.0;
 
     /// <summary>Replaces the not-a-number lanes of a slab bound, where the origin lies on a face square to a zero direction, with an unbounded one.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

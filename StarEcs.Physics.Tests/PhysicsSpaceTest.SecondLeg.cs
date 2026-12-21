@@ -131,6 +131,43 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual(200f, next.ClosingSpeed, 0.01f);
         }
 
+        [TestMethod]
+        public void StepBodies_OverlappingAtStartThenSecondLegCrosses_UsesPushedPosition()
+        {
+            using WorldLifetime<PushedSecondLegWorld> world = Ecs.CreateWorld<PushedSecondLegWorld>();
+            var space = new PhysicsSpace();
+            int ball = space.Shapes.Sphere(1, restitution: 1);
+            // Ship B overlaps Rock 1 at t = 0 and is pushed from x = 1.4 to x = 2.0 (layers: 2 so it does not touch A's wall).
+            TestBodies.Rock<PushedSecondLegWorld>(ball, new Vector3D(0, 0, 0), layers: 2, mask: 2);
+            Entity<PushedSecondLegWorld> pushed = TestBodies.Ship<PushedSecondLegWorld>(ball, new Vector3D(1.4, 0, 0), layers: 2, mask: 3);
+            // Ship A overlaps Rock 2 at t = 0 (y = -2.1, Rock top -3.0 + radius 1.0 = -2.0) and bounces up at t = 0 past x = -0.1.
+            TestBodies.Rock<PushedSecondLegWorld>(space.Shapes.Box(new Vector3(5, 1, 5)), new Vector3D(0, -4, 0), layers: 1, mask: 1);
+            Entity<PushedSecondLegWorld> mover = TestBodies.Ship<PushedSecondLegWorld>(ball, new Vector3D(-0.1, -2.1, 0), new Vector3(0, -100, 0), layers: 1, mask: 3);
+
+            RunTick<PushedSecondLegWorld>(space, 0.1);
+
+            Assert.AreEqual(2.0, pushed.Position().X, 1e-3);
+            Assert.AreEqual(8.0, mover.Position().Y, 0.02, "A passes clear of B's pushed position");
+        }
+
+        [TestMethod]
+        public void StepBodies_SecondLegMeetingTwoBodiesAtOnce_AlwaysStopsTheLowerEntry()
+        {
+            using WorldLifetime<TieSecondLegWorld> world = Ecs.CreateWorld<TieSecondLegWorld>();
+            var space = new PhysicsSpace();
+            int box = space.Shapes.Box(Vector3.One, restitution: 1);
+            // Spawn (+1) before (-1): Morton order visits (-1) first, while entry order puts (+1) first.
+            Entity<TieSecondLegWorld> first = TestBodies.Ship<TieSecondLegWorld>(box, new Vector3D(5, 1, -6.5), new Vector3(0, 0, 100), layers: 1, mask: 2, group: 7);
+            Entity<TieSecondLegWorld> second = TestBodies.Ship<TieSecondLegWorld>(box, new Vector3D(5, -1, -6.5), new Vector3(0, 0, 100), layers: 1, mask: 2, group: 7);
+            TestBodies.Rock<TieSecondLegWorld>(box, new Vector3D(-4, 0, 0), layers: 2, mask: 2);
+            TestBodies.Ship<TieSecondLegWorld>(space.Shapes.Box(new Vector3(0.5f)), new Vector3D(-2, 0, 0), new Vector3(-100, 0, 0), layers: 2, mask: 3);
+
+            RunTick<TieSecondLegWorld>(space, 0.1);
+
+            Assert.IsLessThan(3.4, first.Position().Z, "the lower entry is the one stopped");
+            Assert.AreEqual(3.5, second.Position().Z, 1e-4, "the higher entry keeps moving");
+        }
+
         /// <summary>
         /// A ball 0.5 m from an immovable wall bounces off it at 100 m/s early in a 0.2 s tick, and its rebound runs 19.5 m back across a thin plate 8.5 m away.
         /// </summary>
@@ -151,5 +188,9 @@ public partial class PhysicsSpaceTest
         private readonly struct StaleCrossWorld : IWorld;
 
         private readonly struct MeetWorld : IWorld;
+
+        private readonly struct PushedSecondLegWorld : IWorld;
+
+        private readonly struct TieSecondLegWorld : IWorld;
     }
 }

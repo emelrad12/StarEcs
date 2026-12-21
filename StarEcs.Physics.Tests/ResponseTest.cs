@@ -164,5 +164,8 @@ public class ResponseTest
 
         [TestMethod]
         public void CombineFriction_TwoValues_TakesTheirGeometricMean() => Assert.AreEqual(0.4f, Response.CombineFriction(0.2f, 0.8f), 1e-6f);
+
+        [TestMethod]
+        public void CombineFriction_LargeFiniteValues_DoesNotOverflow() => Assert.AreEqual(1e20f, Response.CombineFriction(1e20f, 1e20f), 1e14f);
     }
 }

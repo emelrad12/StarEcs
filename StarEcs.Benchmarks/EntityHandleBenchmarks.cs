@@ -3,7 +3,7 @@ using BenchmarkDotNet.Attributes;
 namespace StarEcs.Benchmarks;
 
 /// <summary>Reads one component through each entity handle over the same entities, so the cost of each layer is on record (unified entity handles spec P13).</summary>
-[Config(typeof(QuickJobConfig))]
+[Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]
 [MedianColumn]
 public class EntityHandleBenchmarks
@@ -23,7 +23,7 @@ public class EntityHandleBenchmarks
         _lifetime = Ecs.CreateWorld<HandleWorld>();
         for (var index = 0; index < EntityCount; index++)
         {
-            var entity = Ecs.Spawn<HandleWorld, EntityWithNumericComponents>();
+            var entity = Ecs.Spawn<HandleWorld, EntityWithNumericComponents>().Commit();
             entity.Get<AccumulatedComponent>().Value = index;
             _typed[index] = entity;
             _world[index] = entity;

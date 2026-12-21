@@ -85,11 +85,18 @@ internal static class StarEcsSymbols
 
     internal static bool IsTypedEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 2);
 
+    /// <summary>
+    /// Whether the type reaches one entity of a known archetype with unchecked access the analyzer proves: the typed handle, a spawn reservation, a buffered
+    /// spawn or an archetype validator's read-only view. The archetype is the second type argument of each.
+    /// </summary>
+    internal static bool IsTypedAccess(ITypeSymbol type) => IsStarEcsType(type, "Entity", 2) || IsStarEcsType(type, "SpawnReservation", 2) ||
+        IsStarEcsType(type, "BufferedSpawn", 2) || IsStarEcsType(type, "ReadOnlyEntity", 2);
+
     internal static bool IsWorldEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 1);
 
-    /// <summary>Whether the type is one of the entity handles or the <c>IEntity</c> interface they share.</summary>
+    /// <summary>Whether the type is one of the entity handles, the <c>IEntity</c> interface they share, or a spawn reservation, all of which have <c>Get</c>.</summary>
     internal static bool IsEntityHandle(ITypeSymbol type) => type is INamedTypeSymbol { Arity: <= 2 } handle &&
-        (IsStarEcsType(handle, "Entity", handle.Arity) || IsStarEcsType(handle, "IEntity", 0));
+        (IsStarEcsType(handle, "Entity", handle.Arity) || IsStarEcsType(handle, "IEntity", 0) || IsStarEcsType(handle, "SpawnReservation", 2));
 
     /// <summary>Whether the type is <c>QueryBatch</c>, <c>QueryBatch&lt;TWorld&gt;</c> or <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> (batched queries spec D14).</summary>
     internal static bool IsQueryBatch(ITypeSymbol type) => type is INamedTypeSymbol { Arity: <= 2 } batch && IsStarEcsType(batch, "QueryBatch", batch.Arity);

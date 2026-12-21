@@ -1,8 +1,9 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Untyped buffered destroys. The replay validation cases run the replay directly, as a failed public replay would keep its commands queued.</summary>
+/// <summary>Untyped buffered destroys. An invalid destroy found by a replay leaves the supported path, so each such case uses its own world.</summary>
 [TestClass]
 public sealed class MutationBufferTest
 {
@@ -14,7 +15,7 @@ public sealed class MutationBufferTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<UntypedWorld>();
             using var buffer = global::StarEcs.Ecs.CreateBuffer<UntypedWorld>();
-            Entity<UntypedWorld> entity = global::StarEcs.Ecs.Spawn<UntypedWorld, PlainArchetype>();
+            Entity<UntypedWorld> entity = global::StarEcs.Ecs.Spawn<UntypedWorld, PlainArchetype>().Commit();
 
             buffer.Destroy(entity);
             var aliveBeforeReplay = entity.IsAlive;
@@ -29,7 +30,7 @@ public sealed class MutationBufferTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<NarrowedWorld>();
             using var buffer = global::StarEcs.Ecs.CreateBuffer<NarrowedWorld>();
-            Entity entity = global::StarEcs.Ecs.Spawn<NarrowedWorld, PlainArchetype>();
+            Entity entity = global::StarEcs.Ecs.Spawn<NarrowedWorld, PlainArchetype>().Commit();
 
             buffer.Destroy(entity.As<NarrowedWorld>());
             var aliveBeforeReplay = entity.IsAlive;
@@ -50,31 +51,38 @@ public sealed class MutationBufferTest
         [TestMethod]
         public void Replay_UntypedDestroyOfAnEntityThatDied_ThrowsInvalidEntity()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<DiedWorld>();
-            var plain = global::StarEcs.Ecs.Spawn<DiedWorld, PlainArchetype>();
+            using var world = OffPathWorld.Create<DiedWorld>();
+            var plain = global::StarEcs.Ecs.Spawn<DiedWorld, PlainArchetype>().Commit();
             Entity<DiedWorld> entity = plain;
             global::StarEcs.Ecs.Destroy(plain);
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<DiedWorld>([ReplayCommands.Destroy(entity)]));
+            global::StarEcs.Ecs.DestroyBuffered(entity);
+
+            Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<DiedWorld>);
         }
 
         [TestMethod]
-        public void Replay_SameEntityDestroyedTypedAndUntyped_ThrowsInvalidEntity()
+        public void Replay_SameEntityDestroyedTypedAndUntyped_ThrowsInvalidEntityWithTheFirstDestroyApplied()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<DuplicateWorld>();
-            var plain = global::StarEcs.Ecs.Spawn<DuplicateWorld, PlainArchetype>();
+            using var world = OffPathWorld.Create<DuplicateWorld>();
+            var plain = global::StarEcs.Ecs.Spawn<DuplicateWorld, PlainArchetype>().Commit();
             Entity<DuplicateWorld> entity = plain;
+            global::StarEcs.Ecs.DestroyBuffered(plain);
+            global::StarEcs.Ecs.DestroyBuffered(entity);
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<DuplicateWorld>([ReplayCommands.Destroy(plain)], [ReplayCommands.Destroy(entity)]));
-            Assert.IsTrue(plain.IsAlive);
+            Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<DuplicateWorld>);
+
+            Assert.AreEqual(0, ArchetypeState<DuplicateWorld, PlainArchetype>.ActiveCount);
         }
 
         [TestMethod]
         public void Replay_DestroyOfANarrowedDefaultPlainEntity_ThrowsInvalidEntity()
         {
-            using var world = global::StarEcs.Ecs.CreateWorld<NoneWorld>();
+            using var world = OffPathWorld.Create<NoneWorld>();
 
-            Assert.ThrowsExactly<InvalidEntityException>(() => ReplayCommands.Execute<NoneWorld>([ReplayCommands.Destroy(default(Entity).As<NoneWorld>())]));
+            global::StarEcs.Ecs.DestroyBuffered(default(Entity).As<NoneWorld>());
+
+            Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<NoneWorld>);
         }
 
         private readonly struct DiedWorld : IWorld;
@@ -82,18 +90,5 @@ public sealed class MutationBufferTest
         private readonly struct DuplicateWorld : IWorld;
 
         private readonly struct NoneWorld : IWorld;
-    }
-}
-
-/// <summary>Builds the destroy command a buffer records for a handle, so a replay can run without a buffer that would keep a failed command.</summary>
-file static class ReplayCommands
-{
-    internal static MutationCommand Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity => MutationCommand.ForDestroy(entity.ArchetypeId, entity.Slot, entity.Generation);
-
-    /// <summary>Validates and applies the commands as one run per array, as a buffer replays one run per chunk.</summary>
-    internal static void Execute<TWorld>(params MutationCommand[][] runs) where TWorld : struct, IWorld
-    {
-        ReadOnlySpan<ReadOnlyMemory<MutationCommand>> memories = [.. runs.Select(run => new ReadOnlyMemory<MutationCommand>(run))];
-        MutationReplay.Apply<TWorld>(memories, MutationReplay.Validate<TWorld>(memories));
     }
 }

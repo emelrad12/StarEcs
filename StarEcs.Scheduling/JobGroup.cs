@@ -22,6 +22,9 @@ public sealed class JobGroup
 
     internal bool IsDefault { get; }
 
+    /// <summary>Throws when the group is closed, so scheduling can refuse a job before it changes anything.</summary>
+    internal void ThrowIfClosed() => ObjectDisposedException.ThrowIf((Volatile.Read(ref _state) & ClosedBit) != 0, this);
+
     /// <summary>Counts a new job, unless the group is closed (C3).</summary>
     internal void Register()
     {

@@ -71,38 +71,34 @@ public sealed class UpdateRuntime : IDisposable
             }
         }
 
+        // A failure from here on propagates without disposing what was built: a failure at startup is a bug the host stops on.
         ManagerBag bag = ManagerBag.Create(managers);
         var ticks = new Dictionary<UpdatesRules, UpdateTick>();
-        try
+        var byStage = stages.ToDictionary(stage => stage, _ => new List<Action<UpdateContext>>());
+        foreach (var (manager, method, stage) in methods)
         {
-            var byStage = stages.ToDictionary(stage => stage, _ => new List<Action<UpdateContext>>());
-            foreach (var (manager, method, stage) in methods)
-            {
-                byStage[stage].Add(method.CreateDelegate<Action<UpdateContext>>(bag.Get(manager)));
-            }
-
-            foreach (var (rules, plan) in compiled)
-            {
-                Action<UpdateContext>[][] callbacks = plan.StageTypes.Select(stage => byStage[stage].ToArray()).ToArray();
-                ticks.Add(rules, new UpdateTick(plan, callbacks, rules.ProfilerName));
-            }
-
-            return new UpdateRuntime(bag, ticks);
+            byStage[stage].Add(method.CreateDelegate<Action<UpdateContext>>(bag.Get(manager)));
         }
-        catch (Exception failure)
+
+        foreach (var (rules, plan) in compiled)
         {
-            foreach (UpdateTick tick in ticks.Values) tick.Dispose();
-            try { bag.Dispose(); }
-            catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
-            throw;
+            Action<UpdateContext>[][] callbacks = plan.StageTypes.Select(stage => byStage[stage].ToArray()).ToArray();
+            ticks.Add(rules, new UpdateTick(plan, callbacks, rules.ProfilerName));
         }
+
+        return new UpdateRuntime(bag, ticks);
     }
 
-    /// <summary>Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/>.</summary>
+    /// <summary>
+    /// Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/>,
+    /// <see cref="RequiresManagerAttribute"/> or an <see cref="UpdatesInAttribute"/> method.
+    /// </summary>
     internal static (Type[] Stages, Type[] Managers) Discover(IReadOnlyList<Assembly> assemblies) =>
         ([.. TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(IsStageAttribute), typeof(IsStageThatUpdatesBeforeAttribute), typeof(IsStageThatUpdatesInAttribute),
                 typeof(IsStageThatUpdatesAfterAttribute))],
-            [.. TypeHelper.GetAllTypesWithAttributeIn<IsManagerAttribute>(assemblies)]);
+            [.. TypeHelper.GetTypesIn(assemblies).Where(static type => type.IsDefined(typeof(IsManagerAttribute), true) || type.IsDefined(typeof(RequiresManagerAttribute), true) ||
+                type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
+                    .Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
 
     /// <summary>
     /// Runs one tick of a registered profile and returns once it has finished (update runtime tick spec D2). The calling thread runs update methods itself;

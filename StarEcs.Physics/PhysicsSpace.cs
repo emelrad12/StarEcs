@@ -51,7 +51,7 @@ internal struct BodyEntry
     public readonly Vector3 OffsetAt(float time)
     {
         if (float.IsPositiveInfinity(ContactTime)) return StopTime > 0 ? Path * (MathF.Min(time, StopTime) / StopTime) : Path;
-        if (time <= ContactTime) return FirstPath * time;
+        if (time < ContactTime) return FirstPath * time;
         if (StopTime <= ContactTime) return Path;
         Vector3 atContact = AtContact;
         return atContact + (Path - atContact) * (MathF.Min(time - ContactTime, StopTime - ContactTime) / (StopTime - ContactTime));
@@ -617,6 +617,7 @@ public sealed class PhysicsSpace
     {
         public bool Found;
         public float Time;
+        public float Depth;
         public int Other;
 
         public void Visit(int second)
@@ -631,7 +632,7 @@ public sealed class PhysicsSpace
             Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
             Vector3 motion = b.OffsetAt(a.StopTime) - atStart - leg;
             if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
-            if (!Found || hit.Time < Time) (Found, Time, Other) = (true, hit.Time, second);
+            if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);
         }
     }
 
@@ -845,9 +846,12 @@ internal ref struct BodyRange(PhysicsSpace space, RangeQuery query, Span<RangeHi
     {
         ref readonly BodyEntry body = ref space.Bodies[item];
         if (!CollisionFilter.Sees(query.Mask, query.Group, body.Layers, body.Group)) return;
-        var offset = new Vector3((float)(body.StartX + body.Path.X - query.CentreX), (float)(body.StartY + body.Path.Y - query.CentreY), (float)(body.StartZ + body.Path.Z - query.CentreZ));
+        double dx = body.StartX + body.Path.X - query.CentreX, dy = body.StartY + body.Path.Y - query.CentreY, dz = body.StartZ + body.Path.Z - query.CentreZ;
         ShapeTable table = space.Table;
-        float distance = ShapeMath.DistanceToOrigin(table, table.Shapes[body.Shape], body.EndRotation, offset);
+        ref readonly ShapeData shape = ref table.Shapes[body.Shape];
+        float distance = Math.Max(Math.Abs(dx), Math.Max(Math.Abs(dy), Math.Abs(dz))) <= float.MaxValue
+            ? ShapeMath.DistanceToOrigin(table, shape, body.EndRotation, new Vector3((float)dx, (float)dy, (float)dz))
+            : (float)Math.Max(Math.Sqrt(dx * dx + dy * dy + dz * dz) - shape.BoundRadius, 0);
         if (!(distance <= query.Radius) || !body.Entity.IsAlive) return;
         if (Count < _hits.Length) _hits[Count] = new RangeHit { Entity = body.Entity, Distance = distance };
         Count++;

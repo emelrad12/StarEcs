@@ -30,28 +30,57 @@ public class QueryWalkBenchmarks
     [Params(BenchmarkSchedulerMode.SingleThreaded, BenchmarkSchedulerMode.Parallel)]
     public BenchmarkSchedulerMode SchedulerMode { get; set; }
 
-    [GlobalSetup]
-    public void Setup()
+    private void InitEcs()
     {
         _setupThreadId = Environment.CurrentManagedThreadId;
         Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly] }, SchedulerMode.Features());
         SchedulerMode.Validate(Scheduler.Engine);
-        Populate<DenseSmallWorld>(Small, alive: 1.0, WalkQueries.AddSmallQuery<DenseSmallWorld>);
+    }
+
+    [GlobalSetup(Target = nameof(Dense10k))]
+    public void SetupDense10k() { InitEcs(); Populate<DenseSmallWorld>(Small, alive: 1.0, WalkQueries.AddSmallQuery<DenseSmallWorld>); }
+
+    [GlobalSetup(Targets = [nameof(Dense1M), nameof(Dense1MVector8), nameof(Dense1MVector64)])]
+    public void SetupDense1M()
+    {
+        InitEcs();
         Populate<DenseLargeWorld>(Large, alive: 1.0, WalkQueries.AddQuery<DenseLargeWorld>);
         Check<DenseLargeWorld>(WalkQueries.AddVector8Query<DenseLargeWorld>, Large);
         Check<DenseLargeWorld>(WalkQueries.AddVector64Query<DenseLargeWorld>, Large);
-        Populate<SparseWorld>(Large, alive: 0.1, WalkQueries.AddQuery<SparseWorld>);
-        TagFraction<IfTag1ScatteredWorld>(0.01, clustered: false, WalkQueries.AddAMediumQuery<IfTag1ScatteredWorld>);
-        TagFraction<IfTag1ClusteredWorld>(0.01, clustered: true, WalkQueries.AddASmallQuery<IfTag1ClusteredWorld>);
-        TagFraction<IfTag50ScatteredWorld>(0.5, clustered: false, WalkQueries.AddAQuery<IfTag50ScatteredWorld>);
-        TagFraction<IfTag50ClusteredWorld>(0.5, clustered: true, WalkQueries.AddAMediumQuery<IfTag50ClusteredWorld>);
-        TagFraction<IfTag90ScatteredWorld>(0.9, clustered: false, WalkQueries.AddAQuery<IfTag90ScatteredWorld>);
-        TagFraction<IfTag90ClusteredWorld>(0.9, clustered: true, WalkQueries.AddAQuery<IfTag90ClusteredWorld>);
-        TwoTags();
-        Contended();
-        Spawn<HeavyOneThreadWorld>(HeavyEntities);
-        Spawn<HeavyHugeWorld>(HeavyEntities);
     }
+
+    [GlobalSetup(Target = nameof(Alive10Percent))]
+    public void SetupAlive10Percent() { InitEcs(); Populate<SparseWorld>(Large, alive: 0.1, WalkQueries.AddQuery<SparseWorld>); }
+
+    [GlobalSetup(Target = nameof(IfTag1Scattered))]
+    public void SetupIfTag1Scattered() { InitEcs(); TagFraction<IfTag1ScatteredWorld>(0.01, clustered: false, WalkQueries.AddAMediumQuery<IfTag1ScatteredWorld>); }
+
+    [GlobalSetup(Target = nameof(IfTag1Clustered))]
+    public void SetupIfTag1Clustered() { InitEcs(); TagFraction<IfTag1ClusteredWorld>(0.01, clustered: true, WalkQueries.AddASmallQuery<IfTag1ClusteredWorld>); }
+
+    [GlobalSetup(Targets = [nameof(IfTag50Scattered), nameof(IfTag50ScatteredVector8), nameof(IfTag50ScatteredVector64)])]
+    public void SetupIfTag50Scattered() { InitEcs(); TagFraction<IfTag50ScatteredWorld>(0.5, clustered: false, WalkQueries.AddAQuery<IfTag50ScatteredWorld>); }
+
+    [GlobalSetup(Target = nameof(IfTag50Clustered))]
+    public void SetupIfTag50Clustered() { InitEcs(); TagFraction<IfTag50ClusteredWorld>(0.5, clustered: true, WalkQueries.AddAMediumQuery<IfTag50ClusteredWorld>); }
+
+    [GlobalSetup(Target = nameof(IfTag90Scattered))]
+    public void SetupIfTag90Scattered() { InitEcs(); TagFraction<IfTag90ScatteredWorld>(0.9, clustered: false, WalkQueries.AddAQuery<IfTag90ScatteredWorld>); }
+
+    [GlobalSetup(Target = nameof(IfTag90Clustered))]
+    public void SetupIfTag90Clustered() { InitEcs(); TagFraction<IfTag90ClusteredWorld>(0.9, clustered: true, WalkQueries.AddAQuery<IfTag90ClusteredWorld>); }
+
+    [GlobalSetup(Target = nameof(IfTagAndIfNotTag25))]
+    public void SetupTwoTags() { InitEcs(); TwoTags(); }
+
+    [GlobalSetup(Target = nameof(HeavyFewOneThread))]
+    public void SetupHeavyOneThread() { InitEcs(); Spawn<HeavyOneThreadWorld>(HeavyEntities); }
+
+    [GlobalSetup(Target = nameof(HeavyFewHuge))]
+    public void SetupHeavyHuge() { InitEcs(); Spawn<HeavyHugeWorld>(HeavyEntities); }
+
+    [GlobalSetup(Target = nameof(ContendedSetAndClear))]
+    public void SetupContended() { InitEcs(); Contended(); }
 
     [Benchmark]
     public void Dense10k() => WalkQueries.AddSmallQuery<DenseSmallWorld>().Complete();
@@ -133,7 +162,7 @@ public class QueryWalkBenchmarks
         var entities = new Entity<TWorld, WalkEntity>[count];
         for (var index = 0; index < count; index++)
         {
-            entities[index] = Ecs.Spawn<TWorld, WalkEntity>();
+            entities[index] = Ecs.Spawn<TWorld, WalkEntity>().Commit();
             entities[index].Get<WalkStep>().Value = 1;
         }
 

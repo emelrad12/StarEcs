@@ -60,14 +60,14 @@ public static class TypeHelper
         GetAllTypesWithAnyAttributeIn(assemblies, [typeof(TAttribute)]);
 
     internal static List<Type> GetAllTypesWithAnyAttributeIn(IReadOnlyList<Assembly> assemblies, params Type[] attributes) =>
-        GetTypes(assemblies).Where(type => attributes.Any(attribute => type.IsDefined(attribute, true))).ToList();
+        GetTypesIn(assemblies).Where(type => attributes.Any(attribute => type.IsDefined(attribute, true))).ToList();
 
     internal static List<Type> GetAllTypesImplementingIn<T>(IReadOnlyList<Assembly> assemblies) where T : class =>
-        GetTypes(assemblies).Where(type => typeof(T).IsAssignableFrom(type) && type is { IsAbstract: false } && (type.IsClass || type.IsValueType)).ToList();
+        GetTypesIn(assemblies).Where(type => typeof(T).IsAssignableFrom(type) && type is { IsAbstract: false, ContainsGenericParameters: false } && (type.IsClass || type.IsValueType)).ToList();
 
     /// <summary>Every type assignable to <typeparamref name="T"/> except <typeparamref name="T"/> itself, abstract types and interfaces included, so a schema can reject them.</summary>
     internal static List<Type> GetAllTypesAssignableToIn<T>(IReadOnlyList<Assembly> assemblies) where T : class =>
-        GetTypes(assemblies).Where(type => type != typeof(T) && typeof(T).IsAssignableFrom(type)).ToList();
+        GetTypesIn(assemblies).Where(type => type != typeof(T) && typeof(T).IsAssignableFrom(type)).ToList();
 
     internal static List<T> InstantiateAllTypesAndGiveIdsIn<T>(IReadOnlyList<Assembly> assemblies, object?[]? args) where T : class, IHasId
     {
@@ -76,7 +76,7 @@ public static class TypeHelper
         return instances;
     }
 
-    private static IEnumerable<Type> GetTypes(IReadOnlyList<Assembly> assemblies)
+    internal static IEnumerable<Type> GetTypesIn(IReadOnlyList<Assembly> assemblies)
     {
         ArgumentNullException.ThrowIfNull(assemblies);
         foreach (Assembly assembly in assemblies)

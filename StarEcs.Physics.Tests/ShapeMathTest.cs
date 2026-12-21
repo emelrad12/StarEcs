@@ -90,6 +90,17 @@ public class ShapeMathTest
 
             Assert.AreEqual(0.5f, hit.Time, 0.15f / 400);
         }
+
+        [TestMethod]
+        public void SweepShapes_HighSpeedPastFloatSquaredLimit_StillHits()
+        {
+            ShapeData target = Shape(Primitive.Sphere(Vector3.Zero, 1));
+            ShapeData mover = Shape(Primitive.Sphere(Vector3.Zero, 1));
+
+            Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, target, Quaternion.Identity, mover, Quaternion.Identity, new Vector3(1.5e19f, 0, 0), new Vector3(-3e19f, 0, 0), out SweepHit hit));
+
+            Assert.AreEqual(0.5f, hit.Time, 1e-5f);
+        }
     }
 
     [TestClass]

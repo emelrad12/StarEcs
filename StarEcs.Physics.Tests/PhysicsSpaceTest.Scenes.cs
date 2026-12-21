@@ -63,7 +63,7 @@ public partial class PhysicsSpaceTest
         {
             long allocated = -1;
 
-            SingleThreaded(() => allocated = SteadyScene.AllocatedOverTicks<SteadySingleWorld>(countThisThreadOnly: true));
+            SingleThreaded(() => allocated = SteadyScene.AllocatedOverTicks<SteadySingleWorld>(warmSchedulerSlotPools: true, countThisThreadOnly: true));
 
             Assert.AreEqual(0, allocated);
         }
@@ -457,7 +457,7 @@ file static class SteadyScene
     /// </summary>
     public static long AllocatedOverTicks<TWorld>(bool warmSchedulerSlotPools = false, bool countThisThreadOnly = false) where TWorld : struct, IWorld
     {
-        if (warmSchedulerSlotPools) WarmSchedulerSlotPools<TWorld>();
+        if (warmSchedulerSlotPools) WarmSchedulerSlotPools<TWorld>(countThisThreadOnly);
         using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
         var space = new PhysicsSpace();
         var scene = DenseScene<TWorld>.Build(space, seed: 3, particles: 2000, particleDistance: 90);
@@ -479,7 +479,7 @@ file static class SteadyScene
     /// Every tick rents each of those job types at least once, so a round of 256 ticks that allocates nothing means every pool the tick uses has all its
     /// blocks. At most 4,096 / 256 rounds can allocate.
     /// </summary>
-    private static void WarmSchedulerSlotPools<TWorld>() where TWorld : struct, IWorld
+    private static void WarmSchedulerSlotPools<TWorld>(bool countThisThreadOnly) where TWorld : struct, IWorld
     {
         const uint bodies = DenseScene<TWorld>.BodyLayer, targets = DenseScene<TWorld>.TargetLayer, interceptors = DenseScene<TWorld>.InterceptorLayer;
         const uint particles = DenseScene<TWorld>.ParticleLayer;
@@ -495,7 +495,7 @@ file static class SteadyScene
 
         for (int round = 1; ; round++)
         {
-            long before = GC.GetTotalAllocatedBytes(precise: true);
+            long before = Allocated(countThisThreadOnly);
             for (int tick = 0; tick < SchedulerSlotBlock; tick++)
             {
                 space.StepBodies<TWorld>(PhysicsSpaceTest.SceneSeconds);
@@ -503,7 +503,7 @@ file static class SteadyScene
                 space.StepParticles<TWorld>();
             }
 
-            long allocated = GC.GetTotalAllocatedBytes(precise: true) - before;
+            long allocated = Allocated(countThisThreadOnly) - before;
             if (allocated == 0) return;
             if (round == maxRounds) Assert.Fail($"The scheduler's slot pools still allocated {allocated} bytes in round {round} of {SchedulerSlotBlock} ticks.");
         }

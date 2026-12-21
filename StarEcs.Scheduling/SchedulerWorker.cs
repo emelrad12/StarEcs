@@ -142,7 +142,7 @@ internal sealed unsafe class SchedulerWorker
                 SchedulerProfiler.BeginIdle(ProfileEventKind.Sleeping);
                 _workAvailable.Wait(WorkerIdleBackoff.SleepMilliseconds);
                 Volatile.Write(ref _isWaiting, 0);
-                SchedulerProfiler.BeginIdle(ProfileEventKind.Spinning);
+                SchedulerProfiler.EndIdle();
                 continue;
             }
 

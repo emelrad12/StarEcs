@@ -34,8 +34,8 @@ public partial class RuntimeSchemaTest
         public void Spawn_GameShip_StoresComponentsFromEveryAssembly()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SpawnWorld>();
-            var first = global::StarEcs.Ecs.Spawn<SpawnWorld, GameShip>();
-            var second = global::StarEcs.Ecs.Spawn<SpawnWorld, GameShip>();
+            var first = global::StarEcs.Ecs.Spawn<SpawnWorld, GameShip>().Commit();
+            var second = global::StarEcs.Ecs.Spawn<SpawnWorld, GameShip>().Commit();
 
             first.Get<LibraryPosition>().X = 1;
             first.Get<GameCargo>().Units = 2;
@@ -55,7 +55,7 @@ public partial class RuntimeSchemaTest
             using var world = global::StarEcs.Ecs.CreateWorld<QueryWorld>();
             for (var index = 1; index <= 3; index++)
             {
-                var ship = global::StarEcs.Ecs.Spawn<QueryWorld, GameShip>();
+                var ship = global::StarEcs.Ecs.Spawn<QueryWorld, GameShip>().Commit();
                 ship.Get<LibraryPosition>().X = index;
                 ship.Get<ModShield>().Strength = 10 * index;
             }

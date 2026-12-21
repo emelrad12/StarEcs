@@ -117,6 +117,9 @@ public class ShapeRegistryTest
         [DataRow("negative friction", "friction -1")]
         [DataRow("infinite friction", "friction Infinity")]
         [DataRow("unknown kind", "unknown kind 7")]
+        [DataRow("infinite box bound", "bound radius")]
+        [DataRow("infinite capsule bound", "bound radius")]
+        [DataRow("infinite shape bound", "bound radius")]
         public void Register_InvalidDefinition_ThrowsNamingTheProblem(string problem, string expected)
         {
             int before = _shapes.Count;
@@ -158,6 +161,9 @@ public class ShapeRegistryTest
             "negative friction" => new ShapeDefinition(new[] { Primitive.Sphere(Vector3.Zero, 1) }, 0, -1),
             "infinite friction" => new ShapeDefinition(new[] { Primitive.Sphere(Vector3.Zero, 1) }, 0, float.PositiveInfinity),
             "unknown kind" => Define(new Primitive((PrimitiveKind)7, Vector3.Zero, Quaternion.Identity, 1, 1, Vector3.One)),
+            "infinite box bound" => Define(Primitive.Box(Vector3.Zero, Quaternion.Identity, new Vector3(2.5e38f))),
+            "infinite capsule bound" => Define(Primitive.Capsule(Vector3.Zero, Quaternion.Identity, 2e38f, 2e38f)),
+            "infinite shape bound" => Define(Primitive.Sphere(new Vector3(3e38f, 0, 0), 1e38f)),
             _ => throw new ArgumentOutOfRangeException(nameof(problem), problem, null),
         };
     }

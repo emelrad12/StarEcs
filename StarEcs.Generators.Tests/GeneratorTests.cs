@@ -38,7 +38,7 @@ public sealed class GeneratorTests
             public readonly struct World : IWorld;
             public static class Access
             {
-                public static void SpawnVector() => Ecs.Spawn<World, System.Numerics.Vector2>();
+                public static void SpawnVector() => Ecs.Spawn<World, System.Numerics.Vector2>().Commit();
             }
             """);
 

@@ -1,8 +1,10 @@
+using static System.FormattableString;
+
 namespace StarEcs.Physics;
 
 /// <summary>Where a body's origin is in the world, in metres. The origin is the body's centre of mass.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct PositionComponent
+public partial struct PositionComponent : IColumnarValidator<PositionComponent.ReadOnlyRef>
 {
     /// <summary>Along the world X axis, in metres.</summary>
     public double X;
@@ -12,11 +14,17 @@ public partial struct PositionComponent
 
     /// <summary>Along the world Z axis, in metres.</summary>
     public double Z;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!PhysicsValidation.IsFinite(component.X, component.Y, component.Z))
+            context.Fail(Invariant($"Position ({component.X}, {component.Y}, {component.Z}) must be finite."));
+    }
 }
 
 /// <summary>How a body is turned: a unit quaternion from the body frame to the world frame.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct RotationComponent
+public partial struct RotationComponent : IColumnarValidator<RotationComponent.ReadOnlyRef>
 {
     /// <summary>The quaternion's X component.</summary>
     public float X;
@@ -29,11 +37,17 @@ public partial struct RotationComponent
 
     /// <summary>The quaternion's scalar component.</summary>
     public float W;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!PhysicsValidation.IsUnitQuaternion(component.X, component.Y, component.Z, component.W))
+            context.Fail(Invariant($"Rotation ({component.X}, {component.Y}, {component.Z}, {component.W}) must be a finite unit quaternion."));
+    }
 }
 
 /// <summary>How fast a body moves, in world metres per second.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct LinearVelocityComponent
+public partial struct LinearVelocityComponent : IColumnarValidator<LinearVelocityComponent.ReadOnlyRef>
 {
     /// <summary>Along the world X axis, in metres per second.</summary>
     public float X;
@@ -43,11 +57,17 @@ public partial struct LinearVelocityComponent
 
     /// <summary>Along the world Z axis, in metres per second.</summary>
     public float Z;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!PhysicsValidation.IsFinite(component.X, component.Y, component.Z))
+            context.Fail(Invariant($"Linear velocity ({component.X}, {component.Y}, {component.Z}) must be finite."));
+    }
 }
 
 /// <summary>How fast a rigid body spins, in body-frame radians per second.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct AngularVelocityComponent
+public partial struct AngularVelocityComponent : IColumnarValidator<AngularVelocityComponent.ReadOnlyRef>
 {
     /// <summary>About the body X axis, in radians per second.</summary>
     public float X;
@@ -57,19 +77,31 @@ public partial struct AngularVelocityComponent
 
     /// <summary>About the body Z axis, in radians per second.</summary>
     public float Z;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!PhysicsValidation.IsFinite(component.X, component.Y, component.Z))
+            context.Fail(Invariant($"Angular velocity ({component.X}, {component.Y}, {component.Z}) must be finite."));
+    }
 }
 
-/// <summary>How heavy a body is, in kilograms. Must be finite and greater than zero.</summary>
+/// <summary>How heavy a body is, in kilograms. Must be finite, greater than zero and invertible in <c>float</c>.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct MassComponent
+public partial struct MassComponent : IColumnarValidator<MassComponent.ReadOnlyRef>
 {
     /// <summary>The mass, in kilograms.</summary>
     public double Kilograms;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!PhysicsValidation.IsValidMass(component.Kilograms))
+            context.Fail(Invariant($"Mass {component.Kilograms} kg must be finite, greater than zero and invertible in float."));
+    }
 }
 
-/// <summary>The principal moments of inertia about the body axes, in kilogram square metres. Each must be finite and greater than zero.</summary>
+/// <summary>The principal moments of inertia about the body axes, in kilogram square metres. Each must be finite, greater than zero and invertible in <c>float</c>.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct InertiaComponent
+public partial struct InertiaComponent : IColumnarValidator<InertiaComponent.ReadOnlyRef>
 {
     /// <summary>About the body X axis, in kg·m².</summary>
     public float X;
@@ -79,6 +111,12 @@ public partial struct InertiaComponent
 
     /// <summary>About the body Z axis, in kg·m².</summary>
     public float Z;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!(PhysicsValidation.IsValidInertia(component.X) && PhysicsValidation.IsValidInertia(component.Y) && PhysicsValidation.IsValidInertia(component.Z)))
+            context.Fail(Invariant($"Inertia ({component.X}, {component.Y}, {component.Z}) must have finite positive components invertible in float."));
+    }
 }
 
 /// <summary>
@@ -86,7 +124,7 @@ public partial struct InertiaComponent
 /// velocity. Linear coefficients are in N·s²/m², angular ones in N·m·s².
 /// </summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct DragComponent
+public partial struct DragComponent : IColumnarValidator<DragComponent.ReadOnlyRef>
 {
     /// <summary>Against motion along the body X axis, in N·s²/m².</summary>
     public float LinearX;
@@ -105,6 +143,14 @@ public partial struct DragComponent
 
     /// <summary>Against spin about the body Z axis, in N·m·s².</summary>
     public float AngularZ;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!(PhysicsValidation.IsNonNegativeFinite(component.LinearX) && PhysicsValidation.IsNonNegativeFinite(component.LinearY)
+                && PhysicsValidation.IsNonNegativeFinite(component.LinearZ) && PhysicsValidation.IsNonNegativeFinite(component.AngularX)
+                && PhysicsValidation.IsNonNegativeFinite(component.AngularY) && PhysicsValidation.IsNonNegativeFinite(component.AngularZ)))
+            context.Fail("Drag coefficients must be finite and at least zero.");
+    }
 }
 
 /// <summary>
@@ -112,7 +158,7 @@ public partial struct DragComponent
 /// <see cref="PhysicsSpace.StepBodies{TWorld}"/>, which integrates it and then clears it.
 /// </summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct WrenchComponent
+public partial struct WrenchComponent : IColumnarValidator<WrenchComponent.ReadOnlyRef>
 {
     /// <summary>Along the body X axis, in newtons.</summary>
     public float ForceX;
@@ -131,14 +177,26 @@ public partial struct WrenchComponent
 
     /// <summary>About the body Z axis, in newton metres.</summary>
     public float TorqueZ;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!(PhysicsValidation.IsFinite(component.ForceX, component.ForceY, component.ForceZ)
+                && PhysicsValidation.IsFinite(component.TorqueX, component.TorqueY, component.TorqueZ)))
+            context.Fail("Wrench force and torque components must be finite.");
+    }
 }
 
-/// <summary>The shape of a rigid or immovable body: an id from <see cref="ShapeRegistry.Register"/>. Zero is not a shape.</summary>
+/// <summary>The shape of a rigid or immovable body: an id from <see cref="ShapeRegistry.Register"/>. Must be greater than zero.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct ShapeComponent
+public partial struct ShapeComponent : IColumnarValidator<ShapeComponent.ReadOnlyRef>
 {
     /// <summary>The id <see cref="ShapeRegistry.Register"/> returned.</summary>
     public int Id;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (component.Id <= 0) context.Fail(Invariant($"Shape id {component.Id} must be greater than zero."));
+    }
 }
 
 /// <summary>
@@ -174,7 +232,7 @@ internal static class CollisionFilter
 
 /// <summary>A particle's sphere and surface: its radius in metres, how much it bounces (0 to 1) and its friction coefficient.</summary>
 [Component(Layout = ComponentLayout.Columns)]
-public partial struct ParticleComponent
+public partial struct ParticleComponent : IColumnarValidator<ParticleComponent.ReadOnlyRef>
 {
     /// <summary>The radius of the sphere around the particle, in metres; zero for a point.</summary>
     public float Radius;
@@ -184,6 +242,16 @@ public partial struct ParticleComponent
 
     /// <summary>Its friction coefficient, at least zero.</summary>
     public float Friction;
+
+    public static void Validate<TWorld>(ReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld
+    {
+        if (!PhysicsValidation.IsNonNegativeFinite(component.Radius))
+            context.Fail(Invariant($"Particle radius {component.Radius} must be finite and at least zero."));
+        if (!PhysicsValidation.IsRestitution(component.Restitution))
+            context.Fail(Invariant($"Particle restitution {component.Restitution} must be from 0 to 1."));
+        if (!PhysicsValidation.IsNonNegativeFinite(component.Friction))
+            context.Fail(Invariant($"Particle friction {component.Friction} must be finite and at least zero."));
+    }
 }
 
 /// <summary>

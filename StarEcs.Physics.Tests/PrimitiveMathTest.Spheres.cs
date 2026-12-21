@@ -192,5 +192,17 @@ public partial class PrimitiveMathTest
         [TestMethod]
         public void Sweep_OverlappingMovingApart_HitsAtTheStartWithTheDepth() =>
             AssertSweepOverlaps(_a, Capsule(new Vector3(0.7f, 0, 0), Vector3.UnitY, 1, 0.5f), new Vector3(10, 0, 0), 0.3f, Vector3.UnitX);
+
+        [TestMethod]
+        public void Measure_HugeSkewCapsules_AvoidsLengthToTheFourthOverflow()
+        {
+            WorldPrimitive hugeA = Capsule(Vector3.Zero, Vector3.UnitY, 1e10f, 1);
+            WorldPrimitive hugeB = Capsule(new Vector3(5, 0, 0), Vector3.UnitZ, 1e10f, 1);
+
+            Separation separation = PrimitiveMath.Measure(hugeA, hugeB);
+
+            Assert.AreEqual(3f, separation.Distance, 1e-4f);
+            AreNear(Vector3.UnitX, separation.Normal, 1e-5f, "normal");
+        }
     }
 }

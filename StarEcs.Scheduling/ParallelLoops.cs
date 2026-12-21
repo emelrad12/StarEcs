@@ -35,7 +35,15 @@ public static unsafe partial class Scheduler
         }
 
         var partitions = Partitioner.Create(source).GetDynamicPartitions();
-        return ScheduleRange(DefaultGroup, new EnumerableLoop<T>(partitions, body), 0, engine.AvailableThreads, nanoseconds);
+        try
+        {
+            return ScheduleRange(DefaultGroup, new EnumerableLoop<T>(partitions, body), 0, engine.AvailableThreads, nanoseconds);
+        }
+        catch
+        {
+            (partitions as IDisposable)?.Dispose();
+            throw;
+        }
     }
 
     private readonly record struct IndexLoop(Action<int> Body) : IRangeJob

@@ -81,10 +81,14 @@ internal static class ShapeMath
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool MayTouch(Vector3 between, Vector3 motion, float latest, float reach)
     {
-        float lengthSquared = motion.LengthSquared();
-        float t = lengthSquared > 0 ? Math.Clamp(-Vector3.Dot(between, motion) / lengthSquared, 0, latest) : 0;
-        float slack = reach * 1.01f + 0.05f + 1e-6f * between.Length();
-        return (between + motion * t).LengthSquared() <= slack * slack;
+        double bx = between.X, by = between.Y, bz = between.Z;
+        double mx = motion.X, my = motion.Y, mz = motion.Z;
+        double lengthSquared = mx * mx + my * my + mz * mz;
+        double t = lengthSquared > 0 ? Math.Clamp(-(bx * mx + by * my + bz * mz) / lengthSquared, 0, latest) : 0;
+        double cx = bx + mx * t, cy = by + my * t, cz = bz + mz * t;
+        double betweenLength = Math.Sqrt(bx * bx + by * by + bz * bz);
+        double slack = reach * 1.01 + 0.05 + 1e-6 * betweenLength;
+        return cx * cx + cy * cy + cz * cz <= slack * slack;
     }
 }
 
@@ -125,7 +129,7 @@ internal static class Response
     internal static float CombineRestitution(float a, float b) => MathF.Max(a, b);
 
     /// <summary>The square root of the product of two friction coefficients (physics spec R10).</summary>
-    internal static float CombineFriction(float a, float b) => MathF.Sqrt(a * b);
+    internal static float CombineFriction(float a, float b) => MathF.Sqrt(a) * MathF.Sqrt(b);
 
     /// <summary>
     /// Resolves one contact between <paramref name="a"/> and <paramref name="b"/>, whose normal points from a toward b. If the contact points are closing,

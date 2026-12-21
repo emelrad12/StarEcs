@@ -249,6 +249,23 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepParticles_BodyOverlappingAtStart_IsSeenAtItsPushedPosition()
+        {
+            using WorldLifetime<PushedBodyWorld> world = Ecs.CreateWorld<PushedBodyWorld>();
+            var space = new PhysicsSpace();
+            int ball = space.Shapes.Sphere(1);
+            // Rock pushes Ship from x = 1.4 to x = 2.0 at t = 0. Bullet passes x = 0.8 (only sees Ship) and must miss its pushed position.
+            TestBodies.Rock<PushedBodyWorld>(ball, new Vector3D(0, 0, 0), layers: 2, mask: 1);
+            Entity<PushedBodyWorld> pushed = TestBodies.Ship<PushedBodyWorld>(ball, new Vector3D(1.4, 0, 0), layers: 1, mask: 6);
+            TestBodies.Bullet<PushedBodyWorld>(new Vector3D(0.8, -0.2, 0), new Vector3(0, 200, 0), layers: 4, mask: 1);
+
+            TickContacts contacts = RunPhases<PushedBodyWorld>(space, 0.1);
+
+            Assert.AreEqual(2.0, pushed.Position().X, 1e-3);
+            Assert.IsEmpty(contacts.Particles);
+        }
+
+        [TestMethod]
         public void StepInterceptors_TargetDestroyedAfterStepBodies_IsNotHit()
         {
             using WorldLifetime<GoneTargetWorld> world = Ecs.CreateWorld<GoneTargetWorld>();
@@ -268,6 +285,8 @@ public partial class PhysicsSpaceTest
         private readonly struct GoneBodyWorld : IWorld;
 
         private readonly struct GoneTargetWorld : IWorld;
+
+        private readonly struct PushedBodyWorld : IWorld;
     }
 
     [TestClass]
