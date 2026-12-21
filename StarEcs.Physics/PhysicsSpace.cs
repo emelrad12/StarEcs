@@ -35,7 +35,11 @@ internal struct BodyEntry
 
     public bool IsRigid;
 
-    public readonly ImpulseBody ForImpulse => new() { Linear = Linear, Angular = Angular, Rotation = StartRotation, InverseInertia = InverseInertia, InverseMass = InverseMass };
+    /// <summary>
+    /// The body as an impulse sees it. Its angular velocity is the one the motion step ended with, in the body frame of the end rotation, so that rotation
+    /// turns it and the inertia into the world frame; any other would make a spinning body gain or lose angular momentum in a contact.
+    /// </summary>
+    public readonly ImpulseBody ForImpulse => new() { Linear = Linear, Angular = Angular, Rotation = EndRotation, InverseInertia = InverseInertia, InverseMass = InverseMass };
 }
 
 /// <summary>A particle an interceptor can hit, standing where it was when the interceptor phase began (physics spec D17).</summary>
@@ -103,7 +107,7 @@ public sealed class PhysicsSpace
 
     internal readonly PerThread<ContactBuffer> ThreadContacts = new();
     private readonly ContactBuffer _pending = new(), _resolved = new();
-    private ulong[] _order = [];
+    private ContactOrder[] _order = [];
     private int[] _touched = new int[16];
     private int _touchedCount;
 
@@ -435,15 +439,15 @@ public sealed class PhysicsSpace
         int count = _pending.Count;
         if (count == 0) return;
 
-        if (_order.Length < count) _order = new ulong[Math.Max(count, _order.Length * 2)];
-        Span<ulong> order = _order.AsSpan(0, count);
-        for (int index = 0; index < count; index++) order[index] = ((ulong)BitConverter.SingleToUInt32Bits(_pending.Items[index].Time) << 32) | (uint)index;
+        if (_order.Length < count) _order = new ContactOrder[Math.Max(count, _order.Length * 2)];
+        Span<ContactOrder> order = _order.AsSpan(0, count);
+        for (int index = 0; index < count; index++) order[index] = new ContactOrder(_pending.Items[index].Time, _pending.Extras[index].EntryA, _pending.Extras[index].EntryB, index);
         order.Sort();
 
         ShapeTable table = Table;
-        foreach (ulong key in order)
+        foreach (ContactOrder key in order)
         {
-            int index = (int)(uint)key;
+            int index = key.Index;
             Contact contact = _pending.Items[index];
             ContactExtra extra = _pending.Extras[index];
             ref BodyEntry a = ref Bodies[extra.EntryA];
@@ -659,5 +663,20 @@ internal ref struct TargetRange(PhysicsSpace space, RangeQuery query, Span<Range
         if (!(distance <= query.Radius) || !target.Entity.IsAlive) return;
         if (Count < _hits.Length) _hits[Count] = new RangeHit { Entity = target.Entity, Distance = distance };
         Count++;
+    }
+}
+
+/// <summary>
+/// Where a contact between bodies stands in the order contacts are resolved: by time, then by the entries of its pair, which find at most one contact a tick.
+/// Which thread found a contact, and so where it sits in the found list, does not change the order.
+/// </summary>
+internal readonly record struct ContactOrder(float Time, int EntryA, int EntryB, int Index) : IComparable<ContactOrder>
+{
+    public int CompareTo(ContactOrder other)
+    {
+        int byTime = Time.CompareTo(other.Time);
+        if (byTime != 0) return byTime;
+        int byA = EntryA.CompareTo(other.EntryA);
+        return byA != 0 ? byA : EntryB.CompareTo(other.EntryB);
     }
 }

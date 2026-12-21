@@ -97,6 +97,9 @@ internal static class PrimitiveMath
 
     private const float Epsilon = 1e-9f;
 
+    /// <summary>How far from square to a direction, as a cosine, an edge or a capsule still counts as square to it, so it offers its whole length.</summary>
+    private const float FeatureSlack = 1e-3f;
+
     /// <summary>
     /// How close two surfaces must come to count as touching (physics spec O2): 1 cm, or 0.1% of the smaller primitive, whichever is larger, and never less
     /// than float precision allows at the primitives' distance from the frame's origin.
@@ -169,7 +172,7 @@ internal static class PrimitiveMath
                 return false;
             }
 
-            hit = new SweepHit { Time = 0, Normal = separation.Normal, Point = (separation.PointA + separation.PointB) * 0.5f, Depth = MathF.Max(-separation.Distance, 0) };
+            hit = new SweepHit { Time = 0, Normal = separation.Normal, Point = ContactPoint(a, b, separation.Normal), Depth = MathF.Max(-separation.Distance, 0) };
             return true;
         }
 
@@ -189,7 +192,7 @@ internal static class PrimitiveMath
             separation = Measure(a, moved);
             if (separation.Distance <= tolerance)
             {
-                hit = new SweepHit { Time = time, Normal = separation.Normal, Point = (separation.PointA + separation.PointB) * 0.5f };
+                hit = new SweepHit { Time = time, Normal = separation.Normal, Point = ContactPoint(a, moved, separation.Normal) };
                 return true;
             }
 
@@ -203,7 +206,7 @@ internal static class PrimitiveMath
         }
 
         // Out of steps while still closing: report the hit here, never a miss, so nothing tunnels.
-        hit = new SweepHit { Time = time, Normal = separation.Normal, Point = (separation.PointA + separation.PointB) * 0.5f };
+        hit = new SweepHit { Time = time, Normal = separation.Normal, Point = ContactPoint(a, moved, separation.Normal) };
         return true;
     }
 
@@ -517,14 +520,14 @@ internal static class PrimitiveMath
             // to an edge direction.
             if (shallowestEdge < shallowest * 0.95f - 1e-4f) (shallowest, shallowestAxis) = (shallowestEdge, shallowestEdgeAxis);
             if (shallowest <= tolerance && -Vector3.Dot(motion, shallowestAxis) <= 0) return false;
-            hit = new SweepHit { Time = 0, Normal = shallowestAxis, Depth = shallowest, Point = BoxContact(a, b, shallowestAxis, shallowest) };
+            hit = new SweepHit { Time = 0, Normal = shallowestAxis, Depth = shallowest, Point = ContactPoint(a, b, shallowestAxis) };
             return true;
         }
 
         if (!(enter <= latest) || leave < 0 || enter < 0) return false;
         WorldPrimitive moved = b;
         moved.Centre = b.Centre + motion * enter;
-        hit = new SweepHit { Time = enter, Normal = enterAxis, Point = BoxContact(a, moved, enterAxis, 0) };
+        hit = new SweepHit { Time = enter, Normal = enterAxis, Point = ContactPoint(a, moved, enterAxis) };
         return true;
     }
 
@@ -533,27 +536,141 @@ internal static class PrimitiveMath
         MathF.Abs(Vector3.Dot(box.AxisX, axis)) * box.HalfExtents.X + MathF.Abs(Vector3.Dot(box.AxisY, axis)) * box.HalfExtents.Y + MathF.Abs(Vector3.Dot(box.AxisZ, axis)) * box.HalfExtents.Z;
 
     /// <summary>
-    /// One point for the contact of two boxes that touch, or overlap by <paramref name="depth"/> along <paramref name="normal"/>: halfway between their
-    /// surfaces. Each box offers the corners that reach farthest toward the other: one corner, an edge or a face. Two edges meet at their nearest points;
-    /// otherwise the smaller feature, which reaches deepest into the other box, gives the point, moved back by half the depth; two faces give the middle of
-    /// their centres, kept inside both boxes.
+    /// The point of a contact between <paramref name="a"/> and <paramref name="b"/> along <paramref name="normal"/>, from <paramref name="a"/> toward
+    /// <paramref name="b"/>: in the middle of the place where their nearest features meet, halfway between their surfaces. Each primitive offers the part of
+    /// its surface that reaches farthest toward the other, a point, a segment or a box face, and the smaller is clipped to the larger. So a face or a capsule
+    /// lying flat on another body gives the middle of the patch they share, and the response turns neither body when the hit is square.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Vector3 BoxContact(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal, float depth)
+    internal static Vector3 ContactPoint(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal)
     {
-        Span<Vector3> cornersA = stackalloc Vector3[4], cornersB = stackalloc Vector3[4];
-        int countA = SupportCorners(a, normal, cornersA);
-        int countB = SupportCorners(b, -normal, cornersB);
-        if (countA == 2 && countB == 2)
+        Span<Vector3> featureA = stackalloc Vector3[4], featureB = stackalloc Vector3[4];
+        int countA = Feature(a, normal, featureA), countB = Feature(b, -normal, featureB);
+        Vector3 point = Meeting(featureA[..countA], featureB[..countB]);
+        float middle = (Vector3.Dot(featureA[0], normal) + Vector3.Dot(featureB[0], normal)) * 0.5f;
+        return point + normal * (middle - Vector3.Dot(point, normal));
+    }
+
+    /// <summary>
+    /// The points of <paramref name="primitive"/>'s surface that reach farthest along <paramref name="direction"/>: one point, the two ends of a capsule lying
+    /// square to it, or the corners of a box's edge or face, a face's in order around it.
+    /// </summary>
+    private static int Feature(in WorldPrimitive primitive, Vector3 direction, Span<Vector3> points)
+    {
+        if (primitive.Kind == PrimitiveKind.Box) return SupportCorners(primitive, direction, points);
+
+        Vector3 lifted = primitive.Centre + direction * primitive.Radius;
+        float along = Vector3.Dot(primitive.AxisY, direction);
+        if (primitive.Kind == PrimitiveKind.Sphere || primitive.HalfLength <= Epsilon)
         {
-            Separation edges = SegmentSegment(cornersA[0], cornersA[1], cornersB[0], cornersB[1]);
-            return (edges.PointA + edges.PointB) * 0.5f;
+            points[0] = lifted;
+            return 1;
         }
 
-        Vector3 centreA = Average(cornersA[..countA]), centreB = Average(cornersB[..countB]);
-        if (countB < countA) return centreB + normal * (depth * 0.5f);
-        if (countA < countB) return centreA - normal * (depth * 0.5f);
-        return ClampToBox(ClampToBox((centreA + centreB) * 0.5f, a), b);
+        if (MathF.Abs(along) <= FeatureSlack)
+        {
+            points[0] = lifted - primitive.HalfSegment;
+            points[1] = lifted + primitive.HalfSegment;
+            return 2;
+        }
+
+        points[0] = along < 0 ? lifted - primitive.HalfSegment : lifted + primitive.HalfSegment;
+        return 1;
+    }
+
+    /// <summary>
+    /// Where two features meet, seen along the normal; the caller sets the distance along it. A point meets the other feature at itself, two points halfway
+    /// between them, crossing edges where they cross, parallel ones in the middle of their overlap, and a segment or face clipped to a face in the middle of
+    /// what remains.
+    /// </summary>
+    private static Vector3 Meeting(ReadOnlySpan<Vector3> a, ReadOnlySpan<Vector3> b)
+    {
+        if (a.Length == 1 && b.Length == 1) return (a[0] + b[0]) * 0.5f;
+        if (a.Length == 1) return a[0];
+        if (b.Length == 1) return b[0];
+        if (a.Length == 2 && b.Length == 2) return EdgesMeeting(a[0], a[1], b[0], b[1]);
+        if (a.Length == 2) return ClipSegment(a[0], a[1], b, out Vector3 onB) ? onB : Average(a);
+        if (b.Length == 2) return ClipSegment(b[0], b[1], a, out Vector3 onA) ? onA : Average(b);
+        return ClipFace(a, b, out Vector3 inBoth) ? inBoth : (Average(a) + Average(b)) * 0.5f;
+    }
+
+    /// <summary>Two edges lying in parallel planes: where they cross, or, when they are parallel themselves, the middle of the part both cover.</summary>
+    private static Vector3 EdgesMeeting(Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
+    {
+        Vector3 alongA = a1 - a0, alongB = b1 - b0;
+        float lengthA = alongA.Length(), lengthB = alongB.Length();
+        if (lengthA > Epsilon && Vector3.Cross(alongA, alongB).Length() <= FeatureSlack * lengthA * lengthB)
+        {
+            Vector3 direction = alongA / lengthA;
+            float atB0 = Vector3.Dot(b0 - a0, direction), atB1 = Vector3.Dot(b1 - a0, direction);
+            float low = MathF.Max(0, MathF.Min(atB0, atB1)), high = MathF.Min(lengthA, MathF.Max(atB0, atB1));
+            if (low <= high)
+            {
+                float middle = (low + high) * 0.5f;
+                return (a0 + direction * middle + b0 + direction * (middle - atB0)) * 0.5f;
+            }
+        }
+
+        Separation nearest = SegmentSegment(a0, a1, b0, b1);
+        return (nearest.PointA + nearest.PointB) * 0.5f;
+    }
+
+    /// <summary>The middle of the part of segment <paramref name="from"/>–<paramref name="to"/> that lies over <paramref name="face"/>, seen square to it.</summary>
+    private static bool ClipSegment(Vector3 from, Vector3 to, ReadOnlySpan<Vector3> face, out Vector3 middle)
+    {
+        Vector3 centre = Average(face);
+        float enter = 0, leave = 1;
+        for (int index = 0; index < face.Length; index++)
+        {
+            Vector3 corner = face[index], inward = Inward(corner, face[(index + 1) % face.Length], centre);
+            float atFrom = Vector3.Dot(from - corner, inward), atTo = Vector3.Dot(to - corner, inward);
+            if (atFrom < 0 && atTo < 0)
+            {
+                middle = default;
+                return false;
+            }
+
+            if (atFrom < 0) enter = MathF.Max(enter, atFrom / (atFrom - atTo));
+            else if (atTo < 0) leave = MathF.Min(leave, atFrom / (atFrom - atTo));
+        }
+
+        middle = from + (to - from) * ((enter + leave) * 0.5f);
+        return enter <= leave;
+    }
+
+    /// <summary>The middle of the part of face <paramref name="clipped"/> that lies over face <paramref name="face"/>, seen square to them.</summary>
+    private static bool ClipFace(ReadOnlySpan<Vector3> clipped, ReadOnlySpan<Vector3> face, out Vector3 middle)
+    {
+        Span<Vector3> polygon = stackalloc Vector3[8], next = stackalloc Vector3[8];
+        clipped.CopyTo(polygon);
+        int count = clipped.Length;
+        Vector3 centre = Average(face);
+        for (int edge = 0; edge < face.Length && count > 0; edge++)
+        {
+            Vector3 corner = face[edge], inward = Inward(corner, face[(edge + 1) % face.Length], centre);
+            int kept = 0;
+            for (int index = 0; index < count; index++)
+            {
+                Vector3 current = polygon[index], following = polygon[(index + 1) % count];
+                float atCurrent = Vector3.Dot(current - corner, inward), atFollowing = Vector3.Dot(following - corner, inward);
+                if (atCurrent >= 0) next[kept++] = current;
+                if ((atCurrent >= 0) != (atFollowing >= 0)) next[kept++] = current + (following - current) * (atCurrent / (atCurrent - atFollowing));
+            }
+
+            next[..kept].CopyTo(polygon);
+            count = kept;
+        }
+
+        middle = count > 0 ? Average(polygon[..count]) : default;
+        return count > 0;
+    }
+
+    /// <summary>The direction square to edge <paramref name="from"/>–<paramref name="to"/>, in its face, toward the face's <paramref name="centre"/>.</summary>
+    private static Vector3 Inward(Vector3 from, Vector3 to, Vector3 centre)
+    {
+        Vector3 edge = to - from, toCentre = centre - from;
+        float lengthSquared = edge.LengthSquared();
+        return lengthSquared > Epsilon ? toCentre - edge * (Vector3.Dot(toCentre, edge) / lengthSquared) : toCentre;
     }
 
     /// <summary>The corners of <paramref name="box"/> that reach farthest along <paramref name="direction"/>: one, two or four of them.</summary>
@@ -561,7 +678,7 @@ internal static class PrimitiveMath
     private static int SupportCorners(in WorldPrimitive box, Vector3 direction, Span<Vector3> corners)
     {
         Vector3 local = box.ToLocal(direction);
-        float slack = 1e-3f;
+        float slack = FeatureSlack;
         Span<float> signsX = stackalloc float[2], signsY = stackalloc float[2], signsZ = stackalloc float[2];
         int countX = AxisSigns(local.X, slack, signsX), countY = AxisSigns(local.Y, slack, signsY), countZ = AxisSigns(local.Z, slack, signsZ);
         // A direction square to two axes at once names a face; three would name the whole box, which only a zero direction does.
@@ -573,6 +690,8 @@ internal static class PrimitiveMath
                 for (int z = 0; z < countZ; z++)
                     corners[count++] = box.Centre + box.FromLocal(new Vector3(signsX[x], signsY[y], signsZ[z]) * box.HalfExtents);
 
+        // The loops give a face's corners as (−,−), (−,+), (+,−), (+,+); going around the face swaps the last two.
+        if (count == 4) (corners[2], corners[3]) = (corners[3], corners[2]);
         return count;
     }
 
@@ -596,7 +715,4 @@ internal static class PrimitiveMath
         foreach (Vector3 point in points) sum += point;
         return sum / points.Length;
     }
-
-    private static Vector3 ClampToBox(Vector3 point, in WorldPrimitive box) =>
-        box.Centre + box.FromLocal(Vector3.Clamp(box.ToLocal(point - box.Centre), -box.HalfExtents, box.HalfExtents));
 }
