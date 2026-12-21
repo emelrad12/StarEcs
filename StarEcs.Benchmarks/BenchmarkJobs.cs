@@ -66,9 +66,13 @@ public sealed class MultiLaunchSteadyStateConfig : ManualConfig
         .WithIterationTime(TimeInterval.FromMilliseconds(100)).DontEnforcePowerPlan().WithFixedCodeGeneration());
 }
 
-/// <summary>Warms up to steady state and measures many invocations per iteration, for comparisons the quick job's two invocations cannot settle (C21).</summary>
+/// <summary>
+/// Warms up to steady state and measures 100 ms iterations until the relative error is within 2% (6 to 30 iterations), for comparisons the quick job's
+/// two invocations cannot settle (C21).
+/// </summary>
 public sealed class SteadyStateConfig : ManualConfig
 {
-    public SteadyStateConfig() => AddJob(Job.Default.WithStrategy(RunStrategy.Throughput).WithWarmupCount(5).WithIterationCount(15).DontEnforcePowerPlan()
-        .WithFixedCodeGeneration());
+    public SteadyStateConfig() => AddJob(Job.Default.WithStrategy(RunStrategy.Throughput).WithWarmupCount(2)
+        .WithIterationTime(TimeInterval.FromMilliseconds(100)).WithMinIterationCount(6).WithMaxIterationCount(30).WithMaxRelativeError(0.02)
+        .DontEnforcePowerPlan().WithFixedCodeGeneration());
 }
