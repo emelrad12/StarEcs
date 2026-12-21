@@ -71,10 +71,7 @@ public static class SchedulerProfiler
     {
         ArgumentNullException.ThrowIfNull(name);
         var id = Interlocked.Increment(ref s_nameCount) - 1;
-        if (id >= NameCapacity)
-        {
-            throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
-        }
+        if (id >= NameCapacity) throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
 
         Volatile.Write(ref s_names[id], name);
         return new ProfilerName(id);
@@ -117,13 +114,7 @@ public static class SchedulerProfiler
     /// <summary>Stops live recording. Throws when live mode is not on.</summary>
     public static void StopLive()
     {
-        if (Interlocked.CompareExchange(ref s_control, ControlStoppingLive, ControlLive) != ControlLive)
-        {
-            throw new InvalidOperationException("Live profiling is not on.");
-        }
-
-        Volatile.Write(ref s_session, Off);
-        Volatile.Write(ref s_control, ControlOff);
+        if (!TryStopLive()) throw new InvalidOperationException("Live profiling is not on.");
     }
 
     /// <summary>
@@ -140,10 +131,7 @@ public static class SchedulerProfiler
     {
         ArgumentNullException.ThrowIfNull(since);
         ArgumentOutOfRangeException.ThrowIfNegative(maxTotalEvents);
-        if (!IsLive)
-        {
-            throw new InvalidOperationException("Live profiling is not on.");
-        }
+        if (!IsLive) throw new InvalidOperationException("Live profiling is not on.");
 
         var sessionStart = Volatile.Read(ref s_sessionStart);
         var lanes = Volatile.Read(ref s_lanes);
@@ -156,33 +144,17 @@ public static class SchedulerProfiler
             var lane = lanes[index];
             var ring = Volatile.Read(ref lane.Ring) ?? throw new InvalidOperationException("Live profiling is not on.");
             var from = index < since.LaneSequences.Count ? since.LaneSequences[index] : lane.LiveStart;
-            if (from < lane.LiveStart || from > ring.Sequence)
-            {
-                from = lane.LiveStart;
-            }
-
+            if (from < lane.LiveStart || from > ring.Sequence) from = lane.LiveStart;
             events[index] = ring.Read(from, maxEventsPerLane, out sequences[index], out lost[index]).Where(profileEvent => profileEvent.Start >= sessionStart).ToArray();
         }
 
         var markerBuffer = Volatile.Read(ref s_liveMarkers) ?? throw new InvalidOperationException("Live profiling is not on.");
         var markerFrom = since.MarkerSequence;
-        if (markerFrom < s_liveMarkerStart || markerFrom > markerBuffer.Sequence)
-        {
-            markerFrom = s_liveMarkerStart;
-        }
-
+        if (markerFrom < s_liveMarkerStart || markerFrom > markerBuffer.Sequence) markerFrom = s_liveMarkerStart;
         var markers = markerBuffer.Read(markerFrom, out var markerNext, out var lostMarkers).Where(marker => marker.Timestamp >= sessionStart).ToArray();
         var firstNameId = Math.Max(0, since.NameCount);
         var names = SnapshotNames(firstNameId);
-        return new ProfileWindow(
-            Stopwatch.Frequency,
-            firstNameId,
-            names,
-            events,
-            lost,
-            markers,
-            lostMarkers,
-            new ProfileCursor(sequences, markerNext, firstNameId + names.Length));
+        return new ProfileWindow(Stopwatch.Frequency, firstNameId, names, events, lost, markers, lostMarkers, new ProfileCursor(sequences, markerNext, firstNameId + names.Length));
     }
 
     /// <summary>
@@ -236,9 +208,7 @@ public static class SchedulerProfiler
         RecordMarker(ProfileMarkerKind.TickEnd, rules.Id, tick);
         if (Volatile.Read(ref s_capture) is { } capture && capture.RulesId == rules.Id && Volatile.Read(ref capture.State) == CaptureSession.Recording
             && Interlocked.Increment(ref capture.TicksDone) == capture.Ticks)
-        {
             Finish(capture);
-        }
     }
 
     /// <summary>Marks the start or end of an update stage (D2).</summary>
@@ -276,11 +246,7 @@ public static class SchedulerProfiler
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void SwitchIdle(ProfileEventKind next, bool open)
     {
-        if (CurrentLane() is not { } lane)
-        {
-            return;
-        }
-
+        if (CurrentLane() is not { } lane) return;
         var now = Stopwatch.GetTimestamp();
         if (lane.IdleSince != 0)
         {
@@ -299,11 +265,15 @@ public static class SchedulerProfiler
     internal static void OnSchedulerStopped()
     {
         FailCapture(new InvalidOperationException("The scheduler stopped before the capture finished."));
-        if (Interlocked.CompareExchange(ref s_control, ControlStoppingLive, ControlLive) == ControlLive)
-        {
-            Volatile.Write(ref s_session, Off);
-            Volatile.Write(ref s_control, ControlOff);
-        }
+        TryStopLive();
+    }
+
+    private static bool TryStopLive()
+    {
+        if (Interlocked.CompareExchange(ref s_control, ControlStoppingLive, ControlLive) != ControlLive) return false;
+        Volatile.Write(ref s_session, Off);
+        Volatile.Write(ref s_control, ControlOff);
+        return true;
     }
 
     /// <summary>
@@ -320,11 +290,7 @@ public static class SchedulerProfiler
             case Capturing when Volatile.Read(ref lane.Capture) is { } buffer && !buffer.TryAdd(profileEvent):
                 var failure = new InvalidOperationException("A profiler capture ran out of event space; pass a larger eventsPerWorker.");
                 FailCapture(failure);
-                if (throwOnOverflow)
-                {
-                    throw failure;
-                }
-
+                if (throwOnOverflow) throw failure;
                 return;
         }
     }
@@ -332,11 +298,7 @@ public static class SchedulerProfiler
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static ProfileScope BeginRecording()
     {
-        if (CurrentLane() is not { } lane)
-        {
-            return default;
-        }
-
+        if (CurrentLane() is not { } lane) return default;
         var depth = lane.Depth++;
         return new ProfileScope(lane, Stopwatch.GetTimestamp(), (byte)Math.Min(depth, byte.MaxValue));
     }
@@ -352,28 +314,16 @@ public static class SchedulerProfiler
     {
         var observed = Interlocked.CompareExchange(ref s_control, startingState, ControlOff);
         if (observed != ControlOff)
-        {
-            throw new InvalidOperationException(observed is ControlStartingLive or ControlLive or ControlStoppingLive
-                ? "Live profiling is on."
-                : "A profiler capture is running.");
-        }
+            throw new InvalidOperationException(observed is ControlStartingLive or ControlLive or ControlStoppingLive ? "Live profiling is on." : "A profiler capture is running.");
     }
 
     /// <summary>Gives each of the engine's workers a lane, keeping the existing lanes while the worker count is unchanged. Called only by the owner of control.</summary>
     private static ProfilerLane[] EnsureLanes(int workerCount)
     {
         var lanes = Volatile.Read(ref s_lanes);
-        if (lanes.Length == workerCount)
-        {
-            return lanes;
-        }
-
+        if (lanes.Length == workerCount) return lanes;
         lanes = new ProfilerLane[workerCount];
-        for (var index = 0; index < workerCount; index++)
-        {
-            lanes[index] = new ProfilerLane();
-        }
-
+        for (var index = 0; index < workerCount; index++) lanes[index] = new ProfilerLane();
         Volatile.Write(ref s_lanes, lanes);
         return lanes;
     }
@@ -393,10 +343,7 @@ public static class SchedulerProfiler
 
     private static void Finish(CaptureSession capture)
     {
-        if (Interlocked.CompareExchange(ref capture.State, CaptureSession.Done, CaptureSession.Recording) != CaptureSession.Recording)
-        {
-            return;
-        }
+        if (Interlocked.CompareExchange(ref capture.State, CaptureSession.Done, CaptureSession.Recording) != CaptureSession.Recording) return;
 
         var end = Stopwatch.GetTimestamp();
         Volatile.Write(ref s_session, Off);
@@ -410,11 +357,7 @@ public static class SchedulerProfiler
     /// <summary>Fails the running capture, if any, once: recording stops, control is released and the handle rethrows <paramref name="failure"/>.</summary>
     private static void FailCapture(Exception failure)
     {
-        if (Volatile.Read(ref s_capture) is not { } capture)
-        {
-            return;
-        }
-
+        if (Volatile.Read(ref s_capture) is not { } capture) return;
         var state = Volatile.Read(ref capture.State);
         while (state != CaptureSession.Done)
         {
@@ -435,13 +378,7 @@ public static class SchedulerProfiler
     private static void Release(CaptureSession capture)
     {
         foreach (var lane in Volatile.Read(ref s_lanes))
-        {
-            if (capture.Buffers.Contains(Volatile.Read(ref lane.Capture)))
-            {
-                Volatile.Write(ref lane.Capture, null);
-            }
-        }
-
+            if (capture.Buffers.Contains(Volatile.Read(ref lane.Capture))) Volatile.Write(ref lane.Capture, null);
         Interlocked.CompareExchange(ref s_capture, null, capture);
         Interlocked.CompareExchange(ref s_control, ControlOff, ControlCapturing);
     }
@@ -453,11 +390,7 @@ public static class SchedulerProfiler
         var names = new List<string>();
         for (var id = first; id < count; id++)
         {
-            if (Volatile.Read(ref s_names[id]) is not { } name)
-            {
-                break;
-            }
-
+            if (Volatile.Read(ref s_names[id]) is not { } name) break;
             names.Add(name);
         }
 
@@ -486,16 +419,9 @@ public static class SchedulerProfiler
             RulesId = rulesId;
             Ticks = ticks;
             Buffers = new ProfilerCaptureBuffer[lanes.Length];
-            for (var index = 0; index < lanes.Length; index++)
-            {
-                Buffers[index] = new ProfilerCaptureBuffer(eventsPerWorker);
-            }
-
+            for (var index = 0; index < lanes.Length; index++) Buffers[index] = new ProfilerCaptureBuffer(eventsPerWorker);
             Markers = new ProfilerMarkerBuffer((int)BitOperations.RoundUpToPowerOf2((uint)Math.Max(2, eventsPerWorker)), overwrite: false);
-            for (var index = 0; index < lanes.Length; index++)
-            {
-                Volatile.Write(ref lanes[index].Capture, Buffers[index]);
-            }
+            for (var index = 0; index < lanes.Length; index++) Volatile.Write(ref lanes[index].Capture, Buffers[index]);
         }
 
         internal int RulesId { get; }
@@ -533,16 +459,9 @@ internal readonly struct ProfileScope(ProfilerLane lane, long start, byte depth)
 
     internal void End(ProfileEventKind kind, int nameId, bool record = true)
     {
-        if (_lane is not { } lane)
-        {
-            return;
-        }
-
+        if (_lane is not { } lane) return;
         lane.Depth--;
-        if (record)
-        {
-            SchedulerProfiler.Write(lane, new ProfileEvent(start, Stopwatch.GetTimestamp(), nameId, kind, depth), throwOnOverflow: true);
-        }
+        if (record) SchedulerProfiler.Write(lane, new ProfileEvent(start, Stopwatch.GetTimestamp(), nameId, kind, depth), throwOnOverflow: true);
     }
 }
 

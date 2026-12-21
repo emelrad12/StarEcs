@@ -9,12 +9,7 @@ internal readonly unsafe struct SchedulerWorkItem
 {
     private readonly delegate* managed<int, int, nint, void> _execute;
 
-    internal SchedulerWorkItem(
-        int start,
-        int end,
-        delegate* managed<int, int, nint, void> execute,
-        nint context,
-        int stealPollInterval = 0)
+    internal SchedulerWorkItem(int start, int end, delegate* managed<int, int, nint, void> execute, nint context, int stealPollInterval = 0)
     {
         Start = start;
         End = end;
@@ -68,16 +63,10 @@ internal struct WorkerIdleBackoff
     private readonly long _busyWaitTicks;
     private long _sleepAtTimestamp;
 
-    private WorkerIdleBackoff(long timestampFrequency)
-    {
-        _busyWaitTicks = Math.Max(1, timestampFrequency / 1_000);
-    }
+    private WorkerIdleBackoff(long timestampFrequency) => _busyWaitTicks = Math.Max(1, timestampFrequency / 1_000);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Begin(long timestamp)
-    {
-        _sleepAtTimestamp = timestamp + _busyWaitTicks;
-    }
+    internal void Begin(long timestamp) => _sleepAtTimestamp = timestamp + _busyWaitTicks;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal readonly bool ShouldSleep(long timestamp) => timestamp >= _sleepAtTimestamp;

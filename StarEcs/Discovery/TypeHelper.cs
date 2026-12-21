@@ -57,7 +57,10 @@ public static class TypeHelper
     }
 
     internal static List<Type> GetAllTypesWithAttributeIn<TAttribute>(IReadOnlyList<Assembly> assemblies) where TAttribute : Attribute =>
-        GetTypes(assemblies).Where(type => type.IsDefined(typeof(TAttribute), true)).ToList();
+        GetAllTypesWithAnyAttributeIn(assemblies, [typeof(TAttribute)]);
+
+    internal static List<Type> GetAllTypesWithAnyAttributeIn(IReadOnlyList<Assembly> assemblies, params Type[] attributes) =>
+        GetTypes(assemblies).Where(type => attributes.Any(attribute => type.IsDefined(attribute, true))).ToList();
 
     internal static List<Type> GetAllTypesImplementingIn<T>(IReadOnlyList<Assembly> assemblies) where T : class =>
         GetTypes(assemblies).Where(type => typeof(T).IsAssignableFrom(type) && type is { IsAbstract: false } && (type.IsClass || type.IsValueType)).ToList();
@@ -69,11 +72,7 @@ public static class TypeHelper
     internal static List<T> InstantiateAllTypesAndGiveIdsIn<T>(IReadOnlyList<Assembly> assemblies, object?[]? args) where T : class, IHasId
     {
         List<T> instances = InstantiateAllTypes<T>(GetAllTypesImplementingIn<T>(assemblies), args);
-        for (var index = 0; index < instances.Count; index++)
-        {
-            instances[index].Id = index;
-        }
-
+        for (var index = 0; index < instances.Count; index++) instances[index].Id = index;
         return instances;
     }
 
@@ -85,10 +84,7 @@ public static class TypeHelper
             Type[] types;
             try { types = assembly.GetTypes(); }
             catch (ReflectionTypeLoadException exception) { throw new InvalidOperationException($"Cannot inspect assembly {assembly.FullName}.", exception); }
-            foreach (Type type in types)
-            {
-                yield return type;
-            }
+            foreach (Type type in types) yield return type;
         }
     }
 }

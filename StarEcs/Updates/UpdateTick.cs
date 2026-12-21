@@ -29,31 +29,13 @@ internal sealed unsafe class UpdateTick : IDisposable
     {
         _rulesName = rulesName;
         _stageNames = Array.ConvertAll(plan.StageTypes, static stage => SchedulerProfiler.RegisterName(stage.Name));
-        int[][] prerequisites = plan.Prerequisites;
-        _predecessorCounts = new int[prerequisites.Length];
-        var successors = new List<int>[prerequisites.Length];
-        for (int node = 0; node < prerequisites.Length; node++)
-        {
-            successors[node] = [];
-        }
-
-        for (int node = 0; node < prerequisites.Length; node++)
-        {
-            _predecessorCounts[node] = prerequisites[node].Length;
-            foreach (int predecessor in prerequisites[node])
-            {
-                successors[predecessor].Add(node);
-            }
-        }
-
-        _successors = Array.ConvertAll(successors, list => list.ToArray());
+        _predecessorCounts = plan.PredecessorCounts;
+        _successors = plan.Successors;
         _methods = new UpdateMethod[callbacks.Length][];
         for (int stage = 0; stage < callbacks.Length; stage++)
-        {
             _methods[stage] = Array.ConvertAll(callbacks[stage], callback => new UpdateMethod(this, stage, callback));
-        }
 
-        _remaining = new int[prerequisites.Length];
+        _remaining = new int[_predecessorCounts.Length];
         _methodsLeft = new int[callbacks.Length];
     }
 
@@ -79,19 +61,11 @@ internal sealed unsafe class UpdateTick : IDisposable
 
         UpdateMethod? kept = null;
         for (int node = 0; node < _predecessorCounts.Length; node++)
-        {
-            if (_predecessorCounts[node] == 0)
-            {
-                Ready(node, ref kept);
-            }
-        }
+            if (_predecessorCounts[node] == 0) Ready(node, ref kept);
 
         RunFrom(kept);
         var waiter = CompletionWaiter.Create();
-        while (Volatile.Read(ref _eventsLeft) != 0)
-        {
-            waiter.Wait();
-        }
+        while (Volatile.Read(ref _eventsLeft) != 0) waiter.Wait();
 
         _context = null;
         SchedulerProfiler.MarkTickEnd(_rulesName, tickNumber);
@@ -118,11 +92,7 @@ internal sealed unsafe class UpdateTick : IDisposable
             }
 
             UpdateMethod? kept = null;
-            if (Interlocked.Decrement(ref _methodsLeft[method.Stage]) == 0)
-            {
-                Complete(method.Stage * 3, ref kept);
-            }
-
+            if (Interlocked.Decrement(ref _methodsLeft[method.Stage]) == 0) Complete(method.Stage * 3, ref kept);
             method = kept;
         }
     }
@@ -133,24 +103,14 @@ internal sealed unsafe class UpdateTick : IDisposable
     /// </summary>
     private void Ready(int node, ref UpdateMethod? kept)
     {
-        if (node % 3 == 0)
-        {
-            SchedulerProfiler.MarkStage(_stageNames[node / 3], start: true);
-        }
-
+        if (node % 3 == 0) SchedulerProfiler.MarkStage(_stageNames[node / 3], start: true);
         if (node % 3 == 0 && _methods[node / 3] is { Length: > 0 } methods && Volatile.Read(ref _failed) == 0)
         {
             Volatile.Write(ref _methodsLeft[node / 3], methods.Length);
             foreach (UpdateMethod method in methods)
             {
-                if (kept is null)
-                {
-                    kept = method;
-                }
-                else
-                {
-                    Scheduler.QueueDetached(&UpdateMethod.Run, method.Handle);
-                }
+                if (kept is null) kept = method;
+                else Scheduler.QueueDetached(&UpdateMethod.Run, method.Handle);
             }
 
             return;
@@ -162,18 +122,9 @@ internal sealed unsafe class UpdateTick : IDisposable
     /// <summary>Releases an event's successors. Recursion is bounded by the profile's event count. The last event to complete ends the tick.</summary>
     private void Complete(int node, ref UpdateMethod? kept)
     {
-        if (node % 3 == 2)
-        {
-            SchedulerProfiler.MarkStage(_stageNames[node / 3], start: false);
-        }
-
+        if (node % 3 == 2) SchedulerProfiler.MarkStage(_stageNames[node / 3], start: false);
         foreach (int successor in _successors[node])
-        {
-            if (Interlocked.Decrement(ref _remaining[successor]) == 0)
-            {
-                Ready(successor, ref kept);
-            }
-        }
+            if (Interlocked.Decrement(ref _remaining[successor]) == 0) Ready(successor, ref kept);
 
         Interlocked.Decrement(ref _eventsLeft);
     }
@@ -182,28 +133,13 @@ internal sealed unsafe class UpdateTick : IDisposable
     public void Dispose()
     {
         foreach (UpdateMethod[] stage in _methods)
-        {
-            foreach (UpdateMethod method in stage)
-            {
-                method.Free();
-            }
-        }
+            foreach (UpdateMethod method in stage) method.Free();
     }
 
     /// <summary>Pushes a failure with one compare-exchange, then stops methods that have not started yet (D3).</summary>
     private void RecordFailure(Exception exception)
     {
-        var failure = new JobFailure(exception);
-        while (true)
-        {
-            JobFailure? head = Volatile.Read(ref _failures);
-            failure.Next = head;
-            if (Interlocked.CompareExchange(ref _failures, failure, head) == head)
-            {
-                break;
-            }
-        }
-
+        JobFailure.Push(ref _failures, exception);
         Volatile.Write(ref _failed, 1);
     }
 }

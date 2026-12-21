@@ -79,10 +79,7 @@ internal static class EntityHandle
     /// <summary>Throws for a none handle, whose generation is 0, which every handle refuses for component and tag access.</summary>
     internal static void ThrowIfNone(uint generation)
     {
-        if (generation == 0)
-        {
-            throw new InvalidOperationException("A none entity handle refers to no entity.");
-        }
+        if (generation == 0) throw new InvalidOperationException("A none entity handle refers to no entity.");
     }
 
     /// <summary>The failure of narrowing an entity of the archetype with <paramref name="archetypeId"/> to <typeparamref name="TArchetype"/>.</summary>
@@ -90,15 +87,10 @@ internal static class EntityHandle
     internal static InvalidOperationException WrongArchetype<TArchetype>(int archetypeId) where TArchetype : struct, IArchetype =>
         new($"The entity's archetype is {DescribeArchetype(archetypeId)}, not {typeof(TArchetype)}.");
 
-    internal static string DescribeWorld(int worldId)
-    {
-        IReadOnlyList<WorldDescriptor> worlds = ProgramState.Schema.Worlds;
-        return (uint)worldId < (uint)worlds.Count ? worlds[worldId].Type.ToString() : $"with id {worldId}";
-    }
+    internal static string DescribeWorld(int worldId) => Describe(worldId, ProgramState.Schema.Worlds, static world => world.Type);
 
-    internal static string DescribeArchetype(int archetypeId)
-    {
-        IReadOnlyList<ArchetypeDescriptor> archetypes = ProgramState.Schema.Archetypes;
-        return (uint)archetypeId < (uint)archetypes.Count ? archetypes[archetypeId].Type.ToString() : $"with id {archetypeId}";
-    }
+    internal static string DescribeArchetype(int archetypeId) => Describe(archetypeId, ProgramState.Schema.Archetypes, static archetype => archetype.Type);
+
+    private static string Describe<T>(int id, IReadOnlyList<T> descriptors, Func<T, Type> getType) =>
+        (uint)id < (uint)descriptors.Count ? getType(descriptors[id]).ToString() : $"with id {id}";
 }

@@ -44,10 +44,8 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
     internal static void ThrowIfRunning()
     {
         if (_running)
-        {
             throw new InvalidOperationException(
                 $"A destructor cannot spawn, destroy or replay directly in world {typeof(TWorld)}, or dispose it. Queue destroys through its DestroyContext, or record into a mutation buffer.");
-        }
     }
 
     /// <summary>Destroys a live entity with its destructors and the destroys they queue. The caller checks liveness and the guard.</summary>
@@ -89,10 +87,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
     /// </summary>
     internal static IReadOnlyList<Exception> DestroyAllForDisposal(ArchetypeStorage<TWorld>[] archetypes)
     {
-        if (archetypes.All(storage => storage.Destructors.Length == 0))
-        {
-            return [];
-        }
+        if (archetypes.All(storage => storage.Destructors.Length == 0)) return [];
 
         var failures = new List<Exception>();
         Begin();
@@ -169,8 +164,6 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
     internal static void Queue(Entity<TWorld> entity)
     {
         if (entity.Generation != 0 && WorldState<TWorld>.GetStorage(entity.ArchetypeId).IsAlive(entity.Slot, entity.Generation) && Seen.Add(entity))
-        {
             Pending.Enqueue(entity);
-        }
     }
 }

@@ -74,9 +74,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         var generic = name as GenericNameSyntax;
         if (!isTag && !isComponent || generic is null && text != "Set" || generic is not null && generic.TypeArgumentList.Arguments.Count != 1 ||
             name.Parent is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax) || name.Parent is MemberAccessExpressionSyntax { Name: var accessed } && accessed != name)
-        {
             return;
-        }
 
         // Get on any handle has no element to return for a columnar component (columnar components spec D6, C7).
         if (text == "Get" && generic is not null &&
@@ -91,21 +89,12 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         var receiver = name.Parent is MemberAccessExpressionSyntax memberAccess
             ? memberAccess.Expression
             : name.Ancestors().OfType<ConditionalAccessExpressionSyntax>().FirstOrDefault()?.Expression;
-        if (receiver is null)
-        {
-            return;
-        }
+        if (receiver is null) return;
 
         var entityType = context.SemanticModel.GetTypeInfo(receiver, context.CancellationToken).Type as INamedTypeSymbol;
         if (name.Parent is MemberBindingExpressionSyntax && entityType?.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T)
-        {
             entityType = entityType.TypeArguments[0] as INamedTypeSymbol;
-        }
-
-        if (entityType is null || !StarEcsSymbols.IsTypedEntity(entityType))
-        {
-            return;
-        }
+        if (entityType is null || !StarEcsSymbols.IsTypedEntity(entityType)) return;
 
         var archetype = entityType.TypeArguments[1];
         SyntaxNode componentSyntax;
@@ -119,29 +108,17 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         {
             componentSyntax = name;
             var symbolInfo = context.SemanticModel.GetSymbolInfo(name, context.CancellationToken);
-            if (symbolInfo.Symbol is IMethodSymbol { TypeArguments.Length: 1 } resolved)
-            {
-                component = resolved.TypeArguments[0];
-            }
+            if (symbolInfo.Symbol is IMethodSymbol { TypeArguments.Length: 1 } resolved) component = resolved.TypeArguments[0];
             else if (symbolInfo.CandidateSymbols.FirstOrDefault() is IMethodSymbol { TypeArguments.Length: 1 } candidate &&
                 !SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], candidate.TypeParameters[0]))
-            {
                 component = candidate.TypeArguments[0];
-            }
-            else
-            {
-                return;
-            }
+            else return;
         }
 
         if (component is INamedTypeSymbol namedComponent && archetype is INamedTypeSymbol namedArchetype)
         {
             var proof = isTag ? memberships.ProveTag(namedArchetype, namedComponent, out var cycle) : memberships.Prove(namedArchetype, namedComponent, out cycle);
-            if (proof == MembershipProof.Proven)
-            {
-                return;
-            }
-
+            if (proof == MembershipProof.Proven) return;
             if (proof == MembershipProof.GroupCycle)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Diagnostics.GroupCycle, componentSyntax.GetLocation(), namedComponent.ToDisplayString(), namedArchetype.ToDisplayString(), cycle));

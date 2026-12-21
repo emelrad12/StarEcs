@@ -98,18 +98,24 @@ internal sealed class StageCatalog
         while (changed);
 
         StageInfo[] selected = _stages.Where(stage => active.Contains(stage.Type)).ToArray();
-        int[][] prerequisites = BuildGraph(selected);
-        return new StagePlan(selected.Select(stage => stage.Type).ToArray(), prerequisites);
+        var (predecessorCounts, successors) = BuildGraph(selected);
+        return new StagePlan(selected.Select(stage => stage.Type).ToArray(), predecessorCounts, successors);
     }
 
-    private static int[][] BuildGraph(StageInfo[] stages)
+    private static (int[] PredecessorCounts, int[][] Successors) BuildGraph(StageInfo[] stages)
     {
         var indices = stages.Select((stage, index) => (stage.Type, index)).ToDictionary(pair => pair.Type, pair => pair.index);
-        var predecessors = Enumerable.Range(0, stages.Length * 3).Select(_ => new List<int>()).ToArray();
+        var nodeCount = stages.Length * 3;
+        var successors = Enumerable.Range(0, nodeCount).Select(_ => new List<int>()).ToArray();
+        var predecessorCounts = new int[nodeCount];
         static int Start(int stage) => stage * 3;
         static int Updated(int stage) => stage * 3 + 1;
         static int Finished(int stage) => stage * 3 + 2;
-        void AddEdge(int from, int to) => predecessors[to].Add(from);
+        void AddEdge(int from, int to)
+        {
+            successors[from].Add(to);
+            predecessorCounts[to]++;
+        }
 
         for (int index = 0; index < stages.Length; index++)
         {
@@ -118,9 +124,7 @@ internal sealed class StageCatalog
             foreach (StageRelation relation in stages[index].Relations)
             {
                 if (!indices.TryGetValue(relation.Target, out int target))
-                {
                     throw new InvalidOperationException($"Stage {stages[index].Type} waits for inactive stage {relation.Target}.");
-                }
 
                 switch (relation.Kind)
                 {
@@ -138,23 +142,14 @@ internal sealed class StageCatalog
             }
         }
 
-        var successors = Enumerable.Range(0, predecessors.Length).Select(_ => new List<int>()).ToArray();
-        var remaining = new int[predecessors.Length];
-        for (int node = 0; node < predecessors.Length; node++)
-        {
-            remaining[node] = predecessors[node].Count;
-            foreach (int predecessor in predecessors[node]) successors[predecessor].Add(node);
-        }
-
+        int[] remaining = [.. predecessorCounts];
         var ready = new Queue<int>(Enumerable.Range(0, remaining.Length).Where(node => remaining[node] == 0));
         int visited = 0;
         while (ready.TryDequeue(out int node))
         {
             visited++;
             foreach (int successor in successors[node])
-            {
                 if (--remaining[successor] == 0) ready.Enqueue(successor);
-            }
         }
 
         if (visited != remaining.Length)
@@ -163,7 +158,8 @@ internal sealed class StageCatalog
                 .Select(node => stages[node / 3].Type).Distinct().ToArray();
             throw new InvalidOperationException($"Stage relations contain a cycle. Unresolved stages: {string.Join(", ", unresolved.Select(type => type.ToString()))}.");
         }
-        return predecessors.Select(list => list.ToArray()).ToArray();
+
+        return (predecessorCounts, Array.ConvertAll(successors, static list => list.ToArray()));
     }
 
     private sealed record StageInfo(Type Type, bool IsBase, StageRelation[] Relations);
@@ -171,9 +167,11 @@ internal sealed class StageCatalog
     private enum StageRelationKind { Before, In, After }
 }
 
-internal sealed class StagePlan(Type[] stageTypes, int[][] prerequisites)
+internal sealed class StagePlan(Type[] stageTypes, int[] predecessorCounts, int[][] successors)
 {
     internal Type[] StageTypes { get; } = stageTypes;
 
-    internal int[][] Prerequisites { get; } = prerequisites;
+    internal int[] PredecessorCounts { get; } = predecessorCounts;
+
+    internal int[][] Successors { get; } = successors;
 }

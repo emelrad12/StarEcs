@@ -29,13 +29,8 @@ public sealed class JobGroup
         while (true)
         {
             ObjectDisposedException.ThrowIf((state & ClosedBit) != 0, this);
-
             var observed = Interlocked.CompareExchange(ref _state, state + 1, state);
-            if (observed == state)
-            {
-                return;
-            }
-
+            if (observed == state) return;
             state = observed;
         }
     }
@@ -51,10 +46,7 @@ public sealed class JobGroup
         {
             var head = Volatile.Read(ref _failedJobs);
             node.Next = head;
-            if (Interlocked.CompareExchange(ref _failedJobs, node, head) == head)
-            {
-                break;
-            }
+            if (Interlocked.CompareExchange(ref _failedJobs, node, head) == head) break;
         }
 
         Interlocked.Decrement(ref _state);
@@ -63,15 +55,8 @@ public sealed class JobGroup
     /// <summary>Reports the failures of finished jobs that no handle has reported yet; with none, this is one read.</summary>
     public void ThrowPendingFailures()
     {
-        if (Volatile.Read(ref _failedJobs) is null)
-        {
-            return;
-        }
-
-        if (TakeFailures() is { } failures)
-        {
-            throw new AggregateException(failures);
-        }
+        if (Volatile.Read(ref _failedJobs) is null) return;
+        if (TakeFailures() is { } failures) throw new AggregateException(failures);
     }
 
     /// <summary>Closes the group to new jobs, waits for the jobs it has and reports their failures. Closing a closed group throws.</summary>
@@ -108,10 +93,7 @@ public sealed class JobGroup
             profile.End(ProfileEventKind.Wait, SchedulerProfiler.JobGroupNameId, waited);
         }
 
-        if (TakeFailures() is { } failures)
-        {
-            throw new AggregateException(failures);
-        }
+        if (TakeFailures() is { } failures) throw new AggregateException(failures);
     }
 
     /// <summary>Takes the whole failed stack and reports every job whose failure no handle has claimed; claimed ones are skipped.</summary>
@@ -119,13 +101,7 @@ public sealed class JobGroup
     {
         List<Exception>? failures = null;
         for (var node = Interlocked.Exchange(ref _failedJobs, null); node is not null; node = node.Next)
-        {
-            if (node.Job.TryClaimFailure(out var failure))
-            {
-                (failures ??= []).AddRange(failure!.InnerExceptions);
-            }
-        }
-
+            if (node.Job.TryClaimFailure(out var failure)) (failures ??= []).AddRange(failure!.InnerExceptions);
         return failures;
     }
 

@@ -62,10 +62,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
         // Before the empty-buffer return, so a destructor's replay always throws (C5).
         Destruction<TWorld>.ThrowIfRunning();
         var taken = _commands.Take(_runs);
-        if (taken is null)
-        {
-            return;
-        }
+        if (taken is null) return;
 
         try
         {
@@ -109,20 +106,13 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
 
     internal void ThrowIfNotEmpty()
     {
-        if (!_commands.IsEmpty)
-        {
-            throw new InvalidOperationException("A mutation buffer with pending commands cannot be disposed.");
-        }
+        if (!_commands.IsEmpty) throw new InvalidOperationException("A mutation buffer with pending commands cannot be disposed.");
     }
 
     private void ThrowIfDisposed()
     {
         ObjectDisposedException.ThrowIf(_disposal.IsConsumed, this);
-
-        if (Volatile.Read(ref _worldLifetimeEnded) != 0)
-        {
-            throw new InvalidOperationException($"Mutation buffer belongs to an earlier lifetime of world {typeof(TWorld)}.");
-        }
+        if (Volatile.Read(ref _worldLifetimeEnded) != 0) throw new InvalidOperationException($"Mutation buffer belongs to an earlier lifetime of world {typeof(TWorld)}.");
     }
 }
 
@@ -177,10 +167,7 @@ internal static class MutationReplay
     /// </summary>
     internal static void Apply<TWorld>(ReadOnlySpan<ReadOnlyMemory<MutationCommand>> runs, bool runsDestructors) where TWorld : struct, IWorld
     {
-        if (runsDestructors)
-        {
-            Destruction<TWorld>.Begin();
-        }
+        if (runsDestructors) Destruction<TWorld>.Begin();
 
         try
         {
@@ -193,38 +180,22 @@ internal static class MutationReplay
                     if (command.Operation == MutationOperation.Destroy)
                     {
                         if (storage.Destructors.Length != 0)
-                        {
                             Destruction<TWorld>.RunDestructors(storage, new Entity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
-                        }
-
                         storage.DestroyDirect(command.Slot, command.Generation);
                         continue;
                     }
 
                     var (slot, generation) = storage.SpawnSlot();
-                    if (command.PendingId != 0)
-                    {
-                        (publications ??= []).Add(new(command.PendingId, new(command.ArchetypeId, slot, generation)));
-                    }
+                    if (command.PendingId != 0) (publications ??= []).Add(new(command.PendingId, new(command.ArchetypeId, slot, generation)));
                 }
             }
 
-            if (publications is not null)
-            {
-                WorldState<TWorld>.PublishPending(publications);
-            }
-
-            if (runsDestructors)
-            {
-                Destruction<TWorld>.Drain();
-            }
+            if (publications is not null) WorldState<TWorld>.PublishPending(publications);
+            if (runsDestructors) Destruction<TWorld>.Drain();
         }
         finally
         {
-            if (runsDestructors)
-            {
-                Destruction<TWorld>.End();
-            }
+            if (runsDestructors) Destruction<TWorld>.End();
         }
     }
 
@@ -241,15 +212,9 @@ internal static class MutationReplay
             foreach (ref readonly var command in run.Span)
             {
                 var storage = WorldState<TWorld>.GetStorage(command.ArchetypeId);
-                if (command.Operation != MutationOperation.Destroy)
-                {
-                    continue;
-                }
-
+                if (command.Operation != MutationOperation.Destroy) continue;
                 if (!destroys.Add((command.ArchetypeId, command.Slot, command.Generation)) || !storage.IsAlive(command.Slot, command.Generation))
-                {
                     throw new InvalidEntityException();
-                }
 
                 runsDestructors |= storage.Destructors.Length != 0;
             }

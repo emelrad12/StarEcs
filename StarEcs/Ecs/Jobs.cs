@@ -84,10 +84,7 @@ public static class GeneratedQuery
         for (var block = firstBlock; block < endBlock; block++)
         {
             var bits = CombineBlock(alive, required, excluded, block, startSlot, endSlot);
-            if (Avx.TestZ(bits, bits))
-            {
-                continue;
-            }
+            if (Avx.TestZ(bits, bits)) continue;
 
             // The four words are read out of the block at once and rotated through registers by one loop. Indexing the vector inside the loop made the JIT
             // store it to the stack and load one word back on every pass, which cost a fifth of a 50% scattered tag query; visiting the four words by name
@@ -100,11 +97,7 @@ public static class GeneratedQuery
             var next3 = bits.GetElement(3);
             for (var lane = 0; lane < 4; lane++, first += 64)
             {
-                if (word != 0)
-                {
-                    local.VisitWord(first, word);
-                }
-
+                if (word != 0) local.VisitWord(first, word);
                 word = next1;
                 next1 = next2;
                 next2 = next3;
@@ -127,9 +120,7 @@ public static class GeneratedQuery
         where TVisitor : struct, IBatchVisitor
     {
         if (TVisitor.VectorSize <= 0 || TVisitor.VectorSize > BlockSlots || !int.IsPow2(TVisitor.VectorSize))
-        {
             throw new ArgumentOutOfRangeException(nameof(visitor), TVisitor.VectorSize, "A vector size is a power of two from 1 to 256.");
-        }
 
         var firstBlock = startSlot >> BlockShift;
         var endBlock = GetEndBlock(alive, required, excluded, startSlot, endSlot);
@@ -139,21 +130,11 @@ public static class GeneratedQuery
         for (var block = firstBlock; block < endBlock; block++)
         {
             var bits = CombineBlock(alive, required, excluded, block, startSlot, endSlot);
-            if (Avx.TestZ(bits, bits))
-            {
-                continue;
-            }
-
+            if (Avx.TestZ(bits, bits)) continue;
             bits.CopyTo(words);
             var blockStart = block << BlockShift;
-            if (TVisitor.VectorSize >= 64)
-            {
-                VisitWholeWordPieces(ref local, words, blockStart);
-            }
-            else
-            {
-                VisitSubWordPieces(ref local, words, piece, blockStart);
-            }
+            if (TVisitor.VectorSize >= 64) VisitWholeWordPieces(ref local, words, blockStart);
+            else VisitSubWordPieces(ref local, words, piece, blockStart);
         }
 
         visitor = local;
@@ -175,10 +156,7 @@ public static class GeneratedQuery
                 all &= word;
             }
 
-            if (any != 0)
-            {
-                visitor.Visit(new QueryBatch(mask, blockStart + (first << 6), TVisitor.VectorSize, all == ulong.MaxValue));
-            }
+            if (any != 0) visitor.Visit(new QueryBatch(mask, blockStart + (first << 6), TVisitor.VectorSize, all == ulong.MaxValue));
         }
     }
 
@@ -193,11 +171,7 @@ public static class GeneratedQuery
             for (var offset = 0; word != 0; offset += TVisitor.VectorSize, word >>= TVisitor.VectorSize)
             {
                 var bits = word & pieceBits;
-                if (bits == 0)
-                {
-                    continue;
-                }
-
+                if (bits == 0) continue;
                 piece[0] = bits;
                 visitor.Visit(new QueryBatch(piece, blockStart + (lane << 6) + offset, TVisitor.VectorSize, bits == pieceBits));
             }
@@ -215,18 +189,10 @@ public static class GeneratedQuery
     /// </summary>
     private static int GetEndBlock(ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
     {
-        if (startSlot < 0 || startSlot > endSlot)
-        {
-            throw new ArgumentOutOfRangeException(nameof(startSlot), $"Slots {startSlot} to {endSlot} are not a range.");
-        }
-
+        if (startSlot < 0 || startSlot > endSlot) throw new ArgumentOutOfRangeException(nameof(startSlot), $"Slots {startSlot} to {endSlot} are not a range.");
         var endBlock = (int)(((long)endSlot + BlockSlots - 1) >> BlockShift);
         var endWord = (long)endBlock << 2;
-        if (alive.Length < endWord)
-        {
-            throw new ArgumentOutOfRangeException(nameof(endSlot), $"Slots {startSlot} to {endSlot} are outside the alive words.");
-        }
-
+        if (alive.Length < endWord) throw new ArgumentOutOfRangeException(nameof(endSlot), $"Slots {startSlot} to {endSlot} are outside the alive words.");
         ThrowIfShort(required, endWord);
         ThrowIfShort(excluded, endWord);
         return endBlock;
@@ -238,22 +204,10 @@ public static class GeneratedQuery
     {
         var word = block << 2;
         var bits = LoadBlock(alive, word);
-        foreach (var words in required)
-        {
-            bits &= LoadBlock(words, word);
-        }
-
-        foreach (var words in excluded)
-        {
-            bits = Vector256.AndNot(bits, LoadBlock(words, word));
-        }
-
+        foreach (var words in required) bits &= LoadBlock(words, word);
+        foreach (var words in excluded) bits = Vector256.AndNot(bits, LoadBlock(words, word));
         var blockStart = block << BlockShift;
-        if (blockStart < startSlot || blockStart + BlockSlots > endSlot)
-        {
-            bits &= RangeMask(blockStart, startSlot, endSlot);
-        }
-
+        if (blockStart < startSlot || blockStart + BlockSlots > endSlot) bits &= RangeMask(blockStart, startSlot, endSlot);
         return bits;
     }
 
@@ -335,12 +289,7 @@ public static class GeneratedQuery
         where TJob : struct, IArchetypeRangeJob
     {
         var ranges = QueryRanges<TWorld, TJob>.Get(archetypeIds, slotsPerIndex);
-        if (ranges.Total == 0)
-        {
-            return default;
-        }
-
-        return Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, ranges), 0, ranges.Total, weight);
+        return ranges.Total == 0 ? default : Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new ArchetypeRangesJob<TWorld, TJob>(job, ranges), 0, ranges.Total, weight);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -349,12 +298,7 @@ public static class GeneratedQuery
     private static void ThrowIfShort(ReadOnlySpan<ulong[]> arrays, long endWord)
     {
         foreach (var words in arrays)
-        {
-            if (words.Length < endWord)
-            {
-                throw new ArgumentOutOfRangeException(nameof(arrays), "A filter's words do not cover the range.");
-            }
-        }
+            if (words.Length < endWord) throw new ArgumentOutOfRangeException(nameof(arrays), "A filter's words do not cover the range.");
     }
 }
 
@@ -370,10 +314,7 @@ internal readonly struct ArchetypeRangesJob<TWorld, TJob>(TJob job, ArchetypeRan
         {
             var from = Math.Max(start, starts[index]);
             var to = Math.Min(end, starts[index + 1]);
-            if (from < to)
-            {
-                storages[index].ExecuteRange(job, from - starts[index], to - starts[index]);
-            }
+            if (from < to) storages[index].ExecuteRange(job, from - starts[index], to - starts[index]);
         }
     }
 }
@@ -410,11 +351,7 @@ internal sealed class ArchetypeRanges<TWorld> where TWorld : struct, IWorld
         foreach (var archetypeId in archetypeIds)
         {
             var storage = WorldState<TWorld>.GetStorage(archetypeId);
-            if (storage.ActiveCount == 0)
-            {
-                continue;
-            }
-
+            if (storage.ActiveCount == 0) continue;
             storages.Add(storage);
             starts.Add(total);
             total = checked(total + storage.GetIndexCount(slotsPerIndex));
@@ -427,24 +364,14 @@ internal sealed class ArchetypeRanges<TWorld> where TWorld : struct, IWorld
     /// <summary>Whether these ranges are what <see cref="Build"/> would return now: the same storages with live entities, each with as many indices.</summary>
     internal bool Describes(int[] archetypeIds, int slotsPerIndex)
     {
-        if (slotsPerIndex != _slotsPerIndex)
-        {
-            return false;
-        }
-
+        if (slotsPerIndex != _slotsPerIndex) return false;
         var index = 0;
         foreach (var archetypeId in archetypeIds)
         {
             var storage = WorldState<TWorld>.GetStorage(archetypeId);
-            if (storage.ActiveCount == 0)
-            {
-                continue;
-            }
-
+            if (storage.ActiveCount == 0) continue;
             if (index == Storages.Length || !ReferenceEquals(Storages[index], storage) || Starts[index + 1] - Starts[index] != storage.GetIndexCount(slotsPerIndex))
-            {
                 return false;
-            }
 
             index++;
         }
@@ -491,20 +418,12 @@ internal static class QueryArchetypes<TJob>
     private static int[] ResolveMatch(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) => Resolve(schema =>
     {
         foreach (Type excluded in without)
-        {
             if (!schema.Archetypes.Any(archetype => archetype.Components.Contains(excluded)))
-            {
                 throw new InvalidOperationException($"Query {query} has a [Without] naming {excluded}, which no archetype in the schema has.");
-            }
-        }
 
         foreach (Type tag in ifTags.Concat(ifNotTags))
-        {
             if (!schema.Archetypes.Any(archetype => archetype.GetTagIndex(tag) >= 0))
-            {
                 throw new InvalidOperationException($"Query {query} has a tag filter naming {tag}, which no archetype in the schema has.");
-            }
-        }
 
         return [.. schema.Archetypes.Where(archetype => components.All(archetype.Components.Contains) && !without.Any(archetype.Components.Contains) &&
             ifTags.All(tag => archetype.GetTagIndex(tag) >= 0)).Select(archetype => archetype.Id)];

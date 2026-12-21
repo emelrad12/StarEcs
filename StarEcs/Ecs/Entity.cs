@@ -51,8 +51,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     {
         EntityHandle.ThrowIfNone(_generation);
         if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
-        TComponent[] items = ArchetypeTable<TComponent, TComponent[]>.Find(_worldId, _archetypeId) ??
-            throw new InvalidOperationException($"The entity's archetype has no {typeof(TComponent)} component.");
+        TComponent[] items = ArchetypeTable<TComponent, TComponent[]>.Find(_worldId, _archetypeId) ?? throw Columnar<TComponent>.Missing();
         return ref items[_slot];
     }
 
@@ -92,11 +91,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld> As<TWorld>() where TWorld : struct, IWorld
     {
-        if (_generation != 0)
-        {
-            ThrowIfNotIn<TWorld>();
-        }
-
+        if (_generation != 0) ThrowIfNotIn<TWorld>();
         return new(_archetypeId, _slot, _generation);
     }
 
@@ -117,11 +112,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld, TArchetype> As<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype
     {
-        if (_generation != 0 && (!IsIn<TWorld>() || ArchetypeId<TArchetype>.Get() != _archetypeId))
-        {
-            ThrowNotOf<TWorld, TArchetype>();
-        }
-
+        if (_generation != 0 && (!IsIn<TWorld>() || ArchetypeId<TArchetype>.Get() != _archetypeId)) ThrowNotOf<TWorld, TArchetype>();
         return new(_slot, _generation);
     }
 
@@ -174,10 +165,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     // The throws live outside the As overloads and ThrowIfNotIn, so those stay small enough to inline where a query narrows a stored handle per entity.
     private void ThrowIfNotIn<TWorld>() where TWorld : struct, IWorld
     {
-        if (!IsIn<TWorld>())
-        {
-            ThrowNotIn<TWorld>();
-        }
+        if (!IsIn<TWorld>()) ThrowNotIn<TWorld>();
     }
 
     [DoesNotReturn]
@@ -203,10 +191,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     /// <summary>A none handle names no world to destroy in, so a destroy rejects it as an invalid entity, as the world handle's path does.</summary>
     private void ThrowIfNoneEntity()
     {
-        if (_generation == 0)
-        {
-            throw new InvalidEntityException();
-        }
+        if (_generation == 0) throw new InvalidEntityException();
     }
 }
 
@@ -242,11 +227,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     {
         get
         {
-            if (_generation == 0)
-            {
-                return false;
-            }
-
+            if (_generation == 0) return false;
             WorldState<TWorld>.ThrowIfInactive();
             return WorldState<TWorld>.GetStorage(_archetypeId).IsAlive(_slot, _generation);
         }
@@ -266,8 +247,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     {
         EntityHandle.ThrowIfNone(_generation);
         if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
-        TComponent[] items = ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(_archetypeId) ??
-            throw new InvalidOperationException($"The entity's archetype has no {typeof(TComponent)} component.");
+        TComponent[] items = ArchetypeTable<TWorld, TComponent, TComponent[]>.Find(_archetypeId) ?? throw Columnar<TComponent>.Missing();
         return ref items[_slot];
     }
 
@@ -307,11 +287,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Entity<TWorld, TArchetype> As<TArchetype>() where TArchetype : struct, IArchetype
     {
-        if (_generation != 0 && ArchetypeId<TArchetype>.Get() != _archetypeId)
-        {
-            throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
-        }
-
+        if (_generation != 0 && ArchetypeId<TArchetype>.Get() != _archetypeId) throw EntityHandle.WrongArchetype<TArchetype>(_archetypeId);
         return new(_slot, _generation);
     }
 
@@ -489,11 +465,6 @@ internal static class EntityStorage<TWorld, TArchetype> where TWorld : struct, I
         WorldState<TWorld>.ThrowIfInactive();
         ArchetypeId<TArchetype>.Get();
         var generations = ArchetypeState<TWorld, TArchetype>.Generations;
-        if ((uint)slot >= (uint)generations.Length || generation == 0)
-        {
-            return false;
-        }
-
-        return Volatile.Read(ref generations[slot]) == generation;
+        return (uint)slot < (uint)generations.Length && generation != 0 && Volatile.Read(ref generations[slot]) == generation;
     }
 }

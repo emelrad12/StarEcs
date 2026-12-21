@@ -21,16 +21,8 @@ internal static class SlotPool<T> where T : struct
     /// <summary>Rents a free slot, or returns false when all <see cref="Capacity"/> slots are rented.</summary>
     internal static bool TryRent(out int index)
     {
-        if (!Free.TryDequeue(out index))
-        {
-            return false;
-        }
-
-        if (Volatile.Read(ref Blocks[index >> BlockShift]) is null)
-        {
-            CreateBlock(index >> BlockShift);
-        }
-
+        if (!Free.TryDequeue(out index)) return false;
+        if (Volatile.Read(ref Blocks[index >> BlockShift]) is null) CreateBlock(index >> BlockShift);
         return true;
     }
 
@@ -45,14 +37,8 @@ internal static class SlotPool<T> where T : struct
         var attempts = 0;
         while (!Free.TryEnqueue(index))
         {
-            if (++attempts < 64)
-            {
-                X86Base.Pause();
-            }
-            else
-            {
-                Thread.Yield();
-            }
+            if (++attempts < 64) X86Base.Pause();
+            else Thread.Yield();
         }
     }
 
@@ -62,11 +48,7 @@ internal static class SlotPool<T> where T : struct
     private static BoundedQueue<int> CreateFreeIndices()
     {
         var free = new BoundedQueue<int>(Capacity);
-        for (var index = 0; index < Capacity; index++)
-        {
-            free.TryEnqueue(index);
-        }
-
+        for (var index = 0; index < Capacity; index++) free.TryEnqueue(index);
         return free;
     }
 }

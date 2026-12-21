@@ -129,15 +129,8 @@ internal sealed class RuntimeSchema
         }
 
         /// <summary>Every non-archetype type in the listed assemblies that carries a schema attribute, so each is checked even when nothing uses it.</summary>
-        private IEnumerable<Type> GetDeclaredTypes() =>
-            TypeHelper.GetAllTypesWithAttributeIn<PartOfAttribute>(assemblies)
-                .Concat(TypeHelper.GetAllTypesWithAttributeIn<ComponentAttribute>(assemblies))
-                .Concat(TypeHelper.GetAllTypesWithAttributeIn<ComponentGroupAttribute>(assemblies))
-                .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithComponentAttribute>(assemblies))
-                .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithGroupAttribute>(assemblies))
-                .Concat(TypeHelper.GetAllTypesWithAttributeIn<TagAttribute>(assemblies))
-                .Concat(TypeHelper.GetAllTypesWithAttributeIn<WithTagAttribute>(assemblies))
-                .Distinct();
+        private IEnumerable<Type> GetDeclaredTypes() => TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(PartOfAttribute), typeof(ComponentAttribute),
+            typeof(ComponentGroupAttribute), typeof(WithComponentAttribute), typeof(WithGroupAttribute), typeof(TagAttribute), typeof(WithTagAttribute));
 
         /// <summary>
         /// The components and tags an archetype or group declares with <see cref="WithComponentAttribute"/>, <see cref="WithTagAttribute"/> and
@@ -148,30 +141,15 @@ internal sealed class RuntimeSchema
             var contents = new List<Contribution>();
             foreach (Type component in ReadTypes(owner, owner.GetCustomAttributes<WithComponentAttribute>(false).Select(attribute => attribute.Components), "WithComponent", "component"))
             {
-                if (IsTag(component))
-                {
-                    Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is a tag; name it in [WithTag].");
-                }
-                else if (!component.IsDefined(typeof(ComponentAttribute), false))
-                {
-                    Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is not marked [Component].");
-                }
-                else if (IsValidComponent(component))
-                {
-                    contents.Add(new(component, ownerPath));
-                }
+                if (IsTag(component)) Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is a tag; name it in [WithTag].");
+                else if (!component.IsDefined(typeof(ComponentAttribute), false)) Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is not marked [Component].");
+                else if (IsValidComponent(component)) contents.Add(new(component, ownerPath));
             }
 
             foreach (Type tag in ReadTypes(owner, owner.GetCustomAttributes<WithTagAttribute>(false).Select(attribute => attribute.Tags), "WithTag", "tag"))
             {
-                if (!IsTag(tag))
-                {
-                    Report($"{Describe(owner)} {owner}'s [WithTag] names {tag}, which is not marked [Tag].");
-                }
-                else if (IsValidTag(tag))
-                {
-                    contents.Add(new(tag, ownerPath));
-                }
+                if (!IsTag(tag)) Report($"{Describe(owner)} {owner}'s [WithTag] names {tag}, which is not marked [Tag].");
+                else if (IsValidTag(tag)) contents.Add(new(tag, ownerPath));
             }
 
             foreach (Type group in ReadTypes(owner, owner.GetCustomAttributes<WithGroupAttribute>(false).Select(attribute => attribute.Groups), "WithGroup", "group"))
@@ -183,9 +161,7 @@ internal sealed class RuntimeSchema
                 }
 
                 if (ExpandGroup(group) is { } groupContents)
-                {
                     contents.AddRange(groupContents.Select(contribution => contribution with { Path = Via($"group {group}", contribution.Path) }));
-                }
             }
 
             return contents;
@@ -206,9 +182,7 @@ internal sealed class RuntimeSchema
             string? violation = GetRoleViolation(group) ?? GetStructViolation(group);
             if (violation is null && !group.IsDefined(typeof(WithComponentAttribute), false) && !group.IsDefined(typeof(WithGroupAttribute), false) &&
                 !group.IsDefined(typeof(WithTagAttribute), false))
-            {
                 violation = "it names no components, tags or groups";
-            }
 
             if (violation is not null)
             {
@@ -229,14 +203,9 @@ internal sealed class RuntimeSchema
             if (_validComponents.TryGetValue(component, out bool valid)) return valid;
             string? violation = GetRoleViolation(component) ?? GetStructViolation(component);
             if (violation is null && ColumnarLayout.IsColumnar(component) && string.Join("; ", ColumnarLayout.GetViolations(component)) is { Length: > 0 } columnar)
-            {
                 violation = columnar;
-            }
-
             if (violation is null && !ColumnarLayout.IsColumnar(component) && ColumnarLayout.GetDestructorRefType(component) is not null)
-            {
                 violation = "only a columnar component implements IColumnarDestructor; a struct-layout component implements IComponentDestructor";
-            }
 
             if (violation is not null) Report($"Component {component} is invalid: {violation}.");
             _validComponents[component] = violation is null;
@@ -307,10 +276,7 @@ internal sealed class RuntimeSchema
         bool declaresContents = type.IsDefined(typeof(WithComponentAttribute), false) || type.IsDefined(typeof(WithGroupAttribute), false) ||
             type.IsDefined(typeof(WithTagAttribute), false);
         int markers = (isArchetype ? 1 : 0) + (isGroup ? 1 : 0) + (isTag ? 1 : 0) + (isComponent ? 1 : 0);
-        if (markers > 1)
-        {
-            return "a type carries exactly one role marker: IArchetype, [Component], [ComponentGroup] or [Tag]";
-        }
+        if (markers > 1) return "a type carries exactly one role marker: IArchetype, [Component], [ComponentGroup] or [Tag]";
 
         if (isArchetype && hasPartOf) return "an archetype cannot carry [PartOf]";
         if (hasPartOf && markers == 0) return "[PartOf] needs a role marker: mark a component [Component]";

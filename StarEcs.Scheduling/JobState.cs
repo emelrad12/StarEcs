@@ -75,34 +75,14 @@ internal readonly unsafe struct JobState(ulong id)
     }
 
     /// <summary>Records a failure of one of the job's ranges, or of disposing its payload.</summary>
-    private void RecordFailure(Exception exception)
-    {
-        ref var failures = ref Data.Failures;
-        var failure = new JobFailure(exception);
-        while (true)
-        {
-            var head = Volatile.Read(ref failures);
-            failure.Next = head;
-            if (Interlocked.CompareExchange(ref failures, failure, head) == head)
-            {
-                return;
-            }
-        }
-    }
+    private void RecordFailure(Exception exception) => JobFailure.Push(ref Data.Failures, exception);
 
     /// <summary>Ends one range. The thread whose range ends the job recycles it, or marks it failed for one observer to report (C4).</summary>
     internal void CompleteRange(Exception? exception)
     {
-        if (exception is not null)
-        {
-            RecordFailure(exception);
-        }
-
+        if (exception is not null) RecordFailure(exception);
         ref var data = ref Data;
-        if (Interlocked.Decrement(ref data.RemainingRanges) != 0)
-        {
-            return;
-        }
+        if (Interlocked.Decrement(ref data.RemainingRanges) != 0) return;
 
         try
         {
@@ -149,19 +129,12 @@ internal readonly unsafe struct JobState(ulong id)
             while (true)
             {
                 var observed = Volatile.Read(ref status);
-                if ((uint)(observed >> 32) != Generation)
-                {
-                    return null;
-                }
+                if ((uint)(observed >> 32) != Generation) return null;
 
                 switch ((uint)observed)
                 {
                     case Failed:
-                        if (TryClaimFailure(out var failure))
-                        {
-                            return failure;
-                        }
-
+                        if (TryClaimFailure(out var failure)) return failure;
                         break;
                     case Reporting:
                         X86Base.Pause();
@@ -219,10 +192,7 @@ internal readonly unsafe struct JobState(ulong id)
         data.NameId = 0;
         var next = Generation + 1;
         Volatile.Write(ref data.Status, (ulong)next << 32);
-        if (next != uint.MaxValue)
-        {
-            SlotPool<JobRecord>.Return(Index);
-        }
+        if (next != uint.MaxValue) SlotPool<JobRecord>.Return(Index);
     }
 
     private static void ExecutePayload<TJob>(int start, int end, int index) where TJob : struct, IRangeJob => SlotPool<TJob>.Get(index).ExecuteRange(start, end);
@@ -274,21 +244,26 @@ internal sealed class JobFailure(Exception exception)
 
     internal JobFailure? Next { get; set; }
 
+    /// <summary>Pushes <paramref name="exception"/> onto the lock-free stack at <paramref name="head"/>.</summary>
+    internal static void Push(ref JobFailure? head, Exception exception)
+    {
+        var failure = new JobFailure(exception);
+        while (true)
+        {
+            var current = Volatile.Read(ref head);
+            failure.Next = current;
+            if (Interlocked.CompareExchange(ref head, failure, current) == current) return;
+        }
+    }
+
     /// <summary>The exceptions from this node down, oldest first, in the order the ranges recorded them.</summary>
     internal Exception[] OldestFirst()
     {
         var count = 0;
-        for (var node = this; node is not null; node = node.Next)
-        {
-            count++;
-        }
+        for (var node = this; node is not null; node = node.Next) count++;
 
         var exceptions = new Exception[count];
-        for (var node = this; node is not null; node = node.Next)
-        {
-            exceptions[--count] = node.Exception;
-        }
-
+        for (var node = this; node is not null; node = node.Next) exceptions[--count] = node.Exception;
         return exceptions;
     }
 }

@@ -33,12 +33,8 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             ? Math.Min(workerCount - DirectWorkerCount, target.LogicalProcessorCount)
             : 0;
         _concurrentJobs = singleThreaded ? null : new BoundedQueue<SchedulerWorkItem>(ConcurrentQueueCapacity);
-        _directStorage = DirectWorkerCount == 0
-            ? null
-            : new DirectMailboxStorage(DirectWorkerCount);
-        _directDispatcher = _directStorage is null
-            ? null
-            : new DirectRoundRobinDispatcher(_directStorage);
+        _directStorage = DirectWorkerCount == 0 ? null : new DirectMailboxStorage(DirectWorkerCount);
+        _directDispatcher = _directStorage is null ? null : new DirectRoundRobinDispatcher(_directStorage);
 
         _workers = new SchedulerWorker[DirectWorkerCount + ConcurrentOnlyWorkerCount];
         var createdWorkerCount = 0;
@@ -48,11 +44,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         {
             for (var workerIndex = 0; workerIndex < DirectWorkerCount; workerIndex++)
             {
-                _workers[workerIndex] = new(
-                    this,
-                    workerIndex,
-                    hasDirectQueue: true,
-                    _directStorage!.GetWorkerSlice(workerIndex),
+                _workers[workerIndex] = new(this, workerIndex, hasDirectQueue: true, _directStorage!.GetWorkerSlice(workerIndex),
                     SelectWorkerAffinity(affinityPlan?.DirectWorkerTarget, workerIndex));
                 createdWorkerCount++;
             }
@@ -60,21 +52,11 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             for (var concurrentIndex = 0; concurrentIndex < ConcurrentOnlyWorkerCount; concurrentIndex++)
             {
                 var workerIndex = DirectWorkerCount + concurrentIndex;
-                _workers[workerIndex] = new(
-                    this,
-                    workerIndex,
-                    hasDirectQueue: false,
-                    default,
-                    SelectWorkerAffinity(affinityPlan?.ConcurrentWorkerTarget, concurrentIndex));
+                _workers[workerIndex] = new(this, workerIndex, hasDirectQueue: false, default, SelectWorkerAffinity(affinityPlan?.ConcurrentWorkerTarget, concurrentIndex));
                 createdWorkerCount++;
             }
 
-            _concurrentWakeWorkers = CreateConcurrentWakeWorkers(
-                _workers,
-                DirectWorkerCount,
-                ConcurrentOnlyWorkerCount,
-                _concurrentJobs is not null);
-
+            _concurrentWakeWorkers = CreateConcurrentWakeWorkers(_workers, DirectWorkerCount, ConcurrentOnlyWorkerCount, _concurrentJobs is not null);
             if (affinityPlan is { } plan)
             {
                 _previousMainAffinity = SchedulerAffinity.ApplyToCurrentThread(plan.MainThreadTarget);
@@ -87,30 +69,11 @@ internal sealed unsafe class SchedulerEngine : IDisposable
                 startedWorkerCount++;
             }
 
-            foreach (var worker in _workers)
-            {
-                worker.WaitForStartup();
-            }
+            foreach (var worker in _workers) worker.WaitForStartup();
         }
         catch
         {
-            for (var workerIndex = 0; workerIndex < startedWorkerCount; workerIndex++)
-            {
-                _workers[workerIndex].RequestStop();
-            }
-
-            for (var workerIndex = 0; workerIndex < startedWorkerCount; workerIndex++)
-            {
-                _workers[workerIndex].Join();
-            }
-
-            for (var workerIndex = 0; workerIndex < createdWorkerCount; workerIndex++)
-            {
-                _workers[workerIndex].Dispose();
-            }
-
-            _directStorage?.Dispose();
-            RestoreMainThreadAffinity();
+            ShutdownWorkers(startedWorkerCount, createdWorkerCount, drainConcurrent: false);
             throw;
         }
     }
@@ -151,9 +114,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         var firstEnd = start + rangeSize + (largerRangeCount > 0 ? 1 : 0);
         var useDirectQueues = Environment.CurrentManagedThreadId == _producerThreadId;
         if (useDirectQueues && _directDispatcher is { } dispatcher)
-        {
             job.RecordDirectRanges(dispatcher.NextPosition, Math.Min(rangeCount - 1, DirectWorkerCount));
-        }
 
         var nextStart = firstEnd;
         for (var rangeIndex = 1; rangeIndex < rangeCount; rangeIndex++)
@@ -175,49 +136,28 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     /// </summary>
     internal void RunUnstartedDirectRanges(JobState job, int firstPosition, int count)
     {
-        if (count == 0 || _directDispatcher is not { } dispatcher || Environment.CurrentManagedThreadId != _producerThreadId)
-        {
-            return;
-        }
-
+        if (count == 0 || _directDispatcher is not { } dispatcher || Environment.CurrentManagedThreadId != _producerThreadId) return;
         var context = unchecked((nint)job.Id);
         for (var offset = 0; offset < count; offset++)
-        {
-            if (dispatcher.SlotAt(firstPosition, offset)->TryClaim(context, out var item))
-            {
-                Execute(item);
-            }
-        }
+            if (dispatcher.SlotAt(firstPosition, offset)->TryClaim(context, out var item)) Execute(item);
     }
 
     public void Dispose()
     {
         EnsureProducerThreadForDirect();
+        if (Interlocked.Exchange(ref _disposeState, 1) != 0) return;
+        ShutdownWorkers(_workers.Length, _workers.Length, drainConcurrent: true);
+    }
 
-        if (Interlocked.Exchange(ref _disposeState, 1) != 0)
-        {
-            return;
-        }
-
+    private void ShutdownWorkers(int startedWorkerCount, int createdWorkerCount, bool drainConcurrent)
+    {
         try
         {
-            foreach (var worker in _workers)
-            {
-                worker.RequestStop();
-            }
-
-            while (TryExecuteConcurrent()) { }
-
-            foreach (var worker in _workers)
-            {
-                worker.Join();
-            }
-
-            foreach (var worker in _workers)
-            {
-                worker.Dispose();
-            }
-
+            for (var workerIndex = 0; workerIndex < startedWorkerCount; workerIndex++) _workers[workerIndex].RequestStop();
+            if (drainConcurrent)
+                while (TryExecuteConcurrent()) { }
+            for (var workerIndex = 0; workerIndex < startedWorkerCount; workerIndex++) _workers[workerIndex].Join();
+            for (var workerIndex = 0; workerIndex < createdWorkerCount; workerIndex++) _workers[workerIndex].Dispose();
             _directStorage?.Dispose();
         }
         finally
@@ -229,26 +169,14 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void RequestSteal()
     {
-        if (_concurrentJobs is null)
-        {
-            return;
-        }
-
-        if (Volatile.Read(ref _stealRequested) == 0)
-        {
-            Volatile.Write(ref _stealRequested, 1);
-        }
+        if (_concurrentJobs is null) return;
+        if (Volatile.Read(ref _stealRequested) == 0) Volatile.Write(ref _stealRequested, 1);
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryTakeConcurrent(out SchedulerWorkItem item)
     {
-        var jobs = _concurrentJobs;
-        if (jobs is not null)
-        {
-            return jobs.TryDequeue(out item);
-        }
-
+        if (_concurrentJobs is { } jobs) return jobs.TryDequeue(out item);
         item = default;
         return false;
     }
@@ -310,10 +238,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             item.Execute(start, blockEnd);
             start = blockEnd;
 
-            if (start != end && Volatile.Read(ref _stealRequested) != 0)
-            {
-                DonateTail(item, start, ref end);
-            }
+            if (start != end && Volatile.Read(ref _stealRequested) != 0) DonateTail(item, start, ref end);
         }
     }
 
@@ -325,15 +250,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     private void DonateTail(SchedulerWorkItem item, int start, ref int end)
     {
         var remainingLength = (long)end - start;
-        if (remainingLength < 2L * item.StealPollInterval)
-        {
-            return;
-        }
-
-        if (Interlocked.Exchange(ref _stealRequested, 0) == 0)
-        {
-            return;
-        }
+        if (remainingLength < 2L * item.StealPollInterval || Interlocked.Exchange(ref _stealRequested, 0) == 0) return;
 
         var split = (int)(start + (remainingLength / 2));
         var job = new JobState(unchecked((ulong)item.Context));
@@ -352,11 +269,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryExecuteConcurrent()
     {
-        if (!TryTakeConcurrent(out var item))
-        {
-            return false;
-        }
-
+        if (!TryTakeConcurrent(out var item)) return false;
         Execute(item);
         return true;
     }
@@ -391,40 +304,17 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     private static int GetDirectWorkerCount(int workerCount, SchedulerAffinityPlan? affinityPlan) =>
         affinityPlan is { } plan ? Math.Min(workerCount, plan.DirectWorkerTarget.LogicalProcessorCount) : workerCount;
 
-    private static SchedulerWorker[] CreateConcurrentWakeWorkers(
-        SchedulerWorker[] workers,
-        int directWorkerCount,
-        int concurrentOnlyWorkerCount,
-        bool concurrentEnabled)
-    {
-        if (!concurrentEnabled || workers.Length == 0)
-        {
-            return [];
-        }
+    private static SchedulerWorker[] CreateConcurrentWakeWorkers(SchedulerWorker[] workers, int directWorkerCount, int concurrentOnlyWorkerCount, bool concurrentEnabled) =>
+        !concurrentEnabled || workers.Length == 0 ? [] : concurrentOnlyWorkerCount == 0 ? workers : workers[directWorkerCount..];
 
-        return concurrentOnlyWorkerCount == 0
-            ? workers
-            : workers[directWorkerCount..];
-    }
-
-    private static ThreadAffinityTarget? SelectWorkerAffinity(
-        ThreadAffinityTarget? target,
-        int workerIndex)
-    {
-        return target is { } affinity
-            ? SchedulerAffinityDetector.SelectLogicalProcessor(affinity, workerIndex)
-            : null;
-    }
+    private static ThreadAffinityTarget? SelectWorkerAffinity(ThreadAffinityTarget? target, int workerIndex) =>
+        target is { } affinity ? SchedulerAffinityDetector.SelectLogicalProcessor(affinity, workerIndex) : null;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void SignalConcurrentWorker()
     {
         var workers = _concurrentWakeWorkers;
-        if (workers.Length == 0)
-        {
-            return;
-        }
-
+        if (workers.Length == 0) return;
         var next = unchecked((uint)Interlocked.Increment(ref _nextConcurrentWakeWorker));
         workers[(int)(next % (uint)workers.Length)].SignalIfWaiting();
     }
@@ -432,25 +322,16 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void EnsureProducerThreadForDirect()
     {
-        if (_mode == SchedulerThreadingMode.MultiThreaded && Environment.CurrentManagedThreadId != _producerThreadId)
-        {
-            ThrowWrongProducerThread();
-        }
+        if (_mode == SchedulerThreadingMode.MultiThreaded && Environment.CurrentManagedThreadId != _producerThreadId) ThrowWrongProducerThread();
     }
+
     private void RestoreMainThreadAffinity()
     {
-        if (!_mainAffinityApplied)
-        {
-            return;
-        }
-
+        if (!_mainAffinityApplied) return;
         SchedulerAffinity.RestoreCurrentThread(_previousMainAffinity);
         _mainAffinityApplied = false;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowWrongProducerThread()
-    {
-        throw new InvalidOperationException("Direct scheduling is single-producer; use only the scheduler's creating thread.");
-    }
+    private static void ThrowWrongProducerThread() => throw new InvalidOperationException("Direct scheduling is single-producer; use only the scheduler's creating thread.");
 }
