@@ -132,6 +132,8 @@ public sealed class PhysicsSpace
     private ContactOrder[] _order = [];
     private int[] _touched = new int[16];
     private int _touchedCount;
+    private int[] _touchedTargets = new int[16];
+    private int _touchedTargetCount;
 
     /// <summary>The shapes bodies of this space refer to.</summary>
     public ShapeRegistry Shapes { get; } = new();
@@ -249,7 +251,7 @@ public sealed class PhysicsSpace
         EnsureQueryable(nameof(RayCast));
 
         Vector3 path = ray.Direction * ray.Length;
-        var cast = new BodyCast(this, ray.OriginX, ray.OriginY, ray.OriginZ, path, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
+        var cast = new BodyCast(this, ray.OriginX, ray.OriginY, ray.OriginZ, Vector3.Zero, path, 0, 1, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
         BodyTree.QueryRay(ray.OriginX, ray.OriginY, ray.OriginZ, path.X, path.Y, path.Z, ray.Radius, 1, ref cast);
         if (!cast.Found)
         {
@@ -612,6 +614,7 @@ public sealed class PhysicsSpace
     private void FinishParticleContacts()
     {
         _touchedCount = 0;
+        _touchedTargetCount = 0;
         foreach (ContactBuffer buffer in ThreadContacts.Created)
         {
             for (int index = 0; index < buffer.Count; index++)
@@ -621,7 +624,10 @@ public sealed class PhysicsSpace
                 {
                     ref TargetEntry target = ref Targets[extra.EntryB];
                     target.Linear += extra.ImpulseOnB * target.InverseMass;
+                    if (target.Touched) continue;
                     target.Touched = true;
+                    if (_touchedTargetCount == _touchedTargets.Length) Array.Resize(ref _touchedTargets, _touchedTargetCount * 2);
+                    _touchedTargets[_touchedTargetCount++] = extra.EntryB;
                 }
                 else
                 {
@@ -643,10 +649,10 @@ public sealed class PhysicsSpace
             if (body.Entity.IsAlive) WriteVelocities(body);
         }
 
-        for (int index = 0; index < TargetCount; index++)
+        // Only interceptors hit targets, so in the particle phase this list is empty.
+        for (int index = 0; index < _touchedTargetCount; index++)
         {
-            ref TargetEntry target = ref Targets[index];
-            if (!target.Touched) continue;
+            ref TargetEntry target = ref Targets[_touchedTargets[index]];
             target.Touched = false;
             if (!target.Entity.IsAlive) continue;
             LinearVelocityComponent.Ref linear = LinearVelocityComponent.Of(target.Entity);
@@ -672,49 +678,81 @@ public sealed class PhysicsSpace
 }
 
 /// <summary>
-/// The search of one ball along a path through the body index: a particle's move, or a public ray cast. It keeps the first hit, as <see cref="HitOrder"/> orders them.
+/// The search of one ray, or one leg of a particle's tick, through the body index. It keeps the first hit, as <see cref="HitOrder"/> orders them. A leg runs
+/// from <paramref name="from"/>, relative to the origin, along <paramref name="path"/>, over the part of the tick from <paramref name="startTime"/> to
+/// <paramref name="endTime"/>; a hit's time is the fraction of the leg.
 /// </summary>
-internal struct BodyCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 path, float radius, uint layers, uint mask, uint group, bool moving) : IRayVisitor
+internal struct BodyCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 from, Vector3 path, float startTime, float endTime, float radius,
+    uint layers, uint mask, uint group, bool moving) : IRayVisitor
 {
     public bool Found;
     public int Entry;
     public SweepHit Hit;
 
     /// <summary>
-    /// A particle (<paramref name="moving"/>) meets each body along the path the body takes this tick, turned as it was when the tick began, and both filters
-    /// must agree. A ray meets each body where it now stands, and only the ray's mask and group decide.
+    /// A particle (<paramref name="moving"/>) meets each body where the body is at each moment of the leg, turned as it was when the tick began, and both
+    /// filters must agree. A ray meets each body where it now stands, and only the ray's mask and group decide.
     /// </summary>
     public double Visit(int item, double latest)
     {
         ref readonly BodyEntry body = ref space.Bodies[item];
-        Vector3 offset, motion;
-        Quaternion rotation;
+        SweepHit hit;
+        ShapeTable table = space.Table;
         if (moving)
         {
             if (!CollisionFilter.Allows(layers, mask, group, body.Layers, body.Mask, body.Group)) return latest;
-            offset = new Vector3((float)(body.StartX - originX), (float)(body.StartY - originY), (float)(body.StartZ - originZ));
-            motion = body.Path - path;
-            rotation = body.StartRotation;
+            if (!SweepPieces(body, (float)latest, out hit)) return latest;
         }
         else
         {
             if (!CollisionFilter.Sees(mask, group, body.Layers, body.Group)) return latest;
-            offset = new Vector3((float)(body.StartX + body.Path.X - originX), (float)(body.StartY + body.Path.Y - originY), (float)(body.StartZ + body.Path.Z - originZ));
-            motion = -path;
-            rotation = body.EndRotation;
+            var offset = new Vector3((float)(body.StartX + body.Path.X - originX), (float)(body.StartY + body.Path.Y - originY), (float)(body.StartZ + body.Path.Z - originZ));
+            if (!ShapeMath.SweepBall(table, radius, table.Shapes[body.Shape], body.EndRotation, offset, -path, (float)latest, out hit)) return latest;
         }
 
-        ShapeTable table = space.Table;
-        if (!ShapeMath.SweepBall(table, radius, table.Shapes[body.Shape], rotation, offset, motion, (float)latest, out SweepHit hit)) return latest;
         if (Found && !HitOrder.IsBetter(hit, item, Hit, Entry)) return latest;
         if (!body.Entity.IsAlive) return latest;
         (Found, Entry, Hit) = (true, item, hit);
         return hit.Time;
     }
+
+    /// <summary>
+    /// Sweeps the leg against a body in the pieces of the tick in which the body moves in a straight line: its first path, its second leg after a contact,
+    /// and standing still once a second-leg hit stopped it. The first piece with a hit has the earliest.
+    /// </summary>
+    private readonly bool SweepPieces(in BodyEntry body, float latest, out SweepHit hit)
+    {
+        ShapeTable table = space.Table;
+        float span = endTime - startTime, latestTime = startTime + latest * span;
+        var start = new Vector3((float)(body.StartX - originX), (float)(body.StartY - originY), (float)(body.StartZ - originZ));
+        for (float pieceStart = startTime; pieceStart < endTime && pieceStart <= latestTime;)
+        {
+            float pieceEnd = endTime;
+            if (body.ContactTime > pieceStart && body.ContactTime < pieceEnd) pieceEnd = body.ContactTime;
+            if (body.StopTime > pieceStart && body.StopTime < pieceEnd) pieceEnd = body.StopTime;
+
+            float length = pieceEnd - pieceStart;
+            Vector3 bodyAt = body.OffsetAt(pieceStart);
+            Vector3 offset = start + bodyAt - (from + path * ((pieceStart - startTime) / span));
+            Vector3 motion = body.OffsetAt(pieceEnd) - bodyAt - path * (length / span);
+            float pieceLatest = MathF.Min(1, (latestTime - pieceStart) / length);
+            if (ShapeMath.SweepBall(table, radius, table.Shapes[body.Shape], body.StartRotation, offset, motion, pieceLatest, out hit))
+            {
+                hit.Time = (pieceStart - startTime + hit.Time * length) / span;
+                return true;
+            }
+
+            pieceStart = pieceEnd;
+        }
+
+        hit = default;
+        return false;
+    }
 }
 
 /// <summary>The search of one interceptor along its path through the particles that stand still for it. It keeps the first hit, as <see cref="HitOrder"/> orders them.</summary>
-internal struct TargetCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 path, float radius, uint layers, uint mask, uint group) : IRayVisitor
+internal struct TargetCast(PhysicsSpace space, double originX, double originY, double originZ, Vector3 from, Vector3 path, float radius, uint layers, uint mask, uint group)
+    : IRayVisitor
 {
     public bool Found;
     public int Entry;
@@ -724,7 +762,7 @@ internal struct TargetCast(PhysicsSpace space, double originX, double originY, d
     {
         ref readonly TargetEntry target = ref space.Targets[item];
         if (!CollisionFilter.Allows(layers, mask, group, target.Layers, target.Mask, target.Group)) return latest;
-        var offset = new Vector3((float)(target.X - originX), (float)(target.Y - originY), (float)(target.Z - originZ));
+        var offset = new Vector3((float)(target.X - originX), (float)(target.Y - originY), (float)(target.Z - originZ)) - from;
         if (!PrimitiveMath.Sweep(WorldPrimitive.Ball(Vector3.Zero, radius), WorldPrimitive.Ball(offset, target.Radius), -path, (float)latest, out SweepHit hit)) return latest;
         if (Found && !HitOrder.IsBetter(hit, item, Hit, Entry)) return latest;
         if (!target.Entity.IsAlive) return latest;

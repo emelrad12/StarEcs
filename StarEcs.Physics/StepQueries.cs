@@ -206,9 +206,9 @@ internal static partial class StepQueries
 
     /// <summary>
     /// Moves each particle of a piece along its velocity for the tick, as a ray cast through the body index, and, when <paramref name="hitsParticles"/>,
-    /// through the standing particles too. At its first hit it applies its own half of the response and continues with its new velocity for the rest of the
-    /// tick; the other half is recorded with the contact and applied once the phase's queries are done. A particle that hits nothing moves to the end of its
-    /// path.
+    /// through the standing particles too. At its first hit it applies its own half of the response and goes on with its new velocity for the rest of the
+    /// tick; the other half is recorded with the contact and applied once the phase's queries are done. That second leg is cast too, and at a second hit the
+    /// particle stops there, with no contact and its velocity unchanged. A particle that hits nothing moves to the end of its path.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Cast<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities, MassComponent.ReadOnlyColumns masses,
@@ -225,22 +225,7 @@ internal static partial class StepQueries
             float radius = particles.Radius.Span[lane];
             uint layers = filters.Layers.Span[lane], mask = filters.Mask.Span[lane], group = filters.Group.Span[lane];
 
-            var bodyCast = new BodyCast(space, x, y, z, path, radius, layers, mask, group, moving: true);
-            space.BodyTree.QueryRay(x, y, z, path.X, path.Y, path.Z, radius, 1, ref bodyCast);
-            bool found = bodyCast.Found, hitParticle = false;
-            int entryB = bodyCast.Entry;
-            SweepHit hit = bodyCast.Hit;
-            if (hitsParticles)
-            {
-                var targetCast = new TargetCast(space, x, y, z, path, radius, layers, mask, group);
-                space.TargetTree.QueryRay(x, y, z, path.X, path.Y, path.Z, radius, found ? hit.Time : 1, ref targetCast);
-                if (targetCast.Found && (!found || targetCast.Hit.Time < hit.Time))
-                {
-                    (found, hitParticle, entryB, hit) = (true, true, targetCast.Entry, targetCast.Hit);
-                }
-            }
-
-            if (!found)
+            if (!FindHit(space, x, y, z, Vector3.Zero, path, 0, 1, radius, layers, mask, group, hitsParticles, out SweepHit hit, out int entryB, out bool hitParticle))
             {
                 (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (x + path.X, y + path.Y, z + path.Z);
                 continue;
@@ -263,7 +248,7 @@ internal static partial class StepQueries
                 ref readonly BodyEntry body = ref space.Bodies[entryB];
                 other = body.ForImpulse;
                 var offset = new Vector3((float)(body.StartX - x), (float)(body.StartY - y), (float)(body.StartZ - z));
-                leverB = hit.Point - (offset + body.Path * hit.Time - path * hit.Time);
+                leverB = hit.Point - (offset + body.OffsetAt(hit.Time) - path * hit.Time);
                 ref readonly ShapeData shape = ref space.Table.Shapes[body.Shape];
                 (entityB, restitution, friction) = (body.Entity, shape.Restitution, shape.Friction);
             }
@@ -271,7 +256,14 @@ internal static partial class StepQueries
             Response.Resolve(ref particle, ref other, hit.Point, leverB, hit.Normal, Response.CombineRestitution(particles.Restitution.Span[lane], restitution),
                 Response.CombineFriction(particles.Friction.Span[lane], friction), out float closingSpeed, out float normalImpulse, out Vector3 impulseOnB);
 
-            Vector3 moved = path * hit.Time + particle.Linear * (seconds * (1 - hit.Time)) - hit.Normal * hit.Depth;
+            // The second leg, from where the particle touched, pushed out of any overlap, with its new velocity. The thing just hit is touching and falling
+            // behind, so the touching rule keeps the cast from finding it again.
+            Vector3 restart = path * hit.Time - hit.Normal * hit.Depth, leg = particle.Linear * (seconds * (1 - hit.Time));
+            Vector3 moved = restart + leg;
+            if (hit.Time < 1 && leg != Vector3.Zero
+                && FindHit(space, x, y, z, restart, leg, hit.Time, 1, radius, layers, mask, group, hitsParticles, out SweepHit stop, out _, out _))
+                moved = restart + leg * stop.Time;
+
             (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (x + moved.X, y + moved.Y, z + moved.Z);
             (velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]) = (particle.Linear.X, particle.Linear.Y, particle.Linear.Z);
 
@@ -295,5 +287,33 @@ internal static partial class StepQueries
                 },
                 new ContactExtra { EntryB = entryB, LeverB = leverB, ImpulseOnB = impulseOnB, HitParticle = hitParticle });
         }
+    }
+
+    /// <summary>
+    /// The first thing a particle's leg meets: a body where it is at that moment, and, when <paramref name="hitsParticles"/>, a standing particle. The leg runs
+    /// from <paramref name="from"/>, relative to the particle's position, along <paramref name="leg"/>, over the part of the tick from
+    /// <paramref name="startTime"/> to <paramref name="endTime"/>, and the hit's time is the fraction of the leg. A body and a particle hit at the same time
+    /// are ordered as <see cref="HitOrder"/> orders hits, deeper first, and on a full tie the body wins.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool FindHit(PhysicsSpace space, double x, double y, double z, Vector3 from, Vector3 leg, float startTime, float endTime, float radius, uint layers, uint mask,
+        uint group, bool hitsParticles, out SweepHit hit, out int entry, out bool hitParticle)
+    {
+        double fromX = x + from.X, fromY = y + from.Y, fromZ = z + from.Z;
+        var bodyCast = new BodyCast(space, x, y, z, from, leg, startTime, endTime, radius, layers, mask, group, moving: true);
+        space.BodyTree.QueryRay(fromX, fromY, fromZ, leg.X, leg.Y, leg.Z, radius, 1, ref bodyCast);
+        (hit, entry, hitParticle) = (bodyCast.Hit, bodyCast.Entry, false);
+        bool found = bodyCast.Found;
+        if (!hitsParticles) return found;
+
+        var targetCast = new TargetCast(space, x, y, z, from, leg, radius, layers, mask, group);
+        space.TargetTree.QueryRay(fromX, fromY, fromZ, leg.X, leg.Y, leg.Z, radius, found ? hit.Time : 1, ref targetCast);
+        if (targetCast.Found && (!found || targetCast.Hit.Time < hit.Time || (targetCast.Hit.Time == hit.Time && targetCast.Hit.Depth > hit.Depth)))
+        {
+            (hit, entry, hitParticle) = (targetCast.Hit, targetCast.Entry, true);
+            found = true;
+        }
+
+        return found;
     }
 }

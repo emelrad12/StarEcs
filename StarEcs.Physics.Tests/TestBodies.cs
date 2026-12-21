@@ -33,13 +33,13 @@ internal static class TestBodies
     }
 
     internal static Entity<TWorld, TestBullet> Bullet<TWorld>(Vector3D position = default, Vector3 velocity = default, float radius = 0, double mass = 1, uint layers = AllLayers,
-        uint mask = AllLayers, uint group = 0, bool interceptor = false) where TWorld : struct, IWorld
+        uint mask = AllLayers, uint group = 0, bool interceptor = false, float restitution = 0, float friction = 0) where TWorld : struct, IWorld
     {
         Entity<TWorld, TestBullet> bullet = Ecs.Spawn<TWorld, TestBullet>();
         bullet.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
         bullet.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
         bullet.Set(new MassComponent { Kilograms = mass });
-        bullet.Set(new ParticleComponent { Radius = radius });
+        bullet.Set(new ParticleComponent { Radius = radius, Restitution = restitution, Friction = friction });
         bullet.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
         if (interceptor) bullet.SetTag<Interceptor>();
         return bullet;
