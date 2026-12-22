@@ -299,8 +299,8 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 - `StarEcs.Tests/Ecs/TagTest.cs`, `TagStorageTest.cs`: tag ids, bit-array sizing, growth and reset on destroy.
 - `StarEcs.Tests/Ecs/ColumnarDestructorTest.cs`, `DestroyContextTest.cs`: destructor order, queued destroys and disposal.
 - `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write and commit; the future handle; nested reservations; committing twice, also after the entity was destroyed or its slot reserved again; disposing a world with a reservation never committed.
-- `StarEcs.Tests/Ecs/OffPathWorld.cs`: the scope a test uses when it leaves the supported path, which releases the world whatever state the test left it in.
+- `StarEcs.TestSupport/OffPathWorld.cs`: the scope a test uses when it leaves the supported path, which releases the world whatever state the test left it in.
 - `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns; a validator or `OnSpawned` hook throwing during replay; disposing the world from a hook.
 - `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, committing twice, a replay that reaches a spawn never committed, parallel staging and release of staged values at replay.
-- `StarEcs.Tests/Ecs/EcsTest.Buffered.cs`, `MutationBuffer*Tests.cs`, `MutationCommandLayoutTests.cs`: replay order and failures, receipts, buffer lifecycle and command layout.
+- `StarEcs.Tests/Ecs/EcsTest.Buffered.cs`, `MutationBufferTest*.cs`, `PendingEntityTest.cs`, `MutationCommandTest.cs`: replay order and failures, receipts, buffer lifecycle and command layout.
 - `StarEcs.Tests/Ecs/WorldEntityTest.cs`, `WorldLifetimeTest.cs`: handles across world lifetimes.

@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Updates;
 
 [TestClass]
-public sealed class StageCatalogTests
+public sealed class StageCatalogTest
 {
     [TestMethod]
     public void Base_activation_recursively_includes_before_in_and_after_stages()

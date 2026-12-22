@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Generators.Tests;
 
 [TestClass]
-public sealed class QueryGeneratorTests
+public sealed class QueryReaderTest
 {
     private const string QueryDeclarationDiagnostic = "SECS006";
     private const string QueryTargetDiagnostic = "SECS007";

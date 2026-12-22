@@ -58,6 +58,14 @@ public class TypeHelperTest
 
             CollectionAssert.AreEquivalent(new[] { typeof(Square), typeof(Dot) }, types);
         }
+
+        [TestMethod]
+        public void GetAllTypesImplementingIn_AssemblyWithOpenGenericClass_ExcludesUninstantiableOpenGenericType()
+        {
+            List<IDummyPlugin> instances = TypeHelper.InstantiateAllTypes<IDummyPlugin>(TypeHelper.GetAllTypesImplementingIn<IDummyPlugin>([typeof(TypeHelperTest).Assembly]));
+
+            Assert.IsEmpty(instances);
+        }
     }
 
     [TestClass]
@@ -217,4 +225,8 @@ public class TypeHelperTest
 
         public override Type[] GetTypes() => throw new ReflectionTypeLoadException([], []);
     }
+
+    public interface IDummyPlugin;
+
+    public sealed class OpenGenericPlugin<T> : IDummyPlugin;
 }

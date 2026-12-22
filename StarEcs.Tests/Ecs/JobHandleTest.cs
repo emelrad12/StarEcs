@@ -5,10 +5,10 @@ using StarEcs.Scheduling;
 using StarEcs.TestSupport;
 using StarEcs.Tests.Ecs.Storage;
 
-namespace StarEcs.Tests.Ecs.Jobs;
+namespace StarEcs.Tests.Ecs;
 
 [TestClass]
-public sealed class JobHandleTests
+public sealed class JobHandleTest
 {
     private readonly struct ImmediateWorld : IWorld;
     private readonly struct MultipleRangeWorld : IWorld;

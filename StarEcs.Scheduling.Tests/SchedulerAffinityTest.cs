@@ -1,13 +1,12 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
-using StarEcs.Scheduling;
 using ProductionScheduler = StarEcs.Scheduling.SchedulerEngine;
 
-namespace StarEcs.Tests.Scheduling;
+namespace StarEcs.Scheduling.Tests;
 
 [TestClass]
-public sealed class SchedulerAffinityTests
+public sealed class SchedulerAffinityTest
 {
     private const uint Megabyte = 1_024 * 1_024;
 

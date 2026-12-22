@@ -137,7 +137,7 @@ A `ref` returned by `Get` is a plain managed reference into an array, so it is v
 
 ## Testing
 
-- `StarEcs.Tests/Ecs/StorageLayoutTests.cs` and `StorageLifetimeTests.cs`: layout, capacity, reuse, retirement, disposal.
+- `StarEcs.Tests/Ecs/ArchetypeStorageTest.cs` and `ArchetypeStorageTest.Lifetime.cs`: layout, capacity, reuse, retirement, disposal.
 - `StarEcs.Tests/Ecs/Columnar*.cs`, `ColumnTest.cs` and `ColumnPlacementTest.cs`: columns, placement and columnar access.
 
 ## Not built yet

@@ -2,10 +2,10 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-namespace StarEcs.Tests.Ecs.Storage;
+namespace StarEcs.Tests.Ecs;
 
 [TestClass]
-public sealed class MutationBufferCommandLayoutTests
+public sealed class MutationCommandTest
 {
     [TestMethod]
     public void Mutation_command_is_one_fixed_unmanaged_value_with_only_the_required_fields()

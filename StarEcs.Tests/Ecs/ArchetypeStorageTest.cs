@@ -1,10 +1,11 @@
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.Tests.Ecs.Storage;
 
-namespace StarEcs.Tests.Ecs.Storage;
+namespace StarEcs.Tests.Ecs;
 
 [TestClass]
-public sealed class StorageLayoutTests
+public sealed partial class ArchetypeStorageTest
 {
     private readonly struct SizeWorld : IWorld;
     private readonly struct InitialWorld : IWorld;

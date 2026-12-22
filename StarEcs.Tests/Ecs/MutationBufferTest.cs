@@ -5,7 +5,7 @@ namespace StarEcs.Tests.Ecs;
 
 /// <summary>Untyped buffered destroys. An invalid destroy found by a replay leaves the supported path, so each such case uses its own world.</summary>
 [TestClass]
-public sealed class MutationBufferTest
+public partial class MutationBufferTest
 {
     [TestClass]
     public sealed class Destroy

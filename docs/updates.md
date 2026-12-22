@@ -90,7 +90,7 @@ for (var frame = 1; frame <= 4; frame++)
 
 ## Allocation per tick
 
-A steady-state tick allocates nothing on the calling thread. `UpdateRuntimeTests.RunTick_SteadyState_AllocatesNothingOnCallingThread` checks this with `GC.GetAllocatedBytesForCurrentThread`. What the runtime does allocate:
+A steady-state tick allocates nothing on the calling thread. `UpdateRuntimeTest.RunTick_SteadyState_AllocatesNothingOnCallingThread` checks this with `GC.GetAllocatedBytesForCurrentThread`. What the runtime does allocate:
 
 - At creation: the compiled graph, the method delegates, one `UpdateMethod` per update method with its `GCHandle`, and the per-tick arrays.
 - Per tick: nothing. The predecessor counts are copied into an array that already exists, and the per-tick counters are reset in place.
@@ -130,8 +130,9 @@ Each tick writes a `TickStart` marker with the profile's name and the tick numbe
 
 ## Testing
 
-- `StarEcs.Tests/Updates/UpdateRuntimeTests.cs`: stage phase order, one-thread and worker placement, failure aggregation, the steady-state allocation check, startup rejections (cycles, missing and duplicate relations, invalid signatures, inherited methods, null stages), discovery across assemblies, and profiler capture of ticks.
-- `StarEcs.Tests/Updates/StageCatalogTests.cs`: stage validation and profile compilation.
-- `StarEcs.Tests/Updates/UpdateContractTests.cs`: context keying, null rejection, concurrent replacement, rule snapshots and duplicate base stages.
-- `StarEcs.Tests/Updates/ImplicitUseAnnotationTests.cs`: the attributes' implicit-use annotations.
+- `StarEcs.Tests/Updates/UpdateRuntimeTest.cs`: stage phase order, one-thread and worker placement, failure aggregation, the steady-state allocation check, startup rejections (cycles, missing and duplicate relations, invalid signatures, inherited methods, null stages), discovery across assemblies, and profiler capture of ticks.
+- `StarEcs.Tests/Updates/StageCatalogTest.cs`: stage validation and profile compilation.
+- `StarEcs.Tests/Updates/UpdateContextTest.cs` and `UpdatesRulesTest.cs`: context keying, null rejection and concurrent replacement; rule snapshots and duplicate base stages.
+- `StarEcs.Tests/Updates/UpdateDeclarationsTest.cs`: where the stage and update attributes may be used.
+- `StarEcs.Tests/Updates/ImplicitUseAnnotationTest.cs`: the attributes' implicit-use annotations.
 - `StarEcs.Tests/ThreadUseTest.cs`: the scan that keeps update work off the .NET thread pool.

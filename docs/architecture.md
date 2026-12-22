@@ -14,18 +14,21 @@ Explicit non-goals: job dependency graphs and dormant jobs; runtime addition or 
 
 ## Projects
 
-Paths are relative to the `StarEcs` folder. `StarEcs/StarEcs.sln` contains all twelve projects below.
+Paths are relative to the `StarEcs` folder. `StarEcs/StarEcs.sln` contains every project below.
 
 | Project | Target | Role |
 |---|---|---|
 | `StarEcs/StarEcs.csproj` | net11.0, unsafe allowed | The runtime: schema, storage, handles, mutation, generated-query support, staged updates. Sources in `StarEcs/Ecs/`, `StarEcs/Discovery/` and `StarEcs/Updates/`. References `StarEcs.Scheduling`. Does not reference the generator. |
 | `StarEcs.Scheduling/StarEcs.Scheduling.csproj` | net11.0, unsafe allowed | The lock-free job scheduler and `PlatformBaseline`, the one place the x86-64-v3 check lives. Its `InternalsVisibleTo` lists `StarEcs` and the scheduler, runtime and benchmark test assemblies. |
 | `StarEcs.Generators/StarEcs.Generators.csproj` | netstandard2.0 | `EcsGenerator`, an incremental source generator that emits query methods, and `EcsAnalyzer`, which reports the `SECS` diagnostics. Consumers reference it as an analyzer. |
+| `StarEcs.Physics/StarEcs.Physics.csproj` | net11.0, unsafe allowed | An optional library that moves and collides bodies stored as ordinary entities. References `StarEcs` and uses the generator as an analyzer, as any consumer does; nothing in StarEcs depends on it. |
 | `StarEcs.Scheduling.Tests` | net11.0, MSTest, Moq | Tests for the scheduler and `PlatformBaseline`. |
 | `StarEcs.Tests` | net11.0, MSTest | Runtime tests: schema, storage, handles, mutation, queries, columnar components and updates. Uses the generator as an analyzer, so its fixtures compile with the same proofs as consumers. |
 | `StarEcs.Generators.Tests` | net11.0, MSTest, Roslyn | Compiles sources in memory to test the generator's output, the analyzer's diagnostics and output reuse across edits. |
+| `StarEcs.Physics.Tests` | net11.0, MSTest | Tests for the physics library: shape and contact math, motion, queries, and whole scenes for repeatability, invariants and allocation. |
 | `StarEcs.TestSupport` | net11.0 | Test helpers: `ILUseScanner` reads compiled IL to find what a method uses, and `ThreadUseRules` lists the APIs that would run work off StarEcs's worker threads. The tests use them to enforce the threading rules. |
 | `StarEcs.SchemaFixtures.Library`, `.Game`, `.Mod` | net11.0 | Declaration fixtures for schema tests. `Game` references `Library`, and `Mod` references `Game`, so cross-assembly `[PartOf]` extensions can be tested. |
+| `StarEcs.Physics.SchemaFixtures` | net11.0 | Archetypes that break the physics schema, for tests that expect `Ecs.Initialize` to fail. |
 | `StarEcs.UpdateFixtures` | net11.0 | Stage and manager declarations for the updates tests. |
 | `StarEcs.Benchmarks` | net11.0, BenchmarkDotNet, Exe | Benchmark suites. See [benchmarks.md](benchmarks.md). |
 

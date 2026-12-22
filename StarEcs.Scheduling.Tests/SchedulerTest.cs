@@ -1,10 +1,11 @@
+using System.Collections;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Scheduling.Tests;
 
-public class SchedulerTest
+public partial class SchedulerTest
 {
     [TestClass]
     public sealed class ScheduleRange
@@ -294,6 +295,39 @@ public class SchedulerTest
             Assert.AreEqual(4, visits);
             Assert.AreEqual(0, elsewhere);
         });
+
+        [TestMethod]
+        public void ParallelForEachAsync_WhenDefaultGroupThrowsPendingFailure_DisposesSourceEnumerator() => SchedulerScenario.Run(() =>
+        {
+            var failingHandle = Scheduler.ParallelForAsync(0, 1, static _ => throw new InvalidOperationException("pending"));
+            Assert.IsTrue(SpinWait.SpinUntil(() => failingHandle.IsCompleted, SchedulerScenario.Timeout));
+
+            var tracking = new TrackingEnumerable();
+            Assert.ThrowsExactly<AggregateException>(() => Scheduler.ParallelForEachAsync(tracking, static _ => { }));
+            Assert.IsTrue(tracking.EnumeratorDisposed);
+        });
+
+        private sealed class TrackingEnumerable : IEnumerable<int>
+        {
+            internal bool EnumeratorDisposed { get; private set; }
+
+            public IEnumerator<int> GetEnumerator() => new TrackingEnumerator(this);
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+            private sealed class TrackingEnumerator(TrackingEnumerable owner) : IEnumerator<int>
+            {
+                public int Current => 0;
+
+                object IEnumerator.Current => Current;
+
+                public bool MoveNext() => false;
+
+                public void Reset() { }
+
+                public void Dispose() => owner.EnumeratorDisposed = true;
+            }
+        }
     }
 
     [TestClass]

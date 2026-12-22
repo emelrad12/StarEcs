@@ -1,5 +1,6 @@
 using System.Runtime.Intrinsics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.SchemaFixtures.Game;
 
 namespace StarEcs.Tests.Ecs;
 
@@ -9,6 +10,10 @@ public class QueryBatchTest
     [TestClass]
     public class LaneMask
     {
+        [TestMethod]
+        public void LaneMask_PieceShorterThanVector256Count_ThrowsArgumentOutOfRangeException() =>
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new QueryBatch([0b1111UL], firstSlot: 0, length: 4, isFull: false).LaneMask<float>(0));
+
         private static readonly ulong[] Words = [0x8000_0001_F0F0_A5A5UL, 0x0123_4567_89AB_CDEFUL];
 
         [TestMethod]
@@ -179,5 +184,22 @@ public class QueryBatchTest
             Assert.IsTrue(batch.IsFull);
             CollectionAssert.AreEqual(words, batch.Mask.ToArray());
         }
+    }
+
+    [TestClass]
+    public class GetEntity
+    {
+        [TestMethod]
+        public void GetEntity_UnmatchedDeadSlotAtNonZeroIndex_EqualsDefaultHandle()
+        {
+            var batch = global::StarEcs.GeneratedQuery.CreateBatch<BatchDeadSlotWorld, GameShip>(new QueryBatch([0b01UL], firstSlot: 0, length: 2, isFull: false), [1u, 0u]);
+
+            var deadHandle = batch.GetEntity(1);
+
+            Assert.IsTrue(deadHandle.IsNone);
+            Assert.AreEqual(default(Entity<BatchDeadSlotWorld, GameShip>), deadHandle);
+        }
+
+        private readonly struct BatchDeadSlotWorld : IWorld;
     }
 }

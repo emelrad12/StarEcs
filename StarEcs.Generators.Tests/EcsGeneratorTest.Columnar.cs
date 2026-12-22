@@ -11,6 +11,23 @@ public partial class EcsGeneratorTest
     [TestClass]
     public class Columnar
     {
+        [TestMethod]
+        public void Generate_ColumnarComponentWithReservedMethodName_EmitsNoConflictingViews()
+        {
+            var result = GeneratorTestHost.Run("""
+                using StarEcs;
+                namespace Game;
+                [Component(Layout = ComponentLayout.Columns)]
+                public partial struct Body
+                {
+                    public double X;
+                    public void Ref() { }
+                }
+                """);
+
+            GeneratorAssert.NoCompilationErrors(result);
+        }
+
         private const string Schema = """
             using System;
             using StarEcs;

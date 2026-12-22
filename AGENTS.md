@@ -17,9 +17,11 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 | `StarEcs/` | Runtime: schema, discovery, storage, entity handles, tags, mutation, destructors and staged updates. |
 | `StarEcs.Generators/` | Query source generator and the analyzer that proves component access (targets netstandard2.0). |
 | `StarEcs.Scheduling/` | Standalone lock-free job scheduler and its profiler. |
-| `StarEcs.Tests/`, `StarEcs.Generators.Tests/`, `StarEcs.Scheduling.Tests/` | MSTest suites. |
+| `StarEcs.Physics/` | Optional collision and motion library built on StarEcs. |
+| `StarEcs.Tests/`, `StarEcs.Generators.Tests/`, `StarEcs.Scheduling.Tests/`, `StarEcs.Physics.Tests/` | MSTest suites. |
 | `StarEcs.TestSupport/` | Shared test helpers. |
 | `StarEcs.SchemaFixtures.*/`, `StarEcs.UpdateFixtures/` | Fixture assemblies that model a library, a game and a mod for schema and update tests. |
+| `StarEcs.Physics.SchemaFixtures/` | Fixture assembly of archetypes that break the physics schema, for tests that expect startup to fail. |
 | `StarEcs.Benchmarks/` | BenchmarkDotNet suites; run in Release. |
 
 ## Design documentation

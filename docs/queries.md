@@ -167,7 +167,7 @@ The generated query does not synchronize with other work. Callers must not run a
 
 ## Testing
 
-- `StarEcs.Generators.Tests/QueryGeneratorTests.cs`: declaration rules, parameter rules, membership, groups, cycles and generated surface.
+- `StarEcs.Generators.Tests/QueryReaderTest.cs`: declaration rules, parameter rules, membership, groups, cycles and generated surface.
 - `StarEcs.Generators.Tests/EcsAnalyzerTest*.cs`: the analyzer's diagnostics, including tag filters and typed access.
 - `StarEcs.Generators.Tests/EcsGeneratorTest*.cs`: emitted code for indices, tags, vectorized queries, weights, columnar views and job names, and incrementality (`EcsGeneratorTest.Incrementality.cs`).
 - `StarEcs.Tests/Ecs/GeneratedQueryTest*.cs`: per-entity and vectorized queries, filters, walks over slots and batches, weights, and scheduling of named and argument-free queries.

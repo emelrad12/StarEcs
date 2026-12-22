@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.TestSupport;
 
@@ -6,7 +7,7 @@ namespace StarEcs.Tests.Ecs;
 [TestClass]
 public sealed class WorldLifetimeTest
 {
-    /// <summary>World disposal with destructors. Each test disposes its world itself, so none uses <c>using</c>.</summary>
+    /// <summary>World disposal. Each test disposes the lifetime itself; one that expects it to fail releases the world through <see cref="OffPathWorld"/>.</summary>
     [TestClass]
     public sealed class Dispose
     {
@@ -136,6 +137,62 @@ public sealed class WorldLifetimeTest
             using var recreated = global::StarEcs.Ecs.CreateWorld<NestedWorld>();
         }
 
+        [TestMethod]
+        public void World_lifetime_second_dispose_throws()
+        {
+            var world = global::StarEcs.Ecs.CreateWorld<SecondDisposeWorld>();
+            world.Dispose();
+            var failure = Assert.ThrowsExactly<ObjectDisposedException>(world.Dispose);
+            Assert.AreEqual(typeof(WorldLifetime<SecondDisposeWorld>).FullName, failure.ObjectName);
+        }
+
+        [TestMethod]
+        public void Dispose_InFlightJobRecordsBufferedSpawnWhileDraining_ThrowsForPendingCommands()
+        {
+            using var world = OffPathWorld.Create<DrainBufferWorld>();
+            var jobs = WorldState<DrainBufferWorld>.Jobs;
+            var stateField = typeof(JobGroup).GetField("_state", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            using var workerEntered = new ManualResetEventSlim();
+            using var allowWorkerToRecord = new ManualResetEventSlim();
+
+            Scheduler.ScheduleRange(jobs, new CallbackRangeJob((start, _) =>
+            {
+                if (start == 1)
+                {
+                    workerEntered.Set();
+                    allowWorkerToRecord.Wait(TimeSpan.FromSeconds(10));
+                    global::StarEcs.Ecs.SpawnBuffered<DrainBufferWorld, PlainArchetype>().Commit();
+                }
+            }), 0, 2, JobWeightHint.Huge);
+
+            Assert.IsTrue(workerEntered.Wait(TimeSpan.FromSeconds(10)));
+
+            var releaser = Task.Run(() =>
+            {
+                SpinWait.SpinUntil(() => (int)stateField.GetValue(jobs)! < 0, TimeSpan.FromSeconds(10));
+                allowWorkerToRecord.Set();
+            });
+
+            try
+            {
+                Assert.ThrowsExactly<InvalidOperationException>(world.Lifetime.Dispose);
+            }
+            finally
+            {
+                allowWorkerToRecord.Set();
+                releaser.GetAwaiter().GetResult();
+            }
+        }
+
+        private readonly struct CallbackRangeJob(Action<int, int> callback) : IRangeJob
+        {
+            public void ExecuteRange(int start, int end) => callback(start, end);
+        }
+
+        private readonly struct SecondDisposeWorld : IWorld;
+
+        private readonly struct DrainBufferWorld : IWorld;
+
         private readonly struct LiveWorld : IWorld;
 
         private readonly struct NestedWorld : IWorld;
@@ -152,4 +209,13 @@ public sealed class WorldLifetimeTest
 
         private readonly struct SpawnGuardWorld : IWorld;
     }
+
+    [TestMethod]
+    public void World_lifetime_token_is_sealed_and_has_no_finalizer()
+    {
+        Assert.IsTrue(typeof(WorldLifetime<ShapeWorld>).IsSealed);
+        Assert.IsNull(typeof(WorldLifetime<ShapeWorld>).GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
+    }
+
+    private readonly struct ShapeWorld : IWorld;
 }

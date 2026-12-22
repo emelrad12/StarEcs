@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Updates;
 
 [TestClass]
-public sealed class ImplicitUseAnnotationTests
+public sealed class ImplicitUseAnnotationTest
 {
     private const string AnnotationName = "JetBrains.Annotations.MeansImplicitUseAttribute";
 

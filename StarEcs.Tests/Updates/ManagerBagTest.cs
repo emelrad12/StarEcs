@@ -5,7 +5,7 @@ namespace StarEcs.Tests.Updates;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class ManagerBagTests
+public sealed class ManagerBagTest
 {
     private static readonly ConcurrentQueue<string> DisposalOrder = new();
 

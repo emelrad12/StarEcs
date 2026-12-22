@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.Tests.Ecs;
 using StarEcs.UpdateFixtures;
 
 namespace StarEcs.Tests.Updates;
@@ -10,7 +12,7 @@ namespace StarEcs.Tests.Updates;
 /// </summary>
 [TestClass]
 [DoNotParallelize]
-public sealed class UpdateRuntimeTests
+public sealed class UpdateRuntimeTest
 {
     [TestMethod]
     public void Stage_phases_run_before_manager_in_and_after_in_order()
@@ -356,6 +358,26 @@ public sealed class UpdateRuntimeTests
         Assert.IsNotNull(failure);
         Assert.AreEqual(1, gate.Finished);
         Assert.AreEqual(0, gate.InStageCalls);
+    }
+
+    [TestMethod]
+    public void Create_ClassWithUpdatesInMethodButMissingIsManager_ThrowsInvalidOperationException()
+    {
+        Assembly[] assemblies = SchemaAssemblies.Load("""
+            [IsStage] public sealed class S;
+            public sealed class ForgottenAttrManager
+            {
+                public ForgottenAttrManager(ManagerBag b) { }
+                [UpdatesIn(typeof(S))] private void Tick(UpdateContext c) { }
+            }
+            """);
+        var discovered = UpdateRuntime.Discover(assemblies);
+        var stageType = assemblies[0].GetType("S", throwOnError: true)!;
+
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+        {
+            using var runtime = UpdateRuntime.CreateFromTypes(discovered.Stages, discovered.Managers, new UpdatesRules(stageType));
+        });
     }
 
     [TestMethod]

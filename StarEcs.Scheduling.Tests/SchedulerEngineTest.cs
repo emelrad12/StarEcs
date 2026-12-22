@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Scheduling.Tests;
 
 [TestClass]
-public sealed class SchedulerEngineTest
+public partial class SchedulerEngineTest
 {
     [TestMethod]
     public void AvailableThreads_OnTheSchedulingThread_CountsEveryWorkerAndItself() => SchedulerScenario.Run(() =>
