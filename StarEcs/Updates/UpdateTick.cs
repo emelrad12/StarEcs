@@ -79,8 +79,12 @@ internal sealed unsafe class UpdateTick : IDisposable
             if (_predecessorCounts[node] == 0) Ready(node, ref kept);
 
         RunFrom(kept);
-        var waiter = CompletionWaiter.Create();
-        while (Volatile.Read(ref _eventsLeft) != 0) waiter.Wait();
+        if (Volatile.Read(ref _eventsLeft) != 0)
+        {
+            using var profile = SchedulerProfiler.Span(_rulesName, ProfileEventKind.Wait);
+            var waiter = CompletionWaiter.Create();
+            while (Volatile.Read(ref _eventsLeft) != 0) waiter.Wait();
+        }
 
         _context = null;
         SchedulerProfiler.MarkTickEnd(_rulesName, tickNumber);
@@ -96,7 +100,6 @@ internal sealed unsafe class UpdateTick : IDisposable
             {
                 try
                 {
-                    // Recorded when a scheduler worker runs the method; the ticking thread has no lane.
                     using var profile = SchedulerProfiler.Span(method.ProfilerName, ProfileEventKind.UpdateMethod);
                     method.Callback(_context!);
                 }

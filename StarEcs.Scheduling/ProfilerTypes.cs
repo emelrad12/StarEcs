@@ -18,8 +18,8 @@ public enum ProfileEventKind : byte
 }
 
 /// <summary>
-/// One timed interval on one worker, written once when it ends: <see cref="System.Diagnostics.Stopwatch"/> timestamps, a name id, a kind, and how many
-/// events on that worker were open around it. Blittable and 24 bytes, so arrays of it can be sent as raw bytes.
+/// One timed interval on one lane's thread, written once when it ends: <see cref="System.Diagnostics.Stopwatch"/> timestamps, a name id, a kind, and how many
+/// events on that thread were open around it. Blittable and 24 bytes, so arrays of it can be sent as raw bytes.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct ProfileEvent(long start, long end, int nameId, ProfileEventKind kind, byte depth)
@@ -58,7 +58,7 @@ public readonly struct ProfileMarker(long timestamp, long value, int nameId, Pro
 }
 
 /// <summary>
-/// How far a reader of the live recording has read: one write sequence per worker lane, the marker sequence and the number of names it knows. A reader
+/// How far a reader of the live recording has read: one write sequence per lane, the marker sequence and the number of names it knows. A reader
 /// passes the cursor of its last <see cref="ProfileWindow"/> to get only newer data.
 /// </summary>
 public sealed record ProfileCursor(IReadOnlyList<long> LaneSequences, long MarkerSequence, int NameCount)
@@ -67,11 +67,11 @@ public sealed record ProfileCursor(IReadOnlyList<long> LaneSequences, long Marke
     public static ProfileCursor Start { get; } = new([], 0, 0);
 }
 
-/// <summary>What a live read returns: events and markers newer than the reader's cursor, names registered since, loss counts and the next cursor.</summary>
+/// <summary>What a live read returns: events and markers newer than the reader's cursor, names registered since, loss counts and the next cursor. The main thread's lane is the last.</summary>
 public sealed record ProfileWindow(long TimestampFrequency, int FirstNameId, IReadOnlyList<string> NewNames, IReadOnlyList<ProfileEvent[]> Lanes, IReadOnlyList<long> LostEvents,
     IReadOnlyList<ProfileMarker> Markers, long LostMarkers, ProfileCursor Next);
 
-/// <summary>A finished capture of whole ticks. Immutable.</summary>
+/// <summary>A finished capture of whole ticks: a lane per worker, then the main thread's. Immutable.</summary>
 public sealed record ProfileCapture(long TimestampFrequency, long StartTimestamp, long EndTimestamp, IReadOnlyList<string> Names, IReadOnlyList<ReadOnlyMemory<ProfileEvent>> Lanes,
     ReadOnlyMemory<ProfileMarker> Markers);
 

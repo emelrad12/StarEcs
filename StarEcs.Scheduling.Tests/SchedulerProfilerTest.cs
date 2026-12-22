@@ -4,7 +4,7 @@ namespace StarEcs.Scheduling.Tests;
 
 /// <summary>
 /// The scheduler profiler against a real scheduler. Jobs are long enough that their later ranges run on workers; the calling
-/// thread is never a worker, so what it runs is never recorded.
+/// thread initialized the scheduler, so what it runs is on the main lane, the last one.
 /// </summary>
 public class SchedulerProfilerTest
 {
@@ -51,14 +51,69 @@ public class SchedulerProfilerTest
         });
 
         [TestMethod]
-        public void ReadLive_JobOfOneRangeRanOnTheCallingThread_RecordsNothingForIt() => SchedulerScenario.Run(group =>
+        public void ReadLive_JobOfOneRangeRanOnTheMainThread_RecordsItOnTheLastLane() => SchedulerScenario.Run(group =>
         {
             SchedulerProfiler.StartLive();
 
             Scheduler.ScheduleRange(group, new CallerJob(), 0, 1, JobWeightHint.Tiny).Complete();
             var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            Assert.IsEmpty(EventsNamed(window, "Test.CallerJob", ProfileEventKind.Range).ToArray());
+            Assert.HasCount(Scheduler.CurrentEngine!.WorkerCount + 1, window.Lanes);
+            var ranges = EventsNamed(window, "Test.CallerJob", ProfileEventKind.Range).ToArray();
+            Assert.HasCount(1, ranges);
+            Assert.AreEqual(window.Lanes.Count - 1, ranges[0].Lane);
+        });
+
+        [TestMethod]
+        public void ReadLive_MainThreadWaitedForAJob_RecordsTheWaitOnTheLastLane() => SchedulerScenario.Run(group =>
+        {
+            using var workerEntered = new ManualResetEventSlim();
+            using var mainWaits = new ManualResetEventSlim();
+            SchedulerProfiler.StartLive();
+
+            var handle = Scheduler.ScheduleRange(group, new HeldByWorkersJob(workerEntered, mainWaits), 0, 2);
+            mainWaits.Set();
+            handle.Complete();
+            var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+
+            var waits = EventsNamed(window, "Test.HeldByWorkersJob", ProfileEventKind.Wait).ToArray();
+            Assert.HasCount(1, waits);
+            Assert.AreEqual(window.Lanes.Count - 1, waits[0].Lane);
+        });
+
+        [TestMethod]
+        public void ReadLive_SpanOnAThreadThatIsNeitherMainNorAWorker_RecordsNothingForIt() => SchedulerScenario.Run(() =>
+        {
+            SchedulerProfiler.StartLive();
+
+            SchedulerScenario.OnThreads(1, static _ => SchedulerProfiler.Span(TestSpan).Dispose());
+            var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+
+            Assert.IsEmpty(EventsNamed(window, "Test.Span", ProfileEventKind.Span).ToArray());
+        });
+
+        [TestMethod]
+        public void ReadLive_SpanOnTheMainThreadOfADisposedScheduler_RecordsNothingForIt() => SchedulerScenario.OnOwnThread(() =>
+        {
+            Scheduler.Initialize();
+            Scheduler.Dispose();
+            using var isLive = new ManualResetEventSlim();
+            using var spanEnded = new ManualResetEventSlim();
+            ProfileWindow? window = null;
+            var next = Task.Run(() => SchedulerScenario.Run(() =>
+            {
+                SchedulerProfiler.StartLive();
+                isLive.Set();
+                Assert.IsTrue(spanEnded.Wait(SchedulerScenario.Timeout));
+                window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+            }));
+
+            Assert.IsTrue(isLive.Wait(SchedulerScenario.Timeout));
+            SchedulerProfiler.Span(TestSpan).Dispose();
+            spanEnded.Set();
+            next.GetAwaiter().GetResult();
+
+            Assert.IsEmpty(EventsNamed(window!, "Test.Span", ProfileEventKind.Span).ToArray());
         });
 
         [TestMethod]
@@ -87,7 +142,7 @@ public class SchedulerProfilerTest
             Scheduler.ScheduleRange(group, new OuterJob(group), 0, 2).Complete();
             var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            Assert.IsNotEmpty(EventsNamed(window, "Test.InnerJob", ProfileEventKind.Wait).ToArray());
+            Assert.IsNotEmpty(EventsNamed(window, "Test.InnerJob", ProfileEventKind.Wait).Where(wait => wait.Lane < window.Lanes.Count - 1).ToArray());
         });
 
         [TestMethod]
@@ -136,11 +191,15 @@ public class SchedulerProfilerTest
         });
 
         [TestMethod]
-        public void ReadLive_SingleThreadedScheduler_HasNoLanes() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, () =>
+        public void ReadLive_SingleThreadedScheduler_HasOnlyTheMainLane() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, group =>
         {
             SchedulerProfiler.StartLive();
 
-            Assert.IsEmpty(SchedulerProfiler.ReadLive(ProfileCursor.Start).Lanes);
+            RunWorkerJob(group);
+            var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+
+            Assert.HasCount(1, window.Lanes);
+            Assert.HasCount(1, EventsNamed(window, "Test.WorkerJob", ProfileEventKind.Range).ToArray());
         });
 
         [TestMethod]
@@ -310,9 +369,9 @@ public class SchedulerProfilerTest
                 {
                     RunWorkerJob(group);
                 }
-                catch (AggregateException)
+                catch (Exception exception) when (exception is AggregateException or InvalidOperationException)
                 {
-                    // A range whose event overflowed fails as usual.
+                    // A range whose event overflowed fails its job as usual; a wait on this thread that overflowed throws here directly.
                 }
             }
 
@@ -413,6 +472,27 @@ public class SchedulerProfilerTest
     private readonly struct CallerJob : IRangeJob
     {
         public void ExecuteRange(int start, int end) { }
+    }
+
+    /// <summary>
+    /// Makes the main thread wait for the job: its first range ends only once a worker is in another one, so it cannot run them all itself, and that worker
+    /// stays there until well after the main thread has gone to wait.
+    /// </summary>
+    [JobName("Test.HeldByWorkersJob")]
+    private readonly struct HeldByWorkersJob(ManualResetEventSlim workerEntered, ManualResetEventSlim mainWaits) : IRangeJob
+    {
+        public void ExecuteRange(int start, int end)
+        {
+            if (!SchedulerWorker.IsWorkerOf(Scheduler.CurrentEngine!))
+            {
+                workerEntered.Wait();
+                return;
+            }
+
+            workerEntered.Set();
+            mainWaits.Wait();
+            Thread.Sleep(100);
+        }
     }
 
     /// <summary>Each range schedules an inner job of slow ranges and waits for it, so a range on a worker records a wait.</summary>

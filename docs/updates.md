@@ -106,7 +106,7 @@ An update method invocation is not a scheduler job. It has no `JobState` and no 
 
 ## Profiling ticks and stages
 
-Each tick writes a `TickStart` marker with the profile's name and the tick number, and a `TickEnd` marker when it finishes. Each stage writes a `StageStart` marker when its start event is readied and a `StageEnd` marker when its finished event completes. Each method runs inside an `UpdateMethod` span named `Manager.Method` from the method's declaring type. A profiler capture (`SchedulerProfiler.CaptureTicks`) counts ticks of the profile whose name matches. See [scheduler.md](scheduler.md#profiler) for the capture and live APIs.
+Each tick writes a `TickStart` marker with the profile's name and the tick number, and a `TickEnd` marker when it finishes. Each stage writes a `StageStart` marker when its start event is readied and a `StageEnd` marker when its finished event completes. Each method runs inside an `UpdateMethod` span named `Manager.Method` from the method's declaring type. The calling thread's wait for the rest of the tick is a `Wait` event with the profile's name. The methods and the wait of the thread that runs the tick are recorded only if it is the one that initialized the scheduler, because other threads have no lane. A profiler capture (`SchedulerProfiler.CaptureTicks`) counts ticks of the profile whose name matches. See [scheduler.md](scheduler.md#profiler) for the capture and live APIs.
 
 ## Rules and invariants
 
