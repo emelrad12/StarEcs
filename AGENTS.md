@@ -102,6 +102,7 @@ For substantial features, follow requirements-first development:
 
 - Judge performance changes by benchmarks and JIT disassembly taken on the reference machine, a Ryzen 9 9955HX3D. It measures stably between processes; hybrid CPUs with efficiency cores do not. Its AVX-512 does not change the baseline rule above.
 - Size each benchmark run to about 30 seconds in total unless the user asks for a deep run: pick the few benchmarks that answer the question and use a short job. If a meaningful answer needs longer, say how long and let the user decide. Run nothing when existing measurements already answer the question.
+- Only one benchmark runs on a machine at a time. `StarEcs.Benchmarks` takes the lock itself; a harness outside this repository takes it too, by compiling in `StarEcs.Benchmarks/BenchmarkLock.cs`. When it is refused, wait for the run it names; never work around the lock.
 - Write rates of 1,000 M/s or more in billions per second (4.9 B/s, not 4,900 M/s).
 - Comparisons with other ECS libraries are built outside this repository (for example in a session scratchpad) with references to these projects. Never add another ECS package here.
 - Benchmark setup and the reasons behind it are in [benchmarks](docs/benchmarks.md).

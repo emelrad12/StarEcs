@@ -24,4 +24,8 @@
     <!-- The generator runs on this project's code, and SchemaAssemblies also runs it on the schema sources it compiles. -->
     <ProjectReference Include="..\StarEcs.Generators\StarEcs.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="true" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Compiled in rather than referenced, so the tests do not depend on BenchmarkDotNet. -->
+    <Compile Include="..\StarEcs.Benchmarks\BenchmarkLock.cs" Link="Benchmarks\BenchmarkLock.cs" />
+  </ItemGroup>
 </Project>
