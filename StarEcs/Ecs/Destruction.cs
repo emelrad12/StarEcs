@@ -20,11 +20,11 @@ internal sealed class DestructorInvoker<TWorld, TArchetype, TComponent> : Destru
 internal sealed class ColumnarDestructorInvoker<TWorld, TArchetype, TComponent, TRef> : DestructorInvoker<TWorld>
     where TWorld : struct, IWorld
     where TArchetype : struct, IArchetype
-    where TComponent : struct, IColumnarComponent<TComponent, TRef>, IColumnarDestructor<TRef>
-    where TRef : allows ref struct
+    where TComponent : struct, IColumnarDestructor<TRef>
+    where TRef : IColumnarView<TRef>, allows ref struct
 {
     internal override void Invoke(Entity<TWorld> entity, DestroyContext<TWorld> context) =>
-        TComponent.OnDestroy(TComponent.CreateRef(new ColumnSlot(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1)), entity, context);
+        TComponent.OnDestroy(TRef.Create(new ColumnSlot(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1)), entity, context);
 }
 
 /// <summary>

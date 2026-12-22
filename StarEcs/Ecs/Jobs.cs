@@ -112,16 +112,13 @@ public static class GeneratedQuery
     /// order (batched queries spec C3, C4). The blocks are combined and clipped as in <see cref="WalkSlots{TVisitor}"/>, then stored to a stack buffer and
     /// split; a piece's mask is a slice of that buffer, or for a piece of fewer than 64 slots its bits moved down into a word of its own. The range starts and
     /// ends on multiples of the vector size (runtime weight hints spec C7), so no piece straddles the range's edges. The vector size is a constant of
-    /// the visitor type, so the JIT compiles this walk once per size, with its piece loops unrolled.
+    /// the visitor type, which the generator has checked, so the JIT compiles this walk once per size, with its piece loops unrolled.
     /// </summary>
     // Optimized from the first call and never inlined, as WalkSlots is.
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static void WalkBatches<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
         where TVisitor : struct, IBatchVisitor
     {
-        if (TVisitor.VectorSize <= 0 || TVisitor.VectorSize > BlockSlots || !int.IsPow2(TVisitor.VectorSize))
-            throw new ArgumentOutOfRangeException(nameof(visitor), TVisitor.VectorSize, "A vector size is a power of two from 1 to 256.");
-
         var firstBlock = startSlot >> BlockShift;
         var endBlock = GetEndBlock(alive, required, excluded, startSlot, endSlot);
         Span<ulong> words = stackalloc ulong[4];
@@ -256,15 +253,9 @@ public static class GeneratedQuery
 
     /// <summary>
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
-    /// as one job. Matching archetypes are resolved once per world type and query, then cached.
-    /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, int slotsPerIndex, JobWeightHint weight)
-        where TWorld : struct, IWorld
-        where TJob : struct, IArchetypeRangeJob => ScheduleMatching<TWorld, TJob>(job, query, components, without, [], [], slotsPerIndex, weight);
-
-    /// <summary>
-    /// Schedules an argument-free query with tag filters. An archetype that lacks an <paramref name="ifTags"/> tag cannot match and is skipped; one that lacks
-    /// an <paramref name="ifNotTags"/> tag matches with every entity untagged. A filter tag no archetype in the schema has throws (entity tags spec C11).
+    /// as one job. Matching archetypes are resolved once per world type and query, then cached. An archetype that lacks an <paramref name="ifTags"/> tag cannot
+    /// match and is skipped; one that lacks an <paramref name="ifNotTags"/> tag matches with every entity untagged. A filter tag no archetype in the schema
+    /// has throws.
     /// </summary>
     public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, int slotsPerIndex, JobWeightHint weight)
         where TWorld : struct, IWorld

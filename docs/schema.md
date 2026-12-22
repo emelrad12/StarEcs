@@ -151,7 +151,7 @@ public struct MainWorld : IWorld;
 
 - `StarEcs/Ecs/Schema.cs`: the attributes (`ComponentAttribute`, `ComponentGroupAttribute`, `WithComponentAttribute`, `WithGroupAttribute`, `PartOfAttribute`, `TagAttribute`, `WithTagAttribute`, `QueryAttribute`, `VectorizedQueryAttribute`, `WithoutAttribute`, `IfTagAttribute`, `IfNotTagAttribute`) and `IArchetype`.
 - `StarEcs/Ecs/RuntimeSchema.cs`: `RuntimeSchema.Build`, `Builder`, every validation rule, the path and cycle checks, and the id assignment.
-- `StarEcs/Ecs/Columns.cs`: `ComponentLayout`, `ColumnarLayout` (the field rules), `IColumnarComponent<TSelf, TRef>` and `IColumnarReadOnlyRef<TSelf>`, which a generated `ReadOnlyRef` implements so a columnar spawn hook can be given its view.
+- `StarEcs/Ecs/Columns.cs`: `ComponentLayout`, `ColumnarLayout` (the field rules), `IColumnarComponent<TSelf>`, and `IColumnarView<TSelf>`, which the generated `Ref` and `ReadOnlyRef` implement so a columnar destructor or spawn hook can be given its view.
 - `StarEcs/Ecs/Ecs.cs`: `IWorld`, `Ecs.CreateWorld`, `WorldLifetime<TWorld>` and `WorldState<TWorld>`.
 - `StarEcs/Ecs/ComponentDestructor.cs`: `IComponentDestructor` and `IColumnarDestructor<TRef>`.
 - `StarEcs/Ecs/SpawnHooks.cs`: the component, columnar and archetype validator and spawned interfaces, and `SpawnHookLayout`, the rules `RuntimeSchema` checks for them.

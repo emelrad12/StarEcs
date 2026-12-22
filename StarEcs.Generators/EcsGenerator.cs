@@ -417,7 +417,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         else
         {
             var queryName = "\"" + query.DisplayName + "\"";
-            var tagLists = query.HasTagFilters ? ", " + stateName + "IfTags, " + stateName + "IfNotTags" : string.Empty;
+            var tagLists = query.HasTagFilters ? ", " + stateName + "IfTags, " + stateName + "IfNotTags" : ", [], []";
             var sizes = ", " + query.SlotsPerIndex + ", " + query.Weight + ");";
             var schedule = query.Archetypes.Length == 0
                 ? "ScheduleMatching<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + queryName + ", " + stateName + "Components, " + stateName + "Without" +

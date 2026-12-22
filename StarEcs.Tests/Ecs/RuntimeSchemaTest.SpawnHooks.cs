@@ -53,6 +53,9 @@ public partial class RuntimeSchemaTest
         [DataRow("[Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Bad : IColumnarValidator<Other.ReadOnlyRef> { public double X; " +
             "public static void Validate<TWorld>(Other.ReadOnlyRef c, ReadOnlyEntity<TWorld> e, ValidationContext x) where TWorld : struct, IWorld { } }",
             "Bad is invalid", "a columnar component's hooks take its own ReadOnlyRef", DisplayName = "columnar form naming another view")]
+        [DataRow("[Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Bad : IColumnarValidator<Bad.Ref> { public double X; " +
+            "public static void Validate<TWorld>(Ref c, ReadOnlyEntity<TWorld> e, ValidationContext x) where TWorld : struct, IWorld { } }",
+            "Bad is invalid", "a columnar component's hooks take its own ReadOnlyRef", DisplayName = "columnar form naming its own writable view")]
         [DataRow("[Component, PartOf(typeof(Ship))] public struct Bad : IArchetypeSpawned<Ship> { public int V; " +
             "public static void OnSpawned<TWorld>(Entity<TWorld, Ship> e) where TWorld : struct, IWorld { } }",
             "Bad is invalid", "which only an archetype implements", DisplayName = "component with an archetype form")]

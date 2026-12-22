@@ -18,7 +18,7 @@ public interface IComponentValidator<TSelf> where TSelf : struct, IComponentVali
 /// implements this with its own generated read-only view: <c>public partial struct Body : IColumnarValidator&lt;Body.ReadOnlyRef&gt;</c>.
 /// </summary>
 /// <typeparam name="TReadOnlyRef">The component's own generated <c>ReadOnlyRef</c> view; any other view is a schema error.</typeparam>
-public interface IColumnarValidator<TReadOnlyRef> where TReadOnlyRef : IColumnarReadOnlyRef<TReadOnlyRef>, allows ref struct
+public interface IColumnarValidator<TReadOnlyRef> where TReadOnlyRef : IColumnarView<TReadOnlyRef>, allows ref struct
 {
     /// <summary>Checks the component, viewed in its columns, on the entity being committed.</summary>
     static abstract void Validate<TWorld>(TReadOnlyRef component, ReadOnlyEntity<TWorld> entity, ValidationContext context) where TWorld : struct, IWorld;
@@ -45,7 +45,7 @@ public interface IComponentSpawned<TSelf> where TSelf : struct, IComponentSpawne
 
 /// <summary>A columnar component's <see cref="IComponentSpawned{TSelf}"/>, taking its own generated <c>ReadOnlyRef</c> view.</summary>
 /// <typeparam name="TReadOnlyRef">The component's own generated <c>ReadOnlyRef</c> view; any other view is a schema error.</typeparam>
-public interface IColumnarSpawned<TReadOnlyRef> where TReadOnlyRef : IColumnarReadOnlyRef<TReadOnlyRef>, allows ref struct
+public interface IColumnarSpawned<TReadOnlyRef> where TReadOnlyRef : IColumnarView<TReadOnlyRef>, allows ref struct
 {
     /// <summary>Runs once <paramref name="entity"/> is alive, with <paramref name="component"/> viewing its columns.</summary>
     static abstract void OnSpawned<TWorld>(TReadOnlyRef component, Entity<TWorld> entity) where TWorld : struct, IWorld;
@@ -167,7 +167,7 @@ internal sealed class ColumnarValidatorInvoker<TWorld, TArchetype, TComponent, T
     where TWorld : struct, IWorld
     where TArchetype : struct, IArchetype
     where TComponent : struct, IColumnarValidator<TReadOnlyRef>
-    where TReadOnlyRef : IColumnarReadOnlyRef<TReadOnlyRef>, allows ref struct
+    where TReadOnlyRef : IColumnarView<TReadOnlyRef>, allows ref struct
 {
     internal override void Invoke(Entity<TWorld> entity, ref List<SpawnValidationFailure>? failures) =>
         TComponent.Validate(TReadOnlyRef.Create(new ColumnSlot(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1)), new ReadOnlyEntity<TWorld>(entity),
@@ -194,7 +194,7 @@ internal sealed class ColumnarSpawnedInvoker<TWorld, TArchetype, TComponent, TRe
     where TWorld : struct, IWorld
     where TArchetype : struct, IArchetype
     where TComponent : struct, IColumnarSpawned<TReadOnlyRef>
-    where TReadOnlyRef : IColumnarReadOnlyRef<TReadOnlyRef>, allows ref struct
+    where TReadOnlyRef : IColumnarView<TReadOnlyRef>, allows ref struct
 {
     internal override void Invoke(Entity<TWorld> entity) =>
         TComponent.OnSpawned(TReadOnlyRef.Create(new ColumnSlot(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1)), entity);
@@ -253,7 +253,7 @@ internal static class SpawnHookLayout
             {
                 yield return $"only a columnar component implements {Describe(form, argument)}; a struct-layout component implements {Counterpart(form).Name[..^2]}<{component.Name}>";
             }
-            else if (argument != GetReadOnlyRefType(component))
+            else if (argument != ColumnarLayout.GetReadOnlyRefType(component))
             {
                 yield return $"its {Describe(form, argument)} names another type; a columnar component's hooks take its own ReadOnlyRef";
             }
@@ -291,7 +291,7 @@ internal static class SpawnHookLayout
         {
             if (Implements(component, componentForm)) yield return (TInvoker)Activator.CreateInstance(componentInvoker.MakeGenericType(world, archetype, component))!;
             if (Implements(component, columnarForm))
-                yield return (TInvoker)Activator.CreateInstance(columnarInvoker.MakeGenericType(world, archetype, component, GetReadOnlyRefType(component)!))!;
+                yield return (TInvoker)Activator.CreateInstance(columnarInvoker.MakeGenericType(world, archetype, component, ColumnarLayout.GetReadOnlyRefType(component)!))!;
         }
 
         if (Implements(archetype, archetypeForm)) yield return (TInvoker)Activator.CreateInstance(archetypeInvoker.MakeGenericType(world, archetype))!;
@@ -304,11 +304,6 @@ internal static class SpawnHookLayout
         .Select(static candidate => (candidate.GetGenericTypeDefinition(), candidate.GenericTypeArguments[0]));
 
     private static bool IsHookForm(Type definition) => ComponentForms.Contains(definition) || ColumnarForms.Contains(definition) || ArchetypeForms.Contains(definition);
-
-    /// <summary>The component's generated <c>ReadOnlyRef</c> view, or null when it has none.</summary>
-    private static Type? GetReadOnlyRefType(Type component) =>
-        component.GetNestedType("ReadOnlyRef", BindingFlags.Public) is { } view && view.GetInterfaces().Any(candidate =>
-            candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(IColumnarReadOnlyRef<>) && candidate.GenericTypeArguments[0] == view) ? view : null;
 
     /// <summary>The struct form for a columnar form, and the columnar form for a struct form.</summary>
     private static Type Counterpart(Type form) =>
