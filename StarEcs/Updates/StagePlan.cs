@@ -100,7 +100,7 @@ internal sealed class StageCatalog
             active.Add(type);
         }
 
-        // ponytail: O(stage²) activation at startup; add reverse relation indexes if mod stage counts make profile compilation slow.
+        // This is quadratic in the number of stages, which startup affords. If mods add enough stages to make it slow, index the relations by target.
         bool changed;
         do
         {

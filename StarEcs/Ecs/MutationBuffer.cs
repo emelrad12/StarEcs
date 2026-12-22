@@ -84,8 +84,6 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     }
 
     /// <summary>Whether the buffer holds no command that a replay would apply.</summary>
-    internal bool IsEmpty => _commands.IsEmpty;
-
     internal void ThrowIfNotEmpty()
     {
         if (!_commands.IsEmpty) throw new InvalidOperationException("A mutation buffer with pending commands cannot be disposed.");

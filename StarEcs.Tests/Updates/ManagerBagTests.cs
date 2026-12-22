@@ -91,6 +91,19 @@ public sealed class ManagerBagTests
     }
 
     [TestMethod]
+    public void Dispose_Twice_ThrowsNamingTheBagAndDisposesEachManagerOnce()
+    {
+        ClearDisposalOrder();
+        var bag = ManagerBag.Create([typeof(DisposableManager)]);
+        bag.Dispose();
+
+        var failure = Assert.ThrowsExactly<ObjectDisposedException>(bag.Dispose);
+
+        Assert.AreEqual(typeof(ManagerBag).FullName, failure.ObjectName);
+        CollectionAssert.AreEqual(new[] { "root" }, DisposalOrder.ToArray());
+    }
+
+    [TestMethod]
     public void Failed_constructor_propagates_without_disposing_completed_managers()
     {
         ClearDisposalOrder();

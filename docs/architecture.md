@@ -92,7 +92,7 @@ Rules that follow from the assembly list:
 - Spawn validation: a commit whose validators report failures throws `SpawnValidationException` listing every failure, and the entity never becomes alive. See [entities.md](entities.md).
 - Handle misuse: a direct destroy of a dead or none handle throws `InvalidEntityException` and changes nothing. A narrowing `As` for another world or archetype throws `InvalidOperationException` naming both types, and `TryAs` returns false. See [entities.md](entities.md).
 - Bare access (`Get` on a typed handle, and `Get` through a generated `Of`) performs no runtime validation. That is the cost the compile-time proof buys. See [storage.md](storage.md).
-- Update managers: a manager constructor or `Dispose` that throws propagates at once; the managers already built or not yet disposed are left as they are. A failed tick faults the `UpdateRuntime`. See [updates.md](updates.md).
+- Update managers: a manager constructor or `Dispose` that throws propagates at once; the managers already built or not yet disposed are left as they are. A failed tick throws every failure, and the `UpdateRuntime` does not record it. See [updates.md](updates.md).
 
 ## Threading model
 

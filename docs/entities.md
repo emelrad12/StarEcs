@@ -165,7 +165,7 @@ void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) wh
 - The entity is still alive while they run. Its components can be read and written, and its slot is reset and freed afterwards. The order of one entity's destructors is unspecified.
 - The world is a type argument because component types are shared by every world.
 - Each destructor component has a `DestructorInvoker<TWorld>` in the archetype's storage. It makes a constrained call on the stored element, so the component is neither copied nor boxed. Each destructor component of a destroyed entity costs one virtual call.
-- A columnar component implements `IColumnarDestructor<TRef>`, a static abstract `OnDestroy` that takes its generated `Ref` view (see [storage.md](storage.md)).
+- A columnar component implements `IColumnarDestructor<TRef>`, a static abstract `OnDestroy` that takes its generated `Ref` view (see [storage.md](storage.md)). `TRef` is constrained to a columnar view, so any other type does not compile. The schema rejects a view that is not the component's own `Ref`.
 
 `DestroyContext<TWorld>` is a `ref struct`, and it is how a destructor affects other entities.
 

@@ -103,7 +103,8 @@ public sealed class UpdateRuntime : IDisposable
     /// <summary>
     /// Runs one tick of a registered profile and returns once it has finished. The calling thread runs update methods itself; methods ready at the same
     /// time as one it runs go to the scheduler's workers, and the calling thread runs queued work while it waits. If any method throws, methods already
-    /// running finish, the rest are skipped, this throws an <see cref="AggregateException"/> holding every failure, and the runtime refuses later ticks.
+    /// running finish, the rest are skipped, and this throws an <see cref="AggregateException"/> holding every failure. The runtime does not record the
+    /// failure: a host stops on it, and running another tick after one is unsupported.
     /// </summary>
     public void RunTick(UpdatesRules rules, UpdateContext context)
     {
@@ -111,32 +112,20 @@ public sealed class UpdateRuntime : IDisposable
         ArgumentNullException.ThrowIfNull(context);
         if (!_profiles.TryGetValue(rules, out UpdateTick? tick)) throw new InvalidOperationException("This update profile was not registered at startup.");
         State state = Interlocked.CompareExchange(ref _state, State.Running, State.Idle);
-        if (state != State.Idle) throw new InvalidOperationException(state == State.Running ? "An update tick is already running." : "The update runtime is faulted or disposed.");
+        ObjectDisposedException.ThrowIf(state == State.Disposed, this);
+        if (state == State.Running) throw new InvalidOperationException("An update tick is already running.");
 
-        AggregateException? failure;
-        try
-        {
-            failure = tick.Run(context);
-        }
-        catch
-        {
-            _state = State.Faulted;
-            throw;
-        }
-
-        _state = failure is null ? State.Idle : State.Faulted;
+        AggregateException? failure = tick.Run(context);
+        _state = State.Idle;
         if (failure is not null) throw failure;
     }
 
+    /// <summary>Disposes the managers. It throws during a tick, and when the runtime is already disposed.</summary>
     public void Dispose()
     {
-        while (true)
-        {
-            State state = _state;
-            if (state == State.Disposed) return;
-            if (state == State.Running) throw new InvalidOperationException("The update runtime cannot be disposed during a tick.");
-            if (Interlocked.CompareExchange(ref _state, State.Disposed, state) == state) break;
-        }
+        State state = Interlocked.CompareExchange(ref _state, State.Disposed, State.Idle);
+        ObjectDisposedException.ThrowIf(state == State.Disposed, this);
+        if (state == State.Running) throw new InvalidOperationException("The update runtime cannot be disposed during a tick.");
 
         foreach (UpdateTick tick in _profiles.Values) tick.Dispose();
         Managers.Dispose();
@@ -148,9 +137,6 @@ public sealed class UpdateRuntime : IDisposable
     {
         Idle,
         Running,
-
-        /// <summary>A tick threw. Every later tick is refused.</summary>
-        Faulted,
         Disposed,
     }
 }

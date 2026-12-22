@@ -56,7 +56,7 @@ Generated names follow fixed patterns so that diagnostics and profiler labels st
 
 Calling the generated method is the only public surface. The generated code is a contract with the generator, not an API for consumers to call directly.
 
-**Walk.** The visitor reaches the walk through `GeneratedQuery.WalkSlots` (per entity) or `WalkBatches` (vectorized) (`StarEcs/Ecs/Jobs.cs`). The walk takes the archetype's alive words, the filter tags' words, and a slot range. It combines them in aligned 256-slot blocks with AVX2 (`Vector256`, `Avx2.ShiftLeftLogicalVariable`), clips the blocks at the range's edges, and skips empty blocks. Each non-empty word goes to the visitor whole. For a per-entity query the visitor loops over the set bits with `TrailingZeroCount`, and unrolls a full word. A generation is read only when the callback takes an entity handle, so queries that do not need handles never touch the generation array.
+**Walk.** The visitor reaches the walk through `GeneratedQuery.WalkSlots` (per entity) or `WalkBatches` (vectorized) (`StarEcs/Ecs/GeneratedQuery.cs`). The walk takes the archetype's alive words, the filter tags' words, and a slot range. It combines them in aligned 256-slot blocks with AVX2 (`Vector256`, `Avx2.ShiftLeftLogicalVariable`), clips the blocks at the range's edges, and skips empty blocks. Each non-empty word goes to the visitor whole. For a per-entity query the visitor loops over the set bits with `TrailingZeroCount`, and unrolls a full word. A generation is read only when the callback takes an entity handle, so queries that do not need handles never touch the generation array.
 
 ## Analyzer diagnostics
 
@@ -153,7 +153,7 @@ The generated query does not synchronize with other work. Callers must not run a
 ## Code map
 
 - `StarEcs/Ecs/Schema.cs`: `QueryAttribute`, `VectorizedQueryAttribute`, `WithoutAttribute`, `IfTagAttribute`, `IfNotTagAttribute`, `PartOfAttribute`.
-- `StarEcs/Ecs/Jobs.cs`: `GeneratedQuery` (walk, index counts, schedule calls, batch and handle factories), `ISlotVisitor`, `IArchetypeRangeJob`, `ArchetypeRanges`.
+- `StarEcs/Ecs/GeneratedQuery.cs`: `GeneratedQuery` (walk, index counts, schedule calls, batch and handle factories), `ISlotVisitor`, `IArchetypeRangeJob`, `ArchetypeRanges`.
 - `StarEcs/Ecs/QueryBatch.cs`: `QueryBatch`, `QueryBatch<TWorld>`, `QueryBatch<TWorld, TArchetype>`, `IBatchVisitor`, `LaneMasks`.
 - `StarEcs/Ecs/Storage.cs`: `StorageArrays` (minimum capacity, index counts), the archetype arrays the walk reads.
 - `StarEcs.Scheduling/JobWeightHint.cs`: `JobWeightHint` and the split constants.

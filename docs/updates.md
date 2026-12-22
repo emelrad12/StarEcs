@@ -21,7 +21,7 @@ The relation kinds mean:
 
 ## Declaring managers and update methods
 
-A manager is a concrete class marked `[IsManager]`. It needs exactly one constructor that takes a `ManagerBag`, and it may declare `[RequiresManager(...)]` attributes naming other managers it depends on. `ManagerBag` (`StarEcs/Updates/ManagerBag.cs`) constructs each manager once, in dependency order, and rejects a dependency cycle. A constructor can fetch only the managers it declared, and only while the bag is constructing it. Disposal runs in reverse construction order. A constructor that throws propagates at once, and the managers already built are not disposed. A `Dispose` that throws propagates at once, and the managers after it in disposal order are not disposed. A failure at startup or shutdown is a bug the host stops on, so StarEcs adds no clean-up to make the half-built or half-disposed set consistent (see the error-handling rules in [architecture.md](architecture.md)).
+A manager is a concrete class marked `[IsManager]`. It needs exactly one constructor that takes a `ManagerBag`, and it may declare `[RequiresManager(...)]` attributes naming other managers it depends on. `ManagerBag` (`StarEcs/Updates/ManagerBag.cs`) constructs each manager once, in dependency order, and rejects a dependency cycle. A constructor can fetch only the managers it declared, and only while the bag is constructing it. Disposal runs in reverse construction order, and disposing the bag twice throws. A constructor that throws propagates at once, and the managers already built are not disposed. A `Dispose` that throws propagates at once, and the managers after it in disposal order are not disposed. A failure at startup or shutdown is a bug the host stops on, so StarEcs adds no clean-up to make the half-built or half-disposed set consistent (see the error-handling rules in [architecture.md](architecture.md)).
 
 An update method is a method on a manager marked `[UpdatesIn(typeof(Stage))]`. It must be an instance method, `void`, non-generic, not `async`, and take exactly one `UpdateContext` parameter. It may be private. Annotated methods inherited from a base class are rejected, so an update method is always declared on the manager that runs it. The stage must be a registered stage.
 
@@ -50,7 +50,7 @@ The runtime does not infer which components conflict. Stage relations are how a 
 
 `UpdateRuntime.Create(params UpdatesRules[])` discovers stages and managers in the assemblies that `EcsSettings` lists, so StarEcs must be initialized first. It builds the managers, compiles each profile, creates one delegate per update method, and caches everything in an `UpdateTick` per profile.
 
-`RunTick(rules, context)` runs one tick and returns when it has finished. The rules are checked against the registered profiles, and an unregistered one throws. Ticks run one at a time: the runtime is in one of four states, idle, running, faulted or disposed. A tick started while another is running throws, and a faulted runtime refuses every later tick.
+`RunTick(rules, context)` runs one tick and returns when it has finished. The rules are checked against the registered profiles, and an unregistered one throws. Ticks run one at a time: the runtime is idle, running or disposed. A tick started while another is running throws, and so does one on a disposed runtime.
 
 Within a tick (`StarEcs/Updates/UpdateTick.cs`):
 
@@ -61,13 +61,13 @@ Within a tick (`StarEcs/Updates/UpdateTick.cs`):
 
 Thread placement follows from this. A chain of stages with one method each never leaves the thread that started the tick. Methods that become ready together spread across workers.
 
-**Failures.** A method that throws records its exception on a lock-free stack and sets the tick's failed flag. Methods that have already started run to completion. Methods that have not started are skipped, and their events still complete so the tick can end. When the tick ends with failures, `RunTick` throws an `AggregateException` with the message "One or more update methods failed." that holds every failure, oldest first. The runtime then faults, and later ticks throw. A method whose exception is caught inside `RunFrom` never reaches the scheduler, so a detached item does not throw.
+**Failures.** A method that throws records its exception on a lock-free stack and sets the tick's failed flag. Methods that have already started run to completion. Methods that have not started are skipped, and their events still complete so the tick can end. When the tick ends with failures, `RunTick` throws an `AggregateException` with the message "One or more update methods failed." that holds every failure, oldest first. The runtime does not mark itself failed, because the host stops on the exception; running another tick after one is unsupported. A method whose exception is caught inside `RunFrom` never reaches the scheduler, so a detached item does not throw.
 
 **Waiting inside methods.** A method may wait for an ECS job. The waiting thread runs queued work meanwhile, which may be another update method, so a method can be held up by one it picked up. This cannot deadlock, and the cost is the added delay.
 
 **Execution context.** The host's `ExecutionContext`, including `AsyncLocal` values, does not flow to scheduler workers. Methods must not rely on it.
 
-**Disposal.** `Dispose` refuses to run during a tick. It frees each method's `GCHandle`, then disposes the managers. If `UpdateRuntime.Create` fails after discovery, it propagates the failure without disposing what it had built.
+**Disposal.** `Dispose` refuses to run during a tick, and a second `Dispose` throws. It frees each method's `GCHandle`, then disposes the managers. If `UpdateRuntime.Create` fails after discovery, it propagates the failure without disposing what it had built.
 
 ## UpdateContext
 
@@ -113,7 +113,7 @@ Each tick writes a `TickStart` marker with the profile's name and the tick numbe
 - Stages carry no instance fields. A stage is a key for ordering, and its instance state would be shared across ticks in a way that is not visible from the graph.
 - A method is an instance method on the manager that declares it. Inherited update methods are rejected so the graph cannot change under a subclass.
 - Ticks never overlap on one runtime. The per-tick state and the failure flag depend on it.
-- A method that fails stops the tick's unstarted work, and the host must treat a tick failure as the end of the runtime: the runtime faults, and there is no recovery path inside StarEcs.
+- A method that fails stops the tick's unstarted work, and the host must treat a tick failure as the end of the runtime: there is no recovery path inside StarEcs, and no check that the host stopped.
 - Stage relations are the only ordering between update methods. Adding a relation changes which methods can run together, so a relation change is a behavior change.
 - An update method finishes its ECS jobs before returning, or accepts that a sibling method runs in the wait.
 
