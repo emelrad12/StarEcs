@@ -201,7 +201,9 @@ public partial class EcsAnalyzerTest
         {
             var result = GeneratorTestHost.Run(QuerySnippet(attributes));
 
-            Assert.AreEqual(RepeatedAttributeTypeDiagnostic, result.AnalyzerDiagnostics.Single().Id);
+            Diagnostic diagnostic = result.AnalyzerDiagnostics.Single();
+            Assert.AreEqual(RepeatedAttributeTypeDiagnostic, diagnostic.Id);
+            StringAssert.EndsWith(diagnostic.GetMessage(), "names type 'Game.Dead' more than once in [IfTag] and [IfNotTag]");
         }
 
         [TestMethod]

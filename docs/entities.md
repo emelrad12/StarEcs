@@ -290,6 +290,7 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 - `StarEcs/Ecs/ComponentDestructor.cs`: `IComponentDestructor`, `IColumnarDestructor<TRef>`, `DestroyContext<TWorld>`.
 - `StarEcs/Ecs/Destruction.cs`: `DestructorInvoker`, `Destruction<TWorld>`.
 - `StarEcs/Ecs/MutationBuffer.cs`: `MutationBuffer<TWorld>`, `PendingEntity`, `MutationCommand`, `MutationReplay`.
+- `StarEcs/Ecs/PendingSpawns.cs`: `PendingSpawns<TWorld>`, pending ids and the results of tracked spawns.
 - `StarEcs/Ecs/MutationCommandList.cs`: `MutationCommandList`, `CommandChunk`.
 
 ## Testing

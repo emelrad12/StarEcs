@@ -13,7 +13,7 @@ internal static class Diagnostics
         DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     internal static readonly DiagnosticDescriptor InvalidQueryTarget = new("SECS007", "Query target is not an archetype",
-        "Query callback '{0}' targets '{1}', which is not a valid archetype", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+        "Query callback '{0}' targets '{1}', which is not a valid archetype: {2}", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     internal static readonly DiagnosticDescriptor InvalidQueryParameter = new("SECS008", "Invalid query parameter", "Parameter '{1}' on query callback '{0}' is invalid: {2}",
         Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
@@ -21,7 +21,7 @@ internal static class Diagnostics
     internal static readonly DiagnosticDescriptor DuplicateQueryComponent = new("SECS009", "Duplicate query component",
         "Query callback '{0}' binds component '{1}' more than once", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 
-    internal static readonly DiagnosticDescriptor RepeatedAttributeType = new("SECS011", "Repeated attribute type", "'{0}' names type '{1}' more than once in [{2}]", Category,
+    internal static readonly DiagnosticDescriptor RepeatedAttributeType = new("SECS011", "Repeated attribute type", "'{0}' names type '{1}' more than once in {2}", Category,
         DiagnosticSeverity.Error, isEnabledByDefault: true);
 
     internal static readonly DiagnosticDescriptor GroupCycle = new("SECS013", "Component group cycle",

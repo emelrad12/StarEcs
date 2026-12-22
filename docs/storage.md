@@ -38,7 +38,8 @@ Hot-path state lives in closed generic static classes, one set per world marker 
 
 | Class | Holds |
 |---|---|
-| `WorldState<TWorld>` | Lifetime flags, the world's `JobGroup`, the default mutation buffer, the set of explicit buffers, the per-world archetype storages, and resolved pending results. |
+| `WorldState<TWorld>` | Lifetime flags, the world's `JobGroup`, the default mutation buffer, the set of explicit buffers and the per-world archetype storages. |
+| `PendingSpawns<TWorld>` | The pending-id counter, each thread's block of ids, and the results of tracked spawns not yet resolved. |
 | `ArchetypeState<TWorld, TArchetype>` | `ActiveCount`, `UsedLength`, `Generations`, `GenerationHistory`, the free-slot stack, `AliveWords` and `ZeroWords`. |
 | `ComponentArray<TWorld, TArchetype, TComponent>` | The `TComponent[]` of a struct-layout component. `GetUnchecked(slot)` returns a ref into it with no bounds check. |
 | `ComponentColumns<TWorld, TArchetype, TComponent>` | The `ColumnSet` of a columnar component. |

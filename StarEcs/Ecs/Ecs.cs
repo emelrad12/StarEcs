@@ -216,18 +216,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static MutationBuffer<TWorld>? _defaultBuffer;
     private static HashSet<MutationBuffer<TWorld>>? _explicitBuffers;
     private static ArchetypeStorage<TWorld>[]? _archetypes;
-    // The pending ids reserved so far, across every lifetime of the world, which keeps them unique however long a thread holds an unused block.
-    private const int PendingIdBlock = 256;
-    private static long _nextPendingId;
-
-    // The calling thread's block: the next id it hands out, and the id after its block's last. Both start at 0, so the first tracked spawn reserves a block.
-    [ThreadStatic]
-    private static long t_nextPendingId;
-
-    [ThreadStatic]
-    private static long t_pendingIdLimit;
-
-    private static Dictionary<long, Entity<TWorld>>? _pendingResults;
     private static int _worldId;
 
     internal static JobGroup Jobs
@@ -255,7 +243,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             _jobs = Scheduler.CreateJobGroup();
             _defaultBuffer = null;
             _explicitBuffers = null;
-            _pendingResults = null;
             Volatile.Write(ref _active, true);
         }
     }
@@ -302,7 +289,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             _defaultBuffer = null;
             _explicitBuffers = null;
             _archetypes = null;
-            _pendingResults = null;
+            PendingSpawns<TWorld>.Clear();
             _jobs = null;
             ProgramState.WorldDisposed();
         }
@@ -341,50 +328,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     internal static void UnregisterBuffer(MutationBuffer<TWorld> buffer)
     {
         lock (Sync) _explicitBuffers?.Remove(buffer);
-    }
-
-    /// <summary>
-    /// A pending id unique across the world's lifetimes. Each thread takes its ids from a block it reserves from the shared counter, so tracked spawns
-    /// recorded by a parallel query neither take the world lock nor contend on the counter. Ids left in a block are never used, which a long counter affords.
-    /// </summary>
-    internal static long AllocatePendingId()
-    {
-        ThrowIfInactive();
-        var id = t_nextPendingId;
-        if (id == t_pendingIdLimit) id = ReservePendingIds();
-        t_nextPendingId = id + 1;
-        return id;
-    }
-
-    /// <summary>Reserves the calling thread's next block of pending ids and returns its first.</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static long ReservePendingIds()
-    {
-        var last = Interlocked.Add(ref _nextPendingId, PendingIdBlock);
-        t_pendingIdLimit = last + 1;
-        return last - PendingIdBlock + 1;
-    }
-
-    /// <summary>Makes a replay's tracked spawns resolvable through their <see cref="PendingEntity{TWorld, TArchetype}"/> receipts.</summary>
-    internal static void PublishPending(List<(long PendingId, Entity<TWorld> Entity)> publications)
-    {
-        lock (Sync)
-        {
-            _pendingResults ??= [];
-            foreach (var publication in publications) _pendingResults.Add(publication.PendingId, publication.Entity);
-        }
-    }
-
-    internal static Entity<TWorld> ResolvePending(long pendingId, int archetypeId)
-    {
-        lock (Sync)
-        {
-            ThrowIfInactive();
-            if (pendingId == 0 || _pendingResults is null || !_pendingResults.Remove(pendingId, out var result) || result.ArchetypeId != archetypeId)
-                throw new InvalidOperationException("The pending entity has not completed or was already resolved.");
-
-            return result;
-        }
     }
 
     /// <summary>The check every public operation on the world makes: it throws when the world is not active, then reports a failed job no one has reported.</summary>

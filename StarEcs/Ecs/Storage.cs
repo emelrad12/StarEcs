@@ -360,14 +360,7 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
             throw new InvalidOperationException("The spawn reservation was already committed, or never opened.");
 
         var entity = new Entity<TWorld>(storage.Id, slot, generation);
-        if (storage.Validators.Length != 0)
-        {
-            WorldGuard<TWorld>.Enter();
-            var failures = SpawnHooks<TWorld>.Validate(storage, entity);
-            WorldGuard<TWorld>.Exit();
-            if (failures is not null) throw new SpawnValidationException(failures);
-        }
-
+        SpawnHooks<TWorld>.Validate(storage, entity);
         reserved[slot] = 0;
         storage.Activate(slot, generation);
         if (storage.Spawned.Length != 0)

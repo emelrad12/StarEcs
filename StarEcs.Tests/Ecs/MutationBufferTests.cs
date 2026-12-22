@@ -163,16 +163,17 @@ public sealed class MutationBufferTests
     }
 
     [TestMethod]
-    public void Tracked_spawn_does_not_take_the_world_lock()
+    public void Tracked_spawn_takes_neither_the_world_lock_nor_the_pending_result_lock()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<TrackedFastPathWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<TrackedFastPathWorld>();
-        var syncField = typeof(WorldState<TrackedFastPathWorld>).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Static)!;
-        var sync = (Lock)syncField.GetValue(null)!;
+        var worldSync = (Lock)typeof(WorldState<TrackedFastPathWorld>).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+        var pendingSync = (Lock)typeof(PendingSpawns<TrackedFastPathWorld>).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
         Task<PendingEntity<TrackedFastPathWorld, StorageArchetype>> spawn;
         bool finishedWhileLocked;
 
-        using (sync.EnterScope())
+        using (worldSync.EnterScope())
+        using (pendingSync.EnterScope())
         {
             spawn = StartOnOwnThread(() =>
             {
@@ -186,7 +187,7 @@ public sealed class MutationBufferTests
         var receipt = spawn.Result;
         buffer.Replay();
 
-        Assert.IsTrue(finishedWhileLocked, "A tracked spawn waited for the world lock.");
+        Assert.IsTrue(finishedWhileLocked, "A tracked spawn waited for the world lock or the pending result lock.");
         Assert.IsTrue(receipt.Resolve().IsAlive);
     }
 
@@ -195,7 +196,7 @@ public sealed class MutationBufferTests
     {
         using var world = global::StarEcs.Ecs.CreateWorld<IdBlockWorld>();
         using var buffer = global::StarEcs.Ecs.CreateBuffer<IdBlockWorld>();
-        var counter = typeof(WorldState<IdBlockWorld>).GetField("_nextPendingId", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var counter = typeof(PendingSpawns<IdBlockWorld>).GetField("_lastReservedId", BindingFlags.NonPublic | BindingFlags.Static)!;
 
         buffer.Spawn<StorageArchetype>().Commit(out var first);
         var afterFirst = (long)counter.GetValue(null)!;

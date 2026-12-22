@@ -4,8 +4,10 @@ namespace StarEcs;
 
 public sealed class UpdateRuntime : IDisposable
 {
+    private const BindingFlags DeclaredMethods = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+
     private readonly Dictionary<UpdatesRules, UpdateTick> _profiles;
-    private int _state;
+    private volatile State _state;
 
     private UpdateRuntime(ManagerBag managers, Dictionary<UpdatesRules, UpdateTick> profiles)
     {
@@ -29,65 +31,64 @@ public sealed class UpdateRuntime : IDisposable
         ArgumentNullException.ThrowIfNull(profiles);
         Type[] stages = stageTypes.ToArray();
         Type[] managers = managerTypes.ToArray();
-        StageCatalog catalog = StageCatalog.Create(stages);
-        var compiled = new Dictionary<UpdatesRules, StagePlan>();
-        foreach (UpdatesRules rules in profiles)
-        {
-            if (rules is null) throw new InvalidOperationException("A registered update profile is null.");
-            if (!compiled.TryAdd(rules, catalog.Compile(rules))) throw new InvalidOperationException("An update profile is registered more than once.");
-        }
-
-        var knownStages = stages.ToHashSet();
-        var methods = new List<(Type Manager, MethodInfo Method, Type Stage)>();
-        foreach (Type manager in managers)
-        {
-            if (manager is null) throw new InvalidOperationException("A registered manager type is null.");
-            for (Type? baseType = manager.BaseType; baseType is not null && baseType != typeof(object); baseType = baseType.BaseType)
-            {
-                foreach (MethodInfo inherited in baseType.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-                {
-                    if (inherited.IsDefined(typeof(UpdatesInAttribute), false))
-                    {
-                        throw new InvalidOperationException($"Manager {manager} inherits annotated update method {baseType}.{inherited.Name}.");
-                    }
-                }
-            }
-
-            foreach (MethodInfo method in manager.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            {
-                UpdatesInAttribute? updatesIn = method.GetCustomAttribute<UpdatesInAttribute>(false);
-                if (updatesIn is null) continue;
-                if (method.IsStatic || method.ContainsGenericParameters || method.ReturnType != typeof(void) ||
-                    method.IsDefined(typeof(System.Runtime.CompilerServices.AsyncStateMachineAttribute), false) ||
-                    method.GetParameters() is not [{ ParameterType: var parameterType }] || parameterType != typeof(UpdateContext))
-                {
-                    throw new InvalidOperationException($"Update method {manager}.{method.Name} must be an instance void method taking one UpdateContext.");
-                }
-
-                Type? stage = updatesIn.Stage;
-                if (stage is null) throw new InvalidOperationException($"Update method {manager}.{method.Name} targets a null stage.");
-                if (!knownStages.Contains(stage)) throw new InvalidOperationException($"Update method {manager}.{method.Name} targets missing stage {stage}.");
-                methods.Add((manager, method, stage));
-            }
-        }
+        Dictionary<UpdatesRules, StagePlan> plans = CompileProfiles(StageCatalog.Create(stages), profiles);
+        List<UpdateMethodDeclaration> methods = ReadUpdateMethods(managers, stages.ToHashSet());
 
         // A failure from here on propagates without disposing what was built: a failure at startup is a bug the host stops on.
         ManagerBag bag = ManagerBag.Create(managers);
-        var ticks = new Dictionary<UpdatesRules, UpdateTick>();
-        var byStage = stages.ToDictionary(stage => stage, _ => new List<Action<UpdateContext>>());
-        foreach (var (manager, method, stage) in methods)
-        {
-            byStage[stage].Add(method.CreateDelegate<Action<UpdateContext>>(bag.Get(manager)));
-        }
-
-        foreach (var (rules, plan) in compiled)
-        {
-            Action<UpdateContext>[][] callbacks = plan.StageTypes.Select(stage => byStage[stage].ToArray()).ToArray();
-            ticks.Add(rules, new UpdateTick(plan, callbacks, rules.ProfilerName));
-        }
-
-        return new UpdateRuntime(bag, ticks);
+        ILookup<Type, Action<UpdateContext>> callbacks = methods.ToLookup(method => method.Stage,
+            method => method.Method.CreateDelegate<Action<UpdateContext>>(bag.Get(method.Manager)));
+        return new UpdateRuntime(bag, plans.ToDictionary(profile => profile.Key,
+            profile => new UpdateTick(profile.Value, Array.ConvertAll(profile.Value.StageTypes, stage => callbacks[stage].ToArray()), profile.Key.ProfilerName)));
     }
+
+    private static Dictionary<UpdatesRules, StagePlan> CompileProfiles(StageCatalog catalog, UpdatesRules[] profiles)
+    {
+        var plans = new Dictionary<UpdatesRules, StagePlan>();
+        foreach (UpdatesRules rules in profiles)
+        {
+            if (rules is null) throw new InvalidOperationException("A registered update profile is null.");
+            if (!plans.TryAdd(rules, catalog.Compile(rules))) throw new InvalidOperationException("An update profile is registered more than once.");
+        }
+
+        return plans;
+    }
+
+    /// <summary>The managers' <see cref="UpdatesInAttribute"/> methods, in manager and then declaration order. An invalid one throws.</summary>
+    private static List<UpdateMethodDeclaration> ReadUpdateMethods(Type[] managers, HashSet<Type> stages)
+    {
+        var methods = new List<UpdateMethodDeclaration>();
+        foreach (Type manager in managers)
+        {
+            if (manager is null) throw new InvalidOperationException("A registered manager type is null.");
+            ThrowIfInheritsUpdateMethod(manager);
+            foreach (MethodInfo method in manager.GetMethods(DeclaredMethods))
+            {
+                if (method.GetCustomAttribute<UpdatesInAttribute>(false) is not { } updatesIn) continue;
+                if (!IsUpdateMethod(method)) throw new InvalidOperationException($"Update method {manager}.{method.Name} must be an instance void method taking one UpdateContext.");
+                Type? stage = updatesIn.Stage;
+                if (stage is null) throw new InvalidOperationException($"Update method {manager}.{method.Name} targets a null stage.");
+                if (!stages.Contains(stage)) throw new InvalidOperationException($"Update method {manager}.{method.Name} targets missing stage {stage}.");
+                methods.Add(new(manager, method, stage));
+            }
+        }
+
+        return methods;
+    }
+
+    private static void ThrowIfInheritsUpdateMethod(Type manager)
+    {
+        for (Type? baseType = manager.BaseType; baseType is not null && baseType != typeof(object); baseType = baseType.BaseType)
+        {
+            if (baseType.GetMethods(DeclaredMethods).FirstOrDefault(static method => method.IsDefined(typeof(UpdatesInAttribute), false)) is { } inherited)
+                throw new InvalidOperationException($"Manager {manager} inherits annotated update method {baseType}.{inherited.Name}.");
+        }
+    }
+
+    private static bool IsUpdateMethod(MethodInfo method) =>
+        !method.IsStatic && !method.ContainsGenericParameters && method.ReturnType == typeof(void) &&
+        !method.IsDefined(typeof(System.Runtime.CompilerServices.AsyncStateMachineAttribute), false) &&
+        method.GetParameters() is [{ ParameterType: var parameterType }] && parameterType == typeof(UpdateContext);
 
     /// <summary>
     /// Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/>,
@@ -97,8 +98,7 @@ public sealed class UpdateRuntime : IDisposable
         ([.. TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(IsStageAttribute), typeof(IsStageThatUpdatesBeforeAttribute), typeof(IsStageThatUpdatesInAttribute),
                 typeof(IsStageThatUpdatesAfterAttribute))],
             [.. TypeHelper.GetTypesIn(assemblies).Where(static type => type.IsDefined(typeof(IsManagerAttribute), true) || type.IsDefined(typeof(RequiresManagerAttribute), true) ||
-                type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly)
-                    .Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
+                type.GetMethods(DeclaredMethods).Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
 
     /// <summary>
     /// Runs one tick of a registered profile and returns once it has finished. The calling thread runs update methods itself; methods ready at the same
@@ -110,8 +110,8 @@ public sealed class UpdateRuntime : IDisposable
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(context);
         if (!_profiles.TryGetValue(rules, out UpdateTick? tick)) throw new InvalidOperationException("This update profile was not registered at startup.");
-        int state = Interlocked.CompareExchange(ref _state, 1, 0);
-        if (state != 0) throw new InvalidOperationException(state == 1 ? "An update tick is already running." : "The update runtime is faulted or disposed.");
+        State state = Interlocked.CompareExchange(ref _state, State.Running, State.Idle);
+        if (state != State.Idle) throw new InvalidOperationException(state == State.Running ? "An update tick is already running." : "The update runtime is faulted or disposed.");
 
         AggregateException? failure;
         try
@@ -120,11 +120,11 @@ public sealed class UpdateRuntime : IDisposable
         }
         catch
         {
-            Volatile.Write(ref _state, 2);
+            _state = State.Faulted;
             throw;
         }
 
-        Volatile.Write(ref _state, failure is null ? 0 : 2);
+        _state = failure is null ? State.Idle : State.Faulted;
         if (failure is not null) throw failure;
     }
 
@@ -132,13 +132,25 @@ public sealed class UpdateRuntime : IDisposable
     {
         while (true)
         {
-            int state = Volatile.Read(ref _state);
-            if (state == 3) return;
-            if (state == 1) throw new InvalidOperationException("The update runtime cannot be disposed during a tick.");
-            if (Interlocked.CompareExchange(ref _state, 3, state) == state) break;
+            State state = _state;
+            if (state == State.Disposed) return;
+            if (state == State.Running) throw new InvalidOperationException("The update runtime cannot be disposed during a tick.");
+            if (Interlocked.CompareExchange(ref _state, State.Disposed, state) == state) break;
         }
 
         foreach (UpdateTick tick in _profiles.Values) tick.Dispose();
         Managers.Dispose();
+    }
+
+    private readonly record struct UpdateMethodDeclaration(Type Manager, MethodInfo Method, Type Stage);
+
+    private enum State
+    {
+        Idle,
+        Running,
+
+        /// <summary>A tick threw. Every later tick is refused.</summary>
+        Faulted,
+        Disposed,
     }
 }

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 
 namespace StarEcs;
 
@@ -207,21 +208,29 @@ internal sealed class ArchetypeSpawnedInvoker<TWorld, TArchetype> : SpawnedInvok
     internal override void Invoke(Entity<TWorld> entity) => TArchetype.OnSpawned(new Entity<TWorld, TArchetype>(entity.Slot, entity.Generation));
 }
 
-/// <summary>Runs an entity's spawn hooks, for a direct commit and a replay alike. The caller holds the world's guard.</summary>
+/// <summary>Runs an entity's spawn hooks, for a direct commit and a replay alike.</summary>
 internal static class SpawnHooks<TWorld> where TWorld : struct, IWorld
 {
     /// <summary>
-    /// Runs every validator of the vacant entity and returns the failures they reported, or null when there were none. A validator that throws propagates,
-    /// and nothing is undone.
+    /// Runs every validator of the vacant entity under the world's guard, then throws <see cref="SpawnValidationException"/> with the failures they
+    /// reported, if any. A validator that throws propagates with the guard up, and nothing is undone.
     /// </summary>
-    internal static List<SpawnValidationFailure>? Validate(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Validate(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
-        List<SpawnValidationFailure>? failures = null;
-        foreach (var validator in storage.Validators) validator.Invoke(entity, ref failures);
-        return failures;
+        if (storage.Validators.Length != 0) RunValidators(storage, entity);
     }
 
-    /// <summary>Runs every <c>OnSpawned</c> hook of the live entity. An exception propagates, and the guard stays up.</summary>
+    private static void RunValidators(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
+    {
+        var wasEntered = WorldGuard<TWorld>.Enter();
+        List<SpawnValidationFailure>? failures = null;
+        foreach (var validator in storage.Validators) validator.Invoke(entity, ref failures);
+        WorldGuard<TWorld>.Restore(wasEntered);
+        if (failures is not null) throw new SpawnValidationException(failures);
+    }
+
+    /// <summary>Runs every <c>OnSpawned</c> hook of the live entity. The caller holds the guard. An exception propagates, and the guard stays up.</summary>
     internal static void RunSpawned(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
         foreach (var hook in storage.Spawned) hook.Invoke(entity);

@@ -66,7 +66,7 @@ All `SECS` diagnostics are reported by `EcsAnalyzer` (`StarEcs.Generators/EcsAna
 |---|---|---|
 | SECS005 | Component does not belong to entity archetype | A typed handle's `Get`, `Set` or `Read` names a component the archetype cannot be proven to have. Also reported for a method group or a conditional access. |
 | SECS006 | Invalid query callback | The method breaks a declaration rule: not void, async, generic beyond the world, non-partial container, shared name, both attributes, a vectorized query with no `QueryBatch` or no `VectorSize`, or a `VectorSize` that is not a power of two from 1 to 256. |
-| SECS007 | Query target is not an archetype | A named target is null, not a struct, generic, a ref struct, or not accessible from generated code. |
+| SECS007 | Query target is not an archetype | A named target is null, not a struct, not an `IArchetype`, generic, a ref struct, or not accessible from generated code. The message says which. |
 | SECS008 | Invalid query parameter | A parameter breaks a parameter rule: a component that is not a struct or is not proven in an archetype, a `ref` or `in` uniform, a span in a per-entity query, a `QueryBatch` in a per-entity query, a columnar view passed by reference, an entity parameter that does not match the archetype count, or a uniform that cannot be stored. |
 | SECS009 | Duplicate query component | The same component is bound by two parameters. |
 | SECS011 | Repeated attribute type | A type appears twice in one attribute list: an archetype in `[Query]`, a `[Without]` component, or a tag across `[IfTag]` and `[IfNotTag]`. |
