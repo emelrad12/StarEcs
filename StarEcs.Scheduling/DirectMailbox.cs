@@ -3,90 +3,100 @@ using System.Runtime.InteropServices;
 
 namespace StarEcs.Scheduling;
 
-internal sealed unsafe class DirectMailboxStorage : IDisposable
+/// <summary>
+/// The mailboxes of the direct workers, one row of slots each. The producer hands its ranges to the workers in turn, one position further each time: position
+/// <c>p</c> is worker <c>p % workers</c>, slot <c>p / workers</c>. Positions count every slot it has tried, so a job can find the slots it published to again.
+/// </summary>
+internal sealed unsafe class DirectMailboxes : IDisposable
 {
     /// <summary>The slots in each worker's mailbox; a power of two.</summary>
     internal const int Capacity = 8;
-    internal const int CacheLineSizeInBytes = 64;
+    private const int CacheLineSizeInBytes = 64;
 
-    private readonly nuint _allocationSizeInBytes;
-    private DirectJobSlot* _storage;
+    private readonly int _positionCount;
+    private readonly int _workerCount;
+    private DirectJobSlot* _slots;
 
-    internal DirectMailboxStorage(int workerCount)
+    internal DirectMailboxes(int workerCount)
     {
-        if (workerCount <= 0) throw new ArgumentOutOfRangeException(nameof(workerCount), workerCount, "Worker count must be positive.");
-
-        WorkerCount = workerCount;
-        QueueCapacity = Capacity;
-        WorkerStrideInBytes = AlignUpToCacheLine(checked((nuint)Capacity * (nuint)sizeof(DirectJobSlot)));
-        _allocationSizeInBytes = checked((nuint)workerCount * WorkerStrideInBytes);
-        _storage = (DirectJobSlot*)NativeMemory.AlignedAlloc(_allocationSizeInBytes, CacheLineSizeInBytes);
-        NativeMemory.Clear(_storage, _allocationSizeInBytes);
+        _workerCount = workerCount;
+        _positionCount = checked(Capacity * workerCount);
+        var sizeInBytes = checked((nuint)workerCount * WorkerStrideInBytes);
+        _slots = (DirectJobSlot*)NativeMemory.AlignedAlloc(sizeInBytes, CacheLineSizeInBytes);
+        NativeMemory.Clear(_slots, sizeInBytes);
     }
 
-    internal int WorkerCount { get; }
+    ~DirectMailboxes() => ReleaseSlots();
 
-    internal int QueueCapacity { get; }
+    /// <summary>The position <see cref="TryEnqueue"/> tries next.</summary>
+    internal int NextPosition { get; private set; }
 
-    internal nuint WorkerStrideInBytes { get; }
+    /// <summary>The bytes from one worker's slots to the next's: whole cache lines, so workers share none.</summary>
+    private static nuint WorkerStrideInBytes => ((nuint)(Capacity * sizeof(DirectJobSlot)) + CacheLineSizeInBytes - 1) & ~(nuint)(CacheLineSizeInBytes - 1);
 
-    internal DirectJobSlot* FirstSlot => _storage;
+    /// <summary>The mailbox that worker <paramref name="workerIndex"/> takes its ranges from.</summary>
+    internal DirectMailboxSlice GetWorkerSlice(int workerIndex) => new(SlotAt(workerIndex));
 
-    internal DirectMailboxSlice GetWorkerSlice(int workerIndex)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TryEnqueue(SchedulerWorkItem item, out int acceptedWorkerIndex)
     {
-        if ((uint)workerIndex >= (uint)WorkerCount) throw new ArgumentOutOfRangeException(nameof(workerIndex));
-        var workerStart = (DirectJobSlot*)((byte*)_storage + ((nuint)workerIndex * WorkerStrideInBytes));
-        return new(workerStart, QueueCapacity);
+        var position = NextPosition;
+        NextPosition = position + 1 == _positionCount ? 0 : position + 1;
+        if (!SlotAt(position)->TryPublish(item))
+        {
+            acceptedWorkerIndex = -1;
+            return false;
+        }
+
+        acceptedWorkerIndex = position % _workerCount;
+        return true;
+    }
+
+    /// <summary>The slot <paramref name="offset"/> positions after <paramref name="first"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal DirectJobSlot* SlotAt(int first, int offset = 0)
+    {
+        var position = (first + offset) % _positionCount;
+        return (DirectJobSlot*)((byte*)(_slots + (position / _workerCount)) + ((nuint)(position % _workerCount) * WorkerStrideInBytes));
     }
 
     public void Dispose()
     {
-        ReleaseStorage();
+        ReleaseSlots();
         GC.SuppressFinalize(this);
     }
 
-    ~DirectMailboxStorage() => ReleaseStorage();
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static nuint AlignUpToCacheLine(nuint byteCount) => checked((byteCount + CacheLineSizeInBytes - 1) & ~(nuint)(CacheLineSizeInBytes - 1));
-
-    private void ReleaseStorage()
+    private void ReleaseSlots()
     {
-        var storage = _storage;
-        _storage = null;
-        if (storage != null) NativeMemory.AlignedFree(storage);
+        NativeMemory.AlignedFree(_slots);
+        _slots = null;
     }
 }
 
+/// <summary>One worker's mailbox, which it scans from the slot after the last one it took.</summary>
 internal unsafe struct DirectMailboxSlice
 {
-    private readonly int _capacity;
-    private readonly int _indexMask;
+    private const int IndexMask = DirectMailboxes.Capacity - 1;
+
     private readonly DirectJobSlot* _slots;
     private int _nextSlotIndex;
 
-    internal DirectMailboxSlice(DirectJobSlot* slots, int capacity)
-    {
-        _slots = slots;
-        _capacity = capacity;
-        _indexMask = capacity - 1;
-        _nextSlotIndex = 0;
-    }
+    internal DirectMailboxSlice(DirectJobSlot* slots) => _slots = slots;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal bool TryDequeue(out SchedulerWorkItem item)
     {
         var slotIndex = _nextSlotIndex;
 
-        for (var scannedSlots = 0; scannedSlots < _capacity; scannedSlots++)
+        for (var scannedSlots = 0; scannedSlots < DirectMailboxes.Capacity; scannedSlots++)
         {
             if (_slots[slotIndex].TryTake(out item))
             {
-                _nextSlotIndex = (slotIndex + 1) & _indexMask;
+                _nextSlotIndex = (slotIndex + 1) & IndexMask;
                 return true;
             }
 
-            slotIndex = (slotIndex + 1) & _indexMask;
+            slotIndex = (slotIndex + 1) & IndexMask;
         }
 
         item = default;
@@ -155,51 +165,5 @@ internal unsafe struct DirectJobSlot
         }
 
         return true;
-    }
-}
-
-/// <summary>
-/// Hands the producer's ranges to the direct workers in turn, one slot further each time. Positions count every slot it has tried, so a job can find the
-/// slots it published to again (runtime weight hints spec C5).
-/// </summary>
-internal sealed unsafe class DirectRoundRobinDispatcher
-{
-    private readonly DirectJobSlot* _firstSlot;
-    private readonly int _positionCount;
-    private readonly int _workerCount;
-    private readonly nuint _workerStrideInBytes;
-
-    internal DirectRoundRobinDispatcher(DirectMailboxStorage storage)
-    {
-        _firstSlot = storage.FirstSlot;
-        _workerCount = storage.WorkerCount;
-        _positionCount = storage.QueueCapacity * _workerCount;
-        _workerStrideInBytes = storage.WorkerStrideInBytes;
-    }
-
-    /// <summary>The position <see cref="TryEnqueue"/> tries next.</summary>
-    internal int NextPosition { get; private set; }
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal bool TryEnqueue(SchedulerWorkItem item, out int acceptedWorkerIndex)
-    {
-        var position = NextPosition;
-        NextPosition = position + 1 == _positionCount ? 0 : position + 1;
-        if (!SlotAt(position)->TryPublish(item))
-        {
-            acceptedWorkerIndex = -1;
-            return false;
-        }
-
-        acceptedWorkerIndex = position % _workerCount;
-        return true;
-    }
-
-    /// <summary>The slot <paramref name="offset"/> positions after <paramref name="first"/>: worker <c>position % workers</c>, slot <c>position / workers</c>.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal DirectJobSlot* SlotAt(int first, int offset = 0)
-    {
-        var position = (first + offset) % _positionCount;
-        return (DirectJobSlot*)((byte*)(_firstSlot + (position / _workerCount)) + ((nuint)(position % _workerCount) * _workerStrideInBytes));
     }
 }
