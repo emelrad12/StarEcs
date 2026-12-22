@@ -14,6 +14,10 @@ From `StarEcs.Benchmarks`, always in Release:
 
 The pattern is matched against `Namespace.Class.Method`, so `*QueryWalk*` picks one class and `*HandwrittenJobBenchmarks.SimpleJob_1` one method.
 
+**One run at a time.** Two benchmarks on one machine slow each other down and spoil both results, often without looking wrong. Every measuring run therefore holds `BenchmarkLock`, a file kept open at `%USERPROFILE%\.starecs\benchmark.lock`, until it ends. A second run fails at once and names the holder: its process, start time, folder and command line. It does not wait, because a clash should be seen and a silent queue would hide it. Windows closes the file when the holder ends in any way, so a leftover file never blocks a run. `--validate-workloads` measures nothing and takes no lock.
+
+The lock only knows about runs that take it. A harness built outside this repository compiles in `BenchmarkLock.cs`, which has no dependencies, and holds `BenchmarkLock.Acquire(BenchmarkLock.DefaultPath)` while it measures. Builds, tests and other programs do not take it, and neither do runs under another Windows user.
+
 ## How the jobs are set up
 
 - **Every class names its job** with `[Config(typeof(...))]`, and `Program` adds no global job. BenchmarkDotNet keeps a global job's settings even for a class that declares its own, so a global job would silently override the per-class choice. `--fast` is a mutator, not a job, for the same reason.
@@ -37,6 +41,7 @@ The pattern is matched against `Namespace.Class.Method`, so `*QueryWalk*` picks 
 ## Code map
 
 - `StarEcs.Benchmarks/Program.cs`: entry point; `--validate-workloads`, `--fast`, the custom table and completeness checks.
+- `StarEcs.Benchmarks/BenchmarkLock.cs`: the machine-wide lock; tested by `StarEcs.Tests/Benchmarks/BenchmarkLockTest.cs`.
 - `StarEcs.Benchmarks/BenchmarkJobs.cs`: `QuickJobConfig`, `SteadyStateConfig`, `MultiLaunchSteadyStateConfig`, `FastMutator`, `WithFixedCodeGeneration`.
 - `StarEcs.Benchmarks/BenchmarkHelper.cs`: `BenchmarkSchedulerMode` (single-threaded or parallel) and scheduler setup per mode.
 - `StarEcs.Benchmarks/BenchmarkTable.cs`, `BenchmarkTableEventProcessor.cs`: the output table (mean single thread, parallel speedup).
