@@ -46,8 +46,9 @@ StarEcs requires an x86-64-v3 CPU: AVX, AVX2, BMI1, BMI2, FMA, F16C, LZCNT and M
 `Ecs.Initialize(EcsSettings)` starts a program. In order:
 
 1. `EcsSettings.ReadAssemblies()` validates the list. It rejects a null list, a null entry and an assembly listed twice.
-2. `Scheduler.Initialize(mode)` runs the platform check and starts the worker threads.
-3. `ProgramState.Initialize` builds the `RuntimeSchema` from the listed assemblies. If that fails, `Ecs.Initialize` disposes the scheduler and rethrows, so a bad schema leaves no threads running.
+2. An unknown threading mode throws, and so does a program that is already initialized. The second check comes before the scheduler starts, so the error names StarEcs and not the scheduler.
+3. `Scheduler.Initialize(mode)` runs the platform check and starts the worker threads.
+4. `ProgramState.Initialize` builds the `RuntimeSchema` from the listed assemblies. If that fails, `Ecs.Initialize` disposes the scheduler and rethrows, so a bad schema leaves no threads running.
 
 `EcsSettings` holds the settings that apply to the whole program. Its only member is `Assemblies`, a required `IReadOnlyList<Assembly>` that lists the game and mod assemblies. An empty list is valid for a program with no archetypes.
 

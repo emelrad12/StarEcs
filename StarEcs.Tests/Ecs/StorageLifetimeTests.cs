@@ -185,9 +185,9 @@ public sealed class StorageLifetimeTests
         var disposal = new OneShotDisposal();
         var expected = new TestFailureException();
 
-        var actual = Assert.ThrowsExactly<TestFailureException>(() => disposal.Dispose(() => throw expected));
+        var actual = Assert.ThrowsExactly<TestFailureException>(() => disposal.Dispose(this, () => throw expected));
         Assert.AreSame(expected, actual);
-        Assert.ThrowsExactly<ObjectDisposedException>(() => disposal.Dispose(static () => { }));
+        Assert.ThrowsExactly<ObjectDisposedException>(() => disposal.Dispose(this, static () => { }));
     }
 
     [TestMethod]
@@ -195,7 +195,8 @@ public sealed class StorageLifetimeTests
     {
         var world = global::StarEcs.Ecs.CreateWorld<SecondDisposeWorld>();
         world.Dispose();
-        Assert.ThrowsExactly<ObjectDisposedException>(world.Dispose);
+        var failure = Assert.ThrowsExactly<ObjectDisposedException>(world.Dispose);
+        Assert.AreEqual(typeof(WorldLifetime<SecondDisposeWorld>).FullName, failure.ObjectName);
     }
 
     [TestMethod]

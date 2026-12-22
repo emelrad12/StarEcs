@@ -27,6 +27,8 @@ public sealed class JobHandleTests
     private readonly struct AggregateFailureWorld : IWorld;
     private readonly struct ObservedFailureWorld : IWorld;
     private readonly struct PendingFailureWorld : IWorld;
+    private readonly struct UntrackedCommitFailureWorld : IWorld;
+    private readonly struct TrackedCommitFailureWorld : IWorld;
     private readonly struct DisposalWaitWorld : IWorld;
     private readonly struct DisposalFailureWorld : IWorld;
     private readonly struct MultipleDisposalFailureWorld : IWorld;
@@ -428,6 +430,41 @@ public sealed class JobHandleTests
         {
             handle.Complete();
         }
+    }
+
+    [TestMethod]
+    public void Untracked_buffered_commit_surfaces_an_unobserved_failure_and_leaves_the_spawn_open() => AssertCommitSurfacesFailure<UntrackedCommitFailureWorld>(tracked: false);
+
+    [TestMethod]
+    public void Tracked_buffered_commit_surfaces_an_unobserved_failure_and_leaves_the_spawn_open() => AssertCommitSurfacesFailure<TrackedCommitFailureWorld>(tracked: true);
+
+    private static void AssertCommitSurfacesFailure<TWorld>(bool tracked) where TWorld : struct, IWorld
+    {
+        using var world = global::StarEcs.Ecs.CreateWorld<TWorld>();
+        var expected = new TestJobException(0);
+        var spawn = global::StarEcs.Ecs.SpawnBuffered<TWorld, StorageArchetype>();
+        var handle = Schedule(new CallbackJob<TWorld>((_, _) => throw expected), 0, 1);
+        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
+
+        // A lambda cannot capture the spawn, a ref struct, so the exception is caught here.
+        AggregateException? failure = null;
+        try
+        {
+            if (tracked) spawn.Commit(out _);
+            else spawn.Commit();
+        }
+        catch (AggregateException exception)
+        {
+            failure = exception;
+        }
+
+        // Committed after the first commit was refused, so the world can be disposed whatever the assertions find.
+        if (failure is not null) spawn.Commit();
+        global::StarEcs.Ecs.Replay<TWorld>();
+
+        Assert.IsNotNull(failure, "The commit did not report the failed job.");
+        Assert.AreSame(expected, failure.InnerExceptions.Single());
+        Assert.AreEqual(1, ArchetypeState<TWorld, StorageArchetype>.ActiveCount);
     }
 
     [TestMethod]

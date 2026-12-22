@@ -241,6 +241,8 @@ A buffered spawn is committed in one of two forms.
 - `Commit()` is untracked and the default. It allocates no pending id and no result entry.
 - `Commit(out PendingEntity<TWorld, TArchetype> pending)` is tracked. `PendingEntity` is a read-only struct holding a pending id. `Resolve()` returns the spawned `Entity<TWorld, TArchetype>`. It throws if the buffer has not replayed successfully, and throws again on a second resolve, because resolution consumes the result.
 
+Both forms are checked operations of the world: a commit throws a job failure that nothing has reported yet, and the spawn stays open.
+
 Pending ids are unique across a world's lifetimes. Each thread reserves a block of 256 from the world's shared counter, so a tracked spawn takes neither the world lock nor the counter on the hot path. Unused ids in a block are skipped. After replay applies every command, staged results are published under one lock. Unresolved results are cleared at world disposal.
 
 A pending entity cannot be a destroy target, and no overload accepts one. A buffered destroy takes only an existing live handle; one that is not alive when its replay reaches it throws `InvalidEntityException`.

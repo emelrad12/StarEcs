@@ -19,11 +19,16 @@ public sealed class WorldLifetime<TWorld> : IDisposable where TWorld : struct, I
     {
     }
 
+    /// <summary>
+    /// Disposes the world once. While a mutation buffer still holds commands this throws and changes nothing, so the world can be disposed after they replay.
+    /// </summary>
     public void Dispose()
     {
-        // Checked before the one-shot disposal is consumed, so a destructor's or hook's attempt leaves the world disposable afterwards.
+        // Checked before the one-shot disposal is consumed, so a refused attempt, a destructor's or hook's included, leaves the world disposable afterwards.
         WorldGuard<TWorld>.ThrowIfEntered();
-        _disposal.Dispose(WorldState<TWorld>.Dispose);
+        ObjectDisposedException.ThrowIf(_disposal.IsConsumed, this);
+        WorldState<TWorld>.ThrowIfBuffersNotEmpty();
+        _disposal.Dispose(this, WorldState<TWorld>.Dispose);
     }
 }
 
@@ -40,6 +45,9 @@ public static class Ecs
     {
         ArgumentNullException.ThrowIfNull(settings);
         Assembly[] assemblies = settings.ReadAssemblies();
+        Scheduler.ThrowIfUnknown(mode);
+        // Before the scheduler starts, which would refuse a second start with an error that names the scheduler.
+        ProgramState.ThrowIfInitialized();
         Scheduler.Initialize(mode);
         try { ProgramState.Initialize(assemblies); }
         catch { Scheduler.Dispose(); throw; }
@@ -147,11 +155,19 @@ internal static class ProgramState
         }
     }
 
-    internal static void Initialize(Assembly[] assemblies)
+    internal static void ThrowIfInitialized()
     {
         lock (Sync)
         {
             if (_guard is not null) throw new InvalidOperationException("StarEcs is already initialized.");
+        }
+    }
+
+    /// <summary>Builds the schema and starts the program. The caller has started the scheduler, which only one program can hold at a time.</summary>
+    internal static void Initialize(Assembly[] assemblies)
+    {
+        lock (Sync)
+        {
             RuntimeSchema schema = RuntimeSchema.Build(assemblies);
             _guard = Scheduler.CreateJobGroup();
             _ownerThreadId = Environment.CurrentManagedThreadId;
@@ -244,23 +260,26 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         }
     }
 
-    /// <summary>
-    /// Disposes the world. A buffer that still holds commands throws and changes nothing. Then the world's jobs complete, the buffers are checked again,
-    /// because a job may have recorded meanwhile, the destructors of its live entities run, and its storage is released. An exception from a job or a
-    /// destructor propagates and leaves the world unreleased, in the unspecified state any exception leaves it in.
-    /// </summary>
-    internal static void Dispose()
+    /// <summary>Throws, changing nothing, while a buffer of the world still holds commands.</summary>
+    internal static void ThrowIfBuffersNotEmpty()
     {
-        JobGroup jobs;
         lock (Sync)
         {
             ThrowIfNotActive();
-            ThrowIfBuffersNotEmptyCore();
-            jobs = _jobs!;
+            _defaultBuffer?.ThrowIfNotEmpty();
+            foreach (var buffer in _explicitBuffers ?? []) buffer.ThrowIfNotEmpty();
         }
+    }
 
-        jobs.CompleteAndClose();
-        lock (Sync) ThrowIfBuffersNotEmptyCore();
+    /// <summary>
+    /// Disposes the world, whose buffers the caller has checked to be empty. The world's jobs complete, the buffers are checked again, because a job may have
+    /// recorded meanwhile, the destructors of its live entities run, and its storage is released. An exception propagates and leaves the world unreleased, in
+    /// the unspecified state any exception leaves it in.
+    /// </summary>
+    internal static void Dispose()
+    {
+        _jobs!.CompleteAndClose();
+        ThrowIfBuffersNotEmpty();
         Destruction<TWorld>.DestroyAllForDisposal(_archetypes!);
         Release();
     }
@@ -330,7 +349,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     /// </summary>
     internal static long AllocatePendingId()
     {
-        ThrowIfNotActive();
+        ThrowIfInactive();
         var id = t_nextPendingId;
         if (id == t_pendingIdLimit) id = ReservePendingIds();
         t_nextPendingId = id + 1;
@@ -375,16 +394,13 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
         _jobs!.ThrowPendingFailures();
     }
 
-    /// <summary>The check of the paths that report no job failure: disposal, replay's storage lookups and buffered recording. The throw stays out of line.</summary>
+    /// <summary>
+    /// The check that reports no job failure, for disposal, whose job group reports them, and for the storage and default buffer lookups, whose callers make
+    /// the full check. The throw stays out of line.
+    /// </summary>
     private static void ThrowIfNotActive()
     {
         if (!Volatile.Read(ref _active)) ThrowNotActive();
-    }
-
-    private static void ThrowIfBuffersNotEmptyCore()
-    {
-        _defaultBuffer?.ThrowIfNotEmpty();
-        foreach (var buffer in _explicitBuffers ?? []) buffer.ThrowIfNotEmpty();
     }
 
     [DoesNotReturn]
@@ -398,14 +414,16 @@ internal sealed class OneShotDisposal
 
     internal bool IsConsumed => Volatile.Read(ref _consumed) != 0;
 
-    internal void Dispose(Action action)
+    /// <summary>Consumes the disposal, then runs <paramref name="action"/>. A disposal that is already consumed throws, naming <paramref name="owner"/>.</summary>
+    internal void Dispose(object owner, Action action)
     {
-        Consume();
+        Consume(owner);
         action();
     }
 
-    internal void Consume()
+    /// <summary>Consumes the disposal. One that is already consumed throws, naming <paramref name="owner"/>, the object being disposed.</summary>
+    internal void Consume(object owner)
     {
-        ObjectDisposedException.ThrowIf(Interlocked.Exchange(ref _consumed, 1) != 0, this);
+        ObjectDisposedException.ThrowIf(Interlocked.Exchange(ref _consumed, 1) != 0, owner);
     }
 }

@@ -68,7 +68,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     /// <summary>Disposes the buffer once. An empty buffer unregisters itself; one that still holds commands throws and discards nothing.</summary>
     public void Dispose()
     {
-        _disposal.Consume();
+        _disposal.Consume(this);
         ThrowIfNotEmpty();
         WorldState<TWorld>.UnregisterBuffer(this);
     }

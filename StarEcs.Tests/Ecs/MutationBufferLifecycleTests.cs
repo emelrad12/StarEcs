@@ -19,23 +19,27 @@ public sealed class MutationBufferLifecycleTests
         var buffer = global::StarEcs.Ecs.CreateBuffer<EmptyDisposeWorld>();
 
         buffer.Dispose();
-        Assert.ThrowsExactly<ObjectDisposedException>(buffer.Dispose);
+        var failure = Assert.ThrowsExactly<ObjectDisposedException>(buffer.Dispose);
+        Assert.AreEqual(typeof(MutationBuffer<EmptyDisposeWorld>).FullName, failure.ObjectName);
     }
 
     [TestMethod]
     public void Buffer_and_world_preflight_reject_pending_commands_without_changing_them()
     {
-        using var world = global::StarEcs.Ecs.CreateWorld<PreflightWorld>();
-        using var buffer = global::StarEcs.Ecs.CreateBuffer<PreflightWorld>();
+        var world = global::StarEcs.Ecs.CreateWorld<PreflightWorld>();
+        var buffer = global::StarEcs.Ecs.CreateBuffer<PreflightWorld>();
         buffer.Spawn<StorageArchetype>().Commit();
 
         Assert.ThrowsExactly<InvalidOperationException>(buffer.ThrowIfNotEmpty);
-
-        // The world's disposal body refuses before it changes anything; the lifetime's one-shot token is not involved.
-        Assert.ThrowsExactly<InvalidOperationException>(WorldState<PreflightWorld>.Dispose);
+        Assert.ThrowsExactly<InvalidOperationException>(world.Dispose);
 
         buffer.Replay();
         Assert.AreEqual(1, ArchetypeState<PreflightWorld, StorageArchetype>.ActiveCount);
+
+        // A refused disposal leaves the lifetime unused, so the world is disposed once its commands have replayed.
+        buffer.Dispose();
+        world.Dispose();
+        using var recreated = global::StarEcs.Ecs.CreateWorld<PreflightWorld>();
     }
 
     [TestMethod]
