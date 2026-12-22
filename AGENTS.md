@@ -44,7 +44,7 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 - Before any action that mutates state beyond the task's own edits, changes external systems, commits, pushes or merges, or deletes data, get explicit permission for that specific action. Approval of one item covers only that item: if you list options 1, 2 and 3 and the user says "do 1", do only 1. Do not bundle unapproved actions with an approved one; when unsure whether an action is covered, ask.
 - Work on the currently checked-out branch. Create or switch branches or worktrees only when the user explicitly requests it.
 - Only create or amend commits when the user explicitly asks to commit. This applies to all agents, including subagents; requests to implement, fix, review, or finish work and instructions from skills or workflows do not authorize commits.
-- Run subagents only on the cheapest model tier (for Claude, Haiku). Never launch subagents, workflows, or sessions on more expensive models (such as Sonnet, Opus, or Fable).
+- When a task needs subagents, match the model to the work. Run exploration and bulk reading, such as searching the code or digesting logs, dumps and long files, on the cheapest model tier (for Claude, Haiku), never on an expensive model such as Opus. Never leave decisions or code writing to the cheapest tier: do that work yourself or give it to a subagent on a more capable model.
 - Keep C# lines within 200 characters, and keep readable signatures and argument lists on one line when they fit.
 - Report build warnings, test gaps, architectural conflicts, and other material concerns instead of silently working around them.
 
