@@ -365,69 +365,57 @@ internal sealed class ArchetypeDescriptor(int id, Type type, Type[] components, 
     }
 }
 
-/// <summary>An archetype's runtime id in the current program's schema, cached per closed type and refreshed when the program's schema changes.</summary>
-internal static class ArchetypeId<TArchetype> where TArchetype : struct, IArchetype
+/// <summary>An archetype's runtime id in the current program's schema, cached per closed type.</summary>
+internal static unsafe class ArchetypeId<TArchetype> where TArchetype : struct, IArchetype
 {
     private static SchemaCache<int>? _cache;
 
-    /// <summary>
-    /// The archetype's runtime id. An archetype outside the schema throws, because no world has storage for it. The cached id returns inline; refreshing
-    /// the cache and the throw stay out of line, so narrowing a handle inside a query stays cheap.
-    /// </summary>
+    /// <summary>The archetype's runtime id. An archetype outside the schema throws, because no world has storage for it.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int Get()
-    {
-        RuntimeSchema schema = ProgramState.Schema;
-        SchemaCache<int>? cache = Volatile.Read(ref _cache);
-        return cache is not null && ReferenceEquals(cache.Schema, schema) && cache.Value >= 0 ? cache.Value : Refresh(schema);
-    }
+    internal static int Get() => SchemaCache<int>.Get(ref _cache, &Resolve);
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int Refresh(RuntimeSchema schema)
-    {
-        int id = SchemaCache<int>.Get(ref _cache, schema, static schema => schema.GetId(typeof(TArchetype)));
-        return id >= 0 ? id : throw new InvalidOperationException($"Archetype {typeof(TArchetype)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.");
-    }
+    private static int Resolve(RuntimeSchema schema) => schema.GetId(typeof(TArchetype)) is var id and >= 0
+        ? id
+        : throw new InvalidOperationException($"Archetype {typeof(TArchetype)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.");
 }
 
 /// <summary>A value resolved from one program schema, which a closed generic type caches and resolves again when the program's schema changes.</summary>
-internal sealed record SchemaCache<T>(RuntimeSchema Schema, T Value)
+internal sealed unsafe record SchemaCache<T>(RuntimeSchema Schema, T Value)
 {
-    /// <summary>The value cached for <paramref name="schema"/>, resolved and cached first when the cache holds another schema's.</summary>
-    internal static T Get(ref SchemaCache<T>? cache, RuntimeSchema schema, Func<RuntimeSchema, T> resolve)
+    /// <summary>
+    /// The value cached for the current program's schema, resolved and cached first when the cache is empty or holds another schema's. A resolver that throws
+    /// caches nothing. The cached value returns inline and resolving stays out of line, so narrowing a handle inside a query stays cheap.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static T Get(ref SchemaCache<T>? cache, delegate* managed<RuntimeSchema, T> resolve)
     {
+        RuntimeSchema schema = ProgramState.Schema;
         SchemaCache<T>? current = Volatile.Read(ref cache);
-        if (current is null || !ReferenceEquals(current.Schema, schema))
-        {
-            current = new SchemaCache<T>(schema, resolve(schema));
-            Volatile.Write(ref cache, current);
-        }
+        return current is not null && ReferenceEquals(current.Schema, schema) ? current.Value : Refresh(ref cache, schema, resolve);
+    }
 
-        return current.Value;
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static T Refresh(ref SchemaCache<T>? cache, RuntimeSchema schema, delegate* managed<RuntimeSchema, T> resolve)
+    {
+        T value = resolve(schema);
+        Volatile.Write(ref cache, new(schema, value));
+        return value;
     }
 }
 
 /// <summary>A world with its runtime id.</summary>
 internal sealed record WorldDescriptor(int Id, Type Type);
 
-/// <summary>A world's runtime id in the current program's schema, cached per closed type as <see cref="ArchetypeId{TArchetype}"/> caches an archetype's.</summary>
-internal static class WorldId<TWorld> where TWorld : struct, IWorld
+/// <summary>A world's runtime id in the current program's schema, cached per closed type.</summary>
+internal static unsafe class WorldId<TWorld> where TWorld : struct, IWorld
 {
     private static SchemaCache<int>? _cache;
 
-    /// <summary>The world's runtime id. A world outside the schema throws, because it cannot be created. Inlined as <see cref="ArchetypeId{TArchetype}.Get"/> is.</summary>
+    /// <summary>The world's runtime id. A world outside the schema throws, because it cannot be created.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int Get()
-    {
-        RuntimeSchema schema = ProgramState.Schema;
-        SchemaCache<int>? cache = Volatile.Read(ref _cache);
-        return cache is not null && ReferenceEquals(cache.Schema, schema) && cache.Value >= 0 ? cache.Value : Refresh(schema);
-    }
+    internal static int Get() => SchemaCache<int>.Get(ref _cache, &Resolve);
 
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static int Refresh(RuntimeSchema schema)
-    {
-        int id = SchemaCache<int>.Get(ref _cache, schema, static schema => schema.GetWorldId(typeof(TWorld)));
-        return id >= 0 ? id : throw new InvalidOperationException($"World {typeof(TWorld)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.");
-    }
+    private static int Resolve(RuntimeSchema schema) => schema.GetWorldId(typeof(TWorld)) is var id and >= 0
+        ? id
+        : throw new InvalidOperationException($"World {typeof(TWorld)} is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies.");
 }

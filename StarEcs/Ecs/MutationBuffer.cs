@@ -169,7 +169,7 @@ internal static class MutationReplay
     internal static void Apply<TWorld>(ReadOnlySpan<CommandChunk> runs) where TWorld : struct, IWorld
     {
         WorldGuard<TWorld>.Enter();
-        List<PendingPublication>? publications = null;
+        List<(long PendingId, Entity<TWorld> Entity)>? publications = null;
         List<Entity<TWorld>>? spawned = null;
         foreach (var chunk in runs)
         {
@@ -196,7 +196,7 @@ internal static class MutationReplay
                 if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures) throw new SpawnValidationException(failures);
                 storage.Activate(slot, generation);
                 if (storage.Spawned.Length != 0) (spawned ??= []).Add(entity);
-                if (command.PendingId != 0) (publications ??= []).Add(new(command.PendingId, new(command.ArchetypeId, slot, generation)));
+                if (command.PendingId != 0) (publications ??= []).Add((command.PendingId, entity));
             }
         }
 
@@ -206,7 +206,3 @@ internal static class MutationReplay
         Destruction<TWorld>.End();
     }
 }
-
-internal readonly record struct PendingResult(int ArchetypeId, int Slot, uint Generation);
-
-internal readonly record struct PendingPublication(long PendingId, PendingResult Result);

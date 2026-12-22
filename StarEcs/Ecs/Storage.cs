@@ -319,7 +319,7 @@ internal static class StorageArrays
     }
 }
 
-/// <summary>Direct structural operations on an entity known only by runtime ids, for the world handle and the plain handle's runtime dispatch.</summary>
+/// <summary>Direct structural operations on an entity known by its runtime ids, for every handle and the plain handle's runtime dispatch.</summary>
 internal static class UntypedStorage<TWorld> where TWorld : struct, IWorld
 {
     internal static void Destroy(int archetypeId, int slot, uint generation)
@@ -334,7 +334,7 @@ internal static class UntypedStorage<TWorld> where TWorld : struct, IWorld
     }
 }
 
-/// <summary>Direct spawns and destroys of one archetype: the paths behind <see cref="Ecs.Spawn{TWorld, TArchetype}"/> and the typed handle's destroy.</summary>
+/// <summary>Direct spawns of one archetype: the reserve behind <see cref="Ecs.Spawn{TWorld, TArchetype}"/> and the commit of its reservation.</summary>
 internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {
     internal static SpawnReservation<TWorld, TArchetype> Reserve()
@@ -360,20 +360,24 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
             throw new InvalidOperationException("The spawn reservation was already committed, or never opened.");
 
         var entity = new Entity<TWorld>(storage.Id, slot, generation);
-        if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures) throw new SpawnValidationException(failures);
+        if (storage.Validators.Length != 0)
+        {
+            WorldGuard<TWorld>.Enter();
+            var failures = SpawnHooks<TWorld>.Validate(storage, entity);
+            WorldGuard<TWorld>.Exit();
+            if (failures is not null) throw new SpawnValidationException(failures);
+        }
+
         reserved[slot] = 0;
         storage.Activate(slot, generation);
-        if (storage.Spawned.Length != 0) SpawnHooks<TWorld>.RunSpawned(storage, entity);
-        return new(slot, generation);
-    }
+        if (storage.Spawned.Length != 0)
+        {
+            WorldGuard<TWorld>.Enter();
+            SpawnHooks<TWorld>.RunSpawned(storage, entity);
+            WorldGuard<TWorld>.Exit();
+        }
 
-    internal static void Destroy(Entity<TWorld, TArchetype> entity)
-    {
-        WorldState<TWorld>.ThrowIfInactive();
-        WorldGuard<TWorld>.ThrowIfEntered();
-        var storage = WorldState<TWorld>.GetStorage<TArchetype>();
-        if (!storage.IsAlive(entity.Slot, entity.Generation)) throw new InvalidEntityException();
-        Destruction<TWorld>.Destroy(storage, entity.Slot, entity.Generation);
+        return new(slot, generation);
     }
 }
 

@@ -55,7 +55,7 @@ The loop in `SchedulerWorker.RunScheduler`: take work (own mailbox, then the sha
 
 ## Mailboxes and the shared queue
 
-**Direct mailboxes.** Each direct worker owns 8 slots (`DirectMailboxStorage.Capacity`), each 40 bytes, aligned to a cache line. `DirectRoundRobinDispatcher` deals publications round-robin over `8 × workers` positions: position `p` is worker `p % workers`, slot `p / workers`. A full slot refuses and the range goes to the shared queue. A slot holds the job id as its context (zero when empty); a worker takes a range with a compare-exchange that clears the context. Only the initializing thread writes mailboxes. While it waits, it can claim its own job's unstarted mailbox ranges (`RunUnstartedDirectRanges`), so they do not wait behind a busy worker.
+**Direct mailboxes.** Each direct worker owns 8 slots (`DirectMailboxes.Capacity`), each 40 bytes, aligned to a cache line. `DirectMailboxes` deals publications round-robin over `8 × workers` positions: position `p` is worker `p % workers`, slot `p / workers`. A full slot refuses and the range goes to the shared queue. A slot holds the job id as its context (zero when empty); a worker takes a range with a compare-exchange that clears the context. Only the initializing thread writes mailboxes. While it waits, it can claim its own job's unstarted mailbox ranges (`RunUnstartedDirectRanges`), so they do not wait behind a busy worker.
 
 **Shared queue.** `BoundedQueue<SchedulerWorkItem>` is a bounded MPMC ring of 4,096 items with per-cell sequence numbers and one compare-exchange per claim. It never grows. A producer that finds it full runs the item itself, so a full queue slows the producer instead of failing.
 
@@ -157,7 +157,7 @@ SchedulerProfiler.StopLive();
 - `StarEcs.Scheduling/ParallelLoops.cs`: `Scheduler` loop methods and the `IndexLoop`, `ArrayLoop`, `EnumerableLoop` jobs.
 - `StarEcs.Scheduling/SchedulerEngine.cs`: `SchedulerEngine`: worker creation, `PublishRange`, `ExecuteStealable`, `DonateTail`.
 - `StarEcs.Scheduling/SchedulerWorker.cs`: `SchedulerWorker`: the worker loop. `SchedulerPrimitives.cs`: `SchedulerWorkItem`, `WorkerIdleBackoff`.
-- `StarEcs.Scheduling/DirectMailbox.cs`: `DirectMailboxStorage`, `DirectMailboxSlice`, `DirectJobSlot`, `DirectRoundRobinDispatcher`.
+- `StarEcs.Scheduling/DirectMailbox.cs`: `DirectMailboxes`, `DirectMailboxSlice`, `DirectJobSlot`.
 - `StarEcs.Scheduling/BoundedQueue.cs`: `BoundedQueue<T>`. `SlotPool.cs`: `SlotPool<T>`.
 - `StarEcs.Scheduling/JobState.cs`: `JobState`, `JobRecord`, `JobFailure`. `JobTypes.cs`: `JobTypeInfo`, `JobTypes`, `JobType<TJob>`. `JobHandle.cs`: `JobHandle`. `JobGroup.cs`: `JobGroup`.
 - `StarEcs.Scheduling/CompletionWaiter.cs`: `CompletionWaiter`.

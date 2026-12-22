@@ -9,12 +9,9 @@ internal sealed unsafe class SchedulerEngine : IDisposable
 
     private readonly BoundedQueue<SchedulerWorkItem>? _concurrentJobs;
     private readonly SchedulerWorker[] _concurrentWakeWorkers;
-    private readonly DirectRoundRobinDispatcher? _directDispatcher;
-    private readonly DirectMailboxStorage? _directStorage;
-    private readonly SchedulerThreadingMode _mode;
+    private readonly DirectMailboxes? _directMailboxes;
     private readonly int _producerThreadId;
     private readonly SchedulerWorker[] _workers;
-    private int _disposeState;
     private bool _mainAffinityApplied;
     private int _nextConcurrentWakeWorker = -1;
     private int _stealRequested;
@@ -25,7 +22,6 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     {
         var singleThreaded = mode == SchedulerThreadingMode.SingleThreaded;
         var workerCount = singleThreaded ? 0 : Environment.ProcessorCount;
-        _mode = mode;
         _producerThreadId = Environment.CurrentManagedThreadId;
         var affinityPlan = singleThreaded ? null : SchedulerAffinityDetector.DetectPlan();
         DirectWorkerCount = singleThreaded ? 0 : GetDirectWorkerCount(workerCount, affinityPlan);
@@ -33,8 +29,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
             ? Math.Min(workerCount - DirectWorkerCount, target.LogicalProcessorCount)
             : 0;
         _concurrentJobs = singleThreaded ? null : new BoundedQueue<SchedulerWorkItem>(ConcurrentQueueCapacity);
-        _directStorage = DirectWorkerCount == 0 ? null : new DirectMailboxStorage(DirectWorkerCount);
-        _directDispatcher = _directStorage is null ? null : new DirectRoundRobinDispatcher(_directStorage);
+        _directMailboxes = DirectWorkerCount == 0 ? null : new DirectMailboxes(DirectWorkerCount);
 
         _workers = new SchedulerWorker[DirectWorkerCount + ConcurrentOnlyWorkerCount];
         var createdWorkerCount = 0;
@@ -44,7 +39,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         {
             for (var workerIndex = 0; workerIndex < DirectWorkerCount; workerIndex++)
             {
-                _workers[workerIndex] = new(this, workerIndex, hasDirectQueue: true, _directStorage!.GetWorkerSlice(workerIndex),
+                _workers[workerIndex] = new(this, workerIndex, hasDirectQueue: true, _directMailboxes!.GetWorkerSlice(workerIndex),
                     SelectWorkerAffinity(affinityPlan?.DirectWorkerTarget, workerIndex));
                 createdWorkerCount++;
             }
@@ -113,8 +108,8 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         var largerRangeCount = rangeLength % rangeCount;
         var firstEnd = start + rangeSize + (largerRangeCount > 0 ? 1 : 0);
         var useDirectQueues = Environment.CurrentManagedThreadId == _producerThreadId;
-        if (useDirectQueues && _directDispatcher is { } dispatcher)
-            job.RecordDirectRanges(dispatcher.NextPosition, Math.Min(rangeCount - 1, DirectWorkerCount));
+        if (useDirectQueues && _directMailboxes is { } mailboxes)
+            job.RecordDirectRanges(mailboxes.NextPosition, Math.Min(rangeCount - 1, DirectWorkerCount));
 
         var nextStart = firstEnd;
         for (var rangeIndex = 1; rangeIndex < rangeCount; rangeIndex++)
@@ -136,18 +131,17 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     /// </summary>
     internal void RunUnstartedDirectRanges(JobState job, int firstPosition, int count)
     {
-        if (count == 0 || _directDispatcher is not { } dispatcher || Environment.CurrentManagedThreadId != _producerThreadId) return;
+        if (count == 0 || _directMailboxes is not { } mailboxes || Environment.CurrentManagedThreadId != _producerThreadId) return;
         var context = unchecked((nint)job.Id);
         for (var offset = 0; offset < count; offset++)
-            if (dispatcher.SlotAt(firstPosition, offset)->TryClaim(context, out var item)) Execute(item);
+            if (mailboxes.SlotAt(firstPosition, offset)->TryClaim(context, out var item)) Execute(item);
     }
 
-    public void Dispose()
-    {
-        EnsureProducerThreadForDirect();
-        if (Interlocked.Exchange(ref _disposeState, 1) != 0) return;
-        ShutdownWorkers(_workers.Length, _workers.Length, drainConcurrent: true);
-    }
+    /// <summary>
+    /// Stops the workers and restores the creating thread's affinity. The owner calls it once, on the creating thread; <see cref="Scheduler.Dispose"/> has
+    /// checked both.
+    /// </summary>
+    public void Dispose() => ShutdownWorkers(_workers.Length, _workers.Length, drainConcurrent: true);
 
     private void ShutdownWorkers(int startedWorkerCount, int createdWorkerCount, bool drainConcurrent)
     {
@@ -158,7 +152,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
                 while (TryExecuteConcurrent()) { }
             for (var workerIndex = 0; workerIndex < startedWorkerCount; workerIndex++) _workers[workerIndex].Join();
             for (var workerIndex = 0; workerIndex < createdWorkerCount; workerIndex++) _workers[workerIndex].Dispose();
-            _directStorage?.Dispose();
+            _directMailboxes?.Dispose();
         }
         finally
         {
@@ -280,7 +274,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     /// </summary>
     private void SchedulePublishedRange(SchedulerWorkItem item, int rangeIndex, bool useDirectQueues)
     {
-        if (useDirectQueues && rangeIndex < DirectWorkerCount && _directDispatcher!.TryEnqueue(item, out var directWorkerIndex))
+        if (useDirectQueues && rangeIndex < DirectWorkerCount && _directMailboxes!.TryEnqueue(item, out var directWorkerIndex))
         {
             _workers[directWorkerIndex].SignalIfWaiting();
             return;
@@ -319,19 +313,10 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         workers[(int)(next % (uint)workers.Length)].SignalIfWaiting();
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void EnsureProducerThreadForDirect()
-    {
-        if (_mode == SchedulerThreadingMode.MultiThreaded && Environment.CurrentManagedThreadId != _producerThreadId) ThrowWrongProducerThread();
-    }
-
     private void RestoreMainThreadAffinity()
     {
         if (!_mainAffinityApplied) return;
         SchedulerAffinity.RestoreCurrentThread(_previousMainAffinity);
         _mainAffinityApplied = false;
     }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowWrongProducerThread() => throw new InvalidOperationException("Direct scheduling is single-producer; use only the scheduler's creating thread.");
 }

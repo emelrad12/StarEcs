@@ -433,5 +433,11 @@ internal static class QueryArchetypes<TJob>
         ? id
         : throw new InvalidOperationException($"Query {query} names archetype {archetype}, which is not in the StarEcs schema. List its assembly in EcsSettings.Assemblies."))]);
 
-    private static int[] Resolve(Func<RuntimeSchema, int[]> resolve) => SchemaCache<int[]>.Get(ref _cache, ProgramState.Schema, resolve);
+    private static int[] Resolve(Func<RuntimeSchema, int[]> resolve)
+    {
+        var schema = ProgramState.Schema;
+        var ids = resolve(schema);
+        Volatile.Write(ref _cache, new(schema, ids));
+        return ids;
+    }
 }
