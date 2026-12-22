@@ -197,7 +197,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     private static readonly Lock Sync = new();
     private static bool _active;
     private static JobGroup? _jobs;
-    private static bool _disposing;
     private static MutationBuffer<TWorld>? _defaultBuffer;
     private static HashSet<MutationBuffer<TWorld>>? _explicitBuffers;
     private static ArchetypeStorage<TWorld>[]? _archetypes;
@@ -212,7 +211,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     [ThreadStatic]
     private static long t_pendingIdLimit;
 
-    private static Dictionary<long, PendingResult>? _pendingResults;
+    private static Dictionary<long, Entity<TWorld>>? _pendingResults;
     private static int _worldId;
 
     internal static JobGroup Jobs
@@ -239,7 +238,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             _worldId = worldId;
             _jobs = Scheduler.CreateJobGroup();
             _defaultBuffer = null;
-            _disposing = false;
             _explicitBuffers = null;
             _pendingResults = null;
             Volatile.Write(ref _active, true);
@@ -275,7 +273,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     {
         lock (Sync)
         {
-            _disposing = true;
+            Volatile.Write(ref _active, false);
             _defaultBuffer?.InvalidateForWorldDisposal();
             foreach (var buffer in _explicitBuffers ?? []) buffer.InvalidateForWorldDisposal();
             foreach (var archetype in _archetypes!) archetype.Clear();
@@ -287,8 +285,6 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
             _archetypes = null;
             _pendingResults = null;
             _jobs = null;
-            Volatile.Write(ref _active, false);
-            _disposing = false;
             ProgramState.WorldDisposed();
         }
     }
@@ -351,16 +347,16 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     }
 
     /// <summary>Makes a replay's tracked spawns resolvable through their <see cref="PendingEntity{TWorld, TArchetype}"/> receipts.</summary>
-    internal static void PublishPending(List<PendingPublication> publications)
+    internal static void PublishPending(List<(long PendingId, Entity<TWorld> Entity)> publications)
     {
         lock (Sync)
         {
             _pendingResults ??= [];
-            foreach (var publication in publications) _pendingResults.Add(publication.PendingId, publication.Result);
+            foreach (var publication in publications) _pendingResults.Add(publication.PendingId, publication.Entity);
         }
     }
 
-    internal static PendingResult ResolvePending(long pendingId, int archetypeId)
+    internal static Entity<TWorld> ResolvePending(long pendingId, int archetypeId)
     {
         lock (Sync)
         {
@@ -382,7 +378,7 @@ internal static class WorldState<TWorld> where TWorld : struct, IWorld
     /// <summary>The check of the paths that report no job failure: disposal, replay's storage lookups and buffered recording. The throw stays out of line.</summary>
     private static void ThrowIfNotActive()
     {
-        if (!Volatile.Read(ref _active) || Volatile.Read(ref _disposing)) ThrowNotActive();
+        if (!Volatile.Read(ref _active)) ThrowNotActive();
     }
 
     private static void ThrowIfBuffersNotEmptyCore()

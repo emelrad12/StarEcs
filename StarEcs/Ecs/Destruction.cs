@@ -37,9 +37,6 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
 {
     private static readonly Queue<Entity<TWorld>> Pending = new();
 
-    // Every entity queued or destroyed by the running operation, so each is queued once and the entity being destroyed cannot queue itself (C7).
-    private static readonly HashSet<Entity<TWorld>> Seen = [];
-
     /// <summary>Destroys a live entity with its destructors and the destroys they queue. The caller checks liveness and the guard.</summary>
     internal static void Destroy(ArchetypeStorage<TWorld> storage, int slot, uint generation)
     {
@@ -60,7 +57,6 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
     internal static void End()
     {
         Pending.Clear();
-        Seen.Clear();
         WorldGuard<TWorld>.Exit();
     }
 
@@ -95,7 +91,6 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
     /// <summary>Runs a live entity's destructors without freeing it, for a caller that frees it next. Exceptions propagate.</summary>
     internal static void RunDestructors(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
-        Seen.Add(entity);
         var context = new DestroyContext<TWorld>(valid: true);
         foreach (var destructor in storage.Destructors) destructor.Invoke(entity, context);
     }
@@ -114,10 +109,13 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
         }
     }
 
-    /// <summary>Queues a destroy for a running destructor. A dead entity, or one already queued or destroyed by this operation, is ignored (C7).</summary>
+    /// <summary>
+    /// Queues a destroy for a running destructor. A dead entity is ignored. One queued twice, or queued while it is being destroyed, is dead when
+    /// <see cref="Drain"/> reaches it again, so it is destroyed once.
+    /// </summary>
     internal static void Queue(Entity<TWorld> entity)
     {
-        if (entity.Generation != 0 && WorldState<TWorld>.GetStorage(entity.ArchetypeId).IsAlive(entity.Slot, entity.Generation) && Seen.Add(entity))
+        if (entity.Generation != 0 && WorldState<TWorld>.GetStorage(entity.ArchetypeId).IsAlive(entity.Slot, entity.Generation))
             Pending.Enqueue(entity);
     }
 }

@@ -104,13 +104,13 @@ public readonly ref struct ReadOnlyEntity<TWorld, TArchetype> where TWorld : str
 /// </summary>
 public readonly ref struct ValidationContext
 {
-    private readonly List<SpawnValidationFailure>? _failures;
+    private readonly ref List<SpawnValidationFailure>? _failures;
     private readonly Type? _archetype;
     private readonly Type? _owner;
 
-    internal ValidationContext(List<SpawnValidationFailure> failures, Type archetype, Type owner)
+    internal ValidationContext(ref List<SpawnValidationFailure>? failures, Type archetype, Type owner)
     {
-        _failures = failures;
+        _failures = ref failures;
         _archetype = archetype;
         _owner = owner;
     }
@@ -119,8 +119,8 @@ public readonly ref struct ValidationContext
     public void Fail(string message)
     {
         ArgumentNullException.ThrowIfNull(message);
-        if (_failures is null) throw new InvalidOperationException("A default ValidationContext cannot report failures. Use the context a validator receives.");
-        _failures.Add(new SpawnValidationFailure(_archetype!, _owner!, message));
+        if (_archetype is null) throw new InvalidOperationException("A default ValidationContext cannot report failures. Use the context a validator receives.");
+        (_failures ??= []).Add(new SpawnValidationFailure(_archetype, _owner!, message));
     }
 }
 
@@ -143,7 +143,7 @@ public sealed class SpawnValidationException : InvalidOperationException
 /// <summary>Calls one validator for one archetype in one world. Archetype storage keeps one per validator, as it does for destructors.</summary>
 internal abstract class SpawnValidatorInvoker<TWorld> where TWorld : struct, IWorld
 {
-    internal abstract void Invoke(Entity<TWorld> entity, List<SpawnValidationFailure> failures);
+    internal abstract void Invoke(Entity<TWorld> entity, ref List<SpawnValidationFailure>? failures);
 }
 
 /// <summary>Calls one <c>OnSpawned</c> hook for one archetype in one world.</summary>
@@ -158,9 +158,9 @@ internal sealed class ComponentValidatorInvoker<TWorld, TArchetype, TComponent> 
     where TComponent : struct, IComponentValidator<TComponent>
 {
     // The stored element is passed by reference, so the component is neither copied nor boxed.
-    internal override void Invoke(Entity<TWorld> entity, List<SpawnValidationFailure> failures) =>
+    internal override void Invoke(Entity<TWorld> entity, ref List<SpawnValidationFailure>? failures) =>
         TComponent.Validate(in ComponentArray<TWorld, TArchetype, TComponent>.Items[entity.Slot], new ReadOnlyEntity<TWorld>(entity),
-            new ValidationContext(failures, typeof(TArchetype), typeof(TComponent)));
+            new ValidationContext(ref failures, typeof(TArchetype), typeof(TComponent)));
 }
 
 internal sealed class ColumnarValidatorInvoker<TWorld, TArchetype, TComponent, TReadOnlyRef> : SpawnValidatorInvoker<TWorld>
@@ -169,17 +169,17 @@ internal sealed class ColumnarValidatorInvoker<TWorld, TArchetype, TComponent, T
     where TComponent : struct, IColumnarValidator<TReadOnlyRef>
     where TReadOnlyRef : IColumnarReadOnlyRef<TReadOnlyRef>, allows ref struct
 {
-    internal override void Invoke(Entity<TWorld> entity, List<SpawnValidationFailure> failures) =>
+    internal override void Invoke(Entity<TWorld> entity, ref List<SpawnValidationFailure>? failures) =>
         TComponent.Validate(TReadOnlyRef.Create(new ColumnSlot(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1)), new ReadOnlyEntity<TWorld>(entity),
-            new ValidationContext(failures, typeof(TArchetype), typeof(TComponent)));
+            new ValidationContext(ref failures, typeof(TArchetype), typeof(TComponent)));
 }
 
 internal sealed class ArchetypeValidatorInvoker<TWorld, TArchetype> : SpawnValidatorInvoker<TWorld>
     where TWorld : struct, IWorld
     where TArchetype : struct, IArchetype, IArchetypeValidator<TArchetype>
 {
-    internal override void Invoke(Entity<TWorld> entity, List<SpawnValidationFailure> failures) =>
-        TArchetype.Validate(new ReadOnlyEntity<TWorld, TArchetype>(new(entity.Slot, entity.Generation)), new ValidationContext(failures, typeof(TArchetype), typeof(TArchetype)));
+    internal override void Invoke(Entity<TWorld> entity, ref List<SpawnValidationFailure>? failures) =>
+        TArchetype.Validate(new ReadOnlyEntity<TWorld, TArchetype>(new(entity.Slot, entity.Generation)), new ValidationContext(ref failures, typeof(TArchetype), typeof(TArchetype)));
 }
 
 internal sealed class ComponentSpawnedInvoker<TWorld, TArchetype, TComponent> : SpawnedInvoker<TWorld>
@@ -207,39 +207,24 @@ internal sealed class ArchetypeSpawnedInvoker<TWorld, TArchetype> : SpawnedInvok
     internal override void Invoke(Entity<TWorld> entity) => TArchetype.OnSpawned(new Entity<TWorld, TArchetype>(entity.Slot, entity.Generation));
 }
 
-/// <summary>Runs an entity's spawn hooks under the world's guard, for a direct commit and a replay alike.</summary>
+/// <summary>Runs an entity's spawn hooks, for a direct commit and a replay alike. The caller holds the world's guard.</summary>
 internal static class SpawnHooks<TWorld> where TWorld : struct, IWorld
 {
-    // Reused by every commit on the thread. A validator cannot commit in its own world, but it may in another, so each run keeps only what it added.
-    [ThreadStatic]
-    private static List<SpawnValidationFailure>? t_failures;
-
     /// <summary>
     /// Runs every validator of the vacant entity and returns the failures they reported, or null when there were none. A validator that throws propagates,
     /// and nothing is undone.
     /// </summary>
-    internal static SpawnValidationFailure[]? Validate(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
+    internal static List<SpawnValidationFailure>? Validate(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
-        var failures = t_failures ??= [];
-        var start = failures.Count;
-        var entered = WorldGuard<TWorld>.IsEntered;
-        WorldGuard<TWorld>.Enter();
-        foreach (var validator in storage.Validators) validator.Invoke(entity, failures);
-        if (!entered) WorldGuard<TWorld>.Exit();
-
-        if (failures.Count == start) return null;
-        var reported = failures.GetRange(start, failures.Count - start).ToArray();
-        failures.RemoveRange(start, failures.Count - start);
-        return reported;
+        List<SpawnValidationFailure>? failures = null;
+        foreach (var validator in storage.Validators) validator.Invoke(entity, ref failures);
+        return failures;
     }
 
     /// <summary>Runs every <c>OnSpawned</c> hook of the live entity. An exception propagates, and the guard stays up.</summary>
     internal static void RunSpawned(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
-        var entered = WorldGuard<TWorld>.IsEntered;
-        WorldGuard<TWorld>.Enter();
         foreach (var hook in storage.Spawned) hook.Invoke(entity);
-        if (!entered) WorldGuard<TWorld>.Exit();
     }
 }
 

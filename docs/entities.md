@@ -171,7 +171,7 @@ void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) wh
 
 - `Destroy<TEntity>(in TEntity)` queues a destroy of a handle bound to the world. A plain `Entity` is narrowed first with `As<TWorld>()`, which yields none for none.
 - Queued entities are destroyed first in, first out, before the operation that ran the destructor returns (`Destruction<TWorld>.Drain`). There is no recursion.
-- Queuing a dead entity, an entity already queued or destroyed by this operation, or the entity being destroyed does nothing. A `Seen` set makes each entity queue once.
+- Queuing a dead entity, an entity already queued or destroyed by this operation, or the entity being destroyed does nothing. An entity queued more than once is destroyed the first time the queue reaches it and skipped after that.
 - A default context throws. Only the context a destructor receives can queue.
 
 A destructor may read and write live entities, queue destroys and record into mutation buffers. It may not reserve, commit, destroy or replay directly in its own world, or dispose that world. Those calls throw `InvalidOperationException` through the world's guard, `WorldGuard<TWorld>`, because the world is mid-change. Other worlds are unaffected.
@@ -276,7 +276,7 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 ## Code map
 
 - `StarEcs/Ecs/IEntity.cs`: `IEntity`, `IEntity<TWorld>`, `EntityHandle`.
-- `StarEcs/Ecs/Entity.cs`: `Entity`, `Entity<TWorld>`, `Entity<TWorld, TArchetype>`, `EntityStorage<TWorld, TArchetype>`.
+- `StarEcs/Ecs/Entity.cs`: `Entity`, `Entity<TWorld>`, `Entity<TWorld, TArchetype>`.
 - `StarEcs/Ecs/Ecs.cs`: `Ecs` static API (spawn, destroy, buffered forms, `CreateBuffer`), world disposal failures.
 - `StarEcs/Ecs/SpawnReservation.cs`: `SpawnReservation<TWorld, TArchetype>`, reserve and commit.
 - `StarEcs/Ecs/BufferedSpawn.cs`: `BufferedSpawn<TWorld, TArchetype>` and value staging.

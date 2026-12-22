@@ -8,8 +8,6 @@ internal static class WorldGuard<TWorld> where TWorld : struct, IWorld
 {
     private static bool _entered;
 
-    internal static bool IsEntered => _entered;
-
     internal static void Enter() => _entered = true;
 
     internal static void Exit() => _entered = false;
