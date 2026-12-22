@@ -26,7 +26,7 @@ public interface IEntity
     ref TComponent Get<TComponent>() where TComponent : struct;
 
     /// <summary>
-    /// Writes <paramref name="value"/> as the entity's whole <typeparamref name="TComponent"/>, for every component layout (columnar components spec D14, C7).
+    /// Writes <paramref name="value"/> as the entity's whole <typeparamref name="TComponent"/>, for every component layout.
     /// It is checked as <see cref="Get{TComponent}"/> is on each handle.
     /// </summary>
     void Set<TComponent>(in TComponent value) where TComponent : struct;

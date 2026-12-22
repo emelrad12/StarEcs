@@ -267,9 +267,9 @@ internal sealed class RuntimeSchema
         typeof(IArchetype).IsAssignableFrom(type) ? "Archetype" : type.IsDefined(typeof(ComponentGroupAttribute), false) ? "Group" : IsTag(type) ? "Tag" : "Component";
 
     /// <summary>
-    /// The A4 roles, as amended by the columnar components spec (D15, C9): a type carries exactly one role marker, <see cref="IArchetype"/>,
-    /// <see cref="ComponentAttribute"/>, <see cref="ComponentGroupAttribute"/> or <see cref="TagAttribute"/>. [PartOf] only declares membership, so it needs
-    /// a component, group or tag marker beside it. Only archetypes and groups declare contents.
+    /// The role rules: a type carries exactly one role marker, <see cref="IArchetype"/>, <see cref="ComponentAttribute"/>,
+    /// <see cref="ComponentGroupAttribute"/> or <see cref="TagAttribute"/>. [PartOf] only declares membership, so it needs a component, group or tag marker
+    /// beside it. Only archetypes and groups declare contents.
     /// </summary>
     private static string? GetRoleViolation(Type type)
     {

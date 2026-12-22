@@ -50,7 +50,7 @@ internal static class TestPrimitives
         AreNear(normal, hit.Normal, normalTolerance, "normal");
         if (a.Kind != PrimitiveKind.Box || b.Kind != PrimitiveKind.Box)
         {
-            // Within the tolerance of touching, never inside (physics spec O2).
+            // Within the tolerance of touching, never inside.
             float gap = PrimitiveMath.Measure(a, b.Moved(motion * hit.Time)).Distance;
             Assert.IsTrue(gap >= -1e-4f && gap <= tolerance, $"The gap at the reported time is {gap}.");
         }

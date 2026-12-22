@@ -5,8 +5,8 @@ using static StarEcs.Physics.Tests.TestPrimitives;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>
-/// Distances and swept tests of every primitive pair against hand-computed cases: separated, touching, overlapping, grazing and moving apart (physics spec
-/// C7, O2, criterion 4). <c>b</c> moves while <c>a</c> rests, and normals point from <c>a</c> toward <c>b</c>.
+/// Distances and swept tests of every primitive pair against hand-computed cases: separated, touching, overlapping, grazing and moving apart. <c>b</c> moves
+/// while <c>a</c> rests, and normals point from <c>a</c> toward <c>b</c>.
 /// </summary>
 [TestClass]
 public partial class PrimitiveMathTest

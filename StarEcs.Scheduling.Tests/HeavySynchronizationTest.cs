@@ -4,7 +4,7 @@ using StarEcs.TestSupport;
 namespace StarEcs.Scheduling.Tests;
 
 /// <summary>
-/// Enforces the ban on heavy synchronization (lock-free job completion spec C12) by reading the IL of every method in the scheduling assembly with
+/// Enforces the ban on heavy synchronization by reading the IL of every method in the scheduling assembly with
 /// <see cref="ILUseScanner"/>: no method may
 /// call into, construct or load a member of a banned type, and no field or local may have one. A <c>lock</c> statement compiles to <see cref="Monitor"/> or
 /// <see cref="Lock"/> calls, so it is caught too.

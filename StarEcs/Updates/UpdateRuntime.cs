@@ -101,10 +101,9 @@ public sealed class UpdateRuntime : IDisposable
                     .Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
 
     /// <summary>
-    /// Runs one tick of a registered profile and returns once it has finished (update runtime tick spec D2). The calling thread runs update methods itself;
-    /// methods ready at the same time as one it runs go to the scheduler's workers, and the calling thread runs queued work while it waits (worker-only
-    /// threading spec C5). If any method throws, methods already running finish, the rest are skipped, this throws an <see cref="AggregateException"/>
-    /// holding every failure, and the runtime refuses later ticks (D3).
+    /// Runs one tick of a registered profile and returns once it has finished. The calling thread runs update methods itself; methods ready at the same
+    /// time as one it runs go to the scheduler's workers, and the calling thread runs queued work while it waits. If any method throws, methods already
+    /// running finish, the rest are skipped, this throws an <see cref="AggregateException"/> holding every failure, and the runtime refuses later ticks.
     /// </summary>
     public void RunTick(UpdatesRules rules, UpdateContext context)
     {

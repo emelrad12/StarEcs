@@ -11,10 +11,10 @@ using BenchmarkDotNet.Running;
 namespace StarEcs.Benchmarks;
 
 /// <summary>
-/// Columnar components against the other ways to store the same body (columnar components spec, performance acceptance, D16): one columnar component, one
-/// component per field, one struct-layout component, and raw placed arrays with no ECS. Each integrate adds velocity times a step to position for 100,000
-/// entities, single-threaded, touching 7.2 MB of logical data (read X/Y/Z, read VX/VY/VZ, write X/Y/Z) over a 4.8 MB working set. Setup checks every
-/// integrate gives the same positions. Report-only: nothing here is a pass or fail threshold.
+/// Columnar components against the other ways to store the same body: one columnar component, one component per field, one struct-layout component, and
+/// raw placed arrays with no ECS. Each integrate adds velocity times a step to position for 100,000 entities, single-threaded, touching 7.2 MB of logical
+/// data (read X/Y/Z, read VX/VY/VZ, write X/Y/Z) over a 4.8 MB working set. Setup checks every integrate gives the same positions. Report-only: nothing
+/// here is a pass or fail threshold.
 /// </summary>
 [Config(typeof(ColumnarBenchConfig))]
 public class ColumnarBenchmarks

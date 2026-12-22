@@ -10,8 +10,8 @@ public partial class GeneratedQueryTest
 {
     /// <summary>
     /// A query's weight is its whole single-threaded runtime, which sets how it is cut up; the calling thread runs one range before the query method returns,
-    /// so a query left with one range has finished by then (runtime weight hints spec D1, C3, C5). The holding queries let the calling thread's own range
-    /// through, so they hold only the ranges other threads run.
+    /// so a query left with one range has finished by then. The holding queries let the calling thread's own range through, so they hold only the ranges
+    /// other threads run.
     /// </summary>
     [TestClass]
     public partial class Weight

@@ -9,7 +9,7 @@ namespace StarEcs.Tests.Ecs;
 /// <summary>
 /// Compiles schema declarations into assemblies loaded in their own context, so a runtime schema test sees only the declarations it compiled. Each source
 /// becomes one assembly that references the earlier ones, and every source starts with <c>using StarEcs;</c>. The StarEcs generator runs on each, as it does
-/// in a real build, so a columnar component gets its views (columnar components spec D3).
+/// in a real build, so a columnar component gets its views.
 /// </summary>
 internal static class SchemaAssemblies
 {

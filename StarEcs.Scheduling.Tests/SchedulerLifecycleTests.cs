@@ -80,7 +80,7 @@ public sealed class SchedulerLifecycleTests
         public void ExecuteRange(int start, int end) { }
     }
 
-    /// <summary>Holds every range a worker runs until released; the scheduling thread's own range (runtime weight hints spec C5) passes.</summary>
+    /// <summary>Holds every range a worker runs until released; the scheduling thread's own range passes.</summary>
     private readonly record struct BlockingJob(ManualResetEventSlim Started, ManualResetEventSlim Release, int Owner) : IRangeJob
     {
         public void ExecuteRange(int start, int end)

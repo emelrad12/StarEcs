@@ -105,9 +105,9 @@ internal unsafe struct DirectMailboxSlice
 }
 
 /// <summary>
-/// One mailbox slot. Only the producer thread publishes (<see cref="SchedulerEngine"/> sends to mailboxes only from it), and the slot's worker or that producer
-/// takes the item by swapping its context, the job's id, back to zero (runtime weight hints spec C5). A job puts at most one range in a slot, so a context
-/// names one publication and a stale claim cannot take a later one.
+/// One mailbox slot. Only the producer thread publishes (<see cref="SchedulerEngine"/> sends to mailboxes only from it), and the slot's worker or that
+/// producer takes the item by swapping its context, the job's id, back to zero. A job puts at most one range in a slot, so a context names one publication
+/// and a stale claim cannot take a later one.
 /// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 40)]
 internal unsafe struct DirectJobSlot

@@ -7,7 +7,7 @@ namespace StarEcs.Physics.Tests;
 public partial class PrimitiveMathTest
 {
     /// <summary>
-    /// A point on a 100 km path, a 1,000 km/s particle over a 100 ms tick, against a 10 m body (physics spec D15, criterion 6): conservative advancement
+    /// A point on a 100 km path, a 1,000 km/s particle over a 100 ms tick, against a 10 m body: conservative advancement
     /// must neither miss the body nor report a hit for a path that passes it, within its 32 steps.
     /// </summary>
     [TestClass]

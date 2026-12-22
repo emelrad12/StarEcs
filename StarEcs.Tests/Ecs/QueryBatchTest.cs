@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>The piece of a batch a vectorized callback receives: its mask, place and lane masks (batched queries spec C5, D9).</summary>
+/// <summary>The piece of a batch a vectorized callback receives: its mask, place and lane masks.</summary>
 public class QueryBatchTest
 {
     [TestClass]

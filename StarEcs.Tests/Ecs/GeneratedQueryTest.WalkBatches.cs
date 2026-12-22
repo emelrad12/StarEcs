@@ -3,8 +3,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// The walk a vectorized query calls per range (batched queries spec C3, C4): the same aligned 256-slot blocks as <see cref="GeneratedQuery.WalkSlots"/>, split
-/// into pieces of the query's vector size. Each piece with a match is delivered once, in ascending order, with its own mask; empty pieces are skipped.
+/// The walk a vectorized query calls per range: the same aligned 256-slot blocks as <see cref="GeneratedQuery.WalkSlots"/>, split into pieces of the
+/// query's vector size. Each piece with a match is delivered once, in ascending order, with its own mask; empty pieces are skipped.
 /// </summary>
 public partial class GeneratedQueryTest
 {

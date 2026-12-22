@@ -17,7 +17,7 @@ internal static class StarEcsSymbols
 
     internal static bool IsVectorizedQueryAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "VectorizedQueryAttribute");
 
-    /// <summary>Whether the attribute declares a query: <c>[Query]</c> or <c>[VectorizedQuery]</c> (runtime weight hints spec D8).</summary>
+    /// <summary>Whether the attribute declares a query: <c>[Query]</c> or <c>[VectorizedQuery]</c>.</summary>
     internal static bool IsAnyQueryAttribute(AttributeData attribute) => IsQueryAttribute(attribute) || IsVectorizedQueryAttribute(attribute);
 
     internal static bool IsPartOfAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "PartOfAttribute");
@@ -28,11 +28,11 @@ internal static class StarEcsSymbols
     /// <summary>Whether the type is marked <c>[Tag]</c>. A tag is never a component.</summary>
     internal static bool IsTag(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "TagAttribute"));
 
-    /// <summary>Whether the type is marked <c>[Component]</c>, the one component role marker (columnar components spec D15).</summary>
+    /// <summary>Whether the type is marked <c>[Component]</c>, the one component role marker.</summary>
     internal static bool IsComponent(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "ComponentAttribute"));
 
     /// <summary>
-    /// Whether the type is a columnar component: marked <c>[Component(Layout = ComponentLayout.Columns)]</c> (columnar components spec D1). The enum's
+    /// Whether the type is a columnar component: marked <c>[Component(Layout = ComponentLayout.Columns)]</c>. The enum's
     /// <c>Columns</c> member is 1.
     /// </summary>
     internal static bool IsColumnar(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "ComponentAttribute") &&
@@ -40,8 +40,8 @@ internal static class StarEcsSymbols
 
     /// <summary>
     /// The columnar component and view name when the type is one of a columnar component's generated views: <c>Ref</c>, <c>ReadOnlyRef</c>, <c>Columns</c> or
-    /// <c>ReadOnlyColumns</c> (columnar components spec C3, C4). The generator reads queries without its own output, so there the view is an error type nested
-    /// in the component; the analyzer sees the generated ref struct.
+    /// <c>ReadOnlyColumns</c>. The generator reads queries without its own output, so there the view is an error type nested in the component; the analyzer
+    /// sees the generated ref struct.
     /// </summary>
     internal static (INamedTypeSymbol Component, string Name)? GetColumnarView(ITypeSymbol type) =>
         type is INamedTypeSymbol { Name: "Ref" or "ReadOnlyRef" or "Columns" or "ReadOnlyColumns", Arity: 0, ContainingType: { } component } view &&
@@ -98,10 +98,10 @@ internal static class StarEcsSymbols
     internal static bool IsEntityHandle(ITypeSymbol type) => type is INamedTypeSymbol { Arity: <= 2 } handle &&
         (IsStarEcsType(handle, "Entity", handle.Arity) || IsStarEcsType(handle, "IEntity", 0) || IsStarEcsType(handle, "SpawnReservation", 2));
 
-    /// <summary>Whether the type is <c>QueryBatch</c>, <c>QueryBatch&lt;TWorld&gt;</c> or <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> (batched queries spec D14).</summary>
+    /// <summary>Whether the type is <c>QueryBatch</c>, <c>QueryBatch&lt;TWorld&gt;</c> or <c>QueryBatch&lt;TWorld, TArchetype&gt;</c>.</summary>
     internal static bool IsQueryBatch(ITypeSymbol type) => type is INamedTypeSymbol { Arity: <= 2 } batch && IsStarEcsType(batch, "QueryBatch", batch.Arity);
 
-    /// <summary>Whether the type is <c>System.Span&lt;T&gt;</c> or <c>System.ReadOnlySpan&lt;T&gt;</c>, a vectorized query's component (batched queries spec C1).</summary>
+    /// <summary>Whether the type is <c>System.Span&lt;T&gt;</c> or <c>System.ReadOnlySpan&lt;T&gt;</c>, a vectorized query's component.</summary>
     internal static bool IsSpan(ITypeSymbol type) => type is INamedTypeSymbol { Name: "Span" or "ReadOnlySpan", Arity: 1, ContainingType: null } span &&
         span.ContainingNamespace.ToDisplayString() == "System";
 

@@ -3,7 +3,7 @@ using System.Reflection;
 namespace StarEcs.TestSupport;
 
 /// <summary>
-/// The APIs that run work on threads other than StarEcs scheduler threads, for the guards of worker-only threading spec C8: the .NET thread pool,
+/// The APIs that run work on threads other than StarEcs scheduler threads, which the guards on worker-only threading ban: the .NET thread pool,
 /// <see cref="Parallel"/>, starting tasks, timers, and constructing threads.
 /// </summary>
 public static class ThreadUseRules

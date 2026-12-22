@@ -6,9 +6,9 @@ using StarEcs.SchemaFixtures.Mod;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// The behaviors every handle shares (unified entity handles spec U2). Each test reaches the typed, the world and the plain form of one entity through the
-/// same helper, generic over <see cref="IEntity"/>, so the three forms are shown to answer alike through one constrained call. The typed handle's
-/// <c>Get</c> is unchecked by design, so the none and missing-component cases of <c>Get</c> cover the two runtime-checked handles only.
+/// The behaviors every handle shares. Each test reaches the typed, the world and the plain form of one entity through the same helper, generic
+/// over <see cref="IEntity"/>, so the three forms are shown to answer alike through one constrained call. The typed handle's <c>Get</c> is
+/// unchecked by design, so the none and missing-component cases of <c>Get</c> cover the two runtime-checked handles only.
 /// </summary>
 [TestClass]
 public partial class EntityFamilyTest

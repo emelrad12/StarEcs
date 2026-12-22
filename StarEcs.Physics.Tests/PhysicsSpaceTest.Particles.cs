@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Particles against bodies (physics spec C9, criterion 6): finding the hit at any speed, against moving bodies, the response, and the second leg.</summary>
+/// <summary>Particles against bodies: finding the hit at any speed, against moving bodies, the response, and the second leg.</summary>
 public partial class PhysicsSpaceTest
 {
     /// <summary>The contacts of each call of one tick, which <see cref="PhysicsSpace.Contacts"/> holds only until the next call.</summary>
@@ -35,7 +35,7 @@ public partial class PhysicsSpaceTest
             foreach (double seconds in new[] { 0.02, 0.2 })
             foreach (string kind in new[] { "sphere", "capsule", "box", "compound" })
             {
-                // The frame of the test is the particle's start, half a path from the body, so the stop tolerance grows with the path (C11).
+                // The frame of the test is the particle's start, half a path from the body, so the stop tolerance grows with the path.
                 float halfPath = speed * (float)seconds / 2;
                 float margin = 2.5f * MathF.Max(0.01f, 4e-7f * (halfPath + 10));
                 foreach ((float lateral, bool hits) in new[] { (0f, true), (Edge(kind) - margin, true), (Edge(kind) + margin, false) })

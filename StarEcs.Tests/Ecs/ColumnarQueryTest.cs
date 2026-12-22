@@ -5,9 +5,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// Queries pass a columnar component as its views: <c>Ref</c> and <c>ReadOnlyRef</c> per entity, <c>Columns</c> and <c>ReadOnlyColumns</c> per vector piece
-/// (columnar components spec C3–C5). Every ship's <c>ColumnarPlain.Value</c> and <c>Pair.A</c> are its index, and its slot too, as no slot is reused, so the
-/// values a query writes or reads show which entities it reached.
+/// Queries pass a columnar component as its views: <c>Ref</c> and <c>ReadOnlyRef</c> per entity, <c>Columns</c> and <c>ReadOnlyColumns</c> per vector piece.
+/// Every ship's <c>ColumnarPlain.Value</c> and <c>Pair.A</c> are its index, and its slot too, as no slot is reused, so the values a query writes or reads
+/// show which entities it reached.
 /// </summary>
 [TestClass]
 public class ColumnarQueryTest

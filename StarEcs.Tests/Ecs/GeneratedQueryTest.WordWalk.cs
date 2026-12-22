@@ -7,7 +7,7 @@ using StarEcs.SchemaFixtures.Library;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// Generated queries walk the alive bits word by word instead of reading every slot's generation (entity tags spec C15, P15). Each entity's position X is
+/// Generated queries walk the alive bits word by word instead of reading every slot's generation. Each entity's position X is
 /// unique, so a query that collects X shows exactly which entities it visited, and how often.
 /// </summary>
 public partial class GeneratedQueryTest
@@ -27,7 +27,7 @@ public partial class GeneratedQueryTest
             }
         }
 
-        /// <summary>A per-entity query's ranges may be cut at any slot (runtime weight hints spec C7); heavier weights cut more ranges, mid-word.</summary>
+        /// <summary>A per-entity query's ranges may be cut at any slot; heavier weights cut more ranges, mid-word.</summary>
         [TestMethod]
         [DataRow(JobWeightHint.Small)]
         [DataRow(JobWeightHint.Medium)]
@@ -79,7 +79,7 @@ public partial class GeneratedQueryTest
             CollectionAssert.AreEqual(expected, Visit<CrossRangesWorld>(CollectShipsAndWallsHugeQuery<CrossRangesWorld>));
         }
 
-        /// <summary>Neighbouring ranges share tag words when cut mid-word; tag writes are atomic, so none is lost (runtime weight hints spec C7).</summary>
+        /// <summary>Neighbouring ranges share tag words when cut mid-word; tag writes are atomic, so none is lost.</summary>
         [TestMethod]
         public void Query_RangesCutMidWordWithTagWrites_SetEveryEntitysTag()
         {

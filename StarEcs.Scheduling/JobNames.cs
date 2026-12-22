@@ -2,7 +2,7 @@ using System.Reflection;
 
 namespace StarEcs.Scheduling;
 
-/// <summary>Names a job type in the profiler (scheduler profiler spec D1, P15). The query generator puts it on every generated job.</summary>
+/// <summary>Names a job type in the profiler. The query generator puts it on every generated job.</summary>
 [AttributeUsage(AttributeTargets.Struct, Inherited = false)]
 public sealed class JobNameAttribute(string name) : Attribute
 {

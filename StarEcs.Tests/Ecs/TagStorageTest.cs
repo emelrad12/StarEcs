@@ -8,8 +8,8 @@ namespace StarEcs.Tests.Ecs;
 
 /// <summary>
 /// Each archetype keeps an alive bit array, one bit array per tag and an all-zero array, all with one bit per slot and a word count padded to a multiple
-/// of 4. They grow with the generation array, a destroyed slot's bits are cleared, and they are released with the world (entity tags spec C14, C15, P13,
-/// P16). Each test uses its own world, so the tests run in parallel.
+/// of 4. They grow with the generation array, a destroyed slot's bits are cleared, and they are released with the world. Each test uses its own world, so the
+/// tests run in parallel.
 /// </summary>
 [TestClass]
 public class TagStorageTest

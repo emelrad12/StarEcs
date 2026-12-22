@@ -6,14 +6,13 @@ using System.Runtime.Intrinsics.X86;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// Records what the scheduler's workers do (scheduler profiler spec). Only worker threads have lanes; anything recorded on another thread is dropped (P10).
-/// Live mode keeps a ring per worker that readers poll with a cursor (P4, P6); a capture records whole ticks of one update profile into flat buffers and
-/// fails when one fills (P5, P6, Q1, Q3). The two never run together (P7). With recording off, every recording point costs one read of a static word (P17).
-/// Nothing here locks (lock-free job completion spec D13).
+/// Records what the scheduler's workers do. Only worker threads have lanes; anything recorded on another thread is dropped. Live mode keeps a
+/// ring per worker that readers poll with a cursor; a capture records whole ticks of one update profile into flat buffers and fails when one
+/// fills. The two never run together. With recording off, every recording point costs one read of a static word. Nothing here locks.
 /// </summary>
 public static class SchedulerProfiler
 {
-    /// <summary>A live ring's events per worker: about 2 s at 65k events per second per worker (Q4).</summary>
+    /// <summary>A live ring's events per worker: about 2 s at 65k events per second per worker.</summary>
     internal const int LiveEventsPerWorker = 131_072;
 
     internal const int LiveMarkerCapacity = 16_384;
@@ -47,7 +46,7 @@ public static class SchedulerProfiler
     /// <summary>Whether and how the hot paths record: <see cref="Off"/>, <see cref="Live"/> or <see cref="Capturing"/>.</summary>
     private static int s_session;
 
-    /// <summary>Who owns recording: nobody, live mode or a capture (P7). Claimed with one compare-exchange.</summary>
+    /// <summary>Who owns recording: nobody, live mode or a capture. Claimed with one compare-exchange.</summary>
     private static int s_control;
 
     /// <summary>When the current session began; events and markers older than this were begun in an earlier session and are dropped.</summary>
@@ -115,10 +114,10 @@ public static class SchedulerProfiler
     /// <summary>Times the code until the span is disposed, as a <see cref="ProfileEventKind.Span"/> event when the calling thread is a worker.</summary>
     public static ProfileSpan Span(ProfilerName name) => Span(name, ProfileEventKind.Span);
 
-    /// <summary>Times the code until the span is disposed as an event of <paramref name="kind"/>, when the calling thread is a worker (P13, P16).</summary>
+    /// <summary>Times the code until the span is disposed as an event of <paramref name="kind"/>, when the calling thread is a worker.</summary>
     public static ProfileSpan Span(ProfilerName name, ProfileEventKind kind) => new(Begin(), name.Id, kind);
 
-    /// <summary>Starts live recording (P4). Throws when the scheduler is not running, when live mode is already on or while a capture runs (P7).</summary>
+    /// <summary>Starts live recording. Throws when the scheduler is not running, when live mode is already on or while a capture runs.</summary>
     public static void StartLive()
     {
         var engine = Scheduler.CurrentEngine ?? throw new InvalidOperationException("The scheduler is not initialized.");
@@ -153,14 +152,14 @@ public static class SchedulerProfiler
     }
 
     /// <summary>
-    /// Copies the live events, markers and names newer than <paramref name="since"/> (D3). A cursor from an earlier session, or one ahead of the recording,
+    /// Copies the live events, markers and names newer than <paramref name="since"/>. A cursor from an earlier session, or one ahead of the recording,
     /// reads from the start of the current session. Throws when live mode is not on.
     /// </summary>
     public static ProfileWindow ReadLive(ProfileCursor since) => ReadLive(since, int.MaxValue);
 
     /// <summary>
     /// Copies at most <paramref name="maxTotalEvents"/> newest live events across all worker lanes (split evenly per lane), plus markers and names newer than
-    /// <paramref name="since"/> (D3). Events skipped to stay within the budget count in <see cref="ProfileWindow.LostEvents"/>. Throws when live mode is not on.
+    /// <paramref name="since"/>. Events skipped to stay within the budget count in <see cref="ProfileWindow.LostEvents"/>. Throws when live mode is not on.
     /// </summary>
     public static ProfileWindow ReadLive(ProfileCursor since, int maxTotalEvents)
     {
@@ -194,10 +193,10 @@ public static class SchedulerProfiler
     }
 
     /// <summary>
-    /// Captures the next <paramref name="ticks"/> ticks of the update profile named <paramref name="rules"/> (P5, Q1): recording starts at its next tick start
+    /// Captures the next <paramref name="ticks"/> ticks of the update profile named <paramref name="rules"/>: recording starts at its next tick start
     /// and the capture completes at the tick end of its last tick. Ticks of other profiles inside the window are recorded too. Each worker holds at most
-    /// <paramref name="eventsPerWorker"/> events, and the markers at least as many; running out fails the capture (P6, Q3). Throws when the scheduler is not
-    /// running, while live mode is on or while another capture runs (P7).
+    /// <paramref name="eventsPerWorker"/> events, and the markers at least as many; running out fails the capture. Throws when the scheduler is not
+    /// running, while live mode is on or while another capture runs.
     /// </summary>
     public static ProfileCaptureHandle CaptureTicks(ProfilerName rules, int ticks, int eventsPerWorker)
     {
@@ -223,7 +222,7 @@ public static class SchedulerProfiler
         return capture.Handle;
     }
 
-    /// <summary>Marks the start of a tick of the update profile <paramref name="rules"/> (D2); starts a capture waiting for that profile.</summary>
+    /// <summary>Marks the start of a tick of the update profile <paramref name="rules"/>; starts a capture waiting for that profile.</summary>
     public static void MarkTickStart(ProfilerName rules, long tick)
     {
         if (Volatile.Read(ref s_capture) is { } capture && capture.RulesId == rules.Id
@@ -238,7 +237,7 @@ public static class SchedulerProfiler
         RecordMarker(ProfileMarkerKind.TickStart, rules.Id, tick);
     }
 
-    /// <summary>Marks the end of a tick of the update profile <paramref name="rules"/> (D2); completes a capture whose last tick this is.</summary>
+    /// <summary>Marks the end of a tick of the update profile <paramref name="rules"/>; completes a capture whose last tick this is.</summary>
     public static void MarkTickEnd(ProfilerName rules, long tick)
     {
         RecordMarker(ProfileMarkerKind.TickEnd, rules.Id, tick);
@@ -247,7 +246,7 @@ public static class SchedulerProfiler
             Finish(capture);
     }
 
-    /// <summary>Marks the start or end of an update stage (D2).</summary>
+    /// <summary>Marks the start or end of an update stage.</summary>
     public static void MarkStage(ProfilerName stage, bool start) => RecordMarker(start ? ProfileMarkerKind.StageStart : ProfileMarkerKind.StageEnd, stage.Id, 0);
 
     /// <summary>Gives the calling thread the lane of worker <paramref name="workerIndex"/>; each worker calls this once when it starts.</summary>
@@ -259,7 +258,7 @@ public static class SchedulerProfiler
 
     /// <summary>
     /// Ends the calling worker's idle state, if one is open, and opens a <paramref name="kind"/> state (<see cref="ProfileEventKind.Spinning"/> or
-    /// <see cref="ProfileEventKind.Sleeping"/>). The open state lives in the worker's lane, so the worker loop keeps no profiler state of its own (D2).
+    /// <see cref="ProfileEventKind.Sleeping"/>). The open state lives in the worker's lane, so the worker loop keeps no profiler state of its own.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void BeginIdle(ProfileEventKind kind)
@@ -277,7 +276,7 @@ public static class SchedulerProfiler
     /// <summary>
     /// Records the lane's open idle state, if any, and opens the next one when <paramref name="open"/> is set. A state opened in an earlier session is
     /// dropped by the readers, which keep only events that start inside the current one. An idle state has no job to fail, so running out of capture space
-    /// only fails the capture (Q3).
+    /// only fails the capture.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void SwitchIdle(ProfileEventKind next, bool open)
@@ -318,7 +317,7 @@ public static class SchedulerProfiler
 
     /// <summary>
     /// Writes an event to its worker's live ring or capture buffer. A full capture buffer fails the capture, and throws when the event belongs to a job, a wait
-    /// or a span, whose code then fails as usual (P6, Q3).
+    /// or a span, whose code then fails as usual.
     /// </summary>
     internal static void Write(ProfilerLane lane, in ProfileEvent profileEvent, bool throwOnOverflow)
     {
@@ -523,7 +522,7 @@ internal readonly struct ProfileScope(ProfilerLane lane, long start, byte depth)
     }
 }
 
-/// <summary>A span opened by <see cref="SchedulerProfiler.Span(ProfilerName)"/>; disposing it records the event (P16). Does nothing on a non-worker thread.</summary>
+/// <summary>A span opened by <see cref="SchedulerProfiler.Span(ProfilerName)"/>; disposing it records the event. Does nothing on a non-worker thread.</summary>
 public ref struct ProfileSpan
 {
     private ProfileScope _scope;

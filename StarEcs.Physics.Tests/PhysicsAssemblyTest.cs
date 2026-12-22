@@ -3,7 +3,7 @@ using StarEcs.TestSupport;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>What the StarEcs.Physics assembly depends on (physics spec D2, criterion 1). Its zero-warning build is enforced by the project itself.</summary>
+/// <summary>What the StarEcs.Physics assembly depends on. Its zero-warning build is enforced by the project itself.</summary>
 [TestClass]
 public class PhysicsAssemblyTest
 {
@@ -18,7 +18,7 @@ public class PhysicsAssemblyTest
         Assert.IsEmpty(others, string.Join(", ", others));
     }
 
-    /// <summary>All parallel work goes through StarEcs queries and the scheduler (physics spec C12; worker-only threading spec C8).</summary>
+    /// <summary>All parallel work goes through StarEcs queries and the scheduler.</summary>
     [TestMethod]
     public void FindUses_PhysicsAssembly_UsesNoDotNetPoolThreads()
     {

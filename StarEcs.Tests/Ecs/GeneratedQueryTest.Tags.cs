@@ -8,7 +8,7 @@ namespace StarEcs.Tests.Ecs;
 
 /// <summary>
 /// Tag filters over the arena: two ships at positions 1 and 2 and a wall at 10. GameShip declares GameDocked, LibraryResting, ModShieldsUp and ModTargeted;
-/// GameWall declares only ModShieldsUp, so the same tag has index 2 in the ship and 0 in the wall (entity tags spec P9, C11).
+/// GameWall declares only ModShieldsUp, so the same tag has index 2 in the ship and 0 in the wall.
 /// </summary>
 public partial class GeneratedQueryTest
 {

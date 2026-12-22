@@ -22,6 +22,6 @@ public struct ModShieldsUp;
 [Tag, PartOf(typeof(GameShip))]
 public struct ModTargeted;
 
-/// <summary>A mod group that extends both game archetypes with its components (D10) and its tag.</summary>
+/// <summary>A mod group that extends both game archetypes with its components and its tag.</summary>
 [ComponentGroup, PartOf(typeof(GameShip), typeof(GameWall)), WithComponent(typeof(ModShield)), WithTag(typeof(ModShieldsUp))]
 public struct ModDefences;

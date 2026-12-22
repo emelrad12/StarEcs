@@ -4,8 +4,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Generators.Tests;
 
 /// <summary>
-/// The analyzer proves typed tag access and named-query tag filters the way it proves component access (entity tags spec P3, P9, C13). Every snippet
-/// declares <c>Game.Ship</c> and the tags <c>Game.Dead</c> and <c>Game.Other</c>; only the declarations under test give the ship a tag.
+/// The analyzer proves typed tag access and named-query tag filters the way it proves component access. Every snippet declares
+/// <c>Game.Ship</c> and the tags <c>Game.Dead</c> and <c>Game.Other</c>; only the declarations under test give the ship a tag.
 /// </summary>
 public partial class EcsAnalyzerTest
 {

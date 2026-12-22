@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>
-/// Motion without contacts (physics spec C5, C9, criterion 5): <see cref="PhysicsSpace.StepBodies{TWorld}"/> moves every rigid body exactly as
+/// Motion without contacts: <see cref="PhysicsSpace.StepBodies{TWorld}"/> moves every rigid body exactly as
 /// <see cref="RigidMotion.Step"/> does, the expectations of the game's <c>PhysicsManagerTest</c>, and the particle phases move each particle along its
 /// velocity. Bodies are kept far apart, so nothing touches.
 /// </summary>

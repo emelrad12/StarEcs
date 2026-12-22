@@ -7,7 +7,7 @@ namespace StarEcs.Physics.Tests;
 
 /// <summary>
 /// Whole ticks of a dense scene with every kind of body and particle: repeatable bit for bit in single-threaded mode, sound in multi-threaded mode, and free of
-/// allocation once warm (physics spec C12, criteria 14 to 16).
+/// allocation once warm.
 /// </summary>
 public partial class PhysicsSpaceTest
 {

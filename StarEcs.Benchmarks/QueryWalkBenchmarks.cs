@@ -7,7 +7,7 @@ using StarEcs.Scheduling;
 namespace StarEcs.Benchmarks;
 
 /// <summary>
-/// The query walk's cases (entity tags spec P17, C21): dense and sparse unfiltered queries, <c>[IfTag]</c> filters at several pass rates, a two-tag filter and
+/// The query walk's cases: dense and sparse unfiltered queries, <c>[IfTag]</c> filters at several pass rates, a two-tag filter and
 /// contended tag writes. Every query adds <see cref="WalkStep"/> (1) to <see cref="WalkValue"/> of each entity it visits; setup checks each query visits
 /// exactly the entities it should. It runs on its own steady-state job, because the global job measures two single invocations.
 /// </summary>
@@ -88,7 +88,7 @@ public class QueryWalkBenchmarks
     [Benchmark]
     public void Dense1M() => WalkQueries.AddQuery<DenseLargeWorld>().Complete();
 
-    /// <summary>Dense1M through a vectorized query: pieces of 8 entities, added four lanes at a time (batched queries spec C11, D13).</summary>
+    /// <summary>Dense1M through a vectorized query: pieces of 8 entities, added four lanes at a time.</summary>
     [Benchmark]
     public void Dense1MVector8() => WalkQueries.AddVector8Query<DenseLargeWorld>().Complete();
 
@@ -108,7 +108,7 @@ public class QueryWalkBenchmarks
     [Benchmark]
     public void IfTag50Scattered() => WalkQueries.AddAQuery<IfTag50ScatteredWorld>().Complete();
 
-    /// <summary>IfTag50Scattered through a vectorized query in pieces of 8, blending the half of the lanes the filter skips (batched queries spec C11).</summary>
+    /// <summary>IfTag50Scattered through a vectorized query in pieces of 8, blending the half of the lanes the filter skips.</summary>
     [Benchmark]
     public void IfTag50ScatteredVector8() => WalkQueries.AddAVector8Query<IfTag50ScatteredWorld>().Complete();
 
@@ -132,7 +132,7 @@ public class QueryWalkBenchmarks
     [Benchmark]
     public void HeavyFewOneThread() => WalkQueries.HeavyOneThreadQuery<HeavyOneThreadWorld>().Complete();
 
-    /// <summary>The same 25 entities marked Huge, which cuts them into ranges of single entities over the workers (runtime weight hints spec C3, C7).</summary>
+    /// <summary>The same 25 entities marked Huge, which cuts them into ranges of single entities over the workers.</summary>
     [Benchmark]
     public void HeavyFewHuge() => WalkQueries.HeavyQuery<HeavyHugeWorld>().Complete();
 
@@ -320,7 +320,7 @@ public struct WalkTagA;
 public struct WalkTagB;
 
 /// <summary>
-/// The walk queries, each declaring the weight nearest its single-threaded runtime (runtime weight hints spec D1): Small for the 10,000-entity walk and the 1%
+/// The walk queries, each declaring the weight nearest its single-threaded runtime: Small for the 10,000-entity walk and the 1%
 /// clustered tag walk, Medium for the 1% scattered and 50% clustered tag walks, Large for the other million-slot walks (fast run, 2.5 GHz, 2026-12-15).
 /// </summary>
 public static partial class WalkQueries
@@ -355,7 +355,7 @@ public static partial class WalkQueries
     [VectorizedQuery(typeof(WalkEntity), VectorSize = 64, Weight = JobWeightHint.Large), IfTag(typeof(WalkTagA))]
     private static void AddAVector64(QueryBatch batch, Span<WalkValue> values, ReadOnlySpan<WalkStep> steps) => AddLanes(batch, values, steps);
 
-    /// <summary><see cref="Add"/> four lanes at a time, blending where a vector is only partly matched (batched queries spec C7).</summary>
+    /// <summary><see cref="Add"/> four lanes at a time, blending where a vector is only partly matched.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void AddLanes(QueryBatch batch, Span<WalkValue> values, ReadOnlySpan<WalkStep> steps)
     {

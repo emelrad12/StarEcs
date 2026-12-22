@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Public ray casts (physics spec C14, criteria 18, 19 and 21).</summary>
+/// <summary>Public ray casts.</summary>
 public partial class PhysicsSpaceTest
 {
     private static Ray RayAlong(Vector3D origin, Vector3 direction, float length, float radius = 0, uint mask = TestBodies.AllLayers, uint group = 0) =>

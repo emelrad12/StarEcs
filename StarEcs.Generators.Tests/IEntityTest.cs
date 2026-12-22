@@ -5,7 +5,7 @@ namespace StarEcs.Generators.Tests;
 
 /// <summary>
 /// The world-typed destroy entry points constrain their handle on <c>IEntity&lt;TWorld&gt;</c>, so the compiler rejects a handle of another world and the
-/// plain <c>Entity</c>, which is narrowed first (unified entity handles spec U9, U10). Checked here because this project compiles snippets against StarEcs.
+/// plain <c>Entity</c>, which is narrowed first. Checked here because this project compiles snippets against StarEcs.
 /// </summary>
 [TestClass]
 public class IEntityTest

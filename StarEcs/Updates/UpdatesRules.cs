@@ -16,6 +16,6 @@ public sealed class UpdatesRules
 
     public IReadOnlyList<Type> BaseStages { get; }
 
-    /// <summary>The profile's name on profiler tick markers, and what <see cref="SchedulerProfiler.CaptureTicks"/> counts ticks of (scheduler profiler spec D2, Q1).</summary>
+    /// <summary>The profile's name on profiler tick markers, and what <see cref="SchedulerProfiler.CaptureTicks"/> counts ticks of.</summary>
     public ProfilerName ProfilerName { get; }
 }

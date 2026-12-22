@@ -5,8 +5,8 @@ using StarEcs.TestSupport;
 namespace StarEcs.Tests;
 
 /// <summary>
-/// Enforces that StarEcs runs work only on its own scheduler threads (worker-only threading spec C8) by reading the IL of StarEcs and StarEcs.Scheduling:
-/// no .NET thread-pool, <see cref="Parallel"/>, task-starting or timer API, and no thread construction except the scheduler's own workers.
+/// Enforces that StarEcs runs work only on its own scheduler threads by reading the IL of StarEcs and StarEcs.Scheduling: no .NET
+/// thread-pool, <see cref="Parallel"/>, task-starting or timer API, and no thread construction except the scheduler's own workers.
 /// </summary>
 [TestClass]
 public sealed class ThreadUseTest

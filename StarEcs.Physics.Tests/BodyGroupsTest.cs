@@ -3,7 +3,7 @@ using StarEcs.Physics.SchemaFixtures;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>An archetype includes exactly one body group (physics spec C2, criterion 2). <see cref="PhysicsTestHost"/> tries the schema fixtures.</summary>
+/// <summary>An archetype includes exactly one body group. <see cref="PhysicsTestHost"/> tries the schema fixtures.</summary>
 [TestClass]
 public class BodyGroupsTest
 {

@@ -3,7 +3,7 @@ using StarEcs.Scheduling;
 
 namespace StarEcs.Benchmarks;
 
-/// <summary>Whether the scheduler profiler records while a benchmark runs (scheduler profiler spec P17).</summary>
+/// <summary>Whether the scheduler profiler records while a benchmark runs.</summary>
 public enum BenchmarkProfilerMode
 {
     Off,
@@ -11,8 +11,8 @@ public enum BenchmarkProfilerMode
 }
 
 /// <summary>
-/// The scheduler's parallel loops with the profiler off and in live mode, whose rings overwrite and are never read here (scheduler profiler spec P17:
-/// live mode within 5% of off). Compare the Off rows with <see cref="SchedulerBenchmarks"/> on a build without the profiler for its off cost.
+/// The scheduler's parallel loops with the profiler off and in live mode, whose rings overwrite and are never read here. Live mode is meant to stay within 5%
+/// of off. Compare the Off rows with <see cref="SchedulerBenchmarks"/> on a build without the profiler for its off cost.
 /// </summary>
 [Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]

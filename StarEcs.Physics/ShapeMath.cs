@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 
 namespace StarEcs.Physics;
 
-/// <summary>Swept tests and distances for whole shapes, each a list of primitives (physics spec C7, C9, C14, C15).</summary>
+/// <summary>Swept tests and distances for whole shapes, each a list of primitives.</summary>
 internal static class ShapeMath
 {
     /// <summary>
@@ -122,13 +122,13 @@ internal struct ImpulseBody
     }
 }
 
-/// <summary>The one-pass impulse response (physics spec C8).</summary>
+/// <summary>The one-pass impulse response.</summary>
 internal static class Response
 {
-    /// <summary>The larger of two restitutions (physics spec R10).</summary>
+    /// <summary>The larger of two restitutions.</summary>
     internal static float CombineRestitution(float a, float b) => MathF.Max(a, b);
 
-    /// <summary>The square root of the product of two friction coefficients (physics spec R10).</summary>
+    /// <summary>The square root of the product of two friction coefficients.</summary>
     internal static float CombineFriction(float a, float b) => MathF.Sqrt(a) * MathF.Sqrt(b);
 
     /// <summary>

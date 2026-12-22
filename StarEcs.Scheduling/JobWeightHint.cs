@@ -1,9 +1,9 @@
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// How long a whole job is expected to take on one thread (runtime weight hints spec D1): for a query, its callback over every matched entity; for a loop,
-/// the whole loop. The scheduler splits the job from that runtime alone, so a weight is only a name for a number (D2, C1). Unset, a job is <see cref="Huge"/>
-/// (D3), so a heavy job is never kept on too few threads; a quick one that says <see cref="Tiny"/> runs on the calling thread.
+/// How long a whole job is expected to take on one thread: for a query, its callback over every matched entity; for a loop, the whole loop. The scheduler
+/// splits the job from that runtime alone, so a weight is only a name for a number. Unset, a job is <see cref="Huge"/>, so a heavy job is never kept on
+/// too few threads; a quick one that says <see cref="Tiny"/> runs on the calling thread.
 /// </summary>
 public enum JobWeightHint
 {
@@ -24,18 +24,18 @@ public enum JobWeightHint
 }
 
 /// <summary>
-/// How a job is cut up, from its expected single-threaded runtime in nanoseconds (runtime weight hints spec C2–C4). <see cref="Runtime"/> is the only place a
-/// weight is read; everything else takes the number, so a measured runtime can replace the table later (D4).
+/// How a job is cut up, from its expected single-threaded runtime in nanoseconds. <see cref="Runtime"/> is the only place a
+/// weight is read; everything else takes the number, so a measured runtime can replace the table later.
 /// </summary>
 internal static class JobSplit
 {
-    /// <summary>The cost of handing one range to another thread, fitted over 2–30 ranges on the development machine (C3, stage 0).</summary>
+    /// <summary>The cost of handing one range to another thread, fitted over 2–30 ranges on the development machine.</summary>
     internal const double HandoffNanoseconds = 300;
 
-    /// <summary>The work a range runs between checks for steal requests (C4).</summary>
+    /// <summary>The work a range runs between checks for steal requests.</summary>
     internal const double PollNanoseconds = 1_000;
 
-    /// <summary>The expected runtime a weight names (C1).</summary>
+    /// <summary>The expected runtime a weight names.</summary>
     internal static long Runtime(JobWeightHint weight) => weight switch
     {
         JobWeightHint.Tiny => 500,
@@ -48,7 +48,7 @@ internal static class JobSplit
 
     /// <summary>
     /// The ranges a job of <paramref name="length"/> indices and <paramref name="nanoseconds"/> of work starts with: the count that minimizes
-    /// <c>runtime / ranges + handoff × ranges</c>, rounded, from one up to the indices and the threads that can run them (C3). One range runs on the calling
+    /// <c>runtime / ranges + handoff × ranges</c>, rounded, from one up to the indices and the threads that can run them. One range runs on the calling
     /// thread.
     /// </summary>
     internal static int GetRangeCount(long length, long nanoseconds, int threads)
@@ -58,7 +58,7 @@ internal static class JobSplit
         return (int)Math.Clamp(best, 1, Math.Min(threads, length));
     }
 
-    /// <summary>The indices a range runs between steal polls: about <see cref="PollNanoseconds"/> of work at the job's runtime per index, and at least one (C4).</summary>
+    /// <summary>The indices a range runs between steal polls: about <see cref="PollNanoseconds"/> of work at the job's runtime per index, and at least one.</summary>
     internal static int GetStealPollInterval(long length, long nanoseconds)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(nanoseconds);

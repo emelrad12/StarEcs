@@ -28,16 +28,16 @@ internal static class ArchetypeState<TWorld, TArchetype> where TWorld : struct, 
     internal static int UsedLength;
 
     /// <summary>
-    /// One bit per slot, set while the slot is live (entity tags spec C15, P13). Its word count is the capacity in words rounded up to a multiple of 4, as for
+    /// One bit per slot, set while the slot is live. Its word count is the capacity in words rounded up to a multiple of 4, as for
     /// every bit array of the archetype.
     /// </summary>
     internal static ulong[] AliveWords = Array.Empty<ulong>();
 
-    /// <summary>All-zero words of the archetype's word count, read for an excluded tag the archetype lacks so every archetype runs one loop shape (P16).</summary>
+    /// <summary>All-zero words of the archetype's word count, read for an excluded tag the archetype lacks so every archetype runs one loop shape.</summary>
     internal static ulong[] ZeroWords = Array.Empty<ulong>();
 }
 
-/// <summary>One tag's bits in one archetype in one world, one bit per slot (entity tags spec C14, P13, P14). Null while the archetype lacks the tag.</summary>
+/// <summary>One tag's bits in one archetype in one world, one bit per slot. Null while the archetype lacks the tag.</summary>
 internal static class TagArray<TWorld, TArchetype, TTag> where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TTag : struct
 {
     internal static ulong[]? Words;
@@ -57,7 +57,7 @@ internal abstract class ComponentStorage<TWorld> where TWorld : struct, IWorld
 }
 
 /// <summary>
-/// Also keeps the component's per-world <see cref="ArchetypeTable{TWorld, TMember, TItem}"/> entry for its archetype (D29) and its entry in the world-agnostic
+/// Also keeps the component's per-world <see cref="ArchetypeTable{TWorld, TMember, TItem}"/> entry for its archetype and its entry in the world-agnostic
 /// <see cref="ArchetypeTable{TMember, TItem}"/> in step with the array.
 /// </summary>
 internal sealed class ComponentStorage<TWorld, TArchetype, TComponent> : ComponentStorage<TWorld> where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
@@ -114,14 +114,14 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
     /// <summary>One bit array per tag, in tag id order; empty when the archetype has no tags.</summary>
     protected TagStorage<TWorld>[] Tags { get; } = tags;
 
-    /// <summary>One invoker per destructor component; empty when the archetype has none, which keeps its destroys on the plain path (P6).</summary>
+    /// <summary>One invoker per destructor component; empty when the archetype has none, which keeps its destroys on the plain path.</summary>
     internal DestructorInvoker<TWorld>[] Destructors { get; } = destructors;
 
     internal abstract int ActiveCount { get; }
 
     internal abstract int UsedLength { get; }
 
-    /// <summary>The indices a query of <paramref name="slotsPerIndex"/> schedules over this archetype: <c>ceil(UsedLength / slotsPerIndex)</c> (runtime weight hints spec C7).</summary>
+    /// <summary>The indices a query of <paramref name="slotsPerIndex"/> schedules over this archetype: <c>ceil(UsedLength / slotsPerIndex)</c>.</summary>
     internal int GetIndexCount(int slotsPerIndex) => StorageArrays.GetIndexCount(UsedLength, slotsPerIndex);
 
     /// <summary>Runs a cross-archetype query's loop over this archetype's slots, with the archetype's type closed for the loop.</summary>
@@ -226,7 +226,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
     {
         foreach (var component in Components) component.Clear();
 
-        // The bit arrays do not survive a world lifetime (P13); the lookup tables forget the archetype as the component tables do.
+        // The bit arrays do not survive a world lifetime; the lookup tables forget the archetype as the component tables do.
         ArchetypeState<TWorld, TArchetype>.AliveWords = Array.Empty<ulong>();
         ArchetypeState<TWorld, TArchetype>.ZeroWords = Array.Empty<ulong>();
         foreach (var tag in Tags) tag.Publish(null);
@@ -265,7 +265,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         var capacity = GetGrowthCapacity(requiredCapacity);
         if (capacity == 0) return;
 
-        // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order (entity tags spec P13).
+        // The bit arrays cover the same slots: alive, all-zero, and one per tag in tag id order.
         var wordCount = TagBits.WordCount(capacity);
         ArchetypeState<TWorld, TArchetype>.Generations = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Generations, capacity);
         ArchetypeState<TWorld, TArchetype>.Reserved = StorageArrays.Copy(ArchetypeState<TWorld, TArchetype>.Reserved, capacity);
@@ -299,14 +299,14 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
 internal static class StorageArrays
 {
     /// <summary>
-    /// An archetype's first capacity. Capacities are powers of two from here, so every capacity is a multiple of the largest query batch (batched queries
-    /// spec D7), and every batch and vector piece lies inside the arrays.
+    /// An archetype's first capacity. Capacities are powers of two from here, so every capacity is a multiple of the largest query batch, and every batch and
+    /// vector piece lies inside the arrays.
     /// </summary>
     internal const int MinimumCapacity = 256;
 
     /// <summary>
     /// <c>ceil(usedLength / slotsPerIndex)</c>: the indices covering the used slots, one slot each for a per-entity query or one vector piece each, a power of two
-    /// from 1 to 256, for a vectorized one (runtime weight hints spec C7).
+    /// from 1 to 256, for a vectorized one.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int GetIndexCount(int usedLength, int slotsPerIndex) => (int)(((long)usedLength + slotsPerIndex - 1) / slotsPerIndex);
@@ -382,10 +382,10 @@ internal static class DirectStorage<TWorld, TArchetype> where TWorld : struct, I
 }
 
 /// <summary>
-/// One member's storage in one world, indexed by runtime archetype id (D29): a component's array, a columnar component's <see cref="ColumnSet"/> (columnar
-/// components spec C2), or a tag's bits (entity tags spec P14). An entry is the archetype's current storage when the archetype has the member and null
-/// otherwise. Storage updates an entry wherever it publishes or clears that storage, so <see cref="Entity{TWorld}"/> needs no lookup.
-/// <typeparamref name="TMember"/> only keys the table; <typeparamref name="TEntry"/> is what an entry holds.
+/// One member's storage in one world, indexed by runtime archetype id: a component's array, a columnar component's <see cref="ColumnSet"/>, or a tag's bits.
+/// An entry is the archetype's current storage when the archetype has the member and null otherwise. Storage updates an entry wherever it publishes or
+/// clears that storage, so <see cref="Entity{TWorld}"/> needs no lookup. <typeparamref name="TMember"/> only keys the table; <typeparamref name="TEntry"/>
+/// is what an entry holds.
 /// </summary>
 internal static class ArchetypeTable<TWorld, TMember, TEntry> where TWorld : struct, IWorld where TMember : struct where TEntry : class
 {

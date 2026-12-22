@@ -8,8 +8,8 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace StarEcs.Generators;
 
 /// <summary>
-/// Reports every StarEcs diagnostic, so that <see cref="EcsGenerator"/> carries no locations and stays incremental (I1). Each compilation snapshot gets one
-/// membership index, built lazily (I7). Running StarEcs consumers with analyzers disabled is unsupported (A1).
+/// Reports every StarEcs diagnostic, so that <see cref="EcsGenerator"/> carries no locations and stays incremental. Each compilation snapshot gets one
+/// membership index, built lazily. Running StarEcs consumers with analyzers disabled is unsupported.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class EcsAnalyzer : DiagnosticAnalyzer
@@ -41,7 +41,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             return;
         }
 
-        // A tag filter or [Without] exclusion only means something on a query, so a stray one is an error rather than silently ignored (entity tags spec C13).
+        // A tag filter or [Without] exclusion only means something on a query, so a stray one is an error rather than silently ignored.
         foreach (var filter in method.GetAttributes().Where(StarEcsSymbols.IsTagFilterAttribute))
         {
             var location = filter.ApplicationSyntaxReference?.GetSyntax(context.CancellationToken).GetLocation() ?? method.Locations.FirstOrDefault() ?? Location.None;
@@ -55,7 +55,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>A columnar component gets its views only when it and every containing type are partial (columnar components spec R7).</summary>
+    /// <summary>A columnar component gets its views only when it and every containing type are partial.</summary>
     private static void AnalyzeColumnarDeclaration(SymbolAnalysisContext context)
     {
         var type = (INamedTypeSymbol)context.Symbol;
@@ -67,11 +67,10 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>
-    /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c>, <c>Set</c>, <c>Read</c> and <c>TColumnar.Of(entity)</c> (columnar
-    /// components spec C6, C7), and its <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including method groups and conditional access. The same members of
-    /// a spawn reservation, a buffered spawn and an archetype validator's read-only view are proven the same way. <c>Set</c> and
-    /// <c>Of</c> may infer type arguments from their arguments, so they are also read without type arguments. <c>ArchetypeHasTag</c> asks the question, so like
-    /// <c>Has</c> it needs no proof.
+    /// Proves the membership behind a typed entity's bare <c>Get&lt;TComponent&gt;()</c>, <c>Set</c>, <c>Read</c> and <c>TColumnar.Of(entity)</c>, and its
+    /// <c>HasTag</c>, <c>SetTag</c> and <c>ClearTag</c>, including method groups and conditional access. The same members of a spawn reservation, a buffered
+    /// spawn and an archetype validator's read-only view are proven the same way. <c>Set</c> and <c>Of</c> may infer type arguments from their arguments, so
+    /// they are also read without type arguments. <c>ArchetypeHasTag</c> asks the question, so like <c>Has</c> it needs no proof.
     /// </summary>
     private static void AnalyzeTypedAccess(SyntaxNodeAnalysisContext context, MembershipIndex memberships)
     {
@@ -90,7 +89,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             name.Parent is not (MemberAccessExpressionSyntax or MemberBindingExpressionSyntax) || name.Parent is MemberAccessExpressionSyntax { Name: var accessed } && accessed != name)
             return;
 
-        // Get on any handle has no element to return for a columnar component (columnar components spec D6, C7).
+        // Get on any handle has no element to return for a columnar component.
         if (text == "Get" && generic is not null &&
             context.SemanticModel.GetTypeInfo(generic.TypeArgumentList.Arguments[0], context.CancellationToken).Type is { } requested && StarEcsSymbols.IsColumnar(requested) &&
             context.SemanticModel.GetSymbolInfo(name, context.CancellationToken).Symbol is IMethodSymbol { ContainingType: var handle } && StarEcsSymbols.IsEntityHandle(handle))

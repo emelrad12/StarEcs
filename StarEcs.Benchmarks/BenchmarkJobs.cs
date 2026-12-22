@@ -7,7 +7,7 @@ using Perfolizer.Horology;
 namespace StarEcs.Benchmarks;
 
 /// <summary>
-/// Runtime settings every benchmark job uses, so a result does not depend on how far the runtime's adaptive optimizations got (entity tags spec C22). The
+/// Runtime settings every benchmark job uses, so a result does not depend on how far the runtime's adaptive optimizations got. The
 /// game keeps the runtime's defaults, including dynamic PGO.
 /// </summary>
 /// <remarks>

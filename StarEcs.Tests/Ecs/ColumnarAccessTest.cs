@@ -2,7 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Bare and whole-value access to a columnar component through each handle (columnar components spec C3, C6, C7).</summary>
+/// <summary>Bare and whole-value access to a columnar component through each handle.</summary>
 [TestClass]
 public class ColumnarAccessTest
 {

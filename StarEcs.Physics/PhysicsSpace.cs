@@ -3,7 +3,7 @@ using StarEcs.Scheduling;
 
 namespace StarEcs.Physics;
 
-/// <summary>A rigid or immovable body as the contact tests see it for one tick: one entry of the body index (physics spec C6).</summary>
+/// <summary>A rigid or immovable body as the contact tests see it for one tick: one entry of the body index.</summary>
 internal struct BodyEntry
 {
     public Entity Entity;
@@ -17,7 +17,7 @@ internal struct BodyEntry
     /// <summary>The path the motion step gave a body that then had a contact, which it follows until that contact.</summary>
     public Vector3 FirstPath;
 
-    /// <summary>The rotation contact tests use (physics spec D9), and the rotation the motion step left, which ray casts and range queries use.</summary>
+    /// <summary>The rotation contact tests use, and the rotation the motion step left, which ray casts and range queries use.</summary>
     public Quaternion StartRotation, EndRotation;
 
     public Vector3 Linear;
@@ -64,7 +64,7 @@ internal struct BodyEntry
     public readonly ImpulseBody ForImpulse => new() { Linear = Linear, Angular = Angular, Rotation = EndRotation, InverseInertia = InverseInertia, InverseMass = InverseMass };
 }
 
-/// <summary>A particle an interceptor can hit, standing where it was when the interceptor phase began (physics spec D17).</summary>
+/// <summary>A particle an interceptor can hit, standing where it was when the interceptor phase began.</summary>
 internal struct TargetEntry
 {
     public Entity Entity;
@@ -78,7 +78,7 @@ internal struct TargetEntry
 }
 
 /// <summary>
-/// The physics of one world (physics spec C4). One tick is <see cref="StepBodies{TWorld}"/>, <see cref="StepInterceptors{TWorld}"/> and
+/// The physics of one world. One tick is <see cref="StepBodies{TWorld}"/>, <see cref="StepInterceptors{TWorld}"/> and
 /// <see cref="StepParticles{TWorld}"/>, in that order; each blocks until its work is done and replaces <see cref="Contacts"/> with its own. Between calls the
 /// game reads the contacts and may spawn or destroy entities. Every archetype that includes <see cref="RigidBody"/>, <see cref="Particle"/> or
 /// <see cref="ImmovableBody"/> takes part. The step works only on StarEcs scheduler threads, and with the scheduler in single-threaded mode two runs from the
@@ -86,7 +86,7 @@ internal struct TargetEntry
 /// </summary>
 public sealed class PhysicsSpace
 {
-    /// <summary>The shortest and longest tick a step accepts, in seconds (physics spec D23).</summary>
+    /// <summary>The shortest and longest tick a step accepts, in seconds.</summary>
     public const double MinStepSeconds = 0.02, MaxStepSeconds = 0.2;
 
     /// <summary>
@@ -148,8 +148,8 @@ public sealed class PhysicsSpace
     public ContactList Contacts { get; } = new();
 
     /// <summary>
-    /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among rigid and immovable bodies
-    /// (physics spec C5–C8). Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
+    /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among rigid and immovable bodies.
+    /// Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
     /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, or when a body's shape id
     /// is not registered.
     /// </summary>
@@ -190,7 +190,7 @@ public sealed class PhysicsSpace
 
     /// <summary>
     /// Moves every particle tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first thing each one hits: a rigid or immovable
-    /// body, or another particle standing where it is (physics spec C9, D16, D17).
+    /// body, or another particle standing where it is.
     /// </summary>
     public void StepInterceptors<TWorld>() where TWorld : struct, IWorld
     {
@@ -221,8 +221,7 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Moves every particle not tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first rigid or immovable body each one hits
-    /// (physics spec C9).
+    /// Moves every particle not tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first rigid or immovable body each one hits.
     /// </summary>
     public void StepParticles<TWorld>() where TWorld : struct, IWorld
     {
@@ -241,7 +240,7 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Finds the closest rigid or immovable body along <paramref name="ray"/> (physics spec C14); of two at the same distance, the one with the lower index
+    /// Finds the closest rigid or immovable body along <paramref name="ray"/>; of two at the same distance, the one with the lower index
     /// entry, every time. Particles are not seen, and a body destroyed since the step is skipped. The ray is tested against each body only along the stretch within the body's reach, in
     /// doubles, so a hit is as precise far along a long ray as near its start: within the touching tolerance of a body that size. The distance is a float,
     /// so far along a long ray it is only as precise as a float of that size; the hit's point, in doubles, is not.
@@ -294,7 +293,7 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Finds every rigid or immovable body whose shape, not its bounding sphere, comes within the query's radius of its centre (physics spec C15). A radius of
+    /// Finds every rigid or immovable body whose shape, not its bounding sphere, comes within the query's radius of its centre. A radius of
     /// zero asks which bodies contain the centre. It writes as many hits as fit into <paramref name="hits"/> and returns the number of bodies found, which is
     /// larger than <c>hits.Length</c> when the buffer was too small. Hits come in index order, not by distance; the same query on the same index gives the
     /// same order.
@@ -317,7 +316,7 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// As <see cref="QueryRange"/>, for the particles the interceptor phase indexed (physics spec O6), where they stood when
+    /// As <see cref="QueryRange"/>, for the particles the interceptor phase indexed, where they stood when
     /// <see cref="StepInterceptors{TWorld}"/> began. That is not every particle: only those not tagged <see cref="Interceptor"/> whose layers some
     /// interceptor's mask covered this tick. A particle on a layer no interceptor aims at is never found, and in a tick without interceptors nothing is.
     /// A target destroyed since the phase is skipped.
@@ -396,7 +395,7 @@ public sealed class PhysicsSpace
         (TargetMaxX, TargetMaxY, TargetMaxZ) = (new double[capacity], new double[capacity], new double[capacity]);
     }
 
-    /// <summary>Records the bounds of body entry <paramref name="index"/>: its shape's bounding sphere at both ends of its path (physics spec R6).</summary>
+    /// <summary>Records the bounds of body entry <paramref name="index"/>: its shape's bounding sphere at both ends of its path.</summary>
     internal void SetBodyBounds(int index, in BodyEntry body, float boundRadius)
     {
         double endX = body.StartX + body.Path.X, endY = body.StartY + body.Path.Y, endZ = body.StartZ + body.Path.Z;
@@ -426,7 +425,7 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Tests each rigid body of the range against the bodies whose bounds overlap its own (physics spec C7). Two rigid bodies are tested from the one with the
+    /// Tests each rigid body of the range against the bodies whose bounds overlap its own. Two rigid bodies are tested from the one with the
     /// lower index, and an immovable body only from the rigid one.
     /// </summary>
     private void FindPairs(int start, int end)
@@ -474,7 +473,7 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Resolves the contacts the pair search found, in order of time (physics spec C8). A contact later than the first contact of either of its rigid bodies
+    /// Resolves the contacts the pair search found, in order of time. A contact later than the first contact of either of its rigid bodies
     /// was found along a path that body no longer takes, so it is dropped. A body with a contact follows its old path until then and its new velocity
     /// afterwards.
     /// </summary>

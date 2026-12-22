@@ -4,9 +4,8 @@ using System.Runtime.Intrinsics.X86;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// A fixed-capacity pool of slots for one type, with no lock (lock-free job completion spec C2, D7, D15, D17). Free indices sit in a lock-free ring that every
-/// thread rents from and returns to. Slots are created in blocks of 256 on first use and published with a compare-exchange; a thread that loses the race drops
-/// its block.
+/// A fixed-capacity pool of slots for one type, with no lock. Free indices sit in a lock-free ring that every thread rents from and returns to. Slots are
+/// created in blocks of 256 on first use and published with a compare-exchange; a thread that loses the race drops its block.
 /// </summary>
 internal static class SlotPool<T> where T : struct
 {

@@ -16,7 +16,7 @@ internal enum MembershipProof
 }
 
 /// <summary>
-/// Proves component and tag membership for one compilation snapshot (D17, entity tags spec P3). Tags follow the same paths through <c>[WithTag]</c>.
+/// Proves component and tag membership for one compilation snapshot. Tags follow the same paths through <c>[WithTag]</c>.
 /// An archetype has a component when:
 /// <list type="bullet">
 /// <item>the component is marked <c>[Component]</c> and its own <c>[PartOf]</c> names the archetype;</item>
@@ -24,11 +24,11 @@ internal enum MembershipProof
 /// <item>a group whose <c>[PartOf]</c> names the archetype includes it, where such groups are found in the compiling assembly and in every referenced
 /// assembly that uses StarEcs.</item>
 /// </list>
-/// When an expansion meets a group cycle, the proof reports the cycle instead of a result that a partial expansion could get wrong (D28).
+/// When an expansion meets a group cycle, the proof reports the cycle instead of a result that a partial expansion could get wrong.
 /// </summary>
 internal sealed class MembershipIndex(Compilation compilation)
 {
-    // Referenced assemblies are summarized once, not once per snapshot (I7). Roslyn reuses a metadata assembly symbol across snapshots while its reference
+    // Referenced assemblies are summarized once, not once per snapshot. Roslyn reuses a metadata assembly symbol across snapshots while its reference
     // is unchanged, so an edit does not rescan it, and a changed reference brings a new symbol and a new summary. A summary holds only names.
     private static readonly ConditionalWeakTable<IAssemblySymbol, AssemblyGroups> ReferencedGroups = new();
 
@@ -39,7 +39,7 @@ internal sealed class MembershipIndex(Compilation compilation)
     /// <summary>Proves that the archetype has the component. A <c>[Tag]</c> type is never a component, and a <c>[PartOf]</c> type is one only when marked <c>[Component]</c>.</summary>
     internal MembershipProof Prove(INamedTypeSymbol archetype, INamedTypeSymbol component, out string? cycle) => ProveMember(archetype, component, isTag: false, out cycle);
 
-    /// <summary>Proves that the archetype declares the tag, through the same paths as components (entity tags spec P3). A type not marked <c>[Tag]</c> is never a tag.</summary>
+    /// <summary>Proves that the archetype declares the tag, through the same paths as components. A type not marked <c>[Tag]</c> is never a tag.</summary>
     internal MembershipProof ProveTag(INamedTypeSymbol archetype, INamedTypeSymbol tag, out string? cycle) => ProveMember(archetype, tag, isTag: true, out cycle);
 
     private MembershipProof ProveMember(INamedTypeSymbol archetype, INamedTypeSymbol member, bool isTag, out string? cycle)
@@ -47,7 +47,7 @@ internal sealed class MembershipIndex(Compilation compilation)
         cycle = null;
         if (StarEcsSymbols.IsTag(member) != isTag) return MembershipProof.NotProven;
 
-        // [PartOf] only declares membership; it makes a component only beside [Component] (columnar components spec D15, C9).
+        // [PartOf] only declares membership; it makes a component only beside [Component].
         if ((isTag || StarEcsSymbols.IsComponent(member)) && member.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
             .Any(target => SymbolEqualityComparer.Default.Equals(target, archetype)))
             return MembershipProof.Proven;

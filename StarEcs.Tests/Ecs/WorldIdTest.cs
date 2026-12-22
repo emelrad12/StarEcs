@@ -4,8 +4,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// Worlds are discovered with the archetypes at <see cref="global::StarEcs.Ecs.Initialize(EcsSettings)"/> and get dense runtime ids (unified entity handles
-/// spec U7, P5). A world outside the schema satisfies the <see cref="IWorld"/> constraint but cannot be created, so it is reached by reflection, as
+/// Worlds are discovered with the archetypes at <see cref="global::StarEcs.Ecs.Initialize(EcsSettings)"/> and get dense runtime ids. A world outside the
+/// schema satisfies the <see cref="IWorld"/> constraint but cannot be created, so it is reached by reflection, as
 /// <see cref="ArchetypeIdTest"/> reaches a stray archetype.
 /// </summary>
 [TestClass]

@@ -38,7 +38,7 @@ public class EcsCoreBenchmarks
         return GeneratedQuery.GetComponents<GeneratedDenseWorld, EntityWithNumericComponents, AccumulatedComponent>()[0].Value;
     }
 
-    /// <summary>The dense query's archetype and size with a tag filter that half the entities pass, to show the per-slot tag test's cost (entity tags spec P12).</summary>
+    /// <summary>The dense query's archetype and size with a tag filter that half the entities pass, to show the per-slot tag test's cost.</summary>
     [Benchmark]
     public long TagFilteredDenseQuery()
     {

@@ -142,8 +142,7 @@ internal readonly record struct RecordedThrowJob(ConcurrentBag<Exception> Thrown
 
 /// <summary>
 /// A gate that holds a job's ranges until it opens, and then lets them finish or throw. The thread that created it passes straight through, uncounted: it is
-/// the thread that schedules the gated jobs, which runs one range of each before the schedule call returns (runtime weight hints spec C5), and it opens the
-/// gate afterwards.
+/// the thread that schedules the gated jobs, which runs one range of each before the schedule call returns, and it opens the gate afterwards.
 /// </summary>
 internal sealed class JobGate : IDisposable
 {

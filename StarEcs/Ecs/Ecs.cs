@@ -21,7 +21,7 @@ public sealed class WorldLifetime<TWorld> : IDisposable where TWorld : struct, I
 
     public void Dispose()
     {
-        // Checked before the one-shot disposal is consumed, so a destructor's or hook's attempt leaves the world disposable afterwards (C11).
+        // Checked before the one-shot disposal is consumed, so a destructor's or hook's attempt leaves the world disposable afterwards.
         WorldGuard<TWorld>.ThrowIfEntered();
         _disposal.Dispose(WorldState<TWorld>.Dispose);
     }

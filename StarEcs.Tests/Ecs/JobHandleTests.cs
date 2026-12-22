@@ -254,7 +254,7 @@ public sealed class JobHandleTests
         using var world = global::StarEcs.Ecs.CreateWorld<LastRangeWorld>();
         using var blockedRangeStarted = new ManualResetEventSlim(false);
         using var releaseBlockedRange = new ManualResetEventSlim(false);
-        // The calling thread runs the first range before scheduling returns, so the range that blocks is the last, which a worker runs (runtime weight hints spec C5).
+        // The calling thread runs the first range before scheduling returns, so the range that blocks is the last, which a worker runs.
         var state = new CallbackJob<LastRangeWorld>((_, end) =>
         {
             if (end == 4_096)
@@ -295,7 +295,7 @@ public sealed class JobHandleTests
         var schedulingThread = Environment.CurrentManagedThreadId;
         using var workersBlocked = new CountdownEvent(workerCount);
         using var releaseWorkers = new ManualResetEventSlim(false);
-        // One range for the calling thread, which passes, and one for each worker, which blocks (runtime weight hints spec C3, C5).
+        // One range for the calling thread, which passes, and one for each worker, which blocks.
         var blocker = new CallbackJob<HelpingWorld>((_, _) =>
         {
             if (Environment.CurrentManagedThreadId == schedulingThread)
@@ -360,7 +360,7 @@ public sealed class JobHandleTests
                 processed.TryAdd(index, 0);
             }
         });
-        // Medium cuts the items into ranges of a few hundred, each run in steal-poll chunks of dozens (runtime weight hints spec C3, C4): a Huge job over them
+        // Medium cuts the items into ranges of a few hundred, each run in steal-poll chunks of dozens: a Huge job over them
         // would poll after every item, leaving no item of the throwing chunk to skip.
         var handle = Schedule(state, 0, itemCount, JobWeightHint.Medium);
 
@@ -684,7 +684,7 @@ public sealed class JobHandleTests
 
     /// <summary>
     /// Schedules <paramref name="callback"/> as a job of two indices with the Huge hint, so that it is cut into two ranges: the calling thread runs the one at index 0
-    /// before scheduling returns, and the one at index 1, which alone runs the callback, is published to the workers (runtime weight hints spec C3, C5).
+    /// before scheduling returns, and the one at index 1, which alone runs the callback, is published to the workers.
     /// </summary>
     private static JobHandle ScheduleOnWorker<TWorld>(Action callback) where TWorld : struct, IWorld =>
         Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, new CallbackJob<TWorld>((start, _) =>

@@ -4,7 +4,7 @@ using StarEcs.TestSupport;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>The order of the step calls, their world, the tick length and shape ids (physics spec C4, C13, criterion 13).</summary>
+/// <summary>The order of the step calls, their world, the tick length and shape ids.</summary>
 [TestClass]
 public partial class PhysicsSpaceTest
 {

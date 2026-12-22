@@ -5,7 +5,7 @@ namespace StarEcs.Tests.Ecs;
 
 /// <summary>
 /// An archetype outside the schema satisfies the <see cref="IArchetype"/> constraint, but no world has storage for it, so every operation that resolves its
-/// runtime id throws (D30). The archetype comes from an assembly the test host does not list, so the generic APIs are reached by reflection.
+/// runtime id throws. The archetype comes from an assembly the test host does not list, so the generic APIs are reached by reflection.
 /// </summary>
 [TestClass]
 public class ArchetypeIdTest

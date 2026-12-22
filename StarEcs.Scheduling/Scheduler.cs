@@ -2,7 +2,7 @@ namespace StarEcs.Scheduling;
 
 public static unsafe partial class Scheduler
 {
-    // The lifecycle word (lock-free job completion spec C13): a phase in the low two bits and the count of open job groups above them.
+    // The lifecycle word: a phase in the low two bits and the count of open job groups above them.
     private const int PhaseMask = 0b11;
     private const int Stopped = 0;
     private const int Starting = 1;
@@ -17,7 +17,7 @@ public static unsafe partial class Scheduler
 
     public static void Initialize() => Initialize(SchedulerThreadingMode.MultiThreaded);
 
-    /// <summary>Starts the scheduler. A machine without the x86-64-v3 baseline is refused first, before anything starts (platform baseline spec C3).</summary>
+    /// <summary>Starts the scheduler. A machine without the x86-64-v3 baseline is refused first, before anything starts.</summary>
     public static void Initialize(SchedulerThreadingMode mode)
     {
         PlatformBaseline.EnsureSupported();
@@ -88,14 +88,14 @@ public static unsafe partial class Scheduler
     }
 
     /// <summary>
-    /// Schedules <paramref name="job"/> over indices <paramref name="start"/> to <paramref name="end"/> in <paramref name="group"/>. <paramref name="weight"/> says how long the
-    /// whole job takes on one thread, which sets how it is cut up (runtime weight hints spec D1, C3). The calling thread runs one range before this returns, so a
-    /// job left with one range has finished by then (C5).
+    /// Schedules <paramref name="job"/> over indices <paramref name="start"/> to <paramref name="end"/> in <paramref name="group"/>.
+    /// <paramref name="weight"/> says how long the whole job takes on one thread, which sets how it is cut up. The calling thread runs one range before this
+    /// returns, so a job left with one range has finished by then.
     /// </summary>
     public static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, JobWeightHint weight = JobWeightHint.Huge) where TJob : struct, IRangeJob =>
         ScheduleRange(group, job, start, end, JobSplit.Runtime(weight));
 
-    /// <summary>Schedules <paramref name="job"/> for an expected single-threaded runtime of <paramref name="nanoseconds"/> (runtime weight hints spec C2).</summary>
+    /// <summary>Schedules <paramref name="job"/> for an expected single-threaded runtime of <paramref name="nanoseconds"/>.</summary>
     internal static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, long nanoseconds) where TJob : struct, IRangeJob
     {
         ArgumentNullException.ThrowIfNull(group);
@@ -118,7 +118,7 @@ public static unsafe partial class Scheduler
     }
 
     /// <summary>
-    /// Queues <paramref name="run"/> to run once with <paramref name="context"/> on any thread, with no job behind it (worker-only threading spec C4). It must not
+    /// Queues <paramref name="run"/> to run once with <paramref name="context"/> on any thread, with no job behind it. It must not
     /// throw: the caller owns its failures.
     /// </summary>
     internal static void QueueDetached(delegate* managed<nint, void> run, nint context) => Engine.QueueDetached(run, context);

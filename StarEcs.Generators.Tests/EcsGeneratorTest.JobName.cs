@@ -4,7 +4,7 @@ namespace StarEcs.Generators.Tests;
 
 public partial class EcsGeneratorTest
 {
-    /// <summary>Every generated query job carries its source name, so the scheduler profiler shows <c>Type.Method</c> (scheduler profiler spec D4, P15).</summary>
+    /// <summary>Every generated query job carries its source name, so the scheduler profiler shows <c>Type.Method</c>.</summary>
     [TestClass]
     public class JobName
     {

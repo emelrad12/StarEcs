@@ -4,7 +4,7 @@ using StarEcs.SchemaFixtures.Mod;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Whole-value access, which works for every component layout (columnar components spec D14, C7), through each handle as one constrained call.</summary>
+/// <summary>Whole-value access, which works for every component layout, through each handle as one constrained call.</summary>
 public partial class EntityFamilyTest
 {
     [TestClass]

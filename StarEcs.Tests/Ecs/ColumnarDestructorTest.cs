@@ -2,7 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>A columnar component's destructor gets its own view of the destroyed entity's slot, and runs as a component destructor does (columnar components spec C8).</summary>
+/// <summary>A columnar component's destructor gets its own view of the destroyed entity's slot, and runs as a component destructor does.</summary>
 [TestClass]
 public class ColumnarDestructorTest
 {

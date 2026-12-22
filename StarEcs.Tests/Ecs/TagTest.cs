@@ -5,7 +5,7 @@ using StarEcs.SchemaFixtures.Mod;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>A tag's index is per archetype, dense from 0 in ordinal full-name order, and resolves only for a tag the archetype declares (entity tags spec P2).</summary>
+/// <summary>A tag's index is per archetype, dense from 0 in ordinal full-name order, and resolves only for a tag the archetype declares.</summary>
 [TestClass]
 public class TagTest
 {

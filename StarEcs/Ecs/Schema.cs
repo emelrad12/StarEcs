@@ -8,14 +8,14 @@ namespace StarEcs;
 public interface IArchetype;
 
 /// <summary>
-/// Marks a struct as a component, the one component role marker (columnar components spec D15): archetypes and groups name it in
+/// Marks a struct as a component, the one component role marker: archetypes and groups name it in
 /// <see cref="WithComponentAttribute"/>, or it adds itself to archetypes with <see cref="PartOfAttribute"/> beside this attribute.
 /// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Struct, Inherited = false)]
 public sealed class ComponentAttribute : Attribute
 {
-    /// <summary>How the component's fields are stored: whole structs by default, or one column per field (columnar components spec D1).</summary>
+    /// <summary>How the component's fields are stored: whole structs by default, or one column per field.</summary>
     public ComponentLayout Layout { get; init; }
 }
 
@@ -55,7 +55,7 @@ public sealed class PartOfAttribute(params Type[] archetypes) : Attribute
 /// <summary>
 /// Generates a query whose callback runs once per entity. Without arguments it runs over every archetype that has all of the queried components, however
 /// they arrived. With archetypes named, it runs over exactly those archetypes. Either form returns one job handle. The scheduler may cut its ranges at any
-/// entity, so even a few heavy entities spread over threads (runtime weight hints spec C7).
+/// entity, so even a few heavy entities spread over threads.
 /// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
@@ -64,16 +64,16 @@ public sealed class QueryAttribute(params Type[] archetypes) : Attribute
     public IReadOnlyList<Type> Archetypes { get; } = archetypes;
 
     /// <summary>
-    /// How long the whole query takes on one thread, which sets how it is cut up between threads (runtime weight hints spec D1). <see cref="JobWeightHint.Huge"/>
-    /// when not set (D3): a quick query says <see cref="JobWeightHint.Tiny"/> to run on the calling thread.
+    /// How long the whole query takes on one thread, which sets how it is cut up between threads. <see cref="JobWeightHint.Huge"/>
+    /// when not set: a quick query says <see cref="JobWeightHint.Tiny"/> to run on the calling thread.
     /// </summary>
     public JobWeightHint Weight { get; set; } = JobWeightHint.Huge;
 }
 
 /// <summary>
 /// Generates a vectorized query: each callback call receives a <see cref="QueryBatch"/> piece of <see cref="VectorSize"/> entities and its components as
-/// <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c> (batched queries spec C1; runtime weight hints spec D8). It selects archetypes as
-/// <see cref="QueryAttribute"/> does, and its ranges are cut only between pieces.
+/// <c>Span&lt;T&gt;</c> or <c>ReadOnlySpan&lt;T&gt;</c>. It selects archetypes as <see cref="QueryAttribute"/> does, and its ranges are cut only between
+/// pieces.
 /// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]

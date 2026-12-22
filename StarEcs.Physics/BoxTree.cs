@@ -18,7 +18,7 @@ internal interface IRayVisitor
 }
 
 /// <summary>
-/// A bounding volume hierarchy over axis-aligned boxes in doubles, four children to a node (physics spec C6, R5). The boxes are sorted along a space-filling
+/// A bounding volume hierarchy over axis-aligned boxes in doubles, four children to a node. The boxes are sorted along a space-filling
 /// curve, and the tree is implicit in that order: the items are level 0, and node <c>n</c> of each level above holds nodes <c>4n</c> to <c>4n + 3</c> of the
 /// level below. It is built from nothing each time and keeps its arrays, so building allocates only at a new peak.
 /// </summary>

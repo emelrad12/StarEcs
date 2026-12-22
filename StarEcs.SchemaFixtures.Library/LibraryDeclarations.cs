@@ -20,6 +20,6 @@ public struct LibraryResting;
 [ComponentGroup, WithComponent(typeof(LibraryPosition), typeof(LibraryVelocity)), WithTag(typeof(LibraryResting))]
 public struct LibraryBody;
 
-/// <summary>An archetype in this unlisted library, so it is outside the schema: typed access compiles, but resolving it at runtime throws (D30).</summary>
+/// <summary>An archetype in this unlisted library, so it is outside the schema: typed access compiles, but resolving it at runtime throws.</summary>
 [WithComponent(typeof(LibraryPosition))]
 public struct LibraryStray : IArchetype;

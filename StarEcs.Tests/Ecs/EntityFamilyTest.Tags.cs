@@ -6,7 +6,7 @@ using StarEcs.SchemaFixtures.Mod;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// The tag members every handle shares (entity tags spec P6, C7, C8, C12). Each test reaches the typed, the world and the plain form of one entity through
+/// The tag members every handle shares. Each test reaches the typed, the world and the plain form of one entity through
 /// <see cref="TagFamily"/>, generic over <see cref="IEntity"/>. That helper also bypasses the analyzer's proof, so the typed handle's runtime behavior for
 /// a tag its archetype lacks is visible here.
 /// </summary>
@@ -278,7 +278,7 @@ public partial class EntityFamilyTest
     }
 
     /// <summary>
-    /// Set and clear are interlocked, so jobs changing the tags of different entities that share a tag word never lose each other's bits (C16). One entity's
+    /// Set and clear are interlocked, so jobs changing the tags of different entities that share a tag word never lose each other's bits. One entity's
     /// tag changes once while its 63 neighbours in the same word flip thousands of times on other workers; a non-atomic write of the shared word would drop
     /// the single change.
     /// </summary>

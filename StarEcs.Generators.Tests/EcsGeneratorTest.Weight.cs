@@ -4,7 +4,7 @@ namespace StarEcs.Generators.Tests;
 
 public partial class EcsGeneratorTest
 {
-    /// <summary>A query's <c>Weight</c> reaches its schedule call as a constant, and a query without it schedules as Huge (runtime weight hints spec C6, D3).</summary>
+    /// <summary>A query's <c>Weight</c> reaches its schedule call as a constant, and a query without it schedules as Huge.</summary>
     [TestClass]
     public class Weight
     {

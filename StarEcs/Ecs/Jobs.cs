@@ -47,30 +47,30 @@ public static class GeneratedQuery
 
     /// <summary>
     /// The indices a query over the archetype schedules: <c>ceil(UsedLength / slotsPerIndex)</c>, slots for a per-entity query and vector pieces for a
-    /// vectorized one (runtime weight hints spec C7). Capacity is a multiple of every vector size (batched queries spec D7), so the last piece lies inside the arrays.
+    /// vectorized one. Capacity is a multiple of every vector size, so the last piece lies inside the arrays.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static int GetIndexCount<TWorld, TArchetype>(int slotsPerIndex) where TWorld : struct, IWorld where TArchetype : struct, IArchetype =>
         StorageArrays.GetIndexCount(ArchetypeState<TWorld, TArchetype>.UsedLength, slotsPerIndex);
 
-    /// <summary>The archetype's alive bits, which every generated query walks (C15).</summary>
+    /// <summary>The archetype's alive bits, which every generated query walks.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ulong[] GetAliveWords<TWorld, TArchetype>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype => ArchetypeState<TWorld, TArchetype>.AliveWords;
 
-    /// <summary>The tag's bits in the archetype, or the archetype's all-zero words when it lacks the tag, which only an excluded tag can (P16).</summary>
+    /// <summary>The tag's bits in the archetype, or the archetype's all-zero words when it lacks the tag, which only an excluded tag can.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ulong[] GetTagWords<TWorld, TArchetype, TTag>() where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TTag : struct =>
         TagArray<TWorld, TArchetype, TTag>.Words ?? ArchetypeState<TWorld, TArchetype>.ZeroWords;
 
     /// <summary>
     /// Visits every slot from <paramref name="startSlot"/> to <paramref name="endSlot"/> whose bit is set in <paramref name="alive"/> and in every
-    /// <paramref name="required"/> array and clear in every <paramref name="excluded"/> array, in ascending order (batched queries spec C3, C4; entity tags
-    /// spec C17, C20). The range is walked in aligned 256-slot blocks, each combined with AVX2 and skipped when empty; the blocks at the range's edges are
-    /// clipped to it. Each non-empty word goes to the visitor whole, which loops over its bits with its arrays seen as 64-element spans.
+    /// <paramref name="required"/> array and clear in every <paramref name="excluded"/> array, in ascending order. The range is walked in aligned 256-slot
+    /// blocks, each combined with AVX2 and skipped when empty; the blocks at the range's edges are clipped to it. Each non-empty word goes to the visitor
+    /// whole, which loops over its bits with its arrays seen as 64-element spans.
     /// </summary>
     // Optimized from the first call: a query's range runs one call, so tiering would leave short ranges in unoptimized code (2026-12-12 measurement).
     // Never inlined: with tiering on, the caller's Tier1 compile inlined the walk, ran out of inline budget, and called the per-block helpers out of line
-    // (2026-12-13, 100k entities, c1 += c2: a 256-slot vector query took 17.1 us tiered against 12.2 us untiered; see the vectorized queries spec).
+    // (2026-12-13, 100k entities, c1 += c2: a 256-slot vector query took 17.1 us tiered against 12.2 us untiered).
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
     public static void WalkSlots<TVisitor>(ref TVisitor visitor, ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
         where TVisitor : struct, ISlotVisitor
@@ -108,11 +108,11 @@ public static class GeneratedQuery
     }
 
     /// <summary>
-    /// Delivers every piece of <c>TVisitor.VectorSize</c> slots from <paramref name="startSlot"/> to <paramref name="endSlot"/> that has a match, in ascending
-    /// order (batched queries spec C3, C4). The blocks are combined and clipped as in <see cref="WalkSlots{TVisitor}"/>, then stored to a stack buffer and
-    /// split; a piece's mask is a slice of that buffer, or for a piece of fewer than 64 slots its bits moved down into a word of its own. The range starts and
-    /// ends on multiples of the vector size (runtime weight hints spec C7), so no piece straddles the range's edges. The vector size is a constant of
-    /// the visitor type, which the generator has checked, so the JIT compiles this walk once per size, with its piece loops unrolled.
+    /// Delivers every piece of <c>TVisitor.VectorSize</c> slots from <paramref name="startSlot"/> to <paramref name="endSlot"/> that has a match, in
+    /// ascending order. The blocks are combined and clipped as in <see cref="WalkSlots{TVisitor}"/>, then stored to a stack buffer and split; a piece's mask
+    /// is a slice of that buffer, or for a piece of fewer than 64 slots its bits moved down into a word of its own. The range starts and ends on multiples of
+    /// the vector size, so no piece straddles the range's edges. The vector size is a constant of the visitor type, which the generator has checked, so the
+    /// JIT compiles this walk once per size, with its piece loops unrolled.
     /// </summary>
     // Optimized from the first call and never inlined, as WalkSlots is.
     [MethodImpl(MethodImplOptions.NoInlining | MethodImplOptions.AggressiveOptimization)]
@@ -175,14 +175,14 @@ public static class GeneratedQuery
         }
     }
 
-    /// <summary>Slots in one aligned block, whose mask is one <see cref="Vector256{T}"/> of four words (batched queries spec D1).</summary>
+    /// <summary>Slots in one aligned block, whose mask is one <see cref="Vector256{T}"/> of four words.</summary>
     internal const int BlockSlots = 256;
 
     private const int BlockShift = 8;
 
     /// <summary>
     /// The block after the range's last, once the range and the arrays are checked. Every array must cover the range rounded up to its last 256-slot block,
-    /// because the block loads skip bounds checks; the padded storage always does (D7).
+    /// because the block loads skip bounds checks; the padded storage always does.
     /// </summary>
     private static int GetEndBlock(ulong[] alive, ReadOnlySpan<ulong[]> required, ReadOnlySpan<ulong[]> excluded, int startSlot, int endSlot)
     {
@@ -210,8 +210,8 @@ public static class GeneratedQuery
 
     /// <summary>
     /// The bits of the block starting at <paramref name="blockStart"/> that lie in the slot range. Each word keeps all-ones shifted left by its lane's clamped start,
-    /// less all-ones shifted left by its clamped end; a shift by 64 clears a word, so no bound needs a branch. Ranges are cut at any slot (runtime weight hints
-    /// spec C7), so most ranges clip their last block.
+    /// less all-ones shifted left by its clamped end; a shift by 64 clears a word, so no bound needs a branch. Ranges are cut at any slot, so most ranges clip
+    /// their last block.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<ulong> RangeMask(int blockStart, int startSlot, int endSlot)
@@ -237,17 +237,17 @@ public static class GeneratedQuery
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Entity<TWorld> CreateEntity<TWorld>(int archetypeId, int slot, uint generation) where TWorld : struct, IWorld => new(archetypeId, slot, generation);
 
-    /// <summary>The typed-handle batch a single-archetype vectorized callback receives (batched queries spec D14).</summary>
+    /// <summary>The typed-handle batch a single-archetype vectorized callback receives.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static QueryBatch<TWorld, TArchetype> CreateBatch<TWorld, TArchetype>(QueryBatch batch, uint[] generations)
         where TWorld : struct, IWorld
         where TArchetype : struct, IArchetype => new(batch, generations);
 
-    /// <summary>The world-handle batch a cross-archetype vectorized callback receives (batched queries spec D14).</summary>
+    /// <summary>The world-handle batch a cross-archetype vectorized callback receives.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static QueryBatch<TWorld> CreateBatch<TWorld>(QueryBatch batch, uint[] generations, int archetypeId) where TWorld : struct, IWorld => new(batch, generations, archetypeId);
 
-    /// <summary>Schedules a single-archetype query over its <paramref name="indexCount"/> slots or vector pieces (runtime weight hints spec C7).</summary>
+    /// <summary>Schedules a single-archetype query over its <paramref name="indexCount"/> slots or vector pieces.</summary>
     public static JobHandle Schedule<TWorld, TJob>(TJob job, int indexCount, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
         Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, indexCount, weight);
 

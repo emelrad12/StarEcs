@@ -31,8 +31,8 @@ internal static partial class StepQueries
     }
 
     /// <summary>
-    /// Moves the rigid bodies of a piece under their wrench and drag (physics spec C5), and writes an index entry for each, with its start pose, its path and
-    /// its bounds (C6).
+    /// Moves the rigid bodies of a piece under their wrench and drag, and writes an index entry for each, with its start pose, its path and
+    /// its bounds.
     /// </summary>
     [VectorizedQuery(VectorSize = 64)]
     private static void MoveRigid<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, RotationComponent.Columns rotations,
@@ -78,7 +78,7 @@ internal static partial class StepQueries
         }
     }
 
-    /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass (physics spec C6, D14).</summary>
+    /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass.</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(LinearVelocityComponent))]
     private static void GatherImmovable<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
         ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld =>
@@ -143,7 +143,7 @@ internal static partial class StepQueries
     private static void CountTargets(QueryBatch batch, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space, uint mask) =>
         Interlocked.Add(ref space.Counter, BitOperations.PopCount(TargetLanes(batch.Mask[0], filters, mask)));
 
-    /// <summary>Writes a target entry, and its bounds, for each particle of a piece whose layers meet <paramref name="mask"/> (physics spec C9, D17).</summary>
+    /// <summary>Writes a target entry, and its bounds, for each particle of a piece whose layers meet <paramref name="mask"/>.</summary>
     [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Interceptor))]
     private static void GatherTargets<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, LinearVelocityComponent.ReadOnlyColumns velocities,
         MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space, uint mask)
@@ -183,14 +183,14 @@ internal static partial class StepQueries
         return lanes;
     }
 
-    /// <summary>Moves the interceptors of a piece, each to the first body or standing particle its path meets (physics spec C9, D17).</summary>
+    /// <summary>Moves the interceptors of a piece, each to the first body or standing particle its path meets.</summary>
     [VectorizedQuery(VectorSize = 64), IfTag(typeof(Interceptor))]
     private static void CastInterceptors<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities,
         MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
         where TWorld : struct, IWorld =>
         Cast(batch, positions, velocities, masses, particles, filters, space, hitsParticles: true);
 
-    /// <summary>Moves the other particles of a piece, each to the first body its path meets (physics spec C9).</summary>
+    /// <summary>Moves the other particles of a piece, each to the first body its path meets.</summary>
     [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Interceptor))]
     private static void CastParticles<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities,
         MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
@@ -225,7 +225,7 @@ internal static partial class StepQueries
             int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
             var start = new Double3(positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);
             var velocity = new Vector3(velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]);
-            // The path is the float product, as the motion of a particle is defined (physics spec C11); the cast along it runs in doubles.
+            // The path is the float product, as the motion of a particle is defined; the cast along it runs in doubles.
             Double3 path = Double3.Of(velocity * seconds);
             float radius = particles.Radius.Span[lane];
             uint layers = filters.Layers.Span[lane], mask = filters.Mask.Span[lane], group = filters.Group.Span[lane];
