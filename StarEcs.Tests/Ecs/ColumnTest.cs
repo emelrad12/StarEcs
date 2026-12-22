@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary><see cref="Column{T}"/> and <see cref="ReadOnlyColumn{T}"/> over one piece (columnar components spec C4, D7, D8, R8).</summary>
+/// <summary><see cref="Column{T}"/> and <see cref="ReadOnlyColumn{T}"/> over one piece.</summary>
 [TestClass]
 public class ColumnTest
 {
@@ -54,7 +54,7 @@ public class ColumnTest
         }
     }
 
-    /// <summary>Every type <c>Vector256</c> supports (D8): a partial piece of two vectors whose odd lanes matched.</summary>
+    /// <summary>Every type <c>Vector256</c> supports: a partial piece of two vectors whose odd lanes matched.</summary>
     [TestClass]
     public class EachType
     {

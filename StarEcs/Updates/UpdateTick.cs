@@ -4,11 +4,10 @@ using StarEcs.Scheduling;
 namespace StarEcs;
 
 /// <summary>
-/// One profile's compiled stage event graph and the state of its tick (update runtime tick spec C1–C4). Each stage has three events, start, updated and
-/// finished, numbered <c>stage * 3</c> to <c>stage * 3 + 2</c> as <see cref="StageCatalog"/> builds them. A stage's start event completes when its update
-/// methods have run; the other two are joins. The thread whose propagation readies methods keeps one to run itself and queues the rest to the scheduler
-/// (worker-only threading spec C5), so a chain of stages never leaves the thread running it. The runtime runs one tick at a time, so the per-tick state is
-/// reset, never allocated.
+/// One profile's compiled stage event graph and the state of its tick. Each stage has three events, start, updated and finished, numbered <c>stage * 3</c> to
+/// <c>stage * 3 + 2</c> as <see cref="StageCatalog"/> builds them. A stage's start event completes when its update methods have run; the other two are joins.
+/// The thread whose propagation readies methods keeps one to run itself and queues the rest to the scheduler, so a chain of stages never leaves the thread
+/// running it. The runtime runs one tick at a time, so the per-tick state is reset, never allocated.
 /// </summary>
 internal sealed unsafe class UpdateTick : IDisposable
 {
@@ -56,8 +55,8 @@ internal sealed unsafe class UpdateTick : IDisposable
     }
 
     /// <summary>
-    /// Runs the tick to the end on the calling thread and the scheduler's workers, and returns the methods' failures, if any (C3, C4). Once the calling thread
-    /// has nothing of its own to run, it waits as a job's completion does, running queued work meanwhile (worker-only threading spec C5).
+    /// Runs the tick to the end on the calling thread and the scheduler's workers, and returns the methods' failures, if any. Once the calling thread
+    /// has nothing of its own to run, it waits as a job's completion does, running queued work meanwhile.
     /// </summary>
     internal AggregateException? Run(UpdateContext context)
     {
@@ -97,7 +96,7 @@ internal sealed unsafe class UpdateTick : IDisposable
             {
                 try
                 {
-                    // Recorded when a scheduler worker runs the method; the ticking thread has no lane (scheduler profiler spec P13).
+                    // Recorded when a scheduler worker runs the method; the ticking thread has no lane.
                     using var profile = SchedulerProfiler.Span(method.ProfilerName, ProfileEventKind.UpdateMethod);
                     method.Callback(_context!);
                 }
@@ -155,7 +154,7 @@ internal sealed unsafe class UpdateTick : IDisposable
         }
     }
 
-    /// <summary>Pushes a failure with one compare-exchange, then stops methods that have not started yet (D3).</summary>
+    /// <summary>Pushes a failure with one compare-exchange, then stops methods that have not started yet.</summary>
     private void RecordFailure(Exception exception)
     {
         JobFailure.Push(ref _failures, exception);
@@ -185,7 +184,7 @@ internal sealed class UpdateMethod
 
     internal Action<UpdateContext> Callback { get; }
 
-    /// <summary>The method's profiler name, <c>Manager.Method</c> (scheduler profiler spec D2).</summary>
+    /// <summary>The method's profiler name, <c>Manager.Method</c>.</summary>
     internal ProfilerName ProfilerName { get; }
 
     internal nint Handle => _handle;

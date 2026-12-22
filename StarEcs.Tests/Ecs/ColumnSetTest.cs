@@ -4,8 +4,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// A <see cref="ColumnSet"/> reached through <see cref="ColumnSlot"/> and <see cref="ColumnPiece"/> (columnar components spec R13, R14): each column starts
-/// at its start element, and a slot range is checked once against the capacity rather than against the arrays, which may hold slack past it.
+/// A <see cref="ColumnSet"/> reached through <see cref="ColumnSlot"/> and <see cref="ColumnPiece"/>: each column starts at its start
+/// element, and a slot range is checked once against the capacity rather than against the arrays, which may hold slack past it.
 /// </summary>
 [TestClass]
 public class ColumnSetTest

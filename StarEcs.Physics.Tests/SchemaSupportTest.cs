@@ -2,7 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Which query forms a schema can run: StarEcs throws exactly when a filter names something no archetype has (physics spec C4).</summary>
+/// <summary>Which query forms a schema can run: StarEcs throws exactly when a filter names something no archetype has.</summary>
 [TestClass]
 public class SchemaSupportTest
 {

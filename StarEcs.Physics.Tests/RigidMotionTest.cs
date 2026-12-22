@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>
-/// The Newtonian step of one rigid body (physics spec C5, criterion 5): the expectations of the game's <c>RigidBodyTest</c>, which this step replaces, on
+/// The Newtonian step of one rigid body: the expectations of the game's <c>RigidBodyTest</c>, which this step replaces, on
 /// the framework's <see cref="MotionState"/>.
 /// </summary>
 [TestClass]

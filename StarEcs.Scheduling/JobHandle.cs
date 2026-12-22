@@ -1,9 +1,8 @@
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// A scheduled job. Handles are not consumed (lock-free job completion spec X1): every copy reports completion once the job has finished, and a job's failure
-/// is reported once, by the first of <see cref="Complete"/> on any copy, <see cref="JobGroup.ThrowPendingFailures"/> and group completion (X2). The default
-/// handle is complete.
+/// A scheduled job. Handles are not consumed: every copy reports completion once the job has finished, and a job's failure is reported once, by the
+/// first of <see cref="Complete"/> on any copy, <see cref="JobGroup.ThrowPendingFailures"/> and group completion. The default handle is complete.
 /// </summary>
 public readonly struct JobHandle
 {

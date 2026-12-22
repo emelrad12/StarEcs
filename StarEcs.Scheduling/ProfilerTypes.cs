@@ -2,10 +2,10 @@ using System.Runtime.InteropServices;
 
 namespace StarEcs.Scheduling;
 
-/// <summary>A name registered with <see cref="SchedulerProfiler.RegisterName"/>; events and markers carry its id (scheduler profiler spec D1).</summary>
+/// <summary>A name registered with <see cref="SchedulerProfiler.RegisterName"/>; events and markers carry its id.</summary>
 public readonly record struct ProfilerName(int Id);
 
-/// <summary>What a <see cref="ProfileEvent"/> timed (scheduler profiler spec D1, P12).</summary>
+/// <summary>What a <see cref="ProfileEvent"/> timed.</summary>
 public enum ProfileEventKind : byte
 {
     Range = 0,
@@ -19,7 +19,7 @@ public enum ProfileEventKind : byte
 
 /// <summary>
 /// One timed interval on one worker, written once when it ends: <see cref="System.Diagnostics.Stopwatch"/> timestamps, a name id, a kind, and how many
-/// events on that worker were open around it (scheduler profiler spec D1). Blittable and 24 bytes, so arrays of it can be sent as raw bytes.
+/// events on that worker were open around it. Blittable and 24 bytes, so arrays of it can be sent as raw bytes.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct ProfileEvent(long start, long end, int nameId, ProfileEventKind kind, byte depth)
@@ -35,7 +35,7 @@ public readonly struct ProfileEvent(long start, long end, int nameId, ProfileEve
     public byte Depth { get; } = depth;
 }
 
-/// <summary>What a <see cref="ProfileMarker"/> marks (scheduler profiler spec D1, P14).</summary>
+/// <summary>What a <see cref="ProfileMarker"/> marks.</summary>
 public enum ProfileMarkerKind : byte
 {
     TickStart = 0,
@@ -44,7 +44,7 @@ public enum ProfileMarkerKind : byte
     StageEnd = 3,
 }
 
-/// <summary>An instant shared by all lanes: a tick or stage boundary, with the rules' or stage's name and, for ticks, the tick number (scheduler profiler spec D1).</summary>
+/// <summary>An instant shared by all lanes: a tick or stage boundary, with the rules' or stage's name and, for ticks, the tick number.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct ProfileMarker(long timestamp, long value, int nameId, ProfileMarkerKind kind)
 {
@@ -59,7 +59,7 @@ public readonly struct ProfileMarker(long timestamp, long value, int nameId, Pro
 
 /// <summary>
 /// How far a reader of the live recording has read: one write sequence per worker lane, the marker sequence and the number of names it knows. A reader
-/// passes the cursor of its last <see cref="ProfileWindow"/> to get only newer data (scheduler profiler spec D3, D5).
+/// passes the cursor of its last <see cref="ProfileWindow"/> to get only newer data.
 /// </summary>
 public sealed record ProfileCursor(IReadOnlyList<long> LaneSequences, long MarkerSequence, int NameCount)
 {
@@ -71,11 +71,11 @@ public sealed record ProfileCursor(IReadOnlyList<long> LaneSequences, long Marke
 public sealed record ProfileWindow(long TimestampFrequency, int FirstNameId, IReadOnlyList<string> NewNames, IReadOnlyList<ProfileEvent[]> Lanes, IReadOnlyList<long> LostEvents,
     IReadOnlyList<ProfileMarker> Markers, long LostMarkers, ProfileCursor Next);
 
-/// <summary>A finished capture of whole ticks (scheduler profiler spec D3, P5). Immutable.</summary>
+/// <summary>A finished capture of whole ticks. Immutable.</summary>
 public sealed record ProfileCapture(long TimestampFrequency, long StartTimestamp, long EndTimestamp, IReadOnlyList<string> Names, IReadOnlyList<ReadOnlyMemory<ProfileEvent>> Lanes,
     ReadOnlyMemory<ProfileMarker> Markers);
 
-/// <summary>The caller's handle on a capture started by <see cref="SchedulerProfiler.CaptureTicks"/> (scheduler profiler spec D3).</summary>
+/// <summary>The caller's handle on a capture started by <see cref="SchedulerProfiler.CaptureTicks"/>.</summary>
 public sealed class ProfileCaptureHandle
 {
     private ProfileCapture? _capture;
@@ -85,7 +85,7 @@ public sealed class ProfileCaptureHandle
     /// <summary>True once the capture has finished or failed.</summary>
     public bool IsComplete => Volatile.Read(ref _complete) != 0;
 
-    /// <summary>The finished capture. Throws before it finishes, and rethrows a failure recorded during it (scheduler profiler spec Q3).</summary>
+    /// <summary>The finished capture. Throws before it finishes, and rethrows a failure recorded during it.</summary>
     public ProfileCapture GetCapture()
     {
         if (!IsComplete) throw new InvalidOperationException("The capture has not finished.");

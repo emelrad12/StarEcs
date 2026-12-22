@@ -2,7 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Where a columnar component's columns start (columnar components spec revision 2, R9–R11, R16).</summary>
+/// <summary>Where a columnar component's columns start.</summary>
 [TestClass]
 public class ColumnPlacementTest
 {

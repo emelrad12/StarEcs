@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Ray casts and range queries on random scenes, against brute force over every body, and from many threads at once (criteria 18, 20, 22 and 25).</summary>
+/// <summary>Ray casts and range queries on random scenes, against brute force over every body, and from many threads at once.</summary>
 public partial class PhysicsSpaceTest
 {
     [TestClass]

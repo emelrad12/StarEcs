@@ -6,7 +6,7 @@ public partial class EcsGeneratorTest
 {
     /// <summary>
     /// A per-entity query's indices are slots, so the scheduler may cut its ranges at any entity; a vectorized query's are pieces of its vector size, which the
-    /// walk gets as slots (runtime weight hints spec C7).
+    /// walk gets as slots.
     /// </summary>
     [TestClass]
     public class Indices

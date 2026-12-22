@@ -7,15 +7,15 @@ using System.Runtime.Intrinsics;
 
 namespace StarEcs;
 
-/// <summary>How a component's fields are stored in each archetype (columnar components spec D1).</summary>
+/// <summary>How a component's fields are stored in each archetype.</summary>
 public enum ComponentLayout
 {
     /// <summary>One array of whole structs per archetype: the default.</summary>
     Structs,
 
     /// <summary>
-    /// One array per field, a column (D2). The struct must be <c>partial</c> and have only public, mutable instance fields (D10); the StarEcs generator adds
-    /// its <c>Ref</c>, <c>ReadOnlyRef</c>, <c>Columns</c> and <c>ReadOnlyColumns</c> views and its <c>Of</c> methods (D3).
+    /// One array per field, a column. The struct must be <c>partial</c> and have only public, mutable instance fields; the StarEcs generator adds
+    /// its <c>Ref</c>, <c>ReadOnlyRef</c>, <c>Columns</c> and <c>ReadOnlyColumns</c> views and its <c>Of</c> methods.
     /// </summary>
     Columns,
 }
@@ -48,9 +48,9 @@ public interface IColumnarView<TSelf> where TSelf : IColumnarView<TSelf>, allows
 }
 
 /// <summary>
-/// A columnar component's columns for one archetype in one world (columnar components spec C2, R13): each column's array, the element at which the column
-/// starts in it, and the capacity, which every column holds from its start. The object stays the same while the world lives; growth publishes new arrays and
-/// starts into it, and disposal releases them. Part of the generator contract: generated code only passes it to <see cref="GeneratedColumns"/>.
+/// A columnar component's columns for one archetype in one world: each column's array, the element at which the column starts in it, and the capacity, which
+/// every column holds from its start. The object stays the same while the world lives; growth publishes new arrays and starts into it, and disposal releases
+/// them. Part of the generator contract: generated code only passes it to <see cref="GeneratedColumns"/>.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class ColumnSet
@@ -95,7 +95,7 @@ public sealed class ColumnSet
 
     /// <summary>
     /// Replaces every column with <paramref name="columns"/>. Each array must hold the capacity from its start, which the unchecked references of
-    /// <see cref="ColumnSlot"/> and <see cref="ColumnPiece"/> rely on (R14).
+    /// <see cref="ColumnSlot"/> and <see cref="ColumnPiece"/> rely on.
     /// </summary>
     internal void Publish(ColumnArrays columns)
     {
@@ -165,9 +165,9 @@ public sealed class ColumnSet
 internal sealed record ColumnArrays(Array[] Arrays, int[] Starts, nint[] Bases, int Capacity);
 
 /// <summary>
-/// Slots of a columnar component's columns, from which a generated <c>Ref</c> view takes a reference into each column (columnar components spec C3, R3):
-/// <c>count</c> slots from <c>slot</c>, checked once to lie inside the columns' capacity (R14). Part of the generator contract: only StarEcs and generated code
-/// create one, and generated code reads each column as its own field's type.
+/// Slots of a columnar component's columns, from which a generated <c>Ref</c> view takes a reference into each column: <c>count</c> slots from
+/// <c>slot</c>, checked once to lie inside the columns' capacity. Part of the generator contract: only StarEcs and generated code create one, and
+/// generated code reads each column as its own field's type.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public readonly ref struct ColumnSlot
@@ -199,8 +199,8 @@ public readonly ref struct ColumnSlot
 
 /// <summary>
 /// One vector piece of a columnar component's columns, from which a generated <c>Columns</c> view takes each column's start and the piece's
-/// <see cref="PieceLanes"/> (columnar components spec C4). The piece is checked once to lie inside the columns' capacity (R14). Part of the generator contract,
-/// as <see cref="ColumnSlot"/> is.
+/// <see cref="PieceLanes"/>. The piece is checked once to lie inside the columns' capacity. Part of the generator contract, as
+/// <see cref="ColumnSlot"/> is.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public readonly ref struct ColumnPiece
@@ -228,13 +228,13 @@ public readonly ref struct ColumnPiece
 }
 
 /// <summary>
-/// A vector piece's length and the bits of its matched entities, held once by a generated <c>Columns</c> view for all its columns (columnar components
-/// spec C4). Part of the generator contract, as <see cref="ColumnSlot"/> is.
+/// A vector piece's length and the bits of its matched entities, held once by a generated <c>Columns</c> view for all its columns. Part of the generator
+/// contract, as <see cref="ColumnSlot"/> is.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
 public readonly ref struct PieceLanes
 {
-    // A null reference when the whole piece matched, so a full piece's stores test one register and read no mask (D7).
+    // A null reference when the whole piece matched, so a full piece's stores test one register and read no mask.
     private readonly ref readonly ulong _mask;
     private readonly int _length;
 
@@ -262,12 +262,12 @@ public readonly ref struct PieceLanes
 }
 
 /// <summary>
-/// One field's elements for one vector piece of a vectorized query (columnar components spec C4): <see cref="Span"/> covers every entity of the piece,
-/// matched or not. <see cref="Load"/> and <see cref="Store"/> move whole <c>Vector256&lt;T&gt;</c> lanes for every type <c>Vector256</c> supports (D8).
+/// One field's elements for one vector piece of a vectorized query: <see cref="Span"/> covers every entity of the piece, matched or not.
+/// <see cref="Load"/> and <see cref="Store"/> move whole <c>Vector256&lt;T&gt;</c> lanes for every type <c>Vector256</c> supports.
 /// </summary>
 /// <remarks>
-/// <see cref="Store"/> writes only the lanes whose entity matched unless the whole piece matched (D7), keeping the batched queries spec's masked-write
-/// contract (C7) for you; <see cref="StoreUnmasked"/> writes every lane, and writing through <see cref="Span"/> is bound by that contract as before.
+/// <see cref="Store"/> writes only the lanes whose entity matched unless the whole piece matched, so it keeps the rule that a vectorized callback writes only
+/// matched entities. <see cref="StoreUnmasked"/> writes every lane, and <see cref="Span"/> checks nothing, so there keeping the rule is up to the caller.
 /// </remarks>
 public readonly ref struct Column<T>
 {
@@ -285,7 +285,7 @@ public readonly ref struct Column<T>
 
     /// <summary>
     /// The <c>Vector256&lt;T&gt;.Count</c> elements from <paramref name="index"/>, which must be a multiple of the lane count with the whole vector inside the
-    /// piece (R8). A type <c>Vector256</c> does not support throws <see cref="NotSupportedException"/>.
+    /// piece. A type <c>Vector256</c> does not support throws <see cref="NotSupportedException"/>.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector256<T> Load(int index)
@@ -296,7 +296,7 @@ public readonly ref struct Column<T>
 
     /// <summary>
     /// Writes <paramref name="value"/> to the elements from <paramref name="index"/>, keeping the old element in every lane whose entity did not match unless
-    /// the whole piece matched (D7). Checked as <see cref="Load"/> is.
+    /// the whole piece matched. Checked as <see cref="Load"/> is.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Store(int index, Vector256<T> value)
@@ -341,7 +341,7 @@ public readonly ref struct ReadOnlyColumn<T>
     }
 }
 
-/// <summary>The index rule of <see cref="Column{T}"/> and <see cref="ReadOnlyColumn{T}"/> (R8), with its throw kept out of line so the checks inline.</summary>
+/// <summary>The index rule of <see cref="Column{T}"/> and <see cref="ReadOnlyColumn{T}"/>, with its throw kept out of line so the checks inline.</summary>
 internal static class ColumnLanes
 {
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -359,7 +359,7 @@ internal static class ColumnLanes
 }
 
 /// <summary>
-/// What StarEcs and generated code use to reach a columnar component's columns (columnar components spec C5, C6). Part of the generator contract, as
+/// What StarEcs and generated code use to reach a columnar component's columns. Part of the generator contract, as
 /// <see cref="GeneratedQuery"/> is.
 /// </summary>
 [EditorBrowsable(EditorBrowsableState.Never)]
@@ -418,7 +418,7 @@ public static class GeneratedColumns
     }
 }
 
-/// <summary>One columnar component's columns for one archetype in one world (columnar components spec C2): the object stays while the world lives.</summary>
+/// <summary>One columnar component's columns for one archetype in one world: the object stays while the world lives.</summary>
 internal static class ComponentColumns<TWorld, TArchetype, TComponent> where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
 {
     internal static ColumnSet Columns = ColumnSet.Empty;
@@ -434,7 +434,7 @@ internal static class Columnar<TComponent> where TComponent : struct
         ? (ColumnarAccessor<TComponent>)Activator.CreateInstance(typeof(GeneratedColumnarAccessor<>).MakeGenericType(typeof(TComponent)))!
         : null;
 
-    /// <summary>The slot's whole value. The schema guarantees every columnar component of a world has its generated views (R7).</summary>
+    /// <summary>The slot's whole value. The schema guarantees every columnar component of a world has its generated views.</summary>
     internal static TComponent Load(ColumnSlot slot) => Accessor!.Load(slot);
 
     internal static void Store(ColumnSlot slot, in TComponent value) => Accessor!.Store(slot, value);
@@ -442,13 +442,13 @@ internal static class Columnar<TComponent> where TComponent : struct
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static InvalidOperationException Missing() => new($"The entity's archetype has no {typeof(TComponent)} component.");
 
-    /// <summary>The failure of <c>Get&lt;TComponent&gt;()</c> on a columnar component, which has no single element to return a reference to (D6, C7).</summary>
+    /// <summary>The failure of <c>Get&lt;TComponent&gt;()</c> on a columnar component, which has no single element to return a reference to.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static InvalidOperationException NoReference() => new(
         $"{typeof(TComponent)} is a columnar component, which has no single element to return a reference to. Use Set, Read, or {typeof(TComponent).Name}.Of.");
 }
 
-/// <summary>A columnar component's generated gather and scatter, reached from code generic over the component (R6).</summary>
+/// <summary>A columnar component's generated gather and scatter, reached from code generic over the component.</summary>
 internal abstract class ColumnarAccessor<TComponent> where TComponent : struct
 {
     internal abstract TComponent Load(ColumnSlot slot);
@@ -463,19 +463,19 @@ internal sealed class GeneratedColumnarAccessor<TComponent> : ColumnarAccessor<T
     internal override void Store(ColumnSlot slot, in TComponent value) => TComponent.Store(slot, value);
 }
 
-/// <summary>Reads a component type's layout and columns (columnar components spec C1, R2).</summary>
+/// <summary>Reads a component type's layout and columns.</summary>
 internal static class ColumnarLayout
 {
-    /// <summary>The names the generated members take, which a columnar component's fields may not use (R5).</summary>
+    /// <summary>The names the generated members take, which a columnar component's fields may not use.</summary>
     internal static readonly IReadOnlySet<string> ReservedNames = new HashSet<string>(StringComparer.Ordinal) { "Ref", "ReadOnlyRef", "Columns", "ReadOnlyColumns", "Of", "Load", "Store" };
 
     internal static bool IsColumnar(Type component) => component.GetCustomAttribute<ComponentAttribute>(false)?.Layout == ComponentLayout.Columns;
 
-    /// <summary>The component's instance fields in column order: the ordinal order of their names (R2).</summary>
+    /// <summary>The component's instance fields in column order: the ordinal order of their names.</summary>
     internal static FieldInfo[] GetFields(Type component) =>
         [.. component.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(static field => field.Name, StringComparer.Ordinal)];
 
-    /// <summary>Whether the generator added the component's views and its <see cref="IColumnarComponent{TSelf}"/> (R7).</summary>
+    /// <summary>Whether the generator added the component's views and its <see cref="IColumnarComponent{TSelf}"/>.</summary>
     internal static bool HasViews(Type component) => ImplementsForItself(component, typeof(IColumnarComponent<>));
 
     /// <summary>The component's generated <c>Ref</c> view, or null when it has none.</summary>
@@ -496,10 +496,10 @@ internal static class ColumnarLayout
         .Where(static candidate => candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(IColumnarDestructor<>))
         .Select(static candidate => candidate.GenericTypeArguments[0])];
 
-    /// <summary>The <c>TRef</c> of the component's <see cref="IColumnarDestructor{TRef}"/>, or null when it has none; the schema allows only its own Ref (R4).</summary>
+    /// <summary>The <c>TRef</c> of the component's <see cref="IColumnarDestructor{TRef}"/>, or null when it has none; the schema allows only its own Ref.</summary>
     internal static Type? GetDestructorRefType(Type component) => GetDestructorRefTypes(component).FirstOrDefault();
 
-    /// <summary>Every columnar rule the component breaks (C1, D10, R4, R5, R7), or none.</summary>
+    /// <summary>Every columnar rule the component breaks, or none.</summary>
     internal static IEnumerable<string> GetViolations(Type component)
     {
         FieldInfo[] fields = GetFields(component);
@@ -527,7 +527,7 @@ internal static class ColumnarLayout
         if (!hasViews) yield return "it lacks its generated views; declare it partial and build it with the StarEcs generator";
 
         // The generator emits Ref, ReadOnlyRef, Columns and ReadOnlyColumns as nested types, so a valid columnar component has them when it has its views;
-        // when a user declared one of them, the generator skipped emitting views (R5). Of, Load and Store are never generated as nested types.
+        // when a user declared one of them, the generator skipped emitting views. Of, Load and Store are never generated as nested types.
         foreach (Type nested in component.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
             if (ReservedNames.Contains(nested.Name) && (!hasViews || nested.Name is "Of" or "Load" or "Store"))
                 yield return $"nested type {nested.Name} uses a name the generated views take";
@@ -551,24 +551,24 @@ internal static class ColumnarLayout
 }
 
 /// <summary>
-/// Where a columnar component's columns start (columnar components spec revision 2): column k of n starts at an address whose offset in its 4 KiB page is
-/// 64 × ⌊64k / n⌋ (R9), so the component's columns are spread evenly over the page on cache lines, and two of them never partly overlap in the low 12
-/// address bits that a load is first checked against older stores by.
+/// Where a columnar component's columns start: column k of n starts at an address whose offset in its 4 KiB page is 64 × ⌊64k / n⌋, so the
+/// component's columns are spread evenly over the page on cache lines, and two of them never partly overlap in the low 12 address bits that a
+/// load is first checked against older stores by.
 /// </summary>
 internal static class ColumnPlacement
 {
     private const int Page = 4096;
     private const int Line = 64;
 
-    /// <summary>The offset in its page at which column <paramref name="column"/> of <paramref name="columnCount"/> starts (R9).</summary>
+    /// <summary>The offset in its page at which column <paramref name="column"/> of <paramref name="columnCount"/> starts.</summary>
     internal static int GetTarget(int column, int columnCount) => Line * (Page / Line * column / columnCount);
 
-    /// <summary>The elements a placed column's array holds past its capacity: enough to reach any offset in a page (R11).</summary>
+    /// <summary>The elements a placed column's array holds past its capacity: enough to reach any offset in a page.</summary>
     internal static int GetSlack(int elementSize) => (Page + elementSize - 1) / elementSize;
 
     /// <summary>
     /// The element of an array whose data starts at <paramref name="address"/> that lies at <paramref name="target"/> in its page or, when the element size
-    /// cannot reach it, the nearest after it (R10). It is always below <see cref="GetSlack"/>.
+    /// cannot reach it, the nearest after it. It is always below <see cref="GetSlack"/>.
     /// </summary>
     internal static int GetStart(nint address, int elementSize, int target)
     {
@@ -587,7 +587,7 @@ internal static class ColumnPlacement
     }
 }
 
-/// <summary>Allocates a column type's arrays (columnar components spec revision 2, R11, R12), created once per column when its storage is built.</summary>
+/// <summary>Allocates a column type's arrays, created once per column when its storage is built.</summary>
 internal abstract class ColumnAllocator
 {
     internal static ColumnAllocator For(Type type) => (ColumnAllocator)Activator.CreateInstance(typeof(ColumnAllocator<>).MakeGenericType(type))!;
@@ -597,7 +597,7 @@ internal abstract class ColumnAllocator
 
     /// <summary>
     /// An array holding <paramref name="capacity"/> elements from <paramref name="start"/>. A column of a type without managed references is pinned and
-    /// starts at <paramref name="target"/> in its page (R10, R12), returning its slot-0 address in <paramref name="pinnedBase"/>; any other starts at
+    /// starts at <paramref name="target"/> in its page, returning its slot-0 address in <paramref name="pinnedBase"/>; any other starts at
     /// element 0 with no slack and a base of 0.
     /// </summary>
     internal abstract Array Allocate(int capacity, int target, out int start, out nint pinnedBase);
@@ -627,9 +627,9 @@ internal sealed class ColumnAllocator<T> : ColumnAllocator
 }
 
 /// <summary>
-/// A columnar component's columns for one archetype in one world (columnar components spec C2, R1, R13): one array per field in column order, grown, reset
-/// and released with the archetype, each placed at its target (revision 2). The <see cref="ColumnSet"/> holding them stays the same while the world lives,
-/// so growth only publishes into it.
+/// A columnar component's columns for one archetype in one world: one array per field in column order, grown, reset and released with the
+/// archetype, each placed at its target. The <see cref="ColumnSet"/> holding them stays the same while the world lives, so growth only
+/// publishes into it.
 /// </summary>
 internal sealed class ColumnarComponentStorage<TWorld, TArchetype, TComponent> : ComponentStorage<TWorld>
     where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
@@ -651,7 +651,7 @@ internal sealed class ColumnarComponentStorage<TWorld, TArchetype, TComponent> :
     }
 
     /// <summary>
-    /// Grows every column, each placed at its target (R15), and publishes them together, so a reader never sees the component's columns at two
+    /// Grows every column, each placed at its target, and publishes them together, so a reader never sees the component's columns at two
     /// capacities.
     /// </summary>
     internal override void Grow(int capacity)

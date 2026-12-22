@@ -14,13 +14,13 @@ internal enum QueryParameterKind
     Write,
     Uniform,
 
-    /// <summary>A vectorized query's <c>ReadOnlySpan&lt;T&gt;</c> component (batched queries spec C1).</summary>
+    /// <summary>A vectorized query's <c>ReadOnlySpan&lt;T&gt;</c> component.</summary>
     ReadSpan,
 
     /// <summary>A vectorized query's <c>Span&lt;T&gt;</c> component.</summary>
     WriteSpan,
 
-    /// <summary>A vectorized query's plain <c>QueryBatch</c>, without entity handles (D14).</summary>
+    /// <summary>A vectorized query's plain <c>QueryBatch</c>, without entity handles.</summary>
     Batch,
 
     /// <summary>A vectorized query's <c>QueryBatch&lt;TWorld&gt;</c>, with world handles.</summary>
@@ -29,7 +29,7 @@ internal enum QueryParameterKind
     /// <summary>A vectorized query's <c>QueryBatch&lt;TWorld, TArchetype&gt;</c>, with typed handles.</summary>
     TypedBatch,
 
-    /// <summary>A per-entity query's columnar component as its writable <c>Ref</c> view (columnar components spec C5).</summary>
+    /// <summary>A per-entity query's columnar component as its writable <c>Ref</c> view.</summary>
     RefView,
 
     /// <summary>A per-entity query's columnar component as its <c>ReadOnlyRef</c> view.</summary>
@@ -59,14 +59,14 @@ internal sealed record TagFilters(INamedTypeSymbol[] IfTags, INamedTypeSymbol[] 
 internal sealed record QueryParameterDeclaration(IParameterSymbol Parameter, QueryParameterKind Kind, ITypeSymbol? Component = null);
 
 /// <summary>
-/// Reads a <c>[Query]</c> method for both the generator and the analyzer (I2). The analyzer passes a report callback and a membership index, and every
+/// Reads a <c>[Query]</c> method for both the generator and the analyzer. The analyzer passes a report callback and a membership index, and every
 /// violation is reported. The generator passes neither: it only needs to know whether the query's shape is valid, so it never proves membership.
 /// </summary>
 internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? memberships)
 {
     /// <summary>
     /// Reads a query. With no archetype named it matches archetypes at runtime by its components and <c>[Without]</c> exclusions; with one or more named, every
-    /// named archetype must provably have every queried component (D17). The optional entity is a typed entity for one archetype and an Entity<TWorld> otherwise.
+    /// named archetype must provably have every queried component. The optional entity is a typed entity for one archetype and an Entity<TWorld> otherwise.
     /// </summary>
     internal QueryDeclaration? Read(IMethodSymbol method)
     {
@@ -85,7 +85,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return null;
         }
 
-        // Only a [VectorizedQuery] has a vector size, and it must state one (runtime weight hints spec D8).
+        // Only a [VectorizedQuery] has a vector size, and it must state one.
         var vectorized = StarEcsSymbols.IsVectorizedQueryAttribute(attribute);
         var queryAttributeName = vectorized ? "VectorizedQuery" : "Query";
         var vectorSize = 0;
@@ -249,7 +249,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
     /// <summary>
     /// The kind of a columnar view parameter: by value, <c>Ref</c> or <c>ReadOnlyRef</c> in a per-entity query and <c>Columns</c> or <c>ReadOnlyColumns</c> in a
-    /// vectorized one (columnar components spec C5). Null after reporting a violation (SECS008, SECS019).
+    /// vectorized one. Null after reporting a violation (SECS008, SECS019).
     /// </summary>
     private QueryParameterKind? ReadView(IMethodSymbol method, IParameterSymbol parameter, INamedTypeSymbol component, string view, bool vectorized)
     {
@@ -277,7 +277,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         };
     }
 
-    /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c> or a span, which has no struct to bind (columnar components spec D6).</summary>
+    /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c> or a span, which has no struct to bind.</summary>
     private bool IsColumnarStructWay(IMethodSymbol method, IParameterSymbol parameter, ITypeSymbol component)
     {
         if (!StarEcsSymbols.IsColumnar(component)) return false;
@@ -325,8 +325,8 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     }
 
     /// <summary>
-    /// A vectorized query's one <c>QueryBatch</c> (batched queries spec D14), mirroring the entity parameter: <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> for
-    /// one archetype, <c>QueryBatch&lt;TWorld&gt;</c> otherwise, or the plain <c>QueryBatch</c> for either. Null after reporting a violation.
+    /// A vectorized query's one <c>QueryBatch</c>, mirroring the entity parameter: <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> for one
+    /// archetype, <c>QueryBatch&lt;TWorld&gt;</c> otherwise, or the plain <c>QueryBatch</c> for either. Null after reporting a violation.
     /// </summary>
     private QueryParameterDeclaration? ReadBatch(IMethodSymbol method, IParameterSymbol parameter, INamedTypeSymbol[] archetypes, bool vectorized, bool hasBatch)
     {
@@ -358,10 +358,10 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         return new(parameter, batch.Arity == 2 ? QueryParameterKind.TypedBatch : QueryParameterKind.WorldBatch);
     }
 
-    /// <summary>The largest vector: one aligned 256-slot block, whose mask is one AVX2 operation (batched queries spec D1).</summary>
+    /// <summary>The largest vector: one aligned 256-slot block, whose mask is one AVX2 operation.</summary>
     private const int MaximumVectorSize = 256;
 
-    /// <summary>Whether <paramref name="size"/> is a power of two from 1 to 256, as vector sizes must be (batched queries spec D1).</summary>
+    /// <summary>Whether <paramref name="size"/> is a power of two from 1 to 256, as vector sizes must be.</summary>
     private static bool IsVectorSize(int size) => size is > 0 and <= MaximumVectorSize && (size & (size - 1)) == 0;
 
     private static bool HasNamedArgument(AttributeData attribute, string name) => attribute.NamedArguments.Any(argument => argument.Key == name);
@@ -375,7 +375,7 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     }
 
     /// <summary>
-    /// The query's <c>[IfTag]</c> and <c>[IfNotTag]</c> tags (entity tags spec P9). Each must be a <c>[Tag]</c> type named once across both lists, and every
+    /// The query's <c>[IfTag]</c> and <c>[IfNotTag]</c> tags. Each must be a <c>[Tag]</c> type named once across both lists, and every
     /// named archetype must provably declare it; an argument-free query matches at runtime and needs no proof.
     /// </summary>
     private TagFilters? ReadTagFilters(IMethodSymbol method, INamedTypeSymbol[] archetypes)

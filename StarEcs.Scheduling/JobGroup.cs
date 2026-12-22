@@ -1,8 +1,8 @@
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// The jobs of one owner, such as a world, so that it can wait for them and report their failures (lock-free job completion spec C8). A group has no lock:
-/// one state word holds its active job count and a closed bit, and failed jobs wait on a lock-free stack until one observer reports them.
+/// The jobs of one owner, such as a world, so that it can wait for them and report their failures. A group has no lock: one state word
+/// holds its active job count and a closed bit, and failed jobs wait on a lock-free stack until one observer reports them.
 /// </summary>
 public sealed class JobGroup
 {
@@ -25,7 +25,7 @@ public sealed class JobGroup
     /// <summary>Throws when the group is closed, so scheduling can refuse a job before it changes anything.</summary>
     internal void ThrowIfClosed() => ObjectDisposedException.ThrowIf((Volatile.Read(ref _state) & ClosedBit) != 0, this);
 
-    /// <summary>Counts a new job, unless the group is closed (C3).</summary>
+    /// <summary>Counts a new job, unless the group is closed.</summary>
     internal void Register()
     {
         var state = Volatile.Read(ref _state);
@@ -38,10 +38,10 @@ public sealed class JobGroup
         }
     }
 
-    /// <summary>A job finished and was recycled; called last, so a completed group has no job still touching its state (C4).</summary>
+    /// <summary>A job finished and was recycled; called last, so a completed group has no job still touching its state.</summary>
     internal void JobFinished() => Interlocked.Decrement(ref _state);
 
-    /// <summary>A job failed: its failure waits on the group's stack for one observer to report it, and only then does the job stop counting (C4).</summary>
+    /// <summary>A job failed: its failure waits on the group's stack for one observer to report it, and only then does the job stop counting.</summary>
     internal void JobFailed(JobState job)
     {
         var node = new FailedJob(job);

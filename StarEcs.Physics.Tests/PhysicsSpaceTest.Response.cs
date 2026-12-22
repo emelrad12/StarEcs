@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>The response to contacts between bodies (physics spec C8, criteria 8 to 10; drafting decisions 2 to 4).</summary>
+/// <summary>The response to contacts between bodies.</summary>
 public partial class PhysicsSpaceTest
 {
     [TestClass]
@@ -185,7 +185,7 @@ public partial class PhysicsSpaceTest
                 previousY = ship.Position().Y;
             }
 
-            // 50 m/s² along the wall for 5 s; each tick goes on at the velocity the step ended with (decision 3), so the ship runs 1 % ahead of ½at².
+            // 50 m/s² along the wall for 5 s; each tick goes on at the velocity the step ended with, so the ship runs 1 % ahead of ½at².
             Assert.AreEqual(625 * 1.01, previousY, 1);
             Assert.AreEqual(250f, ship.Linear().Y, 0.05f);
         }
@@ -566,7 +566,7 @@ public partial class PhysicsSpaceTest
             bar.Set(new AngularVelocityComponent { Z = MathF.PI / 2 / 0.1f });
             TestBodies.Rock<SpinOnlyWorld>(space.Shapes.Sphere(0.5f), new Vector3D(0, 3, 0));
 
-            Assert.IsEmpty(RunTick<SpinOnlyWorld>(space, 0.1), "the sweep keeps the start rotation (D9)");
+            Assert.IsEmpty(RunTick<SpinOnlyWorld>(space, 0.1), "the sweep keeps the start rotation");
 
             space.StepBodies<SpinOnlyWorld>(0.1);
             Contact overlap = space.Contacts.All().Single();

@@ -4,7 +4,7 @@ using static StarEcs.Physics.Tests.TestPrimitives;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>The one-pass impulse response between two bodies (physics spec C8, R10).</summary>
+/// <summary>The one-pass impulse response between two bodies.</summary>
 [TestClass]
 public class ResponseTest
 {

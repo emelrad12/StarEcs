@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Public range queries over bodies and over the particles the interceptor phase indexed (physics spec C15, O6, criteria 22 to 25).</summary>
+/// <summary>Public range queries over bodies and over the particles the interceptor phase indexed.</summary>
 public partial class PhysicsSpaceTest
 {
     private static RangeQuery RangeAt(Vector3D centre, float radius, uint mask = TestBodies.AllLayers, uint group = 0) => new(centre.X, centre.Y, centre.Z, radius, mask, group);

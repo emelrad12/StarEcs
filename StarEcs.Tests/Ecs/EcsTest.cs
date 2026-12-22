@@ -3,7 +3,7 @@ using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Destroying entities whose components have destructors (component destructor spec), split across files by method.</summary>
+/// <summary>Destroying entities whose components have destructors, split across files by method.</summary>
 [TestClass]
 public sealed partial class EcsTest
 {

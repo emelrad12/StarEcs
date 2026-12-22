@@ -3,8 +3,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Scheduling.Tests;
 
 /// <summary>
-/// The scheduler profiler against a real scheduler (scheduler profiler spec D1–D3). Jobs are long enough that their later ranges run on workers; the calling
-/// thread is never a worker, so what it runs is never recorded (P10).
+/// The scheduler profiler against a real scheduler. Jobs are long enough that their later ranges run on workers; the calling
+/// thread is never a worker, so what it runs is never recorded.
 /// </summary>
 public class SchedulerProfilerTest
 {
@@ -312,7 +312,7 @@ public class SchedulerProfilerTest
                 }
                 catch (AggregateException)
                 {
-                    // A range whose event overflowed fails as usual (P6).
+                    // A range whose event overflowed fails as usual.
                 }
             }
 

@@ -4,7 +4,7 @@ namespace StarEcs.Tests.Ecs;
 
 public partial class RuntimeSchemaTest
 {
-    /// <summary>Tags reach archetypes by the same paths as components and follow the same one-path and one-role rules (entity tags spec P1, P2).</summary>
+    /// <summary>Tags reach archetypes by the same paths as components and follow the same one-path and one-role rules.</summary>
     [TestClass]
     public class Tags
     {

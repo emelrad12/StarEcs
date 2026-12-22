@@ -91,13 +91,13 @@ internal static class HitOrder
 }
 
 /// <summary>
-/// Distances between primitives and swept tests of one primitive against another (physics spec C7). A sphere is a point with a radius, a capsule a segment
+/// Distances between primitives and swept tests of one primitive against another. A sphere is a point with a radius, a capsule a segment
 /// with a radius and a box has none, so every distance is the distance between two of point, segment and box, less the radii. Those distances are exact,
 /// except between two boxes, which are tested along their separating axes.
 /// </summary>
 internal static class PrimitiveMath
 {
-    /// <summary>The most steps a swept test advances before it reports a hit where it stands (physics spec O2).</summary>
+    /// <summary>The most steps a swept test advances before it reports a hit where it stands.</summary>
     internal const int MaxAdvanceSteps = 32;
 
     private const float Epsilon = 1e-9f;
@@ -112,7 +112,7 @@ internal static class PrimitiveMath
     private const float MeetSlack = 1e-5f;
 
     /// <summary>
-    /// How close two surfaces must come to count as touching (physics spec O2): 1 cm, or 0.1% of the smaller primitive, whichever is larger, and never less
+    /// How close two surfaces must come to count as touching: 1 cm, or 0.1% of the smaller primitive, whichever is larger, and never less
     /// than float precision allows at the primitives' distance from the frame's origin.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

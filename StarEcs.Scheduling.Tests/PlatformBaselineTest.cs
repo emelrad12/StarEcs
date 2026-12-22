@@ -4,7 +4,7 @@ using Moq;
 
 namespace StarEcs.Scheduling.Tests;
 
-/// <summary>The x86-64-v3 check (platform baseline spec C1–C3, P1–P3), driven through its inputs seam, and the real machine, which must meet it.</summary>
+/// <summary>The x86-64-v3 check, driven through its inputs seam, and the real machine, which must meet it.</summary>
 [TestClass]
 public class PlatformBaselineTest
 {
@@ -80,7 +80,7 @@ public class PlatformBaselineTest
         }
     }
 
-    /// <summary>Test machines run the project, so they must meet the baseline too (C1).</summary>
+    /// <summary>Test machines run the project, so they must meet the baseline too.</summary>
     [TestClass]
     public class ThisMachine
     {

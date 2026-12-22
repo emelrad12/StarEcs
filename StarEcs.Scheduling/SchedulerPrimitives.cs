@@ -25,7 +25,7 @@ internal readonly unsafe struct SchedulerWorkItem
         IsDetached = true;
     }
 
-    /// <summary>An item with no job behind it, which runs <paramref name="run"/> once with <paramref name="context"/> (worker-only threading spec C4).</summary>
+    /// <summary>An item with no job behind it, which runs <paramref name="run"/> once with <paramref name="context"/>.</summary>
     internal static SchedulerWorkItem Detached(delegate* managed<nint, void> run, nint context) => new(run, context);
 
     internal int Start { get; }

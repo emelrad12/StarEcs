@@ -357,7 +357,7 @@ public sealed class UpdateRuntimeTests
     }
 
     /// <summary>
-    /// A captured tick carries its tick and stage markers (scheduler profiler spec D2). Other tests' ticks and jobs may land in the same capture, so only this
+    /// A captured tick carries its tick and stage markers. Other tests' ticks and jobs may land in the same capture, so only this
     /// profile's names are checked.
     /// </summary>
     [TestMethod]
@@ -388,8 +388,8 @@ public sealed class UpdateRuntimeTests
     }
 
     /// <summary>
-    /// The ticking thread has no profiler lane, so of two methods that must run at once only the one a worker runs is recorded (scheduler profiler spec
-    /// P13). Other tests' methods may land in the same capture, so only this manager's names are counted.
+    /// The ticking thread has no profiler lane, so of two methods that must run at once only the one a worker runs is recorded. Other tests' methods may land
+    /// in the same capture, so only this manager's names are counted.
     /// </summary>
     [TestMethod]
     [DoNotParallelize]

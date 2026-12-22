@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>The two particle phases (physics spec C9, D16, D17, criteria 11 and 12): interceptors against standing targets, filters, entities destroyed between calls, and the contact list.</summary>
+/// <summary>The two particle phases: interceptors against standing targets, filters, entities destroyed between calls, and the contact list.</summary>
 public partial class PhysicsSpaceTest
 {
     [TestClass]

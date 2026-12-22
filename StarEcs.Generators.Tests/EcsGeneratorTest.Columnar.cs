@@ -6,8 +6,7 @@ public partial class EcsGeneratorTest
 {
     /// <summary>
     /// A columnar component gets its <c>Ref</c>, <c>ReadOnlyRef</c>, <c>Columns</c> and <c>ReadOnlyColumns</c> views, its <c>Of</c> methods and its
-    /// <c>IColumnarComponent</c> implementation (columnar components spec D3, C3–C6, R2, R3, R6); the analyzer reports one that cannot get them and one used
-    /// the struct way (SECS017, SECS018).
+    /// <c>IColumnarComponent</c> implementation; the analyzer reports one that cannot get them and one used the struct way (SECS017, SECS018).
     /// </summary>
     [TestClass]
     public class Columnar

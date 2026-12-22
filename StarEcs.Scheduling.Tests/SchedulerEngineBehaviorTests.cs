@@ -35,9 +35,9 @@ public sealed class SchedulerEngineBehaviorTests
     }
 
     /// <summary>
-    /// A range keeps a tail of fewer than two poll intervals when a steal is requested (runtime weight hints spec D14). A Small job (8 µs) over 8,000 indices
-    /// starts with 5 ranges of 1,600 and polls every 1,000 indices, so every range runs as two blocks and has 600 indices left at its poll: 10 calls in all,
-    /// where a donated tail would add more.
+    /// A range keeps a tail of fewer than two poll intervals when a steal is requested. A Small job (8 µs) over 8,000 indices starts with 5 ranges of 1,600
+    /// and polls every 1,000 indices, so every range runs as two blocks and has 600 indices left at its poll: 10 calls in all, where a donated tail would
+    /// add more.
     /// </summary>
     [TestMethod]
     public void RequestWithLessThanTwoPollIntervalsLeftKeepsTheTail()
@@ -72,7 +72,7 @@ public sealed class SchedulerEngineBehaviorTests
         finally { Scheduler.Dispose(); }
     }
 
-    /// <summary>Holds the first block a worker runs until released; the scheduling thread runs its own range (runtime weight hints spec C5) without stopping.</summary>
+    /// <summary>Holds the first block a worker runs until released; the scheduling thread runs its own range without stopping.</summary>
     private readonly record struct BlockingFirstBlockJob(int[] Visits, int[] Calls, int[] Blocked, int Owner, ManualResetEventSlim Started, ManualResetEventSlim Release) : IRangeJob
     {
         public void ExecuteRange(int start, int end)

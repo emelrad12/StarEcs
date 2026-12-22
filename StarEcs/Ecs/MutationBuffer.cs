@@ -55,7 +55,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     {
         WorldState<TWorld>.ThrowIfInactive();
         ThrowIfDisposed();
-        // Before the empty-buffer return, so a destructor's or hook's replay always throws (C5).
+        // Before the empty-buffer return, so a destructor's or hook's replay always throws.
         WorldGuard<TWorld>.ThrowIfEntered();
         var taken = _commands.Take(_runs);
         if (taken is null) return;
@@ -75,7 +75,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
 
     /// <summary>
     /// Ends the buffer's world lifetime. Disposal checked that every buffer was empty, so anything left was recorded by destructors during disposal and
-    /// is dropped, never replayed (P4).
+    /// is dropped, never replayed.
     /// </summary>
     internal void InvalidateForWorldDisposal()
     {

@@ -11,9 +11,9 @@ using Microsoft.CodeAnalysis.Text;
 namespace StarEcs.Generators;
 
 /// <summary>
-/// Emits the query methods of every <c>[Query]</c> callback, one file per declaring type (I4), and the views of every columnar component, one file each
-/// (columnar components spec D3). The pipeline carries only value-equal models (I3), so an
-/// edit that leaves a type's queries unchanged does not regenerate its file. The generator reports nothing: <see cref="EcsAnalyzer"/> does (I1).
+/// Emits the query methods of every <c>[Query]</c> callback, one file per declaring type, and the views of every columnar component, one file each. The
+/// pipeline carries only value-equal models, so an edit that leaves a type's queries unchanged does not regenerate its file. The generator reports
+/// nothing: <see cref="EcsAnalyzer"/> does.
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class EcsGenerator : IIncrementalGenerator
@@ -26,13 +26,13 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
-        // A method with both attributes reads as invalid from either, so it produces no model (runtime weight hints spec C6).
+        // A method with both attributes reads as invalid from either, so it produces no model.
         var files = Queries(context, QueryAttributeName).Combine(Queries(context, VectorizedQueryAttributeName))
             .SelectMany(static (queries, _) => QueryFileModel.Group(queries.Left.AddRange(queries.Right)));
 
         context.RegisterSourceOutput(files, static (productionContext, file) => productionContext.AddSource(file.HintName, SourceText.From(EmitFile(file), Encoding.UTF8)));
 
-        // Each columnar component gets its views and Of methods (columnar components spec D3, C3–C6).
+        // Each columnar component gets its views and Of methods.
         var columnar = context.SyntaxProvider.ForAttributeWithMetadataName(ComponentAttributeName, static (node, _) => node is StructDeclarationSyntax,
                 static (attributeContext, _) => ColumnarModel.Create((INamedTypeSymbol)attributeContext.TargetSymbol))
             .Where(static model => model is not null)
@@ -112,8 +112,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
         fields.AddRange(uniforms.Select(static (uniform, index) => (uniform.Type, "uniform" + index)));
         EmitFieldsAndConstructor(source, indent, stateName, fields);
 
-        // Ranges count slots, or for a vectorized query pieces of VectorSize slots (runtime weight hints spec C7). The walk gets them as slots and combines the
-        // alive and filter words in aligned 256-slot blocks. It calls the visitor for each visited slot, or for each piece with a match (batched queries spec C3, C4).
+        // Ranges count slots, or for a vectorized query pieces of VectorSize slots. The walk gets them as slots and combines the alive
+        // and filter words in aligned 256-slot blocks. It calls the visitor for each visited slot, or for each piece with a match.
         AppendLine(source, indent, query.HasSingleArchetype
             ? "public void ExecuteRange(int start, int end)"
             : "public void ExecuteRange<__StarEcsArchetype>(int __starEcsArchetypeId, int start, int end) where __StarEcsArchetype : struct, global::StarEcs.IArchetype");
@@ -147,7 +147,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         EmitQueryVisitor(source, indent, query, components, uniforms);
     }
 
-    /// <summary>The profiler name of a query's job: the declaring type's short name and the method, <c>Manager.Method</c> (scheduler profiler spec D4, P15).</summary>
+    /// <summary>The profiler name of a query's job: the declaring type's short name and the method, <c>Manager.Method</c>.</summary>
     private static string JobName(QueryModel query)
     {
         var typeName = query.TypeName.Substring(Math.Max(query.TypeName.LastIndexOf('.'), query.TypeName.LastIndexOf('+')) + 1);
@@ -171,13 +171,13 @@ public sealed class EcsGenerator : IIncrementalGenerator
         source.AppendLine();
     }
 
-    /// <summary>The filter tags' words for the walk, as a collection expression; an excluded tag the archetype lacks reads its all-zero words (P16).</summary>
+    /// <summary>The filter tags' words for the walk, as a collection expression; an excluded tag the archetype lacks reads its all-zero words.</summary>
     private static string TagWordsList(EquatableArray<string> tags, string archetype) =>
         "[" + string.Join(", ", tags.Select(tag => "global::StarEcs.GeneratedQuery.GetTagWords<TWorld, " + archetype + ", " + tag + ">()")) + "]";
 
     /// <summary>
-    /// The work the walk calls: it holds the arrays and arguments one range needs and invokes the callback for each slot of a word, or for a vectorized query for a piece
-    /// (batched queries spec C4). The walk is generic over it, so the JIT specializes the walk per query and can inline the callback. Generations are read
+    /// The work the walk calls: it holds the arrays and arguments one range needs and invokes the callback for each slot of a word, or for a vectorized query
+    /// for a piece. The walk is generic over it, so the JIT specializes the walk per query and can inline the callback. Generations are read
     /// only here, for a visited slot or a requested handle.
     /// </summary>
     private static void EmitQueryVisitor(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, QueryParameterModel[] uniforms)
@@ -201,7 +201,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         indent++;
         EmitFieldsAndConstructor(source, indent, name, fields);
 
-        // The size is a constant of the visitor type, so the walk and the inlined callback are compiled for it (batched queries spec C4).
+        // The size is a constant of the visitor type, so the walk and the inlined callback are compiled for it.
         if (query.IsVectorized)
         {
             AppendLine(source, indent, "public static int VectorSize => " + query.VectorSize + ";");
@@ -258,7 +258,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
     /// </summary>
     private static void EmitSlotRefs(StringBuilder source, int indent, QueryModel query, QueryParameterModel[] components, int length)
     {
-        // A columnar component's view takes its columns once for the word, checked to hold its slots, and each callback offsets it (columnar components spec C5).
+        // A columnar component's view takes its columns once for the word, checked to hold its slots, and each callback offsets it.
         for (var index = 0; index < components.Length; index++)
         {
             if (components[index].IsColumnar)
@@ -312,7 +312,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
     /// <summary>
     /// The callback call. A per-entity query passes references to the slot's components, each the expression <paramref name="component"/> gives for the
     /// component's index, its word's columnar views offset by <paramref name="offset"/>, and the handle; a vectorized one passes its batch, and spans and
-    /// columnar views over the piece (batched queries spec C4, D14; columnar components spec C5).
+    /// columnar views over the piece.
     /// </summary>
     private static void EmitCallbackInvocation(StringBuilder source, int indent, QueryModel query, string entity, Func<int, string>? component, string? offset)
     {
@@ -432,8 +432,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// The types a cross-archetype query resolves its archetypes from at runtime, once per world type. An argument-free query also matches by its filter tags
-    /// (C11).
+    /// The types a cross-archetype query resolves its archetypes from at runtime, once per world type. An argument-free query also matches by its filter tags.
     /// </summary>
     private static void EmitQueryTypeLists(StringBuilder source, int indent, QueryModel query, string stateName)
     {

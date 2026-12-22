@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Shape registration (physics spec C3, criterion 3).</summary>
+/// <summary>Shape registration.</summary>
 [TestClass]
 public class ShapeRegistryTest
 {

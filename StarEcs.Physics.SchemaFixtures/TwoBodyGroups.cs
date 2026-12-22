@@ -1,6 +1,6 @@
 namespace StarEcs.Physics.SchemaFixtures;
 
-/// <summary>An archetype that is a rigid body and a particle at once, which the schema must reject (physics spec C2, criterion 2).</summary>
+/// <summary>An archetype that is a rigid body and a particle at once, which the schema must reject.</summary>
 [WithGroup(typeof(RigidBody), typeof(Particle))]
 public struct RigidParticle : IArchetype;
 

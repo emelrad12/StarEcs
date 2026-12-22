@@ -9,7 +9,7 @@ public partial class RuntimeSchemaTest
 {
     /// <summary>
     /// The test host lists the game and mod fixtures but not the library fixture. The game's archetypes use the library's components and group, and the mod
-    /// extends them with a component and a group of its own (D13).
+    /// extends them with a component and a group of its own.
     /// </summary>
     [TestClass]
     public partial class ListedFixtures

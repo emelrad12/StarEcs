@@ -4,8 +4,8 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// A columnar component's columns: one array per field, grown, reset and released with the archetype, held by one <see cref="ColumnSet"/> (columnar
-/// components spec C2, R1, R2, R13), each starting at its placement target (revision 2, R9–R12, R15).
+/// A columnar component's columns: one array per field, grown, reset and released with the archetype, held by one <see cref="ColumnSet"/>, each starting at
+/// its placement target.
 /// </summary>
 [TestClass]
 public class ColumnarStorageTest
@@ -218,7 +218,7 @@ file static class Columns
             }
         }
     }
-    /// <summary>Every column holds the capacity from its start (R14).</summary>
+    /// <summary>Every column holds the capacity from its start.</summary>
     public static void AssertEachFits(ColumnSet columns)
     {
         for (var column = 0; column < columns.Count; column++)
@@ -227,7 +227,7 @@ file static class Columns
         }
     }
 
-    /// <summary>Every column with a target starts at an address whose offset in its 4 KiB page is that target (R9, R10); a null target is not checked.</summary>
+    /// <summary>Every column with a target starts at an address whose offset in its 4 KiB page is that target; a null target is not checked.</summary>
     public static void AssertAtTargets(ColumnSet columns, int?[] targets)
     {
         Assert.AreEqual(targets.Length, columns.Count);

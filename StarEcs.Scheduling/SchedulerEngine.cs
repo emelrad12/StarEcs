@@ -4,7 +4,7 @@ namespace StarEcs.Scheduling;
 
 internal sealed unsafe class SchedulerEngine : IDisposable
 {
-    /// <summary>The most work items the shared concurrent queue holds; a producer that finds it full runs the work itself (lock-free job completion spec C7, D18).</summary>
+    /// <summary>The most work items the shared concurrent queue holds; a producer that finds it full runs the work itself.</summary>
     internal const int ConcurrentQueueCapacity = 4_096;
 
     private readonly BoundedQueue<SchedulerWorkItem>? _concurrentJobs;
@@ -80,16 +80,16 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     internal int ConcurrentOnlyWorkerCount { get; }
 
     /// <summary>
-    /// The threads that can run a job scheduled from the calling thread: every worker, plus the calling thread unless it is a worker itself (runtime weight
-    /// hints spec C3, D10). One in single-threaded mode.
+    /// The threads that can run a job scheduled from the calling thread: every worker, plus the calling thread unless it is a worker itself. One in
+    /// single-threaded mode.
     /// </summary>
     internal int AvailableThreads => _workers.Length + (SchedulerWorker.IsWorkerOf(this) ? 0 : 1);
 
     /// <summary>
-    /// Publishes a job's indices as <see cref="JobSplit.GetRangeCount"/> ranges for <paramref name="nanoseconds"/> of work (runtime weight hints spec C3).
-    /// The calling thread runs the first range before this returns and publishes the rest first, so the workers start meanwhile (C5). A job left with one
-    /// range runs that way without stealing, so it has finished when this returns (lock-free job completion spec D10), as every job does in single-threaded
-    /// mode (C9). <see cref="Scheduler.ScheduleRange{TJob}(JobGroup, TJob, int, int, long)"/> has checked the range and that this engine is running.
+    /// Publishes a job's indices as <see cref="JobSplit.GetRangeCount"/> ranges for <paramref name="nanoseconds"/> of work. The calling thread runs
+    /// the first range before this returns and publishes the rest first, so the workers start meanwhile. A job left with one range runs that way
+    /// without stealing, so it has finished when this returns, as every job does in single-threaded mode.
+    /// <see cref="Scheduler.ScheduleRange{TJob}(JobGroup, TJob, int, int, long)"/> has checked the range and that this engine is running.
     /// </summary>
     internal void PublishRange(int start, int end, delegate* managed<int, int, nint, void> execute, nint context, long nanoseconds)
     {
@@ -125,9 +125,9 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     }
 
     /// <summary>
-    /// Runs the ranges of <paramref name="job"/> that this producer put in worker mailboxes and no worker has started, while it waits for the job (runtime
-    /// weight hints spec C5, D10). Only the producer publishes to mailboxes, and it is busy here, so no slot changes hands except by a claim; a slot holding
-    /// another job's range, from a later rental of the same record, is left alone.
+    /// Runs the ranges of <paramref name="job"/> that this producer put in worker mailboxes and no worker has started, while it waits for the job. Only the
+    /// producer publishes to mailboxes, and it is busy here, so no slot changes hands except by a claim; a slot holding another job's range, from a later
+    /// rental of the same record, is left alone.
     /// </summary>
     internal void RunUnstartedDirectRanges(JobState job, int firstPosition, int count)
     {
@@ -176,7 +176,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
     }
 
     /// <summary>
-    /// Queues a detached item for any thread (worker-only threading spec C4): to the shared queue, or on this thread when the queue is full or the engine is
+    /// Queues a detached item for any thread: to the shared queue, or on this thread when the queue is full or the engine is
     /// single-threaded.
     /// </summary>
     internal void QueueDetached(delegate* managed<nint, void> run, nint context)
@@ -191,7 +191,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         EnqueueConcurrentOrRun(item);
     }
 
-    /// <summary>Runs one range and completes it, timing it as a <see cref="ProfileEventKind.Range"/> event when a worker records (scheduler profiler spec D2).</summary>
+    /// <summary>Runs one range and completes it, timing it as a <see cref="ProfileEventKind.Range"/> event when a worker records.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(SchedulerWorkItem item)
     {
@@ -238,7 +238,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
 
     /// <summary>
     /// Gives half of this range's remaining indices to a steal request, but only when at least two poll intervals remain: a smaller tail would hand over less
-    /// than a poll interval of work, about what the handoff itself costs (runtime weight hints spec D14). The request stays set for a range that can give more.
+    /// than a poll interval of work, about what the handoff itself costs. The request stays set for a range that can give more.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void DonateTail(SchedulerWorkItem item, int start, ref int end)
@@ -251,7 +251,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         job.RetainRange();
         if (!_concurrentJobs!.TryEnqueue(item.Slice(split, end)))
         {
-            // A full queue keeps the tail with this worker (lock-free job completion spec C7); the range this worker still runs keeps the job alive.
+            // A full queue keeps the tail with this worker; the range this worker still runs keeps the job alive.
             job.CompleteRange(null);
             return;
         }
@@ -283,7 +283,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         EnqueueConcurrentOrRun(item);
     }
 
-    /// <summary>Queues <paramref name="item"/> for any thread, or runs it here when the queue is full (lock-free job completion spec C7).</summary>
+    /// <summary>Queues <paramref name="item"/> for any thread, or runs it here when the queue is full.</summary>
     private void EnqueueConcurrentOrRun(SchedulerWorkItem item)
     {
         if (_concurrentJobs!.TryEnqueue(item))

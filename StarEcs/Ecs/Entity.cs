@@ -238,7 +238,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
 }
 
 /// <summary>
-/// An entity of any archetype in <typeparamref name="TWorld"/>, for code that works across archetypes it does not know (D12). It carries the archetype's
+/// An entity of any archetype in <typeparamref name="TWorld"/>, for code that works across archetypes it does not know. It carries the archetype's
 /// runtime id with the slot and generation. Component access is checked at runtime against the archetype's components; like typed access, it does not
 /// check liveness. It narrows to the typed handle with <see cref="As{TArchetype}"/> and widens to the plain <see cref="Entity"/> implicitly.
 /// </summary>
@@ -472,7 +472,7 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     public TComponent Read<TComponent>() where TComponent : struct =>
         Columnar<TComponent>.IsColumnar ? Columnar<TComponent>.Load(GeneratedColumns.Locate<TWorld, TArchetype, TComponent>(this)) : Get<TComponent>();
 
-    /// <summary>Whether <typeparamref name="TArchetype"/> declares <typeparamref name="TTag"/>. A none handle or inactive world throws (C12).</summary>
+    /// <summary>Whether <typeparamref name="TArchetype"/> declares <typeparamref name="TTag"/>. A none handle or inactive world throws.</summary>
     public bool ArchetypeHasTag<TTag>() where TTag : struct => ((Entity<TWorld>)this).ArchetypeHasTag<TTag>();
 
     /// <summary>
@@ -532,7 +532,7 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     void IEntity.DestroyBuffered() => WorldState<TWorld>.GetDefaultBuffer().Destroy(ArchetypeId<TArchetype>.Get(), _slot, _generation);
 
     /// <summary>
-    /// The word holding this entity's <typeparamref name="TTag"/>, straight from the tag's static bit array (P14). None, a tag the archetype lacks, or an
+    /// The word holding this entity's <typeparamref name="TTag"/>, straight from the tag's static bit array. None, a tag the archetype lacks, or an
     /// inactive world throws.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

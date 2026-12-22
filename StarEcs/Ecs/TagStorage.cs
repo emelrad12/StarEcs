@@ -3,13 +3,13 @@ using System.Runtime.CompilerServices;
 namespace StarEcs;
 
 /// <summary>
-/// The bit operations on the archetype bit arrays: slot <c>s</c> is bit <c>s % 64</c> of word <c>s / 64</c>. Every handle access is bounds-checked (C8), and
-/// set and clear are atomic because 64 entities share a word (C16).
+/// The bit operations on the archetype bit arrays: slot <c>s</c> is bit <c>s % 64</c> of word <c>s / 64</c>. Every handle access is bounds-checked, and
+/// set and clear are atomic because 64 entities share a word.
 /// </summary>
 internal static class TagBits
 {
     /// <summary>
-    /// The words a bit array needs for <paramref name="capacity"/> slots, rounded up to a multiple of 4 so 256-slot vector loads never run past its end (P13).
+    /// The words a bit array needs for <paramref name="capacity"/> slots, rounded up to a multiple of 4 so 256-slot vector loads never run past its end.
     /// </summary>
     internal static int WordCount(int capacity) => (((capacity + 63) >> 6) + 3) & ~3;
 
@@ -26,10 +26,10 @@ internal static class TagBits
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void Clear(ref ulong word, int slot) => Interlocked.And(ref word, ~(1UL << slot));
 
-    /// <summary>Sets the slot's bit without synchronization, for structural operations, which callers already run exclusively (P13).</summary>
+    /// <summary>Sets the slot's bit without synchronization, for structural operations, which callers already run exclusively.</summary>
     internal static void SetUnsynchronized(ulong[] words, int slot) => words[slot >> 6] |= 1UL << slot;
 
-    /// <summary>Clears the slot's bit without synchronization, for structural operations (P13).</summary>
+    /// <summary>Clears the slot's bit without synchronization, for structural operations.</summary>
     internal static void ClearUnsynchronized(ulong[] words, int slot) => words[slot >> 6] &= ~(1UL << slot);
 
     internal static InvalidOperationException Missing<TTag>(int archetypeId) where TTag : struct =>
@@ -41,7 +41,7 @@ internal static class TagBits
 
 /// <summary>
 /// One tag's bit array in one archetype in one world. It keeps the typed handle's static array and both lookup tables in step with the array, as
-/// <see cref="ComponentStorage{TWorld}"/> does for a component (entity tags spec P14).
+/// <see cref="ComponentStorage{TWorld}"/> does for a component.
 /// </summary>
 internal abstract class TagStorage<TWorld> where TWorld : struct, IWorld
 {

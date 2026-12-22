@@ -4,7 +4,7 @@ using System.Runtime.Intrinsics.X86;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// One worker's live events (scheduler profiler spec D1): a single-producer ring that overwrites its oldest events, with a write sequence that counts every
+/// One worker's live events: a single-producer ring that overwrites its oldest events, with a write sequence that counts every
 /// event ever written. Readers copy without locking and discard whatever the writer may have overwritten while they copied.
 /// </summary>
 internal sealed class ProfilerEventRing
@@ -65,9 +65,9 @@ internal sealed class ProfilerEventRing
 }
 
 /// <summary>
-/// Tick and stage markers (scheduler profiler spec D1, P14). They come from the ticking thread and thread-pool threads, so writers reserve a position with
-/// one atomic increment and publish each slot with its own sequence, as <see cref="BoundedQueue{T}"/> does. A live buffer overwrites its oldest markers; a
-/// capture buffer refuses a marker once it is full.
+/// Tick and stage markers. They come from the ticking thread and thread-pool threads, so writers reserve a position with one atomic increment and publish
+/// each slot with its own sequence, as <see cref="BoundedQueue{T}"/> does. A live buffer overwrites its oldest markers; a capture buffer refuses a marker
+/// once it is full.
 /// </summary>
 internal sealed class ProfilerMarkerBuffer
 {
@@ -177,7 +177,7 @@ internal sealed class ProfilerMarkerBuffer
     }
 }
 
-/// <summary>One worker's events during a capture: a flat single-producer array that refuses events once full (scheduler profiler spec D1, P6).</summary>
+/// <summary>One worker's events during a capture: a flat single-producer array that refuses events once full.</summary>
 internal sealed class ProfilerCaptureBuffer(int capacity)
 {
     private readonly ProfileEvent[] _events = new ProfileEvent[capacity];

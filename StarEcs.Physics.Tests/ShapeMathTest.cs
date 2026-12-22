@@ -4,7 +4,7 @@ using static StarEcs.Physics.Tests.TestPrimitives;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Swept tests and distances of whole shapes, each a list of primitives (physics spec C7, C14, C15).</summary>
+/// <summary>Swept tests and distances of whole shapes, each a list of primitives.</summary>
 [TestClass]
 public class ShapeMathTest
 {

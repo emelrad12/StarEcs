@@ -2,7 +2,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>The body index, checked against brute force on random scenes (physics spec C6, R5).</summary>
+/// <summary>The body index, checked against brute force on random scenes.</summary>
 [TestClass]
 public class BoxTreeTest
 {

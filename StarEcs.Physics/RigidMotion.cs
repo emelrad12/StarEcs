@@ -25,7 +25,7 @@ public struct MotionState
 }
 
 /// <summary>
-/// The Newtonian step of one rigid body, one body at a time (physics spec C5). <see cref="PhysicsSpace.StepBodies{TWorld}"/> does the same arithmetic eight
+/// The Newtonian step of one rigid body, one body at a time. <see cref="PhysicsSpace.StepBodies{TWorld}"/> does the same arithmetic eight
 /// bodies at a time; this form is for code that predicts a body's motion, and for checking the step.
 /// </summary>
 public static class RigidMotion

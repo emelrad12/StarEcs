@@ -3,7 +3,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>Contacts between bodies (physics spec C7, C10, criteria 6 and 7; drafting decisions 2 and 4).</summary>
+/// <summary>Contacts between bodies.</summary>
 public partial class PhysicsSpaceTest
 {
     private static readonly string[] Kinds = ["sphere", "capsule", "box"];

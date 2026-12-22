@@ -25,7 +25,7 @@ internal readonly record struct Double3(double X, double Y, double Z)
 
 /// <summary>
 /// Clips a straight leg to the stretch that lies within reach of a body, in doubles, so the float sweep that follows runs at the body's own scale. A
-/// sweep's touching tolerance grows with the distances it handles (physics spec O2); clipped, it is that of a body of this size however long the leg.
+/// sweep's touching tolerance grows with the distances it handles; clipped, it is that of a body of this size however long the leg.
 /// </summary>
 internal static class Reach
 {

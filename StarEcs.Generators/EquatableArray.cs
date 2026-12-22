@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace StarEcs.Generators;
 
-/// <summary>An array with value equality, so that pipeline models holding arrays compare equal across generator runs (I3).</summary>
+/// <summary>An array with value equality, so that pipeline models holding arrays compare equal across generator runs.</summary>
 internal readonly struct EquatableArray<T>(T[] items) : IEquatable<EquatableArray<T>>, IEnumerable<T> where T : IEquatable<T>
 {
     private readonly T[]? _items = items;

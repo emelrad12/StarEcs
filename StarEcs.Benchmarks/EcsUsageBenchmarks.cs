@@ -206,7 +206,7 @@ public partial class GenericBenchmarkSystem
 
     internal void Reset() => _helper.Reset();
 
-    // Each query declares the weight nearest its single-threaded runtime over 65,536 entities (runtime weight hints spec D1): the two loads, about 50 ns an
+    // Each query declares the weight nearest its single-threaded runtime over 65,536 entities: the two loads, about 50 ns an
     // entity, are Huge; combining, about a nanosecond, Medium; the contended add, a few nanoseconds, Large.
     [Query(typeof(BenchmarkEntity), Weight = JobWeightHint.Huge)]
     private static void FixedLoad(in SeedComponent seed, ref FixedResultComponent result) => BenchmarkHelper.FixedLoad(seed.Value, ref result.Value);

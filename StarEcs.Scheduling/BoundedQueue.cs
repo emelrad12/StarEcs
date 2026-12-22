@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// A bounded, lock-free, multi-producer multi-consumer FIFO ring (lock-free job completion spec C2, C7). It never grows: a full queue refuses the item, and
+/// A bounded, lock-free, multi-producer multi-consumer FIFO ring. It never grows: a full queue refuses the item, and
 /// the caller decides what to do instead.
 /// </summary>
 /// <remarks>

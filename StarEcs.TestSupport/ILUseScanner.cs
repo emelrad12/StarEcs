@@ -10,9 +10,8 @@ public sealed record ILUse(Type InType, string InMember, Type Owner, MemberInfo?
 }
 
 /// <summary>
-/// Reads the IL of compiled methods to find what they use, so tests can ban APIs (lock-free job completion spec C12, worker-only threading spec C8): every
-/// member a method calls, constructs, loads or takes a token of, and every field and local, by type. Generic types are reported by their definition and
-/// arrays by their element type.
+/// Reads the IL of compiled methods to find what they use, so tests can ban APIs: every member a method calls, constructs, loads or takes a token of,
+/// and every field and local, by type. Generic types are reported by their definition and arrays by their element type.
 /// </summary>
 public static class ILUseScanner
 {

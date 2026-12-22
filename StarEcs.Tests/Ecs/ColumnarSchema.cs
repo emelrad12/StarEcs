@@ -1,8 +1,8 @@
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// A columnar component with one field of each column kind (columnar components spec D8, D11, D12): numeric lanes of 1, 4 and 8 bytes, a managed reference
-/// and a nested struct, which is one column. Its columns in ordinal name order are Flags, Mass, Name, Pair, X, Y (R2).
+/// A columnar component with one field of each column kind: numeric lanes of 1, 4 and 8 bytes, a managed reference and
+/// a nested struct, which is one column. Its columns in ordinal name order are Flags, Mass, Name, Pair, X, Y.
 /// </summary>
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct ColumnarBody
@@ -41,7 +41,7 @@ public delegate void ColumnarDestroyAction<TWorld>(int value, Entity<TWorld> ent
 
 public struct ColumnarDestructibleArchetype : IArchetype;
 
-/// <summary>A columnar component with a destructor (columnar components spec C8). Its behavior is a managed column, so the fixture keeps no static state.</summary>
+/// <summary>A columnar component with a destructor. Its behavior is a managed column, so the fixture keeps no static state.</summary>
 [Component(Layout = ComponentLayout.Columns), PartOf(typeof(ColumnarDestructibleArchetype))]
 public partial struct ColumnarDestructor : IColumnarDestructor<ColumnarDestructor.Ref>
 {
@@ -53,8 +53,8 @@ public partial struct ColumnarDestructor : IColumnarDestructor<ColumnarDestructo
 }
 
 /// <summary>
-/// An archetype of three columnar components whose columns test placement (columnar components spec revision 2, R9–R11): one column, nine columns of the
-/// D8 types <see cref="ColumnarBody"/> lacks, and a 12-byte struct column beside an <c>int</c> column.
+/// An archetype of three columnar components whose columns test placement: one column, nine columns of the vector lane
+/// types <see cref="ColumnarBody"/> lacks, and a 12-byte struct column beside an <c>int</c> column.
 /// </summary>
 [WithComponent(typeof(PlacedSingle), typeof(PlacedNine), typeof(PlacedOdd))]
 public struct PlacedShip : IArchetype;

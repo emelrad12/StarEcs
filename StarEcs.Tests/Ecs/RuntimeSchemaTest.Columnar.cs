@@ -4,7 +4,7 @@ namespace StarEcs.Tests.Ecs;
 
 public partial class RuntimeSchemaTest
 {
-    /// <summary>The columnar component rules (columnar components spec C1, D10, R5, R7).</summary>
+    /// <summary>The columnar component rules.</summary>
     [TestClass]
     public class BuildColumnar
     {

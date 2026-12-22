@@ -7,7 +7,7 @@ namespace StarEcs.Benchmarks;
 /// A frame of 100 systems that each do almost nothing, run one after another as a game's update runs them: every system schedules its query and completes it
 /// before the next starts. Each query touches 64 entities per archetype, so the frame measures per-query overhead (resolving archetypes, scheduling,
 /// completing) rather than the walk. The cross-archetype chain matches three archetypes; the single-archetype chain names one. Every system is declared Tiny,
-/// as its work is, so the scheduler runs it on the calling thread (runtime weight hints spec C3).
+/// as its work is, so the scheduler runs it on the calling thread.
 /// </summary>
 [Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]

@@ -6,7 +6,7 @@ public partial class EcsGeneratorTest
 {
     /// <summary>
     /// A <c>[VectorizedQuery(VectorSize = …)]</c> takes one <c>QueryBatch</c> and its components as spans; its ranges count pieces of that size, which the walk gets
-    /// as slots (batched queries spec C1, C4, C9, D14; runtime weight hints spec C6, C7).
+    /// as slots.
     /// </summary>
     [TestClass]
     public class Vectorized

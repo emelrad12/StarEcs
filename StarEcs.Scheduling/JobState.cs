@@ -4,8 +4,8 @@ using System.Runtime.Intrinsics.X86;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// One rental of a pooled job record, named by the record's index and the generation it had when it was rented (lock-free job completion spec C1). The
-/// thread that finishes the job recycles the record; a handle's job is finished once the record's generation differs from the handle's.
+/// One rental of a pooled job record, named by the record's index and the generation it had when it was rented. The thread that
+/// finishes the job recycles the record; a handle's job is finished once the record's generation differs from the handle's.
 /// </summary>
 internal readonly unsafe struct JobState(ulong id)
 {
@@ -28,10 +28,10 @@ internal readonly unsafe struct JobState(ulong id)
     /// <summary>The profiler name id of the job; read it only while the job runs.</summary>
     internal int NameId => JobTypes.Get(Data.TypeId).NameId;
 
-    /// <summary>True unless the job is still running: finished, failed, or having its failure reported (C5).</summary>
+    /// <summary>True unless the job is still running: finished, failed, or having its failure reported.</summary>
     internal bool IsCompleted => Volatile.Read(ref Data.Status) != RunningStatus;
 
-    /// <summary>Rents a payload slot and a record for <paramref name="job"/>. Running out of either throws, because that many jobs in flight is a bug (C2).</summary>
+    /// <summary>Rents a payload slot and a record for <paramref name="job"/>. Running out of either throws, because that many jobs in flight is a bug.</summary>
     internal static JobState Rent<TJob>(JobGroup group, TJob job) where TJob : struct, IRangeJob
     {
         if (!SlotPool<TJob>.TryRent(out var payloadIndex))
@@ -57,7 +57,7 @@ internal readonly unsafe struct JobState(ulong id)
 
     internal void RetainRange() => Interlocked.Increment(ref Data.RemainingRanges);
 
-    /// <summary>Remembers the mailbox positions the producer tried for the job's ranges, so it can run unstarted ones while it waits (runtime weight hints spec C5).</summary>
+    /// <summary>Remembers the mailbox positions the producer tried for the job's ranges, so it can run unstarted ones while it waits.</summary>
     internal void RecordDirectRanges(int firstPosition, int count)
     {
         ref var data = ref Data;
@@ -74,7 +74,7 @@ internal readonly unsafe struct JobState(ulong id)
     /// <summary>Records a failure of one of the job's ranges, or of disposing its payload.</summary>
     private void RecordFailure(Exception exception) => JobFailure.Push(ref Data.Failures, exception);
 
-    /// <summary>Ends one range. The thread whose range ends the job recycles it, or marks it failed for one observer to report (C4).</summary>
+    /// <summary>Ends one range. The thread whose range ends the job recycles it, or marks it failed for one observer to report.</summary>
     internal void CompleteRange(Exception? exception)
     {
         if (exception is not null) RecordFailure(exception);
@@ -105,8 +105,8 @@ internal readonly unsafe struct JobState(ulong id)
     }
 
     /// <summary>
-    /// Waits for the job, helping with queued work, and returns its failure if this thread is the one that reports it (C5, X2). It never sleeps: after the spin
-    /// window it yields instead of pausing (D1, D5).
+    /// Waits for the job, helping with queued work, and returns its failure if this thread is the one that reports it. It never sleeps: after the spin
+    /// window it yields instead of pausing.
     /// </summary>
     internal AggregateException? Complete()
     {
@@ -148,14 +148,14 @@ internal readonly unsafe struct JobState(ulong id)
         }
         finally
         {
-            // A worker that had to wait records a Wait event named after the job; the ranges it ran meanwhile nest inside (scheduler profiler spec D2).
+            // A worker that had to wait records a Wait event named after the job; the ranges it ran meanwhile nest inside.
             profile.End(ProfileEventKind.Wait, nameId, waited);
         }
     }
 
     /// <summary>
     /// Claims the job's failures for this thread to report, with one compare-exchange from failed to reporting; because the status word holds the generation,
-    /// a stale claim never takes a later rental's failure. The winner recycles the record (C5). Nothing adds to the stack once the last range has finished.
+    /// a stale claim never takes a later rental's failure. The winner recycles the record. Nothing adds to the stack once the last range has finished.
     /// </summary>
     internal bool TryClaimFailures([NotNullWhen(true)] out JobFailure? failures)
     {
@@ -191,7 +191,7 @@ internal readonly unsafe struct JobState(ulong id)
 
 internal struct JobRecord
 {
-    /// <summary>The generation in the high 32 bits and the phase in the low bits, so one compare-exchange checks both (C1).</summary>
+    /// <summary>The generation in the high 32 bits and the phase in the low bits, so one compare-exchange checks both.</summary>
     internal ulong Status;
 
     /// <summary>Published and donated ranges still to finish, plus one while the job is being published.</summary>
@@ -202,7 +202,7 @@ internal struct JobRecord
     /// <summary>The entry of the job's payload type in <see cref="JobTypes"/>.</summary>
     internal int TypeId;
 
-    /// <summary>The first mailbox position the producer tried for the job's ranges, and how many it tried (runtime weight hints spec C5).</summary>
+    /// <summary>The first mailbox position the producer tried for the job's ranges, and how many it tried.</summary>
     internal ushort DirectPosition;
 
     internal ushort DirectCount;

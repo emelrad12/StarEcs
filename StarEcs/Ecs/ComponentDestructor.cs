@@ -15,8 +15,8 @@ public interface IComponentDestructor
 }
 
 /// <summary>
-/// A columnar component with a destructor (columnar components spec D13, R4, C8), which runs as <see cref="IComponentDestructor"/> does. A columnar component
-/// has no stored struct to call a method on, so it implements this with its own generated view: <c>public partial struct Body : IColumnarDestructor&lt;Body.Ref&gt;</c>.
+/// A columnar component with a destructor, which runs as <see cref="IComponentDestructor"/> does. A columnar component has no stored struct to call a method
+/// on, so it implements this with its own generated view: <c>public partial struct Body : IColumnarDestructor&lt;Body.Ref&gt;</c>.
 /// </summary>
 /// <typeparam name="TRef">The component's own generated <c>Ref</c> view; any other type is a schema error.</typeparam>
 public interface IColumnarDestructor<TRef> where TRef : allows ref struct

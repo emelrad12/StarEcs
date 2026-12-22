@@ -7,9 +7,9 @@ using StarEcs.Scheduling;
 namespace StarEcs.Benchmarks;
 
 /// <summary>
-/// The six physics scenes of the physics spec (C12): an invocation is one tick of the three step calls, or one batch of public queries issued from a parallel
-/// loop. Each case builds only its own scene. The environment variable <c>STARECS_PHYSICS_BENCHMARK_SCALE</c> scales every count, 1 when unset; a smoke run
-/// that only proves the scenes run sets it to a few hundredths.
+/// Six physics scenes: an invocation is one tick of the three step calls, or one batch of public queries issued from a parallel loop. Each case builds only
+/// its own scene. The environment variable <c>STARECS_PHYSICS_BENCHMARK_SCALE</c> scales every count, 1 when unset; a smoke run that only proves the scenes
+/// run sets it to a few hundredths.
 /// </summary>
 [Config(typeof(SteadyStateConfig))]
 [MemoryDiagnoser]

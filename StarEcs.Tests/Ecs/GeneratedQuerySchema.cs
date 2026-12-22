@@ -38,7 +38,7 @@ public static partial class StaticQuerySystem
 
     /// <summary>
     /// The slot the hold queries block at while the test acts: the last of the tests' entities. A Huge query over them is cut into ranges, and the calling thread
-    /// runs the first one, at slot 0, before the query method returns; the last range runs on a worker (runtime weight hints spec C3, C5).
+    /// runs the first one, at slot 0, before the query method returns; the last range runs on a worker.
     /// </summary>
     internal const int HeldSlot = 64;
 

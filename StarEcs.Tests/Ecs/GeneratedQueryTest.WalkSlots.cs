@@ -3,9 +3,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>
-/// The runtime walk every generated query calls per range (batched queries spec C3, D2): it combines alive, required and excluded words in aligned 256-slot
-/// blocks, clips the blocks at the range's edges, and visits each remaining set bit once, in ascending slot order. Ranges are whole batches, so they start
-/// and end on multiples of the query's batch size.
+/// The runtime walk every generated query calls per range: it combines alive, required and excluded words in aligned 256-slot blocks, clips the blocks at
+/// the range's edges, and visits each remaining set bit once, in ascending slot order. Ranges are whole batches, so they start and end on multiples of the
+/// query's batch size.
 /// </summary>
 public partial class GeneratedQueryTest
 {

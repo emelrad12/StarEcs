@@ -5,7 +5,7 @@ namespace StarEcs.Generators.Tests;
 public partial class EcsGeneratorTest
 {
     /// <summary>
-    /// Every generated query walks the alive words through the runtime walk, passing the filter tags' words to it (entity tags spec C15, C20, P15). A query
+    /// Every generated query walks the alive words through the runtime walk, passing the filter tags' words to it. A query
     /// without filters emits no tag code, and the generation is read only for visited slots, when the callback takes the entity.
     /// </summary>
     [TestClass]

@@ -3,7 +3,7 @@ using System.Runtime.Intrinsics.X86;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// Whether this machine has each x86-64-v3 feature (platform baseline spec C1, P2). Production reads the hardware through
+/// Whether this machine has each x86-64-v3 feature. Production reads the hardware through
 /// <see cref="PlatformBaselineInputs"/>; tests substitute their own answers.
 /// </summary>
 public interface IPlatformBaselineInputs
@@ -38,7 +38,7 @@ public interface IPlatformBaselineInputs
 }
 
 /// <summary>
-/// Reads the features from the hardware. These are the only <c>IsSupported</c> reads the project allows (platform baseline spec C2). .NET has no intrinsic
+/// Reads the features from the hardware. These are the only <c>IsSupported</c> reads the project allows. .NET has no intrinsic
 /// class for MOVBE, F16C or CMPXCHG16B, so those come from CPUID leaf 1.
 /// </summary>
 public sealed class PlatformBaselineInputs : IPlatformBaselineInputs
@@ -82,7 +82,7 @@ public sealed class PlatformBaselineInputs : IPlatformBaselineInputs
 }
 
 /// <summary>
-/// The project requires an x86-64-v3 CPU and never falls back (platform baseline spec C1–C3). The scheduler, and through it StarEcs, refuses to start on a
+/// The project requires an x86-64-v3 CPU and never falls back. The scheduler, and through it StarEcs, refuses to start on a
 /// machine without it, and the game's executables check before anything else.
 /// </summary>
 public static class PlatformBaseline
@@ -95,12 +95,12 @@ public static class PlatformBaseline
     /// <summary>Throws <see cref="PlatformNotSupportedException"/> naming every missing feature when this machine lacks any of the baseline.</summary>
     public static void EnsureSupported() => Throw(MissingFeatures, "StarEcs");
 
-    /// <summary>The refusal message for <paramref name="product"/>, such as "StarEcs" or "WeirdGame2", naming <paramref name="missingFeatures"/> (P3).</summary>
+    /// <summary>The refusal message for <paramref name="product"/>, such as "StarEcs" or "WeirdGame2", naming <paramref name="missingFeatures"/>.</summary>
     public static string GetMessage(string product, IReadOnlyList<string> missingFeatures) =>
         $"This machine's CPU lacks {string.Join(", ", missingFeatures)}. {product} requires an x86-64-v3 CPU (AVX2, BMI1, BMI2, FMA, F16C, LZCNT, MOVBE): " +
         "Intel Haswell (2013) or AMD Excavator or Zen and later.";
 
-    /// <summary>The features the inputs report missing, in the baseline's order: the x86-64-v3 additions first, then the features below them (C1).</summary>
+    /// <summary>The features the inputs report missing, in the baseline's order: the x86-64-v3 additions first, then the features below them.</summary>
     internal static IReadOnlyList<string> GetMissingFeatures(IPlatformBaselineInputs inputs)
     {
         (bool Present, string Name)[] features =

@@ -10,16 +10,16 @@ namespace StarEcs.Generators;
 
 /// <summary>
 /// Everything the generator emits for one query, as value-equal data, so that an unchanged query compares equal on the next run and its file is not
-/// regenerated (I3). Type names are fully qualified with <c>global::</c>.
+/// regenerated. Type names are fully qualified with <c>global::</c>.
 /// </summary>
-/// <param name="TypeName">The declaring type's full metadata name, <c>Game.Outer+Inner</c>, which groups queries into files and names them (I4).</param>
+/// <param name="TypeName">The declaring type's full metadata name, <c>Game.Outer+Inner</c>, which groups queries into files and names them.</param>
 /// <param name="Namespace">The declaring type's namespace, empty for the global namespace.</param>
 /// <param name="TypeDeclarations">The partial declaration of each containing type and then the declaring type, outermost first.</param>
 /// <param name="TargetType">The declaring type, for static calls and the retained instance target.</param>
 /// <param name="DisplayName">The declaring type and method, as runtime query errors name the query.</param>
 /// <param name="Signature">The method's display signature, which orders the queries of one file.</param>
-/// <param name="Weight">The <c>JobWeightHint</c> member the schedule call passes, from the attribute's <c>Weight</c>, or Huge (runtime weight hints spec C6, D3).</param>
-/// <param name="VectorSize">The entities one callback call receives, from <c>[VectorizedQuery(VectorSize = …)]</c>, or 0 for a per-entity <c>[Query]</c> (D8).</param>
+/// <param name="Weight">The <c>JobWeightHint</c> member the schedule call passes, from the attribute's <c>Weight</c>, or Huge.</param>
+/// <param name="VectorSize">The entities one callback call receives, from <c>[VectorizedQuery(VectorSize = …)]</c>, or 0 for a per-entity <c>[Query]</c>.</param>
 internal sealed record QueryModel(
     string TypeName,
     string Namespace,
@@ -41,23 +41,23 @@ internal sealed record QueryModel(
     /// <summary>A query over exactly one archetype keeps the direct single-archetype job and typed entity.</summary>
     internal bool HasSingleArchetype => Archetypes.Length == 1;
 
-    /// <summary>Whether the query filters entities by tag. A query without filters emits no tag code (entity tags spec P10).</summary>
+    /// <summary>Whether the query filters entities by tag. A query without filters emits no tag code.</summary>
     internal bool HasTagFilters => IfTags.Length != 0 || IfNotTags.Length != 0;
 
-    /// <summary>Whether the callback receives pieces of <see cref="VectorSize"/> entities instead of one entity per call (batched queries spec D3).</summary>
+    /// <summary>Whether the callback receives pieces of <see cref="VectorSize"/> entities instead of one entity per call.</summary>
     internal bool IsVectorized => VectorSize != 0;
 
-    /// <summary>The slots one scheduled index covers: one for a per-entity query, whose ranges may be cut at any entity; a vector for a vectorized one (C7).</summary>
+    /// <summary>The slots one scheduled index covers: one for a per-entity query, whose ranges may be cut at any entity; a vector for a vectorized one.</summary>
     internal int SlotsPerIndex => IsVectorized ? VectorSize : 1;
 
     /// <summary>The parameters that bind components, by reference, as spans or as columnar views, in declaration order; their types are the components.</summary>
     internal QueryParameterModel[] Components => Parameters.Where(static parameter => parameter.Kind is QueryParameterKind.Read or QueryParameterKind.Write or
         QueryParameterKind.ReadSpan or QueryParameterKind.WriteSpan || parameter.IsColumnar).ToArray();
 
-    /// <summary>Whether the generated visitor reads generations: for the entity parameter, or for a batch that hands out entity handles (D10, D14).</summary>
+    /// <summary>Whether the generated visitor reads generations: for the entity parameter, or for a batch that hands out entity handles.</summary>
     internal bool ReadsGenerations => Parameters.Any(static parameter => parameter.Kind is QueryParameterKind.Entity or QueryParameterKind.WorldBatch or QueryParameterKind.TypedBatch);
 
-    /// <summary>The model of a query whose shape is valid, or null. Membership is not proven here: the analyzer reports it (I2).</summary>
+    /// <summary>The model of a query whose shape is valid, or null. Membership is not proven here: the analyzer reports it.</summary>
     internal static QueryModel? Create(IMethodSymbol method)
     {
         var declaration = new QueryReader(report: null, memberships: null).Read(method);
@@ -143,18 +143,18 @@ internal sealed record QueryModel(
 
 internal sealed record QueryParameterModel(QueryParameterKind Kind, string Type, string Name)
 {
-    /// <summary>Whether the parameter is a columnar component's view, whose component is reached through its columns (columnar components spec C5).</summary>
+    /// <summary>Whether the parameter is a columnar component's view, whose component is reached through its columns.</summary>
     internal bool IsColumnar => Kind is QueryParameterKind.RefView or QueryParameterKind.ReadOnlyRefView or QueryParameterKind.ColumnsView or QueryParameterKind.ReadOnlyColumnsView;
 }
 
-/// <summary>One generated file: the queries of one declaring type (I4).</summary>
+/// <summary>One generated file: the queries of one declaring type.</summary>
 internal sealed record QueryFileModel(string HintName, string Namespace, EquatableArray<string> TypeDeclarations, EquatableArray<QueryModel> Queries)
 {
     private const string HintNameSuffix = ".Queries.g.cs";
 
     /// <summary>
     /// Groups the queries by declaring type, in ordinal order of the types' full names. Roslyn compares hint names case-insensitively, so a type whose name
-    /// collides with an earlier one except for case gets <c>_2</c>, <c>_3</c>, … (A2).
+    /// collides with an earlier one except for case gets <c>_2</c>, <c>_3</c>, ….
     /// </summary>
     internal static ImmutableArray<QueryFileModel> Group(ImmutableArray<QueryModel> queries)
     {

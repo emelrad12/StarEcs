@@ -209,7 +209,7 @@ public struct Wide63;
 [Tag, PartOf(typeof(WideTagged))]
 public struct Wide64;
 
-/// <summary>A tag no archetype declares, so a query filter naming it is shown to throw (entity tags spec C11).</summary>
+/// <summary>A tag no archetype declares, so a query filter naming it is shown to throw.</summary>
 [Tag]
 public struct UnusedTag;
 

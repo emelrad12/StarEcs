@@ -8,11 +8,11 @@ using System.Runtime.Intrinsics.X86;
 namespace StarEcs;
 
 /// <summary>
-/// One piece of a batch, as a vectorized query's callback receives it (batched queries spec C5): <see cref="Length"/> consecutive entities from
+/// One piece of a batch, as a vectorized query's callback receives it: <see cref="Length"/> consecutive entities from
 /// <see cref="FirstSlot"/>, which every component span of the call covers, and the bits of those that matched the query.
 /// </summary>
 /// <remarks>
-/// The spans cover every entity of the piece, matched or not. <b>A callback writes only elements whose <see cref="Mask"/> bit is set</b> (C7, D8): dead
+/// The spans cover every entity of the piece, matched or not. <b>A callback writes only elements whose <see cref="Mask"/> bit is set</b>: dead
 /// slots must stay <c>default</c>, and live entities a tag filter skipped must not change. Writing a whole vector is fine where every lane matched, as when
 /// <see cref="IsFull"/> is true; otherwise blend, for example with <c>Vector256.ConditionalSelect(batch.LaneMask&lt;float&gt;(index), updated, original)</c>.
 /// Reading any element is fine. Nothing checks the rule.
@@ -38,7 +38,7 @@ public readonly ref struct QueryBatch
     /// <summary>The slot of the piece's first entity, where every component span of the call starts.</summary>
     public int FirstSlot { get; }
 
-    /// <summary>The entities in the piece, and the elements in every component span of the call: always the query's <c>VectorSize</c> (C6, D7).</summary>
+    /// <summary>The entities in the piece, and the elements in every component span of the call: always the query's <c>VectorSize</c>.</summary>
     public int Length { get; }
 
     /// <summary>Whether every entity of the piece matched, so whole vectors may be written without blending.</summary>
@@ -54,8 +54,8 @@ public readonly ref struct QueryBatch
 
     /// <summary>
     /// All-ones in lane <c>j</c> when entity <paramref name="index"/> + <c>j</c> of the piece matched, and zero otherwise, for every lane type
-    /// <c>Vector256&lt;T&gt;</c> supports: 1-, 2-, 4- and 8-byte lanes (batched queries spec D9, as amended by columnar components spec D8).
-    /// <paramref name="index"/> must be a multiple of <c>Vector256&lt;T&gt;.Count</c> inside the piece.
+    /// <c>Vector256&lt;T&gt;</c> supports: 1-, 2-, 4- and 8-byte lanes. <paramref name="index"/> must be a multiple of
+    /// <c>Vector256&lt;T&gt;.Count</c> inside the piece.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public Vector256<T> LaneMask<T>(int index) where T : unmanaged
@@ -70,7 +70,7 @@ public readonly ref struct QueryBatch
         throw new ArgumentOutOfRangeException(nameof(index), index, $"The piece has {length} entities.");
 }
 
-/// <summary>A piece of a batch for a vectorized query over several archetypes, with world handles for its entities (batched queries spec D10, D14).</summary>
+/// <summary>A piece of a batch for a vectorized query over several archetypes, with world handles for its entities.</summary>
 /// <remarks>The masked-lane rule of <see cref="QueryBatch"/> applies.</remarks>
 public readonly ref struct QueryBatch<TWorld> where TWorld : struct, IWorld
 {
@@ -112,7 +112,7 @@ public readonly ref struct QueryBatch<TWorld> where TWorld : struct, IWorld
     }
 }
 
-/// <summary>A piece of a batch for a vectorized query over one archetype, with typed handles for its entities (batched queries spec D10, D14).</summary>
+/// <summary>A piece of a batch for a vectorized query over one archetype, with typed handles for its entities.</summary>
 /// <remarks>The masked-lane rule of <see cref="QueryBatch"/> applies.</remarks>
 public readonly ref struct QueryBatch<TWorld, TArchetype> where TWorld : struct, IWorld where TArchetype : struct, IArchetype
 {

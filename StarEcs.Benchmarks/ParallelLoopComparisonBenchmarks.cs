@@ -12,8 +12,8 @@ public enum LoopWork
 }
 
 /// <summary>
-/// The weight a loop declares: the one nearest its single-threaded runtime (runtime weight hints spec D1). Light work costs about a nanosecond an element and
-/// heavy work about 50, so ten thousand light elements are Small, a million Large; ten thousand heavy elements are Large, a million Huge.
+/// The weight a loop declares: the one nearest its single-threaded runtime. Light work costs about a nanosecond an element and heavy work
+/// about 50, so ten thousand light elements are Small, a million Large; ten thousand heavy elements are Large, a million Huge.
 /// </summary>
 internal static class LoopWorkWeights
 {

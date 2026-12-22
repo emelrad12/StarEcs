@@ -3,9 +3,9 @@ using System.Collections.Concurrent;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// The parallel loops. Each takes the weight hint of the whole loop's single-threaded runtime, <see cref="JobWeightHint.Huge"/> when unset (runtime weight
-/// hints spec D1, D7, D11). A <c>ParallelForEach</c> over a lazy <see cref="IEnumerable{T}"/> does not know its length: it shares one dynamic partitioner among
-/// one ticket per thread that can run it, and the hint splits the tickets (C8).
+/// The parallel loops. Each takes the weight hint of the whole loop's single-threaded runtime, <see cref="JobWeightHint.Huge"/> when unset. A
+/// <c>ParallelForEach</c> over a lazy <see cref="IEnumerable{T}"/> does not know its length: it shares one dynamic partitioner among
+/// one ticket per thread that can run it, and the hint splits the tickets.
 /// </summary>
 public static unsafe partial class Scheduler
 {
