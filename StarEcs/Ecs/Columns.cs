@@ -21,17 +21,13 @@ public enum ComponentLayout
 }
 
 /// <summary>
-/// What the StarEcs generator adds to a columnar component (columnar components spec R6): its per-entity view, and the gather and scatter of a whole value
-/// that <see cref="IEntity.Read{TComponent}"/> and <see cref="IEntity.Set{TComponent}"/> use. Implemented only by generated code.
+/// What the StarEcs generator adds to a columnar component: the gather and scatter of a whole value that <see cref="IEntity.Read{TComponent}"/> and
+/// <see cref="IEntity.Set{TComponent}"/> use. Implemented only by generated code.
 /// </summary>
 /// <typeparam name="TSelf">The component.</typeparam>
-/// <typeparam name="TRef">Its generated <c>Ref</c> view.</typeparam>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public interface IColumnarComponent<TSelf, TRef> where TSelf : struct, IColumnarComponent<TSelf, TRef> where TRef : allows ref struct
+public interface IColumnarComponent<TSelf> where TSelf : struct, IColumnarComponent<TSelf>
 {
-    /// <summary>The per-entity view over the slot.</summary>
-    static abstract TRef CreateRef(ColumnSlot slot);
-
     /// <summary>The slot's fields gathered into a value.</summary>
     static abstract TSelf Load(ColumnSlot slot);
 
@@ -40,14 +36,14 @@ public interface IColumnarComponent<TSelf, TRef> where TSelf : struct, IColumnar
 }
 
 /// <summary>
-/// What the StarEcs generator adds to a columnar component's <c>ReadOnlyRef</c> view, so the runtime can create the view that a columnar spawn hook takes.
-/// Implemented only by generated code.
+/// What the StarEcs generator adds to a columnar component's per-entity views, so the runtime can create the <c>Ref</c> that a columnar destructor takes and
+/// the <c>ReadOnlyRef</c> that a columnar spawn hook takes. Implemented only by generated code.
 /// </summary>
-/// <typeparam name="TSelf">The generated <c>ReadOnlyRef</c> view itself.</typeparam>
+/// <typeparam name="TSelf">The generated view itself.</typeparam>
 [EditorBrowsable(EditorBrowsableState.Never)]
-public interface IColumnarReadOnlyRef<TSelf> where TSelf : IColumnarReadOnlyRef<TSelf>, allows ref struct
+public interface IColumnarView<TSelf> where TSelf : IColumnarView<TSelf>, allows ref struct
 {
-    /// <summary>The read-only view over the slot.</summary>
+    /// <summary>The view over the slot.</summary>
     static abstract TSelf Create(ColumnSlot slot);
 }
 
@@ -434,8 +430,8 @@ internal static class Columnar<TComponent> where TComponent : struct
     /// <summary>Whether the component is columnar. A static readonly value, so the struct-layout paths of the handles compile without the check.</summary>
     internal static readonly bool IsColumnar = ColumnarLayout.IsColumnar(typeof(TComponent));
 
-    private static readonly ColumnarAccessor<TComponent>? Accessor = ColumnarLayout.GetRefType(typeof(TComponent)) is { } refType
-        ? (ColumnarAccessor<TComponent>)Activator.CreateInstance(typeof(ColumnarAccessor<,>).MakeGenericType(typeof(TComponent), refType))!
+    private static readonly ColumnarAccessor<TComponent>? Accessor = ColumnarLayout.HasViews(typeof(TComponent))
+        ? (ColumnarAccessor<TComponent>)Activator.CreateInstance(typeof(GeneratedColumnarAccessor<>).MakeGenericType(typeof(TComponent)))!
         : null;
 
     /// <summary>The slot's whole value. The schema guarantees every columnar component of a world has its generated views (R7).</summary>
@@ -460,9 +456,7 @@ internal abstract class ColumnarAccessor<TComponent> where TComponent : struct
     internal abstract void Store(ColumnSlot slot, in TComponent value);
 }
 
-internal sealed class ColumnarAccessor<TComponent, TRef> : ColumnarAccessor<TComponent>
-    where TComponent : struct, IColumnarComponent<TComponent, TRef>
-    where TRef : allows ref struct
+internal sealed class GeneratedColumnarAccessor<TComponent> : ColumnarAccessor<TComponent> where TComponent : struct, IColumnarComponent<TComponent>
 {
     internal override TComponent Load(ColumnSlot slot) => TComponent.Load(slot);
 
@@ -481,10 +475,21 @@ internal static class ColumnarLayout
     internal static FieldInfo[] GetFields(Type component) =>
         [.. component.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).OrderBy(static field => field.Name, StringComparer.Ordinal)];
 
-    /// <summary>The <c>TRef</c> of the component's own <see cref="IColumnarComponent{TSelf, TRef}"/>, or null when the generator did not add its views (R7).</summary>
-    internal static Type? GetRefType(Type component) => component.GetInterfaces()
-        .FirstOrDefault(candidate => candidate.IsGenericType && candidate.GetGenericTypeDefinition() == typeof(IColumnarComponent<,>) && candidate.GenericTypeArguments[0] == component)
-        ?.GenericTypeArguments[1];
+    /// <summary>Whether the generator added the component's views and its <see cref="IColumnarComponent{TSelf}"/> (R7).</summary>
+    internal static bool HasViews(Type component) => ImplementsForItself(component, typeof(IColumnarComponent<>));
+
+    /// <summary>The component's generated <c>Ref</c> view, or null when it has none.</summary>
+    internal static Type? GetRefType(Type component) => GetView(component, "Ref");
+
+    /// <summary>The component's generated <c>ReadOnlyRef</c> view, or null when it has none.</summary>
+    internal static Type? GetReadOnlyRefType(Type component) => GetView(component, "ReadOnlyRef");
+
+    private static Type? GetView(Type component, string name) =>
+        component.GetNestedType(name, BindingFlags.Public) is { } view && ImplementsForItself(view, typeof(IColumnarView<>)) ? view : null;
+
+    /// <summary>Whether the type implements the generic interface <paramref name="definition"/> with itself as the type argument.</summary>
+    private static bool ImplementsForItself(Type type, Type definition) => type.GetInterfaces()
+        .Any(candidate => candidate.IsGenericType && candidate.GetGenericTypeDefinition() == definition && candidate.GenericTypeArguments[0] == type);
 
     /// <summary>The <c>TRef</c> of each <see cref="IColumnarDestructor{TRef}"/> the component implements.</summary>
     private static Type[] GetDestructorRefTypes(Type component) => [.. component.GetInterfaces()
@@ -518,16 +523,16 @@ internal static class ColumnarLayout
         foreach (FieldInfo field in component.GetFields(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
             if (ReservedNames.Contains(field.Name)) yield return $"field {field.Name} uses a name the generated views take";
 
-        Type? refType = GetRefType(component);
-        if (refType is null) yield return "it lacks its generated views; declare it partial and build it with the StarEcs generator";
+        bool hasViews = HasViews(component);
+        if (!hasViews) yield return "it lacks its generated views; declare it partial and build it with the StarEcs generator";
 
-        // The generator emits Ref, ReadOnlyRef, Columns and ReadOnlyColumns as nested types, so a valid columnar component has them when refType is present;
+        // The generator emits Ref, ReadOnlyRef, Columns and ReadOnlyColumns as nested types, so a valid columnar component has them when it has its views;
         // when a user declared one of them, the generator skipped emitting views (R5). Of, Load and Store are never generated as nested types.
         foreach (Type nested in component.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-            if (ReservedNames.Contains(nested.Name) && (refType is null || nested.Name is "Of" or "Load" or "Store"))
+            if (ReservedNames.Contains(nested.Name) && (!hasViews || nested.Name is "Of" or "Load" or "Store"))
                 yield return $"nested type {nested.Name} uses a name the generated views take";
 
-        if (refType is null)
+        if (!hasViews)
         {
             foreach (PropertyInfo property in component.GetProperties(BindingFlags.DeclaredOnly | BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
                 if (ReservedNames.Contains(property.Name)) yield return $"property {property.Name} uses a name the generated views take";
@@ -539,6 +544,7 @@ internal static class ColumnarLayout
         if (typeof(IComponentDestructor).IsAssignableFrom(component))
             yield return $"a columnar component's destructor implements IColumnarDestructor<{component.Name}.Ref>, not IComponentDestructor";
 
+        Type? refType = GetRefType(component);
         foreach (Type destructorRef in GetDestructorRefTypes(component).Where(destructorRef => destructorRef != refType))
             yield return $"its destructor implements IColumnarDestructor<{destructorRef.Name}>; a columnar component's destructor takes its own Ref";
     }

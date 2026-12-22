@@ -64,7 +64,9 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             CollectionAssert.Contains(result.HintNames.ToArray(), "Game.Body.Columns.g.cs");
-            StringAssert.Contains(result.GeneratedSource, "public partial struct Body : global::StarEcs.IColumnarComponent<global::Game.Body, global::Game.Body.Ref>");
+            StringAssert.Contains(result.GeneratedSource, "public partial struct Body : global::StarEcs.IColumnarComponent<global::Game.Body>");
+            StringAssert.Contains(result.GeneratedSource, "public readonly ref struct Ref : global::StarEcs.IColumnarView<Ref>");
+            StringAssert.Contains(result.GeneratedSource, "public readonly ref struct ReadOnlyRef : global::StarEcs.IColumnarView<ReadOnlyRef>");
         }
 
         [TestMethod]

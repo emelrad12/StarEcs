@@ -67,24 +67,14 @@ public partial class GeneratedQueryTest
             Assert.IsTrue(pieces[0].IsFull);
         }
 
-        [TestMethod]
-        [DataRow(3)]
-        [DataRow(0)]
-        [DataRow(512)]
-        public void WalkBatches_VectorSizeNotAPowerOfTwoFrom1To256_ThrowsArgumentOutOfRange(int vectorSize) =>
-            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => Walk(SparseWords(1), [], vectorSize, 0, 256));
-
         /// <summary>The walk for a visitor of the given vector size, which is a constant of the visitor type.</summary>
         private static List<Piece> Walk(ulong[] alive, ulong[][] excluded, int vectorSize, int start, int end) => vectorSize switch
         {
-            0 => Walk<Size0>(alive, excluded, start, end),
             1 => Walk<Size1>(alive, excluded, start, end),
-            3 => Walk<Size3>(alive, excluded, start, end),
             8 => Walk<Size8>(alive, excluded, start, end),
             64 => Walk<Size64>(alive, excluded, start, end),
             128 => Walk<Size128>(alive, excluded, start, end),
             256 => Walk<Size256>(alive, excluded, start, end),
-            512 => Walk<Size512>(alive, excluded, start, end),
             _ => throw new ArgumentOutOfRangeException(nameof(vectorSize), vectorSize, "No test visitor has this size."),
         };
 
@@ -146,11 +136,7 @@ public partial class GeneratedQueryTest
             static abstract int Value { get; }
         }
 
-        private readonly struct Size0 : IVectorSize { public static int Value => 0; }
-
         private readonly struct Size1 : IVectorSize { public static int Value => 1; }
-
-        private readonly struct Size3 : IVectorSize { public static int Value => 3; }
 
         private readonly struct Size8 : IVectorSize { public static int Value => 8; }
 
@@ -159,7 +145,5 @@ public partial class GeneratedQueryTest
         private readonly struct Size128 : IVectorSize { public static int Value => 128; }
 
         private readonly struct Size256 : IVectorSize { public static int Value => 256; }
-
-        private readonly struct Size512 : IVectorSize { public static int Value => 512; }
     }
 }

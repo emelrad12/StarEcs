@@ -71,6 +71,15 @@ public partial class EcsGeneratorTest
         }
 
         [TestMethod]
+        public void Generate_ArgumentFreeQueryWithoutFilters_PassesNoTagsToMatching()
+        {
+            var result = GeneratorTestHost.Run(Snippet("[Query]"));
+
+            GeneratorAssert.NoCompilationErrors(result);
+            StringAssert.Contains(result.GeneratedSource, "__StarEcsMoveStateWithout, [], [], 1, global::StarEcs.Scheduling.JobWeightHint.Huge);");
+        }
+
+        [TestMethod]
         [DataRow("[Query(typeof(Ship))]", "Entity<TWorld, Ship> entity, ", DisplayName = "one archetype")]
         [DataRow("[Query]", "Entity<TWorld> entity, ", DisplayName = "argument-free")]
         public void Generate_EntityParameter_ReadsTheGenerationOnlyForVisitedSlots(string attribute, string entity)

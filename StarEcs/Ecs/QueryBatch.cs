@@ -164,7 +164,7 @@ internal static class QueryBatchEntities
 public interface IBatchVisitor
 {
     /// <summary>
-    /// The query's vector size, the entities in each piece. A constant of the visitor type rather than an argument, so the JIT compiles the walk and the
+    /// The query's vector size, the entities in each piece: a power of two from 1 to 256, which the generator checks. A constant of the visitor type rather than an argument, so the JIT compiles the walk and the
     /// callback for that size: the piece loops unroll and the spans' bounds checks fold away.
     /// </summary>
     static abstract int VectorSize { get; }
