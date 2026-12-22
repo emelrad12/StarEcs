@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Scheduling;
@@ -25,7 +26,7 @@ internal readonly unsafe struct JobState(ulong id)
     private ref JobRecord Data => ref SlotPool<JobRecord>.Get(Index);
 
     /// <summary>The profiler name id of the job; read it only while the job runs.</summary>
-    internal int NameId => Data.NameId;
+    internal int NameId => JobTypes.Get(Data.TypeId).NameId;
 
     /// <summary>True unless the job is still running: finished, failed, or having its failure reported (C5).</summary>
     internal bool IsCompleted => Volatile.Read(ref Data.Status) != RunningStatus;
@@ -41,19 +42,14 @@ internal readonly unsafe struct JobState(ulong id)
         SlotPool<TJob>.Get(payloadIndex) = job;
         if (!SlotPool<JobRecord>.TryRent(out var index))
         {
-            ReleasePayload<TJob>(payloadIndex);
+            JobType<TJob>.ReleasePayload(payloadIndex);
             throw new InvalidOperationException($"Cannot schedule a job of type {typeof(TJob)}: all {SlotPool<JobRecord>.Capacity} job records are in flight.");
         }
 
         ref var data = ref SlotPool<JobRecord>.Get(index);
         data.PayloadIndex = payloadIndex;
-        data.NameId = JobName<TJob>.Id;
+        data.TypeId = JobType<TJob>.Id;
         data.RemainingRanges = 1;
-        data.DirectPosition = 0;
-        data.DirectCount = 0;
-        data.Execute = &ExecutePayload<TJob>;
-        data.CompletePayload = PayloadCompletion<TJob>.Complete;
-        data.ReleasePayload = &ReleasePayload<TJob>;
         data.Group = group;
         var generation = (uint)(Volatile.Read(ref data.Status) >> 32);
         return new(((ulong)generation << 32) | (uint)(index + 1));
@@ -65,15 +61,15 @@ internal readonly unsafe struct JobState(ulong id)
     internal void RecordDirectRanges(int firstPosition, int count)
     {
         ref var data = ref Data;
-        data.DirectPosition = firstPosition;
-        data.DirectCount = count;
+        data.DirectPosition = checked((ushort)firstPosition);
+        data.DirectCount = checked((ushort)count);
     }
 
-    internal void ExecuteRange(int start, int end)
-    {
-        ref var data = ref Data;
-        data.Execute(start, end, data.PayloadIndex);
-    }
+    /// <summary>
+    /// Runs indices of the job whose id is <paramref name="context"/>. The job's work items carry this function, so running a range takes one indirect call.
+    /// </summary>
+    internal static void ExecutePayload<TJob>(int start, int end, nint context) where TJob : struct, IRangeJob =>
+        SlotPool<TJob>.Get(new JobState(unchecked((ulong)context)).Data.PayloadIndex).ExecuteRange(start, end);
 
     /// <summary>Records a failure of one of the job's ranges, or of disposing its payload.</summary>
     private void RecordFailure(Exception exception) => JobFailure.Push(ref Data.Failures, exception);
@@ -87,7 +83,8 @@ internal readonly unsafe struct JobState(ulong id)
 
         try
         {
-            if (data.CompletePayload != null) data.CompletePayload(data.PayloadIndex);
+            var completePayload = JobTypes.Get(data.TypeId).CompletePayload;
+            if (completePayload != null) completePayload(data.PayloadIndex);
         }
         catch (Exception completionFailure)
         {
@@ -96,14 +93,13 @@ internal readonly unsafe struct JobState(ulong id)
 
         // Every range's decrement is a full fence, so each failure pushed before it is visible here.
         var group = data.Group!;
-        if (data.Failures is not { } failures)
+        if (data.Failures is null)
         {
             Recycle(ref data);
             group.JobFinished();
             return;
         }
 
-        data.Failure = new AggregateException(failures.OldestFirst());
         Volatile.Write(ref data.Status, RunningStatus | Failed);
         group.JobFailed(this);
     }
@@ -126,7 +122,7 @@ internal readonly unsafe struct JobState(ulong id)
         ref var status = ref data.Status;
         var waiter = CompletionWaiter.Create();
         var profile = SchedulerProfiler.Begin();
-        var nameId = profile.IsActive ? data.NameId : 0;
+        var nameId = profile.IsActive ? NameId : 0;
         var waited = false;
         try
         {
@@ -138,7 +134,7 @@ internal readonly unsafe struct JobState(ulong id)
                 switch ((uint)observed)
                 {
                     case Failed:
-                        if (TryClaimFailure(out var failure)) return failure;
+                        if (TryClaimFailures(out var failures)) return new AggregateException(failures.OldestFirst());
                         break;
                     case Reporting:
                         X86Base.Pause();
@@ -158,70 +154,42 @@ internal readonly unsafe struct JobState(ulong id)
     }
 
     /// <summary>
-    /// Claims the job's failure for this thread to report, with one compare-exchange from failed to reporting; because the status word holds the generation,
-    /// a stale claim never takes a later rental's failure. The winner recycles the record (C5).
+    /// Claims the job's failures for this thread to report, with one compare-exchange from failed to reporting; because the status word holds the generation,
+    /// a stale claim never takes a later rental's failure. The winner recycles the record (C5). Nothing adds to the stack once the last range has finished.
     /// </summary>
-    internal bool TryClaimFailure(out AggregateException? failure)
+    internal bool TryClaimFailures([NotNullWhen(true)] out JobFailure? failures)
     {
         ref var data = ref Data;
         var failed = RunningStatus | Failed;
         if (Interlocked.CompareExchange(ref data.Status, RunningStatus | Reporting, failed) != failed)
         {
-            failure = null;
+            failures = null;
             return false;
         }
 
-        failure = data.Failure;
+        failures = data.Failures!;
         Recycle(ref data);
         return true;
     }
 
     /// <summary>
     /// Releases the payload, clears the record and advances its generation, from which moment every handle of the job reports it finished; then returns the
-    /// record to its pool, unless the generation is exhausted and the record retires.
+    /// record to its pool, unless the generation is exhausted and the record retires. The type id stays, because a waiter with an old handle may still read it.
     /// </summary>
     private void Recycle(ref JobRecord data)
     {
-        data.ReleasePayload(data.PayloadIndex);
+        JobTypes.Get(data.TypeId).ReleasePayload(data.PayloadIndex);
         data.Failures = null;
-        data.Failure = null;
         data.Group = null;
-        data.Execute = null;
-        data.CompletePayload = null;
-        data.ReleasePayload = null;
-        data.PayloadIndex = 0;
         data.DirectPosition = 0;
         data.DirectCount = 0;
         var next = Generation + 1;
         Volatile.Write(ref data.Status, (ulong)next << 32);
         if (next != uint.MaxValue) SlotPool<JobRecord>.Return(Index);
     }
-
-    private static void ExecutePayload<TJob>(int start, int end, int index) where TJob : struct, IRangeJob => SlotPool<TJob>.Get(index).ExecuteRange(start, end);
-
-    private static void CompleteDisposable<TDisposable>(int index) where TDisposable : struct, IDisposable => SlotPool<TDisposable>.Get(index).Dispose();
-
-    private static void ReleasePayload<TJob>(int index) where TJob : struct
-    {
-        SlotPool<TJob>.Get(index) = default;
-        SlotPool<TJob>.Return(index);
-    }
-
-    private static class PayloadCompletion<TJob> where TJob : struct
-    {
-        internal static readonly delegate* managed<int, void> Complete = Create();
-
-        private static delegate* managed<int, void> Create()
-        {
-            if (!typeof(IDisposable).IsAssignableFrom(typeof(TJob))) return null;
-            var method = typeof(JobState).GetMethod(nameof(CompleteDisposable), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-                .MakeGenericMethod(typeof(TJob));
-            return (delegate* managed<int, void>)method.MethodHandle.GetFunctionPointer();
-        }
-    }
 }
 
-internal unsafe struct JobRecord
+internal struct JobRecord
 {
     /// <summary>The generation in the high 32 bits and the phase in the low bits, so one compare-exchange checks both (C1).</summary>
     internal ulong Status;
@@ -231,22 +199,18 @@ internal unsafe struct JobRecord
 
     internal int PayloadIndex;
 
-    /// <summary>The profiler name id of the job's payload type (scheduler profiler spec D1).</summary>
-    internal int NameId;
+    /// <summary>The entry of the job's payload type in <see cref="JobTypes"/>.</summary>
+    internal int TypeId;
 
     /// <summary>The first mailbox position the producer tried for the job's ranges, and how many it tried (runtime weight hints spec C5).</summary>
-    internal int DirectPosition;
+    internal ushort DirectPosition;
 
-    internal int DirectCount;
+    internal ushort DirectCount;
 
     /// <summary>A lock-free stack of the exceptions the job's ranges threw.</summary>
     internal JobFailure? Failures;
 
-    internal AggregateException? Failure;
     internal JobGroup? Group;
-    internal delegate* managed<int, int, int, void> Execute;
-    internal delegate* managed<int, void> CompletePayload;
-    internal delegate* managed<int, void> ReleasePayload;
 }
 
 /// <summary>One exception on a job's failure stack. Nodes are never reused, so the stack has no ABA problem.</summary>

@@ -25,13 +25,13 @@ Callbacks may call `Complete()` on another job. The waiter runs queued work mean
 
 ## Job model
 
-A job is a `JobState`: one rental of a pooled `JobRecord`. The handle id is `(generation << 32) | (index + 1)`, never zero. The record holds the count of ranges still to finish (`RemainingRanges`, starting at one for the publisher), the payload index and erased entry points, the profiler name id, the owning group, and a lock-free stack of exceptions (`JobFailure`).
+A job is a `JobState`: one rental of a pooled `JobRecord`. The handle id is `(generation << 32) | (index + 1)`, never zero. The record is 40 bytes. It holds the count of ranges still to finish (`RemainingRanges`, starting at one for the publisher), the payload index, the job type id, the mailbox positions the producer tried, the owning group, and a lock-free stack of exceptions (`JobFailure`). What every job of a type shares, its payload functions and profiler name id, is stored once in the `JobTypes` table under that id. The function that runs a range travels in the work item, so running one takes a single indirect call.
 
 Each job record and each payload type has a `SlotPool<T>` of 4,096 slots. Exhausting one throws `InvalidOperationException`.
 
 Scheduling checks that its group is open, rents a payload and a record (refused when either pool is full, with nothing changed), counts the job in its group, publishes its ranges (each adds one to `RemainingRanges`), then drops the publisher's own count. The thread whose range decrement reaches zero finishes the job: it disposes the payload if it is `IDisposable` (lazy-loop enumerators are disposed this way), clears it, advances the generation and returns the record to its pool. A handle sees `IsCompleted` once the generation differs. If the generation would wrap, the record retires.
 
-A range that throws records the exception and still finishes, so the job's other ranges run; the rest of that range stops. When the last range finishes with failures, the record enters `Failed` and stays rented until one observer claims the failure with a compare-exchange. The group's count is released at that point, so `JobGroup.Complete()` does not wait for the claim.
+A range that throws records the exception and still finishes, so the job's other ranges run; the rest of that range stops. When the last range finishes with failures, the record enters `Failed` and stays rented until one observer claims the failure with a compare-exchange. The group's count is released at that point, so `JobGroup.Complete()` does not wait for the claim. The observer that claims the failure combines the recorded exceptions, so a finishing worker never builds an `AggregateException`.
 
 ## Job groups
 
@@ -159,7 +159,7 @@ SchedulerProfiler.StopLive();
 - `StarEcs.Scheduling/SchedulerWorker.cs`: `SchedulerWorker`: the worker loop. `SchedulerPrimitives.cs`: `SchedulerWorkItem`, `WorkerIdleBackoff`.
 - `StarEcs.Scheduling/DirectMailbox.cs`: `DirectMailboxStorage`, `DirectMailboxSlice`, `DirectJobSlot`, `DirectRoundRobinDispatcher`.
 - `StarEcs.Scheduling/BoundedQueue.cs`: `BoundedQueue<T>`. `SlotPool.cs`: `SlotPool<T>`.
-- `StarEcs.Scheduling/JobState.cs`: `JobState`, `JobRecord`, `JobFailure`. `JobHandle.cs`: `JobHandle`. `JobGroup.cs`: `JobGroup`.
+- `StarEcs.Scheduling/JobState.cs`: `JobState`, `JobRecord`, `JobFailure`. `JobTypes.cs`: `JobTypeInfo`, `JobTypes`, `JobType<TJob>`. `JobHandle.cs`: `JobHandle`. `JobGroup.cs`: `JobGroup`.
 - `StarEcs.Scheduling/CompletionWaiter.cs`: `CompletionWaiter`.
 - `StarEcs.Scheduling/JobWeightHint.cs`: `JobWeightHint`, `JobSplit`. `JobNames.cs`: `JobNameAttribute`, `JobNames`.
 - `StarEcs.Scheduling/SchedulerAffinity.cs`: `SchedulerAffinityDetector`, `SchedulerAffinity`.
