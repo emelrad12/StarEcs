@@ -191,7 +191,7 @@ internal sealed unsafe class SchedulerEngine : IDisposable
         EnqueueConcurrentOrRun(item);
     }
 
-    /// <summary>Runs one range and completes it, timing it as a <see cref="ProfileEventKind.Range"/> event when a worker records.</summary>
+    /// <summary>Runs one range and completes it, timing it as a <see cref="ProfileEventKind.Range"/> event while the profiler records.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Execute(SchedulerWorkItem item)
     {

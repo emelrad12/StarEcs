@@ -388,8 +388,8 @@ public sealed class UpdateRuntimeTests
     }
 
     /// <summary>
-    /// The ticking thread has no profiler lane, so of two methods that must run at once only the one a worker runs is recorded. Other tests' methods may land
-    /// in the same capture, so only this manager's names are counted.
+    /// This tick runs on a thread that did not initialize the scheduler and so has no profiler lane: of two methods that must run at once only the one a
+    /// worker runs is recorded. Other tests' methods may land in the same capture, so only this manager's names are counted.
     /// </summary>
     [TestMethod]
     [DoNotParallelize]
@@ -416,6 +416,49 @@ public sealed class UpdateRuntimeTests
         Assert.HasCount(1, recorded);
         CollectionAssert.Contains(new[] { "ConcurrentMethodManager.First", "ConcurrentMethodManager.Second" }, recorded[0]);
     }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void RunTick_OnTheMainThreadWhileCaptured_RecordsItsUpdateMethodsOnTheMainLane()
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        using var runtime = UpdateRuntime.CreateFromTypes(
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseThreadManager)], rules);
+        var context = new UpdateContext();
+        context.Set(new ConcurrentQueue<int>());
+
+        var capture = CaptureTickOnMain(runtime, rules, context);
+
+        string[] recorded = MainLane(capture, ProfileEventKind.UpdateMethod).Where(static name => name.StartsWith("PhaseThreadManager.", StringComparison.Ordinal)).ToArray();
+        CollectionAssert.AreEqual(new[] { "PhaseThreadManager.Before", "PhaseThreadManager.Base", "PhaseThreadManager.In", "PhaseThreadManager.After" }, recorded);
+    }
+
+    /// <summary>Whichever thread runs the second method, it is not finished when the main thread has run the first.</summary>
+    [TestMethod]
+    [DoNotParallelize]
+    public void RunTick_MainThreadWaitsForTheTicksOtherMethods_RecordsAWaitNamedAfterTheProfile()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(SlowOffMainManager)], rules);
+        using var mainFinished = new ManualResetEventSlim();
+        var context = new UpdateContext();
+        context.Set(mainFinished);
+
+        var capture = CaptureTickOnMain(runtime, rules, context);
+
+        CollectionAssert.AreEqual(new[] { "ConcurrentStage" }, MainLane(capture, ProfileEventKind.Wait));
+    }
+
+    private static ProfileCapture CaptureTickOnMain(UpdateRuntime runtime, UpdatesRules rules, UpdateContext context) => Ecs.EcsTestHost.RunOnOwner(() =>
+    {
+        var handle = SchedulerProfiler.CaptureTicks(rules.ProfilerName, 1, 10_000);
+        runtime.RunTick(rules, context);
+        return handle.GetCapture();
+    });
+
+    /// <summary>The names of the main lane's events of one kind, in time order.</summary>
+    private static string[] MainLane(ProfileCapture capture, ProfileEventKind kind) =>
+        capture.Lanes[^1].ToArray().Where(profileEvent => profileEvent.Kind == kind).Select(profileEvent => capture.Names[profileEvent.NameId]).ToArray();
 
     /// <summary>Runs a tick on a thread of its own: the ticking thread runs a method itself, so a test that holds methods on a gate must not tick on its own thread.</summary>
     private static Task StartTick(UpdateRuntime runtime, UpdatesRules rules, UpdateContext context) => Task.Run(() => runtime.RunTick(rules, context));
@@ -520,6 +563,27 @@ public sealed class UpdateRuntimeTests
         public ConcurrentMethodManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
+    }
+
+    [IsManager]
+    private sealed class SlowOffMainManager
+    {
+        public SlowOffMainManager(ManagerBag managers) { }
+        [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => Run(context);
+        [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => Run(context);
+
+        private static void Run(UpdateContext context)
+        {
+            var mainFinished = context.Get<ManualResetEventSlim>();
+            if (!StarEcs.Scheduling.SchedulerWorker.IsWorkerOf(StarEcs.Scheduling.Scheduler.CurrentEngine!))
+            {
+                mainFinished.Set();
+                return;
+            }
+
+            mainFinished.Wait();
+            Thread.Sleep(20);
+        }
     }
 
     [IsManager]

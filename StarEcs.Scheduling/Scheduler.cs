@@ -29,6 +29,7 @@ public static unsafe partial class Scheduler
             var engine = new SchedulerEngine(mode);
             _ownerThreadId = Environment.CurrentManagedThreadId;
             Volatile.Write(ref _defaultGroup, new JobGroup(engine, isDefault: true));
+            SchedulerProfiler.AttachMain(engine.WorkerCount);
             Volatile.Write(ref _engine, engine);
         }
         catch
@@ -54,6 +55,7 @@ public static unsafe partial class Scheduler
         }
 
         SchedulerProfiler.OnSchedulerStopped();
+        SchedulerProfiler.DetachMain();
         var engine = _engine!;
         var defaultGroup = _defaultGroup!;
         Volatile.Write(ref _engine, null);

@@ -6,13 +6,13 @@ using System.Runtime.Intrinsics.X86;
 namespace StarEcs.Scheduling;
 
 /// <summary>
-/// Records what the scheduler's workers do. Only worker threads have lanes; anything recorded on another thread is dropped. Live mode keeps a
-/// ring per worker that readers poll with a cursor; a capture records whole ticks of one update profile into flat buffers and fails when one
-/// fills. The two never run together. With recording off, every recording point costs one read of a static word. Nothing here locks.
+/// Records what the scheduler's threads do. Each worker has a lane, in worker order, and the main thread, which initialized the scheduler, has the last
+/// one; anything recorded on another thread is dropped. Live mode keeps a ring per lane that readers poll with a cursor; a capture records whole ticks of
+/// one update profile into flat buffers and fails when one fills. The two never run together. With recording off, every recording point costs one read of a static word. Nothing here locks.
 /// </summary>
 public static class SchedulerProfiler
 {
-    /// <summary>A live ring's events per worker: about 2 s at 65k events per second per worker.</summary>
+    /// <summary>A live ring's events per lane: about 2 s at 65k events per second.</summary>
     internal const int LiveEventsPerWorker = 131_072;
 
     internal const int LiveMarkerCapacity = 16_384;
@@ -57,9 +57,9 @@ public static class SchedulerProfiler
     private static long s_liveMarkerStart;
     private static CaptureSession? s_capture;
 
-    /// <summary>The calling thread's worker index plus one, or zero on a thread that is not a scheduler worker.</summary>
+    /// <summary>The calling thread's lane index plus one, or zero on a thread that has no lane.</summary>
     [ThreadStatic]
-    private static int t_workerSlot;
+    private static int t_laneSlot;
 
     /// <summary>True while live mode is on.</summary>
     public static bool IsLive => Volatile.Read(ref s_control) == ControlLive;
@@ -111,10 +111,10 @@ public static class SchedulerProfiler
         throw new InvalidOperationException($"The profiler cannot register more than {NameCapacity} names.");
     }
 
-    /// <summary>Times the code until the span is disposed, as a <see cref="ProfileEventKind.Span"/> event when the calling thread is a worker.</summary>
+    /// <summary>Times the code until the span is disposed, as a <see cref="ProfileEventKind.Span"/> event when the calling thread has a lane.</summary>
     public static ProfileSpan Span(ProfilerName name) => Span(name, ProfileEventKind.Span);
 
-    /// <summary>Times the code until the span is disposed as an event of <paramref name="kind"/>, when the calling thread is a worker.</summary>
+    /// <summary>Times the code until the span is disposed as an event of <paramref name="kind"/>, when the calling thread has a lane.</summary>
     public static ProfileSpan Span(ProfilerName name, ProfileEventKind kind) => new(Begin(), name.Id, kind);
 
     /// <summary>Starts live recording. Throws when the scheduler is not running, when live mode is already on or while a capture runs.</summary>
@@ -158,7 +158,7 @@ public static class SchedulerProfiler
     public static ProfileWindow ReadLive(ProfileCursor since) => ReadLive(since, int.MaxValue);
 
     /// <summary>
-    /// Copies at most <paramref name="maxTotalEvents"/> newest live events across all worker lanes (split evenly per lane), plus markers and names newer than
+    /// Copies at most <paramref name="maxTotalEvents"/> newest live events across all lanes (split evenly per lane), plus markers and names newer than
     /// <paramref name="since"/>. Events skipped to stay within the budget count in <see cref="ProfileWindow.LostEvents"/>. Throws when live mode is not on.
     /// </summary>
     public static ProfileWindow ReadLive(ProfileCursor since, int maxTotalEvents)
@@ -194,7 +194,7 @@ public static class SchedulerProfiler
 
     /// <summary>
     /// Captures the next <paramref name="ticks"/> ticks of the update profile named <paramref name="rules"/>: recording starts at its next tick start
-    /// and the capture completes at the tick end of its last tick. Ticks of other profiles inside the window are recorded too. Each worker holds at most
+    /// and the capture completes at the tick end of its last tick. Ticks of other profiles inside the window are recorded too. Each lane holds at most
     /// <paramref name="eventsPerWorker"/> events, and the markers at least as many; running out fails the capture. Throws when the scheduler is not
     /// running, while live mode is on or while another capture runs.
     /// </summary>
@@ -250,9 +250,15 @@ public static class SchedulerProfiler
     public static void MarkStage(ProfilerName stage, bool start) => RecordMarker(start ? ProfileMarkerKind.StageStart : ProfileMarkerKind.StageEnd, stage.Id, 0);
 
     /// <summary>Gives the calling thread the lane of worker <paramref name="workerIndex"/>; each worker calls this once when it starts.</summary>
-    internal static void AttachWorker(int workerIndex) => t_workerSlot = workerIndex + 1;
+    internal static void AttachWorker(int workerIndex) => t_laneSlot = workerIndex + 1;
 
-    /// <summary>Opens an event on the calling worker, or returns an inactive scope when recording is off or the thread is not a worker.</summary>
+    /// <summary>Gives the calling thread, which has initialized the scheduler, the main lane, after those of the <paramref name="workerCount"/> workers.</summary>
+    internal static void AttachMain(int workerCount) => t_laneSlot = workerCount + 1;
+
+    /// <summary>Takes the main lane from the calling thread when it disposes the scheduler, because another thread may initialize the next one.</summary>
+    internal static void DetachMain() => t_laneSlot = 0;
+
+    /// <summary>Opens an event on the calling thread's lane, or returns an inactive scope when recording is off or the thread has no lane.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static ProfileScope Begin() => Volatile.Read(ref s_session) == Off ? default : BeginRecording();
 
@@ -316,7 +322,7 @@ public static class SchedulerProfiler
     }
 
     /// <summary>
-    /// Writes an event to its worker's live ring or capture buffer. A full capture buffer fails the capture, and throws when the event belongs to a job, a wait
+    /// Writes an event to its lane's live ring or capture buffer. A full capture buffer fails the capture, and throws when the event belongs to a job, a wait
     /// or a span, whose code then fails as usual.
     /// </summary>
     internal static void Write(ProfilerLane lane, in ProfileEvent profileEvent, bool throwOnOverflow)
@@ -345,7 +351,7 @@ public static class SchedulerProfiler
 
     private static ProfilerLane? CurrentLane()
     {
-        var slot = t_workerSlot - 1;
+        var slot = t_laneSlot - 1;
         var lanes = Volatile.Read(ref s_lanes);
         return (uint)slot < (uint)lanes.Length ? lanes[slot] : null;
     }
@@ -357,13 +363,14 @@ public static class SchedulerProfiler
             throw new InvalidOperationException(observed is ControlStartingLive or ControlLive or ControlStoppingLive ? "Live profiling is on." : "A profiler capture is running.");
     }
 
-    /// <summary>Gives each of the engine's workers a lane, keeping the existing lanes while the worker count is unchanged. Called only by the owner of control.</summary>
+    /// <summary>Gives each of the engine's workers and the main thread a lane, keeping the existing lanes while the worker count is unchanged. Called only by the owner of control.</summary>
     private static ProfilerLane[] EnsureLanes(int workerCount)
     {
         var lanes = Volatile.Read(ref s_lanes);
-        if (lanes.Length == workerCount) return lanes;
-        lanes = new ProfilerLane[workerCount];
-        for (var index = 0; index < workerCount; index++) lanes[index] = new ProfilerLane();
+        var laneCount = workerCount + 1;
+        if (lanes.Length == laneCount) return lanes;
+        lanes = new ProfilerLane[laneCount];
+        for (var index = 0; index < laneCount; index++) lanes[index] = new ProfilerLane();
         Volatile.Write(ref s_lanes, lanes);
         return lanes;
     }
@@ -493,7 +500,7 @@ public static class SchedulerProfiler
     }
 }
 
-/// <summary>One worker's recording state. Only that worker writes events and its depth; a session's owner sets the buffers before recording starts.</summary>
+/// <summary>One thread's recording state. Only that thread writes events and its depth; a session's owner sets the buffers before recording starts.</summary>
 internal sealed class ProfilerLane
 {
     internal ProfilerEventRing? Ring;
@@ -507,7 +514,7 @@ internal sealed class ProfilerLane
     internal ProfileEventKind IdleKind;
 }
 
-/// <summary>An open event on a worker, or an inactive one; <see cref="End"/> closes it and writes it unless told not to.</summary>
+/// <summary>An open event on a lane, or an inactive one; <see cref="End"/> closes it and writes it unless told not to.</summary>
 internal readonly struct ProfileScope(ProfilerLane lane, long start, byte depth)
 {
     private readonly ProfilerLane? _lane = lane;
@@ -522,7 +529,7 @@ internal readonly struct ProfileScope(ProfilerLane lane, long start, byte depth)
     }
 }
 
-/// <summary>A span opened by <see cref="SchedulerProfiler.Span(ProfilerName)"/>; disposing it records the event. Does nothing on a non-worker thread.</summary>
+/// <summary>A span opened by <see cref="SchedulerProfiler.Span(ProfilerName)"/>; disposing it records the event. Does nothing on a thread without a lane.</summary>
 public ref struct ProfileSpan
 {
     private ProfileScope _scope;
