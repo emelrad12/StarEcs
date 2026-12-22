@@ -67,12 +67,16 @@ public class SchedulerProfilerTest
         [TestMethod]
         public void ReadLive_MainThreadWaitedForAJob_RecordsTheWaitOnTheLastLane() => SchedulerScenario.Run(group =>
         {
+            using var workerEntered = new ManualResetEventSlim();
+            using var mainWaits = new ManualResetEventSlim();
             SchedulerProfiler.StartLive();
 
-            Scheduler.ScheduleRange(group, new SlowOnWorkersJob(), 0, Indices).Complete();
+            var handle = Scheduler.ScheduleRange(group, new HeldByWorkersJob(workerEntered, mainWaits), 0, 2);
+            mainWaits.Set();
+            handle.Complete();
             var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            var waits = EventsNamed(window, "Test.SlowOnWorkersJob", ProfileEventKind.Wait).ToArray();
+            var waits = EventsNamed(window, "Test.HeldByWorkersJob", ProfileEventKind.Wait).ToArray();
             Assert.HasCount(1, waits);
             Assert.AreEqual(window.Lanes.Count - 1, waits[0].Lane);
         });
@@ -138,7 +142,7 @@ public class SchedulerProfilerTest
             Scheduler.ScheduleRange(group, new OuterJob(group), 0, 2).Complete();
             var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            Assert.IsNotEmpty(EventsNamed(window, "Test.InnerJob", ProfileEventKind.Wait).ToArray());
+            Assert.IsNotEmpty(EventsNamed(window, "Test.InnerJob", ProfileEventKind.Wait).Where(wait => wait.Lane < window.Lanes.Count - 1).ToArray());
         });
 
         [TestMethod]
@@ -470,13 +474,24 @@ public class SchedulerProfilerTest
         public void ExecuteRange(int start, int end) { }
     }
 
-    /// <summary>Only ranges on workers take long, so the main thread always has to wait for them.</summary>
-    [JobName("Test.SlowOnWorkersJob")]
-    private readonly struct SlowOnWorkersJob : IRangeJob
+    /// <summary>
+    /// Makes the main thread wait for the job: its first range ends only once a worker is in another one, so it cannot run them all itself, and that worker
+    /// stays there until well after the main thread has gone to wait.
+    /// </summary>
+    [JobName("Test.HeldByWorkersJob")]
+    private readonly struct HeldByWorkersJob(ManualResetEventSlim workerEntered, ManualResetEventSlim mainWaits) : IRangeJob
     {
         public void ExecuteRange(int start, int end)
         {
-            if (SchedulerWorker.IsWorkerOf(Scheduler.CurrentEngine!)) Thread.Sleep(5);
+            if (!SchedulerWorker.IsWorkerOf(Scheduler.CurrentEngine!))
+            {
+                workerEntered.Wait();
+                return;
+            }
+
+            workerEntered.Set();
+            mainWaits.Wait();
+            Thread.Sleep(100);
         }
     }
 

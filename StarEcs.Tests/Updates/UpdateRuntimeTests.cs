@@ -582,7 +582,7 @@ public sealed class UpdateRuntimeTests
             }
 
             mainFinished.Wait();
-            Thread.Sleep(20);
+            Thread.Sleep(100);
         }
     }
 

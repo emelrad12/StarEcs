@@ -9,6 +9,7 @@ namespace StarEcs.Scheduling.Tests;
 public sealed class ReviewBugReproductionsTest
 {
     private static readonly ProfilerName ReproRules = SchedulerProfiler.RegisterName("Repro.Rules");
+    private static readonly ProfilerName ReproSpan = SchedulerProfiler.RegisterName("Repro.Span");
 
     [TestMethod]
     public void Recycle_CompletedMultiRangeJob_ClearsDirectCountAndDirectPosition() => SchedulerScenario.Run(group =>
@@ -43,34 +44,26 @@ public sealed class ReviewBugReproductionsTest
         Assert.AreEqual(0, allocated);
     });
 
+    /// <summary>
+    /// The main thread plays the idle worker, and there are no workers: a real one sleeps in periods of its own, any of which may start inside the capture and
+    /// take the only space.
+    /// </summary>
     [TestMethod]
-    public void CaptureTicks_AfterStoppingLiveModeWithIdleWorkers_DoesNotOverflowOneEventCaptureWithPreSessionIdleEvent() => SchedulerScenario.Run(group =>
+    public void CaptureTicks_IdleStateOpenedBeforeTheCapture_TakesNoneOfItsEventSpace() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, () =>
     {
         SchedulerProfiler.StartLive();
-        Scheduler.ScheduleRange(group, new SpinningRangeJob(), 0, 256, JobWeightHint.Huge).Complete();
-        Scheduler.ScheduleRange(group, new SingleRangeWorkerJob(), 0, 2, JobWeightHint.Huge).Complete();
-        Thread.Sleep(30);
+        SchedulerProfiler.BeginIdle(ProfileEventKind.Sleeping);
         SchedulerProfiler.StopLive();
 
         var captureHandle = SchedulerProfiler.CaptureTicks(ReproRules, ticks: 1, eventsPerWorker: 1);
         SchedulerProfiler.MarkTickStart(ReproRules, 1);
-
-        var jobHandle = Scheduler.ScheduleRange(group, new SingleRangeWorkerJob(), 0, 2, JobWeightHint.Huge);
-        var deadline = Environment.TickCount64 + (long)SchedulerScenario.Timeout.TotalMilliseconds;
-        while (!jobHandle.IsCompleted && Environment.TickCount64 < deadline) Thread.SpinWait(64);
-        Assert.IsTrue(jobHandle.IsCompleted);
-        try
-        {
-            jobHandle.Complete();
-        }
-        catch (AggregateException)
-        {
-        }
-
+        SchedulerProfiler.EndIdle();
+        SchedulerProfiler.Span(ReproSpan).Dispose();
         SchedulerProfiler.MarkTickEnd(ReproRules, 1);
 
-        var capture = captureHandle.GetCapture();
-        Assert.IsNotEmpty(capture.Lanes);
+        var events = captureHandle.GetCapture().Lanes.Single().ToArray();
+        Assert.HasCount(1, events);
+        Assert.AreEqual(ReproSpan.Id, events[0].NameId);
     });
 
     [TestMethod]
@@ -113,22 +106,6 @@ public sealed class ReviewBugReproductionsTest
         public void ExecuteRange(int start, int end) { }
 
         public void Dispose() { }
-    }
-
-    private readonly struct SpinningRangeJob : IRangeJob
-    {
-        public void ExecuteRange(int start, int end) => Thread.SpinWait(2_000);
-    }
-
-    private readonly struct SingleRangeWorkerJob : IRangeJob
-    {
-        public void ExecuteRange(int start, int end)
-        {
-            if (start == 1)
-            {
-                Thread.SpinWait(500);
-            }
-        }
     }
 
     private sealed class TrackingEnumerable : IEnumerable<int>
