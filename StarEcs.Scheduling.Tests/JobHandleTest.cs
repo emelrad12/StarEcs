@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Scheduling.Tests;
@@ -67,6 +68,19 @@ public class JobHandleTest
 
             handle.Complete();
             Assert.IsTrue(handle.IsCompleted);
+        });
+
+        [TestMethod]
+        public void Complete_SeveralFailedRanges_ReportsEveryExceptionOnce() => SchedulerScenario.Run(group =>
+        {
+            var thrown = new ConcurrentBag<Exception>();
+            var handle = Scheduler.ScheduleRange(group, new RecordedThrowJob(thrown), 0, JobLength, JobWeightHint.Huge);
+
+            var failure = Assert.ThrowsExactly<AggregateException>(handle.Complete);
+            Assert.IsGreaterThan(1, thrown.Count);
+            CollectionAssert.AreEquivalent(thrown.ToArray(), failure.InnerExceptions.ToArray());
+            handle.Complete();
+            group.ThrowPendingFailures();
         });
 
         [TestMethod]

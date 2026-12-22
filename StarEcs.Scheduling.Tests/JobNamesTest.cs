@@ -17,8 +17,8 @@ public sealed class JobNamesTest
     [TestMethod]
     public void JobNameId_RegisteredOnce_NamesTheJobInTheProfilerTable()
     {
-        var first = JobName<NamedJob>.Id;
-        var second = JobName<NamedJob>.Id;
+        var first = JobTypes.Get(JobType<NamedJob>.Id).NameId;
+        var second = JobTypes.Get(JobType<NamedJob>.Id).NameId;
 
         Assert.AreEqual(first, second);
         Assert.AreNotEqual(0, first);

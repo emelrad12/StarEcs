@@ -104,7 +104,7 @@ public sealed class JobGroup
     {
         List<Exception>? failures = null;
         for (var node = Interlocked.Exchange(ref _failedJobs, null); node is not null; node = node.Next)
-            if (node.Job.TryClaimFailure(out var failure)) (failures ??= []).AddRange(failure!.InnerExceptions);
+            if (node.Job.TryClaimFailures(out var jobFailures)) (failures ??= []).AddRange(jobFailures.OldestFirst());
         return failures;
     }
 

@@ -29,9 +29,3 @@ internal static class JobNames
         return arity < 0 ? name : name[..arity];
     }
 }
-
-/// <summary>The profiler name id of <typeparamref name="TJob"/>, registered the first time a job of that type is rented.</summary>
-internal static class JobName<TJob> where TJob : struct
-{
-    internal static readonly int Id = SchedulerProfiler.RegisterName(JobNames.Resolve(typeof(TJob))).Id;
-}

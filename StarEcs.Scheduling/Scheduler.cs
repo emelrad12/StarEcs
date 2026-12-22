@@ -112,7 +112,7 @@ public static unsafe partial class Scheduler
         var state = JobState.Rent(group, job);
         group.Register();
 
-        engine.PublishRange(start, end, &ExecuteRange, unchecked((nint)state.Id), nanoseconds);
+        engine.PublishRange(start, end, &JobState.ExecutePayload<TJob>, unchecked((nint)state.Id), nanoseconds);
         state.CompleteRange(null);
         return new JobHandle(state);
     }
@@ -134,6 +134,4 @@ public static unsafe partial class Scheduler
     {
         if (!group.IsDefault) Interlocked.Add(ref _lifecycle, -OneGroup);
     }
-
-    private static void ExecuteRange(int start, int end, nint context) => new JobState(unchecked((ulong)context)).ExecuteRange(start, end);
 }

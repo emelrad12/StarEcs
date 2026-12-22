@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -126,6 +127,17 @@ internal readonly record struct CountJob(int[] Visits) : IRangeJob
 internal readonly record struct ThrowJob : IRangeJob
 {
     public void ExecuteRange(int start, int end) => throw new InvalidOperationException("Expected job failure.");
+}
+
+/// <summary>Every range throws an exception of its own, after adding it to <paramref name="Thrown"/>.</summary>
+internal readonly record struct RecordedThrowJob(ConcurrentBag<Exception> Thrown) : IRangeJob
+{
+    public void ExecuteRange(int start, int end)
+    {
+        var exception = new InvalidOperationException($"Expected failure of range {start}.");
+        Thrown.Add(exception);
+        throw exception;
+    }
 }
 
 /// <summary>
