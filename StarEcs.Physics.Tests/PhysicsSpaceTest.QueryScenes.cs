@@ -57,8 +57,17 @@ public partial class PhysicsSpaceTest
                 {
                     var answers = new Answers(rays.Length, ranges.Length);
                     long allocating = 0;
+                    using var collected = new ThreadLocal<bool>();
                     void Ask(int index)
                     {
+                        // While other threads keep the collector busy, the runtime can add the unused rest of a thread's allocation buffer to the thread's
+                        // allocation count, which would read as an allocation by a query. A collection on the thread first leaves it no buffer until it allocates.
+                        if (!collected.Value)
+                        {
+                            collected.Value = true;
+                            GC.Collect(0);
+                        }
+
                         Span<RangeHit> hits = stackalloc RangeHit[Answers.MaxHits];
                         long before = GC.GetAllocatedBytesForCurrentThread();
                         if (index < rays.Length) answers.Found[index] = space.RayCast(rays[index], out answers.Hits[index]);

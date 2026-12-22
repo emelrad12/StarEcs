@@ -23,6 +23,22 @@ public sealed class MutationBufferTests
     private readonly struct RetainedWorld : IWorld;
     private readonly struct IdBlockWorld : IWorld;
 
+    /// <summary>
+    /// Runs <paramref name="work"/> on a thread of its own and returns once it has started, so a timeout on the task measures the work alone. Tests run on
+    /// thread-pool threads and keep the pool busy, so a pool task can wait seconds before it starts.
+    /// </summary>
+    private static Task<T> StartOnOwnThread<T>(Func<T> work)
+    {
+        var started = new TaskCompletionSource();
+        var task = Task.Factory.StartNew(() =>
+        {
+            started.SetResult();
+            return work();
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Assert.IsTrue(started.Task.Wait(TimeSpan.FromSeconds(5)), "The thread never started.");
+        return task;
+    }
+
     [TestMethod]
     public void Default_buffer_accepts_concurrent_independent_producers()
     {
@@ -44,13 +60,7 @@ public sealed class MutationBufferTests
 
         using (sync.EnterScope())
         {
-            using var started = new ManualResetEventSlim();
-            var retrieval = Task.Run(() =>
-            {
-                started.Set();
-                return WorldState<DefaultBufferFastPathWorld>.GetDefaultBuffer();
-            });
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)));
+            var retrieval = StartOnOwnThread(WorldState<DefaultBufferFastPathWorld>.GetDefaultBuffer);
             Assert.IsTrue(retrieval.Wait(TimeSpan.FromSeconds(1)), "An initialized default-buffer lookup waited for the world lock.");
             Assert.AreSame(expected, retrieval.Result);
         }
@@ -164,7 +174,7 @@ public sealed class MutationBufferTests
 
         using (sync.EnterScope())
         {
-            spawn = Task.Run(() =>
+            spawn = StartOnOwnThread(() =>
             {
                 buffer.Spawn<StorageArchetype>().Commit(out var pending);
                 return pending;
