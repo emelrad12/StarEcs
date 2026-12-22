@@ -15,6 +15,8 @@ internal static class Program
             BenchmarkValidator.ValidateAll();
             return;
         }
+
+        using var benchmarkLock = BenchmarkLock.Acquire(BenchmarkLock.DefaultPath);
         var fast = args.Contains("--fast");
         args = [.. args.Where(arg => arg != "--fast")];
         if (args.Length == 0)
