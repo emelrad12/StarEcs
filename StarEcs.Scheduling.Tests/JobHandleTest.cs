@@ -132,6 +132,8 @@ public class JobHandleTest
             var (next, gate) = ScheduleUntilRecordIsReused(group, SchedulerScenario.RecordIndex(old));
             using (gate)
             {
+                // Completing runs any range no worker has started on this thread, which the gate lets through: the job fails only if a worker holds one.
+                Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered > 0, SchedulerScenario.Timeout), "No worker started a range.");
                 Assert.IsFalse(next.IsCompleted);
                 Assert.IsTrue(old.IsCompleted);
                 old.Complete();
