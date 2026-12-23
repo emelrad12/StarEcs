@@ -55,10 +55,7 @@ internal static partial class StepQueries
             body.StartRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
         }
 
-        for (int index = 0; index < batch.Length; index += 8)
-        {
-            if (((mask >> index) & 0xFF) != 0) RigidMotion.StepLanes(index, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
-        }
+        RigidMotion.StepPiece(mask, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
 
         ShapeTable table = space.Table;
         entry = first;
