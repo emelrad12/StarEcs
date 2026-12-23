@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A schema whose bodies move and never collide: no archetype has a collider. For tests that start StarEcs with it in place of the test schema. -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\StarEcs\StarEcs.csproj" />
+    <ProjectReference Include="..\StarEcs.Physics\StarEcs.Physics.csproj" />
+  </ItemGroup>
+</Project>

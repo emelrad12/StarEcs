@@ -201,8 +201,7 @@ public partial struct ShapeComponent : IColumnarValidator<ShapeComponent.ReadOnl
 
 /// <summary>
 /// Which bodies a body collides with. <see cref="Layers"/> holds the body's own layer bits and <see cref="Mask"/> the layers it collides with. Two bodies are
-/// tested only when each one's mask meets the other's layers, and they do not share a nonzero <see cref="Group"/>. A body on no layer collides with nothing
-/// and no ray or range query finds it, so the step only moves it, which costs a small part of what stepping a body on a layer does.
+/// tested only when each one's mask meets the other's layers, and they do not share a nonzero <see cref="Group"/>.
 /// </summary>
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct CollisionFilterComponent
@@ -262,24 +261,42 @@ public partial struct ParticleComponent : IColumnarValidator<ParticleComponent.R
 public struct Interceptor;
 
 /// <summary>
-/// A body that forces, torques and collisions move and turn. An archetype includes exactly one of <see cref="RigidBody"/>, <see cref="Particle"/> and
+/// A body that forces and torques move and turn, and collisions too when the archetype also includes <see cref="Collider"/>. Without a collider it passes
+/// through everything and no ray or range query finds it. An archetype includes exactly one of <see cref="RigidBody"/>, <see cref="Particle"/> and
 /// <see cref="ImmovableBody"/>.
 /// </summary>
 [ComponentGroup]
 [WithComponent(typeof(PositionComponent), typeof(RotationComponent), typeof(LinearVelocityComponent), typeof(AngularVelocityComponent), typeof(MassComponent),
-    typeof(InertiaComponent), typeof(DragComponent), typeof(WrenchComponent), typeof(ShapeComponent), typeof(CollisionFilterComponent))]
+    typeof(InertiaComponent), typeof(DragComponent), typeof(WrenchComponent))]
 public struct RigidBody;
 
 /// <summary>
-/// A point mass with a sphere around it and no rotation, moved as a ray cast along its velocity each tick. It coasts: only a collision or game code changes
-/// its velocity.
+/// What a <see cref="RigidBody"/> needs to collide and to be found by ray and range queries: a shape, and which bodies it meets. The step finds the bodies to
+/// search by these components, so a body without them costs only its motion.
 /// </summary>
 [ComponentGroup]
-[WithComponent(typeof(PositionComponent), typeof(LinearVelocityComponent), typeof(MassComponent), typeof(ParticleComponent), typeof(CollisionFilterComponent))]
-[WithTag(typeof(Interceptor))]
+[WithComponent(typeof(ShapeComponent), typeof(CollisionFilterComponent))]
+public struct Collider;
+
+/// <summary>
+/// A point mass with a sphere around it and no rotation, moved along its velocity each tick. It coasts: only a collision or game code changes its velocity.
+/// It collides when the archetype also includes <see cref="ParticleCollider"/>; without that it flies through everything.
+/// </summary>
+[ComponentGroup]
+[WithComponent(typeof(PositionComponent), typeof(LinearVelocityComponent), typeof(MassComponent), typeof(ParticleComponent))]
 public struct Particle;
 
-/// <summary>A body that never moves: it collides as an infinite mass, and the step never writes it.</summary>
+/// <summary>
+/// What a <see cref="Particle"/> needs to collide: which bodies it meets. Its sphere and surface are in <see cref="ParticleComponent"/>. The step casts only
+/// the particles that have it, as rays along their paths.
+/// </summary>
 [ComponentGroup]
-[WithComponent(typeof(PositionComponent), typeof(RotationComponent), typeof(ShapeComponent), typeof(CollisionFilterComponent))]
+[WithComponent(typeof(CollisionFilterComponent))]
+[WithTag(typeof(Interceptor))]
+public struct ParticleCollider;
+
+/// <summary>A body that never moves: it collides as an infinite mass, and the step never writes it. It always has a <see cref="Collider"/>.</summary>
+[ComponentGroup]
+[WithComponent(typeof(PositionComponent), typeof(RotationComponent))]
+[WithGroup(typeof(Collider))]
 public struct ImmovableBody;

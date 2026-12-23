@@ -81,8 +81,8 @@ internal struct TargetEntry
 /// The physics of one world. One tick is <see cref="StepBodies{TWorld}"/>, <see cref="StepInterceptors{TWorld}"/> and
 /// <see cref="StepParticles{TWorld}"/>, in that order; each blocks until its work is done and replaces <see cref="Contacts"/> with its own. Between calls the
 /// game reads the contacts and may spawn or destroy entities. Every archetype that includes <see cref="RigidBody"/>, <see cref="Particle"/> or
-/// <see cref="ImmovableBody"/> takes part. The step works only on StarEcs scheduler threads, and with the scheduler in single-threaded mode two runs from the
-/// same state give identical results.
+/// <see cref="ImmovableBody"/> takes part, and those with a <see cref="Collider"/> or a <see cref="ParticleCollider"/> collide. The step works only on StarEcs
+/// scheduler threads, and with the scheduler in single-threaded mode two runs from the same state give identical results.
 /// </summary>
 public sealed class PhysicsSpace
 {
@@ -148,10 +148,10 @@ public sealed class PhysicsSpace
     public ContactList Contacts { get; } = new();
 
     /// <summary>
-    /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among rigid and immovable bodies.
+    /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among the bodies that have a collider.
     /// Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
-    /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, or when a body's shape id
-    /// is not registered.
+    /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, when a body's shape id
+    /// is not registered, or when an archetype in the schema has only a part of a collider.
     /// </summary>
     public void StepBodies<TWorld>(double seconds) where TWorld : struct, IWorld
     {
@@ -174,6 +174,8 @@ public sealed class PhysicsSpace
             ReserveBodies(Counter);
             BodyCount = 0;
             StepQueries.MoveRigidQuery<TWorld>(this).Complete();
+            if (_support.AnyCollisionFilter) StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
+            else StepQueries.MoveEveryRigidQuery<TWorld>(this).Complete();
             if (_support.AnyLinearVelocity) StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
             else StepQueries.GatherShapedQuery<TWorld>(this).Complete();
 
@@ -222,6 +224,7 @@ public sealed class PhysicsSpace
 
     /// <summary>
     /// Moves every particle not tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first rigid or immovable body each one hits.
+    /// A particle without a collider hits nothing and moves its whole path.
     /// </summary>
     public void StepParticles<TWorld>() where TWorld : struct, IWorld
     {
@@ -230,6 +233,8 @@ public sealed class PhysicsSpace
         {
             if (_support.AnyInterceptor) StepQueries.CastParticlesQuery<TWorld>(this).Complete();
             else StepQueries.CastEveryParticleQuery<TWorld>(this).Complete();
+            if (_support.AnyCollisionFilter) StepQueries.MoveParticlesWithoutColliderQuery<TWorld>(this).Complete();
+            else StepQueries.MoveEveryParticleQuery<TWorld>(this).Complete();
             FinishParticleContacts();
             _phase = Phase.Particles;
         }

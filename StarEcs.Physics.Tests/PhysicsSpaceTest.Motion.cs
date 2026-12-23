@@ -122,23 +122,30 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_SeededBodiesSomeOnNoLayer_AllMatchRigidMotionStepBitForBit()
+        public void StepBodies_SeededBodiesWithoutAColliderAmongOthers_MatchRigidMotionStepBitForBit()
         {
-            using WorldLifetime<NoLayerWorld> world = Ecs.CreateWorld<NoLayerWorld>();
+            using WorldLifetime<DriftWorld> world = Ecs.CreateWorld<DriftWorld>();
             int shape = _space.Shapes.Sphere(0.5f);
             var random = new Random(20261223);
-            var ships = new Entity<NoLayerWorld, TestShip>[150];
-            for (int index = 0; index < ships.Length; index++) ships[index] = SpawnDefaultRigid<NoLayerWorld, TestShip>(shape);
-            MotionState[] expected = [.. ships.Select(ship => Randomize<NoLayerWorld>(ship, random, shape, 0.1))];
-            // A whole piece of 64 on no layer, then pieces that mix both.
-            for (int index = 0; index < ships.Length; index++)
+            var live = new List<Entity<DriftWorld>>();
+            for (int index = 0; index < 200; index++)
             {
-                if (index < 64 || index % 3 == 0) ships[index].Set(new CollisionFilterComponent());
+                Entity<DriftWorld> drifter = TestBodies.Drifter<DriftWorld>();
+                // Holes in full pieces, a group of eight lanes with one live body (64 to 71), a group with none (128 to 135), and a partial last piece.
+                if (index % 7 == 2 || (index >= 64 && index < 71) || (index >= 128 && index < 136)) Ecs.Destroy(drifter);
+                else live.Add(drifter);
             }
 
-            RunTick<NoLayerWorld>(0.1);
+            for (int index = 0; index < 13; index++) live.Add(SpawnDefaultRigid<DriftWorld, TestShip>(shape));
 
-            for (int index = 0; index < ships.Length; index++) AssertMovedExactly<NoLayerWorld>(expected[index], ships[index], $"body {index}");
+            foreach (double seconds in new[] { PhysicsSpace.MinStepSeconds, 0.1, PhysicsSpace.MaxStepSeconds })
+            {
+                MotionState[] expected = [.. live.Select(body => Randomize(body, random, shape, seconds))];
+
+                RunTick<DriftWorld>(seconds);
+
+                for (int index = 0; index < live.Count; index++) AssertMovedExactly(expected[index], live[index], $"{seconds} s, body {index}");
+            }
         }
 
         [TestMethod]
@@ -147,17 +154,21 @@ public partial class PhysicsSpaceTest
             using WorldLifetime<HoleWorld> world = Ecs.CreateWorld<HoleWorld>();
             int shape = _space.Shapes.Sphere(0.5f);
             var random = new Random(99);
-            var ships = new Entity<HoleWorld, TestShip>[150];
+            var ships = new (Entity Ship, Entity Drifter)[150];
             for (int index = 0; index < ships.Length; index++)
             {
                 SpawnReservation<HoleWorld, TestShip> ship = Ecs.Spawn<HoleWorld, TestShip>();
+                SpawnReservation<HoleWorld, TestDrifter> drifter = Ecs.Spawn<HoleWorld, TestDrifter>();
                 Randomize<HoleWorld>(ship.Entity, random, shape, 0.1);
-                ships[index] = ship.Commit();
+                Randomize<HoleWorld>(drifter.Entity, random, shape, 0.1);
+                ships[index] = (ship.Commit(), drifter.Commit());
             }
 
             for (int index = 0; index < ships.Length; index++)
             {
-                if (index % 7 == 2 || (index >= 64 && index < 71)) Ecs.Destroy(ships[index]);
+                if (index % 7 != 2 && (index < 64 || index >= 71)) continue;
+                Ecs.Destroy(ships[index].Ship);
+                Ecs.Destroy(ships[index].Drifter);
             }
 
             const float floatSentinel = 12345.5f;
@@ -212,8 +223,11 @@ public partial class PhysicsSpaceTest
             {
                 ForceX = applied.Force.X, ForceY = applied.Force.Y, ForceZ = applied.Force.Z, TorqueX = applied.Torque.X, TorqueY = applied.Torque.Y, TorqueZ = applied.Torque.Z,
             });
-            body.Set(new ShapeComponent { Id = shape });
-            body.Set(new CollisionFilterComponent { Layers = TestBodies.AllLayers, Mask = TestBodies.AllLayers });
+            if (body.Has<ShapeComponent>())
+            {
+                body.Set(new ShapeComponent { Id = shape });
+                body.Set(new CollisionFilterComponent { Layers = TestBodies.AllLayers, Mask = TestBodies.AllLayers });
+            }
 
             RigidMotion.Step(ref state, new BodyProperties(mass, inertia, linearDrag, angularDrag), applied, seconds);
             return state;
@@ -240,7 +254,7 @@ public partial class PhysicsSpaceTest
 
         private readonly struct SeededWorld : IWorld;
 
-        private readonly struct NoLayerWorld : IWorld;
+        private readonly struct DriftWorld : IWorld;
 
         private readonly struct HoleWorld : IWorld;
     }
@@ -326,10 +340,10 @@ public partial class PhysicsSpaceTest
     }
 }
 
-/// <summary>Writes and checks sentinel values in the destroyed slots of test ships, to show the step writes only live slots.</summary>
+/// <summary>Writes and checks sentinel values in the destroyed slots of test ships and drifters, to show the step writes only live slots.</summary>
 internal static partial class MotionTestQueries
 {
-    [VectorizedQuery(typeof(TestShip), VectorSize = 64)]
+    [VectorizedQuery(typeof(TestShip), typeof(TestDrifter), VectorSize = 64)]
     public static void WriteDeadSentinels<TWorld>(QueryBatch batch, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
         AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, double doubleValue, float floatValue) where TWorld : struct, IWorld
     {
@@ -345,7 +359,7 @@ internal static partial class MotionTestQueries
         }
     }
 
-    [VectorizedQuery(typeof(TestShip), VectorSize = 64)]
+    [VectorizedQuery(typeof(TestShip), typeof(TestDrifter), VectorSize = 64)]
     public static void CheckDeadSentinels<TWorld>(QueryBatch batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
         LinearVelocityComponent.ReadOnlyColumns linear, AngularVelocityComponent.ReadOnlyColumns angular, WrenchComponent.ReadOnlyColumns wrenches, double doubleValue, float floatValue,
         List<int> violations) where TWorld : struct, IWorld

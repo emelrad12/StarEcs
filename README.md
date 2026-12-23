@@ -265,15 +265,27 @@ An archetype includes exactly one of three groups. Including two fails `Ecs.Init
 
 | Group | What it is | Its components |
 |---|---|---|
-| `RigidBody` | A ship or a crate: forces, torques and collisions move and turn it | position, rotation, linear and angular velocity, mass, inertia, drag, wrench, shape, collision filter |
-| `ImmovableBody` | An asteroid or a station: it collides as an infinite mass and is never written | position, rotation, shape, collision filter |
-| `Particle` | A projectile: a point with a sphere around it, moved as a ray along its velocity | position, linear velocity, mass, particle (radius, restitution, friction), collision filter |
+| `RigidBody` | A ship or a crate: forces and torques move and turn it | position, rotation, linear and angular velocity, mass, inertia, drag, wrench |
+| `ImmovableBody` | An asteroid or a station: it collides as an infinite mass and is never written | position, rotation, and the `Collider` group |
+| `Particle` | A projectile: a point with a sphere around it, moved along its velocity | position, linear velocity, mass, particle (radius, restitution, friction) |
+
+A body collides when its archetype also includes a collider group:
+
+| Group | For | Its components |
+|---|---|---|
+| `Collider` | A `RigidBody`. An `ImmovableBody` already has it | shape, collision filter |
+| `ParticleCollider` | A `Particle`, which collides as its own sphere | collision filter, and the `Interceptor` tag |
 
 ```csharp
-[WithGroup(typeof(RigidBody))] public partial struct Ship : IArchetype;
+[WithGroup(typeof(RigidBody), typeof(Collider))] public partial struct Ship : IArchetype;
 [WithGroup(typeof(ImmovableBody))] public partial struct Asteroid : IArchetype;
-[WithGroup(typeof(Particle))] public partial struct Shell : IArchetype;
+[WithGroup(typeof(Particle), typeof(ParticleCollider))] public partial struct Shell : IArchetype;
+[WithGroup(typeof(RigidBody))] public partial struct Wreck : IArchetype;  // moves, and passes through everything
 ```
+
+A body without a collider passes through everything, and no ray cast or range query finds it. The step moves it and does nothing else with it: finding
+contacts is most of a tick's cost, and the queries that do it visit only archetypes with a collider. So leave the group out of whatever never collides. The
+first step call throws if an archetype has only a part of a collider, such as a shape and no filter.
 
 A particle with the `Interceptor` tag is an interceptor, such as a point-defence round: it moves before the other particles and can hit them.
 
@@ -323,9 +335,8 @@ Game code reads contacts to apply damage or play effects. A tick may be 20 to 20
 `CollisionFilterComponent` holds the layers a body is on, the layers it collides with, and an optional group. Two bodies collide when each one's mask
 covers the other's layers and they do not share a nonzero group. A ship and its own shells share a group so they never hit each other.
 
-A body or particle on no layer (`Layers` is zero) collides with nothing, and no ray cast or range query finds it. The step only moves it: it takes no part
-in the index or the search for contacts, which are most of a tick's cost, so leave the layers at zero for whatever does not collide. A body on a layer with
-an empty mask collides with nothing either, but queries find it, so it stays in the index.
+An entity never changes archetype, so to switch off the collisions of one that has a collider, set its `Layers` to zero: it then collides with nothing and no
+query finds it. It still costs as much as a body that collides.
 
 ### Ray casts and range queries
 
