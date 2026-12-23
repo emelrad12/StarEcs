@@ -96,6 +96,16 @@ public partial class EntityFamilyTest
             Assert.IsFalse(Family.IsAlive(default(Entity)));
         }
 
+        [TestMethod]
+        public void IsAlive_DefaultTypedHandleWhenWorldIsInactive_ReturnsFalseLikeWorldAndPlainHandles()
+        {
+            Assert.IsFalse(default(Entity).IsAlive);
+            Assert.IsFalse(default(Entity<InactiveDefaultWorld>).IsAlive);
+            Assert.IsFalse(default(Entity<InactiveDefaultWorld, GameShip>).IsAlive);
+        }
+
+        private readonly struct InactiveDefaultWorld : IWorld;
+
         private readonly struct LiveWorld : IWorld;
 
         private readonly struct DeadWorld : IWorld;
@@ -184,6 +194,38 @@ public partial class EntityFamilyTest
             Assert.ThrowsExactly<InvalidOperationException>(() => Family.Get<Entity<DefaultWorld>, GameHealth>(default));
             Assert.ThrowsExactly<InvalidOperationException>(() => Family.Get<Entity, GameHealth>(default));
         }
+
+        [TestMethod]
+        public void Get_ViaConstrainedIEntityOnTypedHandleLackingComponent_ThrowsInvalidOperationException()
+        {
+            using var world = global::StarEcs.Ecs.CreateWorld<ConstrainedGetWorld>();
+            var wall = global::StarEcs.Ecs.Spawn<ConstrainedGetWorld, GameWall>().Commit();
+
+            Assert.ThrowsExactly<InvalidOperationException>(() => ReadRef<Entity<ConstrainedGetWorld, GameWall>, GameHealth>(wall));
+        }
+
+        [TestMethod]
+        public void HasAndGet_StaleHandlesAfterWorldDisposal_ThrowWorldNotActiveInsteadOfReturningFalseOrMissingComponent()
+        {
+            Entity<DisposedWorld, GameShip> ship;
+            Entity<DisposedWorld> worldShip;
+            using (var world = global::StarEcs.Ecs.CreateWorld<DisposedWorld>())
+            {
+                ship = global::StarEcs.Ecs.Spawn<DisposedWorld, GameShip>().Commit();
+                worldShip = ship;
+            }
+
+            var getFailure = Assert.ThrowsExactly<InvalidOperationException>(() => _ = worldShip.Get<GameHealth>());
+            StringAssert.Contains(getFailure.Message, "not active");
+            Assert.ThrowsExactly<InvalidOperationException>(() => ship.Has<GameHealth>());
+        }
+
+        private static bool ReadRef<TEntity, TComponent>(in TEntity entity) where TEntity : struct, IEntity where TComponent : struct =>
+            Unsafe.IsNullRef(ref entity.Get<TComponent>());
+
+        private readonly struct ConstrainedGetWorld : IWorld;
+
+        private readonly struct DisposedWorld : IWorld;
 
         private readonly struct SlotWorld : IWorld;
 
@@ -365,6 +407,22 @@ public partial class EntityFamilyTest
             Assert.IsTrue(plain != (Entity)other);
             Assert.IsTrue(plain != default);
         }
+
+        [TestMethod]
+        public void ImplicitWideningAndNarrowing_DefaultTypedHandleWithNonZeroIds_PreservesCanonicalDefaultEquality()
+        {
+            Assert.IsGreaterThan(0, ArchetypeId<GameWall>.Get());
+            Entity<DefaultWideningWorld, GameWall> typedNone = default;
+            Entity<DefaultWideningWorld> worldNone = typedNone;
+            Entity plainNone = typedNone;
+
+            Assert.IsTrue(worldNone.IsNone);
+            Assert.AreEqual(default(Entity<DefaultWideningWorld>), worldNone);
+            Assert.IsTrue(plainNone.IsNone);
+            Assert.AreEqual(default(Entity), plainNone);
+        }
+
+        private readonly struct DefaultWideningWorld : IWorld;
 
         private readonly struct EqualityWorld : IWorld;
     }

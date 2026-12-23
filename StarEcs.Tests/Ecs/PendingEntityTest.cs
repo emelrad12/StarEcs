@@ -1,10 +1,11 @@
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.Tests.Ecs.Storage;
 
-namespace StarEcs.Tests.Ecs.Storage;
+namespace StarEcs.Tests.Ecs;
 
 [TestClass]
-public sealed class MutationBufferReceiptTests
+public sealed class PendingEntityTest
 {
     private readonly struct ReceiptWorld : IWorld;
     private readonly struct UntrackedWorld : IWorld;

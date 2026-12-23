@@ -84,7 +84,7 @@ internal static unsafe partial class SchedulerAffinityDetector
     {
         nuint concurrentMask = 0;
 
-        // ponytail: One processor group covers the current host. Use one pool per group if this scheduler is later used on a multi-group machine.
+        // One processor group covers every machine this runs on today. A machine with several groups would need one pool of workers per group.
         foreach (var cache in caches)
             if (cache.Group == preferredCache.Group && (cache.ProcessorMask & preferredCache.ProcessorMask) == 0) concurrentMask |= cache.ProcessorMask;
 

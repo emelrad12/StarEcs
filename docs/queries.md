@@ -56,7 +56,7 @@ Generated names follow fixed patterns so that diagnostics and profiler labels st
 
 Calling the generated method is the only public surface. The generated code is a contract with the generator, not an API for consumers to call directly.
 
-**Walk.** The visitor reaches the walk through `GeneratedQuery.WalkSlots` (per entity) or `WalkBatches` (vectorized) (`StarEcs/Ecs/Jobs.cs`). The walk takes the archetype's alive words, the filter tags' words, and a slot range. It combines them in aligned 256-slot blocks with AVX2 (`Vector256`, `Avx2.ShiftLeftLogicalVariable`), clips the blocks at the range's edges, and skips empty blocks. Each non-empty word goes to the visitor whole. For a per-entity query the visitor loops over the set bits with `TrailingZeroCount`, and unrolls a full word. A generation is read only when the callback takes an entity handle, so queries that do not need handles never touch the generation array.
+**Walk.** The visitor reaches the walk through `GeneratedQuery.WalkSlots` (per entity) or `WalkBatches` (vectorized) (`StarEcs/Ecs/GeneratedQuery.cs`). The walk takes the archetype's alive words, the filter tags' words, and a slot range. It combines them in aligned 256-slot blocks with AVX2 (`Vector256`, `Avx2.ShiftLeftLogicalVariable`), clips the blocks at the range's edges, and skips empty blocks. Each non-empty word goes to the visitor whole. For a per-entity query the visitor loops over the set bits with `TrailingZeroCount`, and unrolls a full word. A generation is read only when the callback takes an entity handle, so queries that do not need handles never touch the generation array.
 
 ## Analyzer diagnostics
 
@@ -66,7 +66,7 @@ All `SECS` diagnostics are reported by `EcsAnalyzer` (`StarEcs.Generators/EcsAna
 |---|---|---|
 | SECS005 | Component does not belong to entity archetype | A typed handle's `Get`, `Set` or `Read` names a component the archetype cannot be proven to have. Also reported for a method group or a conditional access. |
 | SECS006 | Invalid query callback | The method breaks a declaration rule: not void, async, generic beyond the world, non-partial container, shared name, both attributes, a vectorized query with no `QueryBatch` or no `VectorSize`, or a `VectorSize` that is not a power of two from 1 to 256. |
-| SECS007 | Query target is not an archetype | A named target is null, not a struct, generic, a ref struct, or not accessible from generated code. |
+| SECS007 | Query target is not an archetype | A named target is null, not a struct, not an `IArchetype`, generic, a ref struct, or not accessible from generated code. The message says which. |
 | SECS008 | Invalid query parameter | A parameter breaks a parameter rule: a component that is not a struct or is not proven in an archetype, a `ref` or `in` uniform, a span in a per-entity query, a `QueryBatch` in a per-entity query, a columnar view passed by reference, an entity parameter that does not match the archetype count, or a uniform that cannot be stored. |
 | SECS009 | Duplicate query component | The same component is bound by two parameters. |
 | SECS011 | Repeated attribute type | A type appears twice in one attribute list: an archetype in `[Query]`, a `[Without]` component, or a tag across `[IfTag]` and `[IfNotTag]`. |
@@ -153,7 +153,7 @@ The generated query does not synchronize with other work. Callers must not run a
 ## Code map
 
 - `StarEcs/Ecs/Schema.cs`: `QueryAttribute`, `VectorizedQueryAttribute`, `WithoutAttribute`, `IfTagAttribute`, `IfNotTagAttribute`, `PartOfAttribute`.
-- `StarEcs/Ecs/Jobs.cs`: `GeneratedQuery` (walk, index counts, schedule calls, batch and handle factories), `ISlotVisitor`, `IArchetypeRangeJob`, `ArchetypeRanges`.
+- `StarEcs/Ecs/GeneratedQuery.cs`: `GeneratedQuery` (walk, index counts, schedule calls, batch and handle factories), `ISlotVisitor`, `IArchetypeRangeJob`, `ArchetypeRanges`.
 - `StarEcs/Ecs/QueryBatch.cs`: `QueryBatch`, `QueryBatch<TWorld>`, `QueryBatch<TWorld, TArchetype>`, `IBatchVisitor`, `LaneMasks`.
 - `StarEcs/Ecs/Storage.cs`: `StorageArrays` (minimum capacity, index counts), the archetype arrays the walk reads.
 - `StarEcs.Scheduling/JobWeightHint.cs`: `JobWeightHint` and the split constants.
@@ -167,7 +167,7 @@ The generated query does not synchronize with other work. Callers must not run a
 
 ## Testing
 
-- `StarEcs.Generators.Tests/QueryGeneratorTests.cs`: declaration rules, parameter rules, membership, groups, cycles and generated surface.
+- `StarEcs.Generators.Tests/QueryReaderTest.cs`: declaration rules, parameter rules, membership, groups, cycles and generated surface.
 - `StarEcs.Generators.Tests/EcsAnalyzerTest*.cs`: the analyzer's diagnostics, including tag filters and typed access.
 - `StarEcs.Generators.Tests/EcsGeneratorTest*.cs`: emitted code for indices, tags, vectorized queries, weights, columnar views and job names, and incrementality (`EcsGeneratorTest.Incrementality.cs`).
 - `StarEcs.Tests/Ecs/GeneratedQueryTest*.cs`: per-entity and vectorized queries, filters, walks over slots and batches, weights, and scheduling of named and argument-free queries.

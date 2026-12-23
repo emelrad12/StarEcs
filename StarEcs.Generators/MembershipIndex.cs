@@ -7,14 +7,6 @@ using Microsoft.CodeAnalysis;
 
 namespace StarEcs.Generators;
 
-/// <summary>The outcome of proving that an archetype has a component.</summary>
-internal enum MembershipProof
-{
-    Proven,
-    NotProven,
-    GroupCycle,
-}
-
 /// <summary>
 /// Proves component and tag membership for one compilation snapshot. Tags follow the same paths through <c>[WithTag]</c>.
 /// An archetype has a component when:
@@ -36,28 +28,25 @@ internal sealed class MembershipIndex(Compilation compilation)
     private readonly Dictionary<INamedTypeSymbol, Expansion> _expansions = new(SymbolEqualityComparer.Default);
     private Dictionary<string, List<INamedTypeSymbol>>? _groupsByTarget;
 
-    /// <summary>Proves that the archetype has the component. A <c>[Tag]</c> type is never a component, and a <c>[PartOf]</c> type is one only when marked <c>[Component]</c>.</summary>
-    internal MembershipProof Prove(INamedTypeSymbol archetype, INamedTypeSymbol component, out string? cycle) => ProveMember(archetype, component, isTag: false, out cycle);
-
-    /// <summary>Proves that the archetype declares the tag, through the same paths as components. A type not marked <c>[Tag]</c> is never a tag.</summary>
-    internal MembershipProof ProveTag(INamedTypeSymbol archetype, INamedTypeSymbol tag, out string? cycle) => ProveMember(archetype, tag, isTag: true, out cycle);
-
-    private MembershipProof ProveMember(INamedTypeSymbol archetype, INamedTypeSymbol member, bool isTag, out string? cycle)
+    /// <summary>
+    /// The diagnostic for a component or tag that the archetype does not provably have, or null when it has it: a group cycle's own diagnostic, otherwise the
+    /// one <paramref name="createUnproven"/> makes. A <c>[Tag]</c> type is never a component and any other type never a tag, and a <c>[PartOf]</c> type is a
+    /// component only when marked <c>[Component]</c>.
+    /// </summary>
+    internal Diagnostic? GetViolation(INamedTypeSymbol archetype, INamedTypeSymbol member, bool isTag, Location location, Func<Diagnostic> createUnproven)
     {
-        cycle = null;
-        if (StarEcsSymbols.IsTag(member) != isTag) return MembershipProof.NotProven;
+        if (StarEcsSymbols.IsTag(member) != isTag) return createUnproven();
 
         // [PartOf] only declares membership; it makes a component only beside [Component].
         if ((isTag || StarEcsSymbols.IsComponent(member)) && member.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
             .Any(target => SymbolEqualityComparer.Default.Equals(target, archetype)))
-            return MembershipProof.Proven;
+            return null;
 
         Expansion expansion;
         lock (_sync) expansion = Expand(archetype);
 
-        cycle = expansion.Cycle;
-        if (cycle is not null) return MembershipProof.GroupCycle;
-        return (isTag ? expansion.Tags : expansion.Components).Contains(member) ? MembershipProof.Proven : MembershipProof.NotProven;
+        if (expansion.Cycle is { } cycle) return Diagnostic.Create(Diagnostics.GroupCycle, location, member.ToDisplayString(), archetype.ToDisplayString(), cycle);
+        return (isTag ? expansion.Tags : expansion.Components).Contains(member) ? null : createUnproven();
     }
 
     private Expansion Expand(INamedTypeSymbol archetype)

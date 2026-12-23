@@ -21,7 +21,7 @@ public static unsafe partial class Scheduler
     public static void Initialize(SchedulerThreadingMode mode)
     {
         PlatformBaseline.EnsureSupported();
-        if (mode is not SchedulerThreadingMode.MultiThreaded and not SchedulerThreadingMode.SingleThreaded) throw new ArgumentOutOfRangeException(nameof(mode));
+        ThrowIfUnknown(mode);
         if (Interlocked.CompareExchange(ref _lifecycle, Starting, Stopped) != Stopped) throw new InvalidOperationException("The scheduler is already initialized.");
 
         try
@@ -39,6 +39,11 @@ public static unsafe partial class Scheduler
         }
 
         Volatile.Write(ref _lifecycle, Running);
+    }
+
+    internal static void ThrowIfUnknown(SchedulerThreadingMode mode)
+    {
+        if (mode is not SchedulerThreadingMode.MultiThreaded and not SchedulerThreadingMode.SingleThreaded) throw new ArgumentOutOfRangeException(nameof(mode));
     }
 
     public static void Dispose()

@@ -82,7 +82,7 @@ Reasons: a contended lock costs more than a cheap range, and a blocked lock hold
 
 `HeavySynchronizationTest` (`StarEcs.Scheduling.Tests`) scans the IL of every method and field in `StarEcs.Scheduling` for the banned types; a `lock` compiles to `Monitor` or `Lock` calls, so it is caught too.
 
-**Known exceptions.** The lazy `ParallelForEach` path uses `Partitioner.Create(source).GetDynamicPartitions()`, whose `MoveNext` the framework serializes with a lock. The scan cannot see it. Outside the scheduler, `StarEcs/Ecs/Ecs.cs`, `WorldRuntime.cs` and `Storage.cs` still lock their lifecycle code, and `UpdateContext` stores values in a `ConcurrentDictionary`. These are open work.
+**Known exceptions.** The lazy `ParallelForEach` path uses `Partitioner.Create(source).GetDynamicPartitions()`, whose `MoveNext` the framework serializes with a lock. The scan cannot see it. Outside the scheduler, `StarEcs/Ecs/Ecs.cs`, `PendingSpawns.cs`, `WorldRuntime.cs` and `Storage.cs` still lock their lifecycle code, and `UpdateContext` stores values in a `ConcurrentDictionary`. These are open work.
 
 ## Weight hints
 

@@ -4,7 +4,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Generators.Tests;
 
 [TestClass]
-public sealed class QueryGeneratorTests
+public sealed class QueryReaderTest
 {
     private const string QueryDeclarationDiagnostic = "SECS006";
     private const string QueryTargetDiagnostic = "SECS007";
@@ -100,6 +100,36 @@ public sealed class QueryGeneratorTests
             """);
 
         AssertHasDiagnostic(result, QueryTargetDiagnostic);
+    }
+
+    [TestMethod]
+    [DataRow("typeof(Plain)", "'Game.Plain', which is not a valid archetype: it must implement IArchetype", DisplayName = "not an archetype")]
+    [DataRow("(System.Type)null", "'<null>', which is not a valid archetype: it must not be null", DisplayName = "null")]
+    [DataRow("typeof(Ship[])", "'Game.Ship[]', which is not a valid archetype: it must be a struct", DisplayName = "array")]
+    [DataRow("typeof(Class)", "'Game.Class', which is not a valid archetype: it must be a struct", DisplayName = "class")]
+    [DataRow("typeof(Generic<int>)", "'Game.Generic<int>', which is not a valid archetype: it and its containing types must be non-generic", DisplayName = "generic")]
+    [DataRow("typeof(StackOnly)", "'Game.StackOnly', which is not a valid archetype: it must not be a ref struct", DisplayName = "ref struct")]
+    [DataRow("typeof(Hidden)", "'Game.QuerySystem.Hidden', which is not a valid archetype: it and its containing types must be accessible from generated code", DisplayName = "private")]
+    public void Query_InvalidTarget_ReportsWhatIsWrongWithIt(string target, string message)
+    {
+        var result = GeneratorTestHost.Run($$"""
+            using StarEcs;
+            namespace Game;
+            public struct Plain;
+            public struct Ship : IArchetype;
+            public class Class : IArchetype;
+            public struct Generic<T> : IArchetype;
+            public ref struct StackOnly : IArchetype;
+            public partial class QuerySystem
+            {
+                [Query({{target}})]
+                private static void Process<TWorld>() where TWorld : struct, IWorld { }
+                private struct Hidden : IArchetype;
+            }
+            """);
+
+        var diagnostic = result.AnalyzerDiagnostics.Single(static candidate => candidate.Id == QueryTargetDiagnostic);
+        StringAssert.EndsWith(diagnostic.GetMessage(), message);
     }
 
     [TestMethod]

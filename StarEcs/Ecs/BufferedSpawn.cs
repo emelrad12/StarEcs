@@ -50,7 +50,7 @@ public readonly ref struct BufferedSpawn<TWorld, TArchetype> where TWorld : stru
     public void Commit(out PendingEntity<TWorld, TArchetype> pending)
     {
         var chunk = GetOpenChunk();
-        var pendingId = WorldState<TWorld>.AllocatePendingId();
+        var pendingId = PendingSpawns<TWorld>.AllocateId();
         chunk.Commands[_index] = chunk.Commands[_index].Committed(pendingId);
         pending = new(pendingId);
     }

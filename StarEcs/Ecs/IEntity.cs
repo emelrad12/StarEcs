@@ -87,6 +87,10 @@ internal static class EntityHandle
     internal static InvalidOperationException WrongArchetype<TArchetype>(int archetypeId) where TArchetype : struct, IArchetype =>
         new($"The entity's archetype is {DescribeArchetype(archetypeId)}, not {typeof(TArchetype)}.");
 
+    /// <summary>The failure of reading a component, of either layout, that the entity's archetype does not have.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static InvalidOperationException MissingComponent<TComponent>() where TComponent : struct => new($"The entity's archetype has no {typeof(TComponent)} component.");
+
     internal static string DescribeWorld(int worldId) => Describe(worldId, ProgramState.Schema.Worlds, static world => world.Type);
 
     internal static string DescribeArchetype(int archetypeId) => Describe(archetypeId, ProgramState.Schema.Archetypes, static archetype => archetype.Type);

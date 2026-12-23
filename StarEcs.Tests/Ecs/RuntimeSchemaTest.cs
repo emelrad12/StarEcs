@@ -163,6 +163,23 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
+        public void Build_ComponentReachingAnArchetypeThroughEveryKindOfPath_DescribesEachPath()
+        {
+            string failure = SchemaAssemblies.BuildFailure("""
+                [Component, PartOf(typeof(Ship))] public struct Position;
+                [ComponentGroup, WithComponent(typeof(Position))] public struct Core;
+                [ComponentGroup, WithGroup(typeof(Core))] public struct Body;
+                [ComponentGroup, PartOf(typeof(Ship)), WithComponent(typeof(Position))] public struct Extras;
+                [WithComponent(typeof(Position)), WithGroup(typeof(Core), typeof(Body))] public struct Ship : IArchetype;
+                """);
+
+            StringAssert.Contains(failure, "Component Position reaches archetype Ship more than once: its own declaration; group Core; group Body via group Core; ");
+            StringAssert.Contains(failure, "; its [PartOf]");
+            StringAssert.Contains(failure, "; group Extras's [PartOf]");
+            Assert.IsFalse(failure.Contains("via its own declaration"), failure);
+        }
+
+        [TestMethod]
         [DataRow("public struct Plain; [WithComponent(typeof(Plain))] public struct Ship : IArchetype;", "which is not marked [Component].", DisplayName = "unmarked component")]
         [DataRow("[ComponentGroup, WithComponent(typeof(Position))] public struct Body; [WithComponent(typeof(Body))] public struct Ship : IArchetype;", "which is not marked [Component].",
             DisplayName = "group named as a component")]

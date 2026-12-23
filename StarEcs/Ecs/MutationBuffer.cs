@@ -68,7 +68,7 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     /// <summary>Disposes the buffer once. An empty buffer unregisters itself; one that still holds commands throws and discards nothing.</summary>
     public void Dispose()
     {
-        _disposal.Consume();
+        _disposal.Consume(this);
         ThrowIfNotEmpty();
         WorldState<TWorld>.UnregisterBuffer(this);
     }
@@ -84,8 +84,6 @@ public sealed class MutationBuffer<TWorld> : IDisposable where TWorld : struct, 
     }
 
     /// <summary>Whether the buffer holds no command that a replay would apply.</summary>
-    internal bool IsEmpty => _commands.IsEmpty;
-
     internal void ThrowIfNotEmpty()
     {
         if (!_commands.IsEmpty) throw new InvalidOperationException("A mutation buffer with pending commands cannot be disposed.");
@@ -108,7 +106,7 @@ public readonly struct PendingEntity<TWorld, TArchetype> where TWorld : struct, 
 
     public Entity<TWorld, TArchetype> Resolve()
     {
-        var entity = WorldState<TWorld>.ResolvePending(_id, ArchetypeId<TArchetype>.Get());
+        var entity = PendingSpawns<TWorld>.Resolve(_id, ArchetypeId<TArchetype>.Get());
         return new(entity.Slot, entity.Generation);
     }
 }
@@ -182,9 +180,7 @@ internal static class MutationReplay
                 if (command.Operation == MutationOperation.Destroy)
                 {
                     if (!storage.IsAlive(command.Slot, command.Generation)) throw new InvalidEntityException();
-                    if (storage.Destructors.Length != 0)
-                        Destruction<TWorld>.RunDestructors(storage, new Entity<TWorld>(command.ArchetypeId, command.Slot, command.Generation));
-                    storage.DestroyDirect(command.Slot, command.Generation);
+                    Destruction<TWorld>.DestroyGuarded(storage, command.Slot, command.Generation);
                     continue;
                 }
 
@@ -193,7 +189,7 @@ internal static class MutationReplay
                     chunk.Stores[chunk.Writes[write].Store]!.Apply(chunk.Writes[write].Value, slot, generation);
 
                 var entity = new Entity<TWorld>(command.ArchetypeId, slot, generation);
-                if (storage.Validators.Length != 0 && SpawnHooks<TWorld>.Validate(storage, entity) is { } failures) throw new SpawnValidationException(failures);
+                SpawnHooks<TWorld>.Validate(storage, entity);
                 storage.Activate(slot, generation);
                 if (storage.Spawned.Length != 0) (spawned ??= []).Add(entity);
                 if (command.PendingId != 0) (publications ??= []).Add((command.PendingId, entity));
@@ -202,7 +198,7 @@ internal static class MutationReplay
 
         foreach (var entity in spawned ?? []) SpawnHooks<TWorld>.RunSpawned(WorldState<TWorld>.GetStorage(entity.ArchetypeId), entity);
         Destruction<TWorld>.Drain();
-        if (publications is not null) WorldState<TWorld>.PublishPending(publications);
+        if (publications is not null) PendingSpawns<TWorld>.Publish(publications);
         Destruction<TWorld>.End();
     }
 }

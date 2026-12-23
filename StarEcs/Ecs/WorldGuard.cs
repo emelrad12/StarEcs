@@ -8,9 +8,18 @@ internal static class WorldGuard<TWorld> where TWorld : struct, IWorld
 {
     private static bool _entered;
 
-    internal static void Enter() => _entered = true;
+    /// <summary>Raises the guard and returns whether it was already up, for <see cref="Restore"/>.</summary>
+    internal static bool Enter()
+    {
+        var wasEntered = _entered;
+        _entered = true;
+        return wasEntered;
+    }
 
     internal static void Exit() => _entered = false;
+
+    /// <summary>Ends a step that may run inside a guarded operation: lifts the guard only if the matching <see cref="Enter"/> raised it.</summary>
+    internal static void Restore(bool wasEntered) => _entered = wasEntered;
 
     internal static void ThrowIfEntered()
     {

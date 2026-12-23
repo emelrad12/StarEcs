@@ -397,7 +397,7 @@ public static class GeneratedColumns
         if (columns is null)
         {
             WorldState<TWorld>.ThrowIfInactive();
-            throw Columnar<TComponent>.Missing();
+            throw EntityHandle.MissingComponent<TComponent>();
         }
 
         return new(columns, entity.Slot, 1);
@@ -411,7 +411,7 @@ public static class GeneratedColumns
         if (columns is null)
         {
             WorldRuntime.Get(entity.WorldId).ThrowIfInactive();
-            throw Columnar<TComponent>.Missing();
+            throw EntityHandle.MissingComponent<TComponent>();
         }
 
         return new(columns, entity.Slot, 1);
@@ -438,9 +438,6 @@ internal static class Columnar<TComponent> where TComponent : struct
     internal static TComponent Load(ColumnSlot slot) => Accessor!.Load(slot);
 
     internal static void Store(ColumnSlot slot, in TComponent value) => Accessor!.Store(slot, value);
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static InvalidOperationException Missing() => new($"The entity's archetype has no {typeof(TComponent)} component.");
 
     /// <summary>The failure of <c>Get&lt;TComponent&gt;()</c> on a columnar component, which has no single element to return a reference to.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -546,7 +543,7 @@ internal static class ColumnarLayout
 
         Type? refType = GetRefType(component);
         foreach (Type destructorRef in GetDestructorRefTypes(component).Where(destructorRef => destructorRef != refType))
-            yield return $"its destructor implements IColumnarDestructor<{destructorRef.Name}>; a columnar component's destructor takes its own Ref";
+            yield return $"its destructor implements IColumnarDestructor<{destructorRef.DeclaringType?.Name}.{destructorRef.Name}>; a columnar component's destructor takes its own Ref";
     }
 }
 

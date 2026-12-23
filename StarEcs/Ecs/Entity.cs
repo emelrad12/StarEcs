@@ -56,7 +56,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
         if (items is null)
         {
             WorldRuntime.Get(_worldId).ThrowIfInactive();
-            throw Columnar<TComponent>.Missing();
+            throw EntityHandle.MissingComponent<TComponent>();
         }
 
         return ref items[_slot];
@@ -294,7 +294,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
         if (items is null)
         {
             WorldState<TWorld>.ThrowIfInactive();
-            throw Columnar<TComponent>.Missing();
+            throw EntityHandle.MissingComponent<TComponent>();
         }
 
         return ref items[_slot];

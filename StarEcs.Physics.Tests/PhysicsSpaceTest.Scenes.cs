@@ -114,10 +114,11 @@ public partial class PhysicsSpaceTest
         private static bool SamePair(in Contact contact, Entity a, Entity b) => (contact.A == a && contact.B == b) || (contact.A == b && contact.B == a);
 
         [TestMethod]
-        [Ignore("With the slot pools warmed, a scheduler worker still allocates 56 bytes once per process, without physics too, and tiered compilation 24 bytes; awaiting a decision.")]
         public void StepCalls_SteadySceneAfterWarmUp_AllocateNothing()
         {
-            Assert.AreEqual(0, SteadyScene.AllocatedOverTicks<SteadyMultiWorld>(warmSchedulerSlotPools: true));
+            // Each worker allocates one small object once in its life, without physics too, and tiered compilation a few more, so a round can still allocate
+            // after the warm-up. Those costs run out, so some round allocates nothing, unless the step calls themselves allocate.
+            Assert.AreEqual(0, SteadyScene.AllocatedOverTicks<SteadyMultiWorld>(warmSchedulerSlotPools: true, maxRounds: 2 * Environment.ProcessorCount));
         }
 
         private readonly struct InvariantWorld : IWorld;
@@ -453,9 +454,10 @@ file static class SteadyScene
     /// <summary>
     /// The bytes 20 ticks of a steady dense scene allocate after warm-up. With <paramref name="countThisThreadOnly"/>, only this thread's allocations count:
     /// right for a single-threaded scheduler, which runs every job on the calling thread, and immune to the test host's own threads, which allocate while
-    /// they report earlier tests. Otherwise every thread in the process counts.
+    /// they report earlier tests. Otherwise every thread in the process counts. It measures rounds of 20 ticks until one allocates nothing, at most
+    /// <paramref name="maxRounds"/>, and returns what the last allocated, so costs paid once do not count but anything a tick always allocates does.
     /// </summary>
-    public static long AllocatedOverTicks<TWorld>(bool warmSchedulerSlotPools = false, bool countThisThreadOnly = false) where TWorld : struct, IWorld
+    public static long AllocatedOverTicks<TWorld>(bool warmSchedulerSlotPools = false, bool countThisThreadOnly = false, int maxRounds = 1) where TWorld : struct, IWorld
     {
         if (warmSchedulerSlotPools) WarmSchedulerSlotPools<TWorld>(countThisThreadOnly);
         using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
@@ -466,9 +468,15 @@ file static class SteadyScene
 
         for (int tick = 0; tick < 5; tick++) Tick(space, scene, start, counts);
         Assert.IsTrue(counts.All(count => count > 0), $"contacts of every kind: {string.Join(", ", counts)}");
-        long before = Allocated(countThisThreadOnly);
-        for (int tick = 0; tick < 20; tick++) Tick(space, scene, start, counts);
-        return Allocated(countThisThreadOnly) - before;
+        long allocated = -1;
+        for (int round = 0; round < maxRounds && allocated != 0; round++)
+        {
+            long before = Allocated(countThisThreadOnly);
+            for (int tick = 0; tick < 20; tick++) Tick(space, scene, start, counts);
+            allocated = Allocated(countThisThreadOnly) - before;
+        }
+
+        return allocated;
     }
 
     /// <summary>

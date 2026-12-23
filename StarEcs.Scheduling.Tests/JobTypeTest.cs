@@ -65,4 +65,20 @@ public class JobTypeTest
     {
         public void ExecuteRange(int start, int end) { }
     }
+
+    [TestClass]
+    public sealed class CompletePayload
+    {
+        [TestMethod]
+        public void CompletePayload_DisposableJobStruct_DoesNotBoxStruct() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, group =>
+        {
+            Scheduler.ScheduleRange(group, new DisposableJob(), 0, 1, JobWeightHint.Tiny).Complete();
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Scheduler.ScheduleRange(group, new DisposableJob(), 0, 1, JobWeightHint.Tiny).Complete();
+            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.AreEqual(0, allocated);
+        });
+    }
 }

@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace StarEcs;
 
 /// <summary>Calls one destructor component's destructor for one archetype in one world. Archetype storage keeps one per destructor component.</summary>
@@ -47,8 +49,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
         }
 
         WorldGuard<TWorld>.Enter();
-        RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
-        storage.DestroyDirect(slot, generation);
+        DestroyGuarded(storage, slot, generation);
         Drain();
         End();
     }
@@ -78,8 +79,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
                 var generation = storage.GetGeneration(slot);
                 if (generation != 0)
                 {
-                    RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
-                    storage.DestroyDirect(slot, generation);
+                    DestroyGuarded(storage, slot, generation);
                     Drain();
                 }
             }
@@ -88,8 +88,18 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
         End();
     }
 
-    /// <summary>Runs a live entity's destructors without freeing it, for a caller that frees it next. Exceptions propagate.</summary>
-    internal static void RunDestructors(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
+    /// <summary>
+    /// Runs a live entity's destructors, if its archetype has any, then frees it. The caller holds the guard, and calls <see cref="Drain"/> for the destroys
+    /// the destructors queue. Exceptions propagate.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void DestroyGuarded(ArchetypeStorage<TWorld> storage, int slot, uint generation)
+    {
+        if (storage.Destructors.Length != 0) RunDestructors(storage, new Entity<TWorld>(storage.Id, slot, generation));
+        storage.DestroyDirect(slot, generation);
+    }
+
+    private static void RunDestructors(ArchetypeStorage<TWorld> storage, Entity<TWorld> entity)
     {
         var context = new DestroyContext<TWorld>(valid: true);
         foreach (var destructor in storage.Destructors) destructor.Invoke(entity, context);
@@ -101,11 +111,7 @@ internal static class Destruction<TWorld> where TWorld : struct, IWorld
         while (Pending.TryDequeue(out var queued))
         {
             var storage = WorldState<TWorld>.GetStorage(queued.ArchetypeId);
-            if (storage.IsAlive(queued.Slot, queued.Generation))
-            {
-                RunDestructors(storage, queued);
-                storage.DestroyDirect(queued.Slot, queued.Generation);
-            }
+            if (storage.IsAlive(queued.Slot, queued.Generation)) DestroyGuarded(storage, queued.Slot, queued.Generation);
         }
     }
 

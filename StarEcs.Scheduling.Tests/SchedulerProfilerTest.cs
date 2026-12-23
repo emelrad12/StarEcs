@@ -1,3 +1,4 @@
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Scheduling.Tests;
@@ -283,6 +284,17 @@ public class SchedulerProfilerTest
             stop.Cancel();
             Task.WaitAll(readers);
         });
+
+        [TestMethod]
+        public void ReadLive_CursorWithNameCountAboveCurrentCount_ClampsSoNewNamesAreReturned() => SchedulerScenario.Run(() =>
+        {
+            SchedulerProfiler.StartLive();
+            var first = SchedulerProfiler.ReadLive(new ProfileCursor([], 0, NameCount: 60_000));
+            SchedulerProfiler.RegisterName("Test.AfterOutOfBoundsCursor");
+            var second = SchedulerProfiler.ReadLive(first.Next);
+
+            CollectionAssert.Contains(second.NewNames.ToArray(), "Test.AfterOutOfBoundsCursor");
+        });
     }
 
     [TestClass]
@@ -441,6 +453,47 @@ public class SchedulerProfilerTest
                     tickMarkers.Select(static marker => marker.Kind).ToArray());
             }
         });
+
+        /// <summary>
+        /// The main thread plays the idle worker, and there are no workers: a real one sleeps in periods of its own, any of which may start inside the capture and
+        /// take the only space.
+        /// </summary>
+        [TestMethod]
+        public void CaptureTicks_IdleStateOpenedBeforeTheCapture_TakesNoneOfItsEventSpace() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, () =>
+        {
+            SchedulerProfiler.StartLive();
+            SchedulerProfiler.BeginIdle(ProfileEventKind.Sleeping);
+            SchedulerProfiler.StopLive();
+
+            var captureHandle = SchedulerProfiler.CaptureTicks(TestRules, ticks: 1, eventsPerWorker: 1);
+            SchedulerProfiler.MarkTickStart(TestRules, 1);
+            SchedulerProfiler.EndIdle();
+            SchedulerProfiler.Span(TestSpan).Dispose();
+            SchedulerProfiler.MarkTickEnd(TestRules, 1);
+
+            var events = captureHandle.GetCapture().Lanes.Single().ToArray();
+            Assert.HasCount(1, events);
+            Assert.AreEqual(TestSpan.Id, events[0].NameId);
+        });
+
+        [TestMethod]
+        public void OnSchedulerStopped_WhileControlCapturingBeforeSessionPublished_ResetsControlToOff()
+        {
+            FieldInfo controlField = typeof(SchedulerProfiler).GetField("s_control", BindingFlags.NonPublic | BindingFlags.Static)!;
+            FieldInfo captureField = typeof(SchedulerProfiler).GetField("s_capture", BindingFlags.NonPublic | BindingFlags.Static)!;
+            Assert.IsNull(captureField.GetValue(null));
+
+            controlField.SetValue(null, 5);
+            try
+            {
+                SchedulerProfiler.OnSchedulerStopped();
+                Assert.IsFalse(SchedulerProfiler.IsCapturing);
+            }
+            finally
+            {
+                controlField.SetValue(null, 0);
+            }
+        }
     }
 
     [JobName("Test.WorkerJob")]

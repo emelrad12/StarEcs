@@ -5,7 +5,7 @@ namespace StarEcs.Tests.Updates;
 
 [TestClass]
 [DoNotParallelize]
-public sealed class ManagerBagTests
+public sealed class ManagerBagTest
 {
     private static readonly ConcurrentQueue<string> DisposalOrder = new();
 
@@ -88,6 +88,19 @@ public sealed class ManagerBagTests
         bag.Dispose();
 
         CollectionAssert.AreEqual(new[] { "dependent", "root" }, DisposalOrder.ToArray());
+    }
+
+    [TestMethod]
+    public void Dispose_Twice_ThrowsNamingTheBagAndDisposesEachManagerOnce()
+    {
+        ClearDisposalOrder();
+        var bag = ManagerBag.Create([typeof(DisposableManager)]);
+        bag.Dispose();
+
+        var failure = Assert.ThrowsExactly<ObjectDisposedException>(bag.Dispose);
+
+        Assert.AreEqual(typeof(ManagerBag).FullName, failure.ObjectName);
+        CollectionAssert.AreEqual(new[] { "root" }, DisposalOrder.ToArray());
     }
 
     [TestMethod]

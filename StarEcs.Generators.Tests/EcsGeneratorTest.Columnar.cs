@@ -11,6 +11,23 @@ public partial class EcsGeneratorTest
     [TestClass]
     public class Columnar
     {
+        [TestMethod]
+        public void Generate_ColumnarComponentWithReservedMethodName_EmitsNoConflictingViews()
+        {
+            var result = GeneratorTestHost.Run("""
+                using StarEcs;
+                namespace Game;
+                [Component(Layout = ComponentLayout.Columns)]
+                public partial struct Body
+                {
+                    public double X;
+                    public void Ref() { }
+                }
+                """);
+
+            GeneratorAssert.NoCompilationErrors(result);
+        }
+
         private const string Schema = """
             using System;
             using StarEcs;
@@ -66,6 +83,23 @@ public partial class EcsGeneratorTest
             StringAssert.Contains(result.GeneratedSource, "public partial struct Body : global::StarEcs.IColumnarComponent<global::Game.Body>");
             StringAssert.Contains(result.GeneratedSource, "public readonly ref struct Ref : global::StarEcs.IColumnarView<Ref>");
             StringAssert.Contains(result.GeneratedSource, "public readonly ref struct ReadOnlyRef : global::StarEcs.IColumnarView<ReadOnlyRef>");
+        }
+
+        [TestMethod]
+        public void IColumnarDestructor_OfATypeThatIsNotAColumnarView_DoesNotCompile()
+        {
+            var result = GeneratorTestHost.Run("""
+                using StarEcs;
+                namespace Game;
+                public struct Other;
+                [Component(Layout = ComponentLayout.Columns)] public partial struct Body : IColumnarDestructor<Other>
+                {
+                    public double X;
+                    public static void OnDestroy<TWorld>(Other component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld { }
+                }
+                """);
+
+            CollectionAssert.Contains(result.Compilation.GetDiagnostics().Select(static diagnostic => diagnostic.Id).ToArray(), "CS0315");
         }
 
         [TestMethod]

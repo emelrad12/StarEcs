@@ -71,5 +71,15 @@ public class EcsSettingsTest
 
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => global::StarEcs.Ecs.Initialize(settings, (StarEcs.Scheduling.SchedulerThreadingMode)99));
         }
+
+        [TestMethod]
+        public void Initialize_AlreadyInitialized_ThrowsNamingStarEcs()
+        {
+            var settings = new EcsSettings { Assemblies = [First] };
+
+            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Initialize(settings));
+
+            Assert.AreEqual("StarEcs is already initialized.", failure.Message);
+        }
     }
 }

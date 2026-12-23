@@ -128,19 +128,19 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             else return;
         }
 
-        if (component is INamedTypeSymbol namedComponent && archetype is INamedTypeSymbol namedArchetype)
-        {
-            var proof = isTag ? memberships.ProveTag(namedArchetype, namedComponent, out var cycle) : memberships.Prove(namedArchetype, namedComponent, out cycle);
-            if (proof == MembershipProof.Proven) return;
-            if (proof == MembershipProof.GroupCycle)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.GroupCycle, componentSyntax.GetLocation(), namedComponent.ToDisplayString(), namedArchetype.ToDisplayString(), cycle));
-                return;
-            }
-        }
+        ReportUnprovenAccess(context, memberships, archetype, component, isTag, componentSyntax);
+    }
 
-        context.ReportDiagnostic(Diagnostic.Create(isTag ? Diagnostics.TagMembership : Diagnostics.ComponentMembership, componentSyntax.GetLocation(),
-            component?.ToDisplayString() ?? componentSyntax.ToString(), archetype.ToDisplayString()));
+    /// <summary>Reports an access whose membership is not proven, at <paramref name="syntax"/>. Only named types can be proven.</summary>
+    private static void ReportUnprovenAccess(SyntaxNodeAnalysisContext context, MembershipIndex memberships, ITypeSymbol archetype, ITypeSymbol? member, bool isTag, SyntaxNode syntax)
+    {
+        Diagnostic CreateUnproven() => Diagnostic.Create(isTag ? Diagnostics.TagMembership : Diagnostics.ComponentMembership, syntax.GetLocation(),
+            member?.ToDisplayString() ?? syntax.ToString(), archetype.ToDisplayString());
+
+        var violation = archetype is INamedTypeSymbol namedArchetype && member is INamedTypeSymbol namedMember
+            ? memberships.GetViolation(namedArchetype, namedMember, isTag, syntax.GetLocation(), CreateUnproven)
+            : CreateUnproven();
+        if (violation is not null) context.ReportDiagnostic(violation);
     }
 
     private static void AnalyzeColumnarOf(SyntaxNodeAnalysisContext context, SimpleNameSyntax name, GenericNameSyntax? generic, MembershipIndex memberships)
@@ -159,18 +159,6 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         var archetype = method.TypeArguments[1];
         if (archetype.TypeKind == TypeKind.Error || SymbolEqualityComparer.Default.Equals(archetype, method.TypeParameters[1])) return;
 
-        var location = generic is not null ? generic.TypeArgumentList.Arguments[1].GetLocation() : name.GetLocation();
-        if (archetype is INamedTypeSymbol namedArchetype)
-        {
-            var proof = memberships.Prove(namedArchetype, component, out var cycle);
-            if (proof == MembershipProof.Proven) return;
-            if (proof == MembershipProof.GroupCycle)
-            {
-                context.ReportDiagnostic(Diagnostic.Create(Diagnostics.GroupCycle, location, component.ToDisplayString(), namedArchetype.ToDisplayString(), cycle));
-                return;
-            }
-        }
-
-        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ComponentMembership, location, component.ToDisplayString(), archetype.ToDisplayString()));
+        ReportUnprovenAccess(context, memberships, archetype, component, isTag: false, generic is not null ? generic.TypeArgumentList.Arguments[1] : name);
     }
 }

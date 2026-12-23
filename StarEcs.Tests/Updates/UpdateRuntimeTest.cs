@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.Tests.Ecs;
 using StarEcs.UpdateFixtures;
 
 namespace StarEcs.Tests.Updates;
@@ -10,7 +12,7 @@ namespace StarEcs.Tests.Updates;
 /// </summary>
 [TestClass]
 [DoNotParallelize]
-public sealed class UpdateRuntimeTests
+public sealed class UpdateRuntimeTest
 {
     [TestMethod]
     public void Stage_phases_run_before_manager_in_and_after_in_order()
@@ -315,7 +317,30 @@ public sealed class UpdateRuntimeTests
     }
 
     [TestMethod]
-    public async Task Failure_finishes_started_work_skips_in_stage_and_faults_future_ticks()
+    public void Dispose_Twice_ThrowsNamingTheRuntime()
+    {
+        var runtime = UpdateRuntime.CreateFromTypes([], []);
+        runtime.Dispose();
+
+        var failure = Assert.ThrowsExactly<ObjectDisposedException>(runtime.Dispose);
+
+        Assert.AreEqual(typeof(UpdateRuntime).FullName, failure.ObjectName);
+    }
+
+    [TestMethod]
+    public void RunTick_AfterDispose_ThrowsNamingTheRuntime()
+    {
+        var rules = new UpdatesRules(typeof(ConcurrentStage));
+        var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [], rules);
+        runtime.Dispose();
+
+        var failure = Assert.ThrowsExactly<ObjectDisposedException>(() => runtime.RunTick(rules, new UpdateContext()));
+
+        Assert.AreEqual(typeof(UpdateRuntime).FullName, failure.ObjectName);
+    }
+
+    [TestMethod]
+    public async Task Failure_finishes_started_work_and_skips_in_stage()
     {
         var rules = new UpdatesRules(typeof(FailureStage));
         using var runtime = UpdateRuntime.CreateFromTypes([typeof(FailureStage), typeof(FailureInStage)], [typeof(FailingManager)], rules);
@@ -333,7 +358,26 @@ public sealed class UpdateRuntimeTests
         Assert.IsNotNull(failure);
         Assert.AreEqual(1, gate.Finished);
         Assert.AreEqual(0, gate.InStageCalls);
-        Assert.ThrowsExactly<InvalidOperationException>(() => runtime.RunTick(rules, new UpdateContext()));
+    }
+
+    [TestMethod]
+    public void Create_ClassWithUpdatesInMethodButMissingIsManager_ThrowsInvalidOperationException()
+    {
+        Assembly[] assemblies = SchemaAssemblies.Load("""
+            [IsStage] public sealed class S;
+            public sealed class ForgottenAttrManager
+            {
+                public ForgottenAttrManager(ManagerBag b) { }
+                [UpdatesIn(typeof(S))] private void Tick(UpdateContext c) { }
+            }
+            """);
+        var discovered = UpdateRuntime.Discover(assemblies);
+        var stageType = assemblies[0].GetType("S", throwOnError: true)!;
+
+        Assert.ThrowsExactly<InvalidOperationException>(() =>
+        {
+            using var runtime = UpdateRuntime.CreateFromTypes(discovered.Stages, discovered.Managers, new UpdatesRules(stageType));
+        });
     }
 
     [TestMethod]

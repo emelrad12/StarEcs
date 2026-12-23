@@ -94,11 +94,11 @@ public sealed class ManagerBag : IDisposable
 
     /// <summary>
     /// Disposes the managers in reverse construction order. A <c>Dispose</c> that throws propagates at once, and the managers after it are not disposed: a
-    /// failure at shutdown is a bug the host stops on.
+    /// failure at shutdown is a bug the host stops on. Disposing the bag twice throws.
     /// </summary>
     public void Dispose()
     {
-        if (_disposed) return;
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _disposed = true;
         for (int index = _constructionOrder.Count - 1; index >= 0; index--)
             if (_constructionOrder[index] is IDisposable disposable) disposable.Dispose();

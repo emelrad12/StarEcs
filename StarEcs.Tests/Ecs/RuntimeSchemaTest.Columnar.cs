@@ -69,25 +69,26 @@ public partial class RuntimeSchemaTest
             }
             """, "Body is invalid", "implements IColumnarDestructor<Body.Ref>, not IComponentDestructor", DisplayName = "IComponentDestructor on a columnar component")]
         [DataRow("""
-            public struct Other;
-            [Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Body : IColumnarDestructor<Other>
+            [Component(Layout = ComponentLayout.Columns)] public partial struct Other { public double X; }
+            [Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Body : IColumnarDestructor<Other.Ref>
             {
                 public double X;
-                public static void OnDestroy<TWorld>(Other component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld { }
+                public static void OnDestroy<TWorld>(Other.Ref component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld { }
             }
-            """, "Body is invalid", "implements IColumnarDestructor<Other>; a columnar component's destructor takes its own Ref", DisplayName = "another type's view")]
+            """, "Body is invalid", "implements IColumnarDestructor<Other.Ref>; a columnar component's destructor takes its own Ref", DisplayName = "another type's view")]
         [DataRow("""
             [Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Body : IColumnarDestructor<Body.ReadOnlyRef>
             {
                 public double X;
                 public static void OnDestroy<TWorld>(ReadOnlyRef component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld { }
             }
-            """, "Body is invalid", "implements IColumnarDestructor<ReadOnlyRef>; a columnar component's destructor takes its own Ref", DisplayName = "its own read-only view")]
+            """, "Body is invalid", "implements IColumnarDestructor<Body.ReadOnlyRef>; a columnar component's destructor takes its own Ref", DisplayName = "its own read-only view")]
         [DataRow("""
-            [Component, PartOf(typeof(Ship))] public struct Body : IColumnarDestructor<Body>
+            [Component(Layout = ComponentLayout.Columns)] public partial struct Other { public double X; }
+            [Component, PartOf(typeof(Ship))] public struct Body : IColumnarDestructor<Other.Ref>
             {
                 public double X;
-                public static void OnDestroy<TWorld>(Body component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld { }
+                public static void OnDestroy<TWorld>(Other.Ref component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld { }
             }
             """, "Body is invalid", "only a columnar component implements IColumnarDestructor", DisplayName = "IColumnarDestructor on a struct-layout component")]
         public void Build_InvalidDestructorShape_ReportsTheRule(string declaration, string subject, string rule)

@@ -165,7 +165,7 @@ void OnDestroy<TWorld>(Entity<TWorld> entity, DestroyContext<TWorld> context) wh
 - The entity is still alive while they run. Its components can be read and written, and its slot is reset and freed afterwards. The order of one entity's destructors is unspecified.
 - The world is a type argument because component types are shared by every world.
 - Each destructor component has a `DestructorInvoker<TWorld>` in the archetype's storage. It makes a constrained call on the stored element, so the component is neither copied nor boxed. Each destructor component of a destroyed entity costs one virtual call.
-- A columnar component implements `IColumnarDestructor<TRef>`, a static abstract `OnDestroy` that takes its generated `Ref` view (see [storage.md](storage.md)).
+- A columnar component implements `IColumnarDestructor<TRef>`, a static abstract `OnDestroy` that takes its generated `Ref` view (see [storage.md](storage.md)). `TRef` is constrained to a columnar view, so any other type does not compile. The schema rejects a view that is not the component's own `Ref`.
 
 `DestroyContext<TWorld>` is a `ref struct`, and it is how a destructor affects other entities.
 
@@ -241,6 +241,8 @@ A buffered spawn is committed in one of two forms.
 - `Commit()` is untracked and the default. It allocates no pending id and no result entry.
 - `Commit(out PendingEntity<TWorld, TArchetype> pending)` is tracked. `PendingEntity` is a read-only struct holding a pending id. `Resolve()` returns the spawned `Entity<TWorld, TArchetype>`. It throws if the buffer has not replayed successfully, and throws again on a second resolve, because resolution consumes the result.
 
+Both forms are checked operations of the world: a commit throws a job failure that nothing has reported yet, and the spawn stays open.
+
 Pending ids are unique across a world's lifetimes. Each thread reserves a block of 256 from the world's shared counter, so a tracked spawn takes neither the world lock nor the counter on the hot path. Unused ids in a block are skipped. After replay applies every command, staged results are published under one lock. Unresolved results are cleared at world disposal.
 
 A pending entity cannot be a destroy target, and no overload accepts one. A buffered destroy takes only an existing live handle; one that is not alive when its replay reaches it throws `InvalidEntityException`.
@@ -288,6 +290,7 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 - `StarEcs/Ecs/ComponentDestructor.cs`: `IComponentDestructor`, `IColumnarDestructor<TRef>`, `DestroyContext<TWorld>`.
 - `StarEcs/Ecs/Destruction.cs`: `DestructorInvoker`, `Destruction<TWorld>`.
 - `StarEcs/Ecs/MutationBuffer.cs`: `MutationBuffer<TWorld>`, `PendingEntity`, `MutationCommand`, `MutationReplay`.
+- `StarEcs/Ecs/PendingSpawns.cs`: `PendingSpawns<TWorld>`, pending ids and the results of tracked spawns.
 - `StarEcs/Ecs/MutationCommandList.cs`: `MutationCommandList`, `CommandChunk`.
 
 ## Testing
@@ -296,8 +299,8 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 - `StarEcs.Tests/Ecs/TagTest.cs`, `TagStorageTest.cs`: tag ids, bit-array sizing, growth and reset on destroy.
 - `StarEcs.Tests/Ecs/ColumnarDestructorTest.cs`, `DestroyContextTest.cs`: destructor order, queued destroys and disposal.
 - `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write and commit; the future handle; nested reservations; committing twice, also after the entity was destroyed or its slot reserved again; disposing a world with a reservation never committed.
-- `StarEcs.Tests/Ecs/OffPathWorld.cs`: the scope a test uses when it leaves the supported path, which releases the world whatever state the test left it in.
+- `StarEcs.TestSupport/OffPathWorld.cs`: the scope a test uses when it leaves the supported path, which releases the world whatever state the test left it in.
 - `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns; a validator or `OnSpawned` hook throwing during replay; disposing the world from a hook.
 - `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, committing twice, a replay that reaches a spawn never committed, parallel staging and release of staged values at replay.
-- `StarEcs.Tests/Ecs/EcsTest.Buffered.cs`, `MutationBuffer*Tests.cs`, `MutationCommandLayoutTests.cs`: replay order and failures, receipts, buffer lifecycle and command layout.
+- `StarEcs.Tests/Ecs/EcsTest.Buffered.cs`, `MutationBufferTest*.cs`, `PendingEntityTest.cs`, `MutationCommandTest.cs`: replay order and failures, receipts, buffer lifecycle and command layout.
 - `StarEcs.Tests/Ecs/WorldEntityTest.cs`, `WorldLifetimeTest.cs`: handles across world lifetimes.

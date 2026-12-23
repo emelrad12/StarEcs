@@ -75,7 +75,7 @@ internal sealed class RuntimeSchema
             }
 
             var archetypeSet = archetypes.ToHashSet();
-            var contributions = archetypes.ToDictionary(archetype => archetype, archetype => ExpandDeclaration(archetype, "its own declaration"));
+            var contributions = archetypes.ToDictionary(archetype => archetype, archetype => ExpandDeclaration(archetype));
             foreach (Type declared in GetDeclaredTypes().Where(type => !typeof(IArchetype).IsAssignableFrom(type)))
             {
                 if (GetRoleViolation(declared) is { } roleViolation)
@@ -86,7 +86,7 @@ internal sealed class RuntimeSchema
 
                 bool isGroup = declared.IsDefined(typeof(ComponentGroupAttribute), false);
                 bool isTag = declared.IsDefined(typeof(TagAttribute), false);
-                List<Contribution>? contents = isGroup ? ExpandGroup(declared) : (isTag ? IsValidTag(declared) : IsValidComponent(declared)) ? [new(declared, "its own declaration")] : null;
+                List<Contribution>? contents = isGroup ? ExpandGroup(declared) : (isTag ? IsValidTag(declared) : IsValidComponent(declared)) ? [new(declared)] : null;
 
                 // The [PartOf] list is checked even for an invalid type, so every problem is reported together; only a valid type contributes.
                 foreach (Type target in ReadTypes(declared, declared.GetCustomAttributes<PartOfAttribute>(false).Select(attribute => attribute.Archetypes), "PartOf", "archetype"))
@@ -98,7 +98,7 @@ internal sealed class RuntimeSchema
                     }
 
                     string path = isGroup ? $"group {declared}'s [PartOf]" : "its [PartOf]";
-                    if (contents is not null) contributions[target].AddRange(contents.Select(contribution => contribution with { Path = Via(path, contribution.Path) }));
+                    if (contents is not null) contributions[target].AddRange(contents.Select(contribution => contribution.Through(path)));
                 }
             }
 
@@ -106,7 +106,8 @@ internal sealed class RuntimeSchema
             {
                 foreach (IGrouping<Type, Contribution> repeat in reached.GroupBy(contribution => contribution.Member).Where(group => group.Count() > 1))
                 {
-                    Report($"{Describe(repeat.Key)} {repeat.Key} reaches archetype {archetype} more than once: {string.Join("; ", repeat.Select(contribution => contribution.Path))}.");
+                    string paths = string.Join("; ", repeat.Select(contribution => contribution.Path ?? "its own declaration"));
+                    Report($"{Describe(repeat.Key)} {repeat.Key} reaches archetype {archetype} more than once: {paths}.");
                 }
             }
 
@@ -136,20 +137,20 @@ internal sealed class RuntimeSchema
         /// The components and tags an archetype or group declares with <see cref="WithComponentAttribute"/>, <see cref="WithTagAttribute"/> and
         /// <see cref="WithGroupAttribute"/>, groups expanded.
         /// </summary>
-        private List<Contribution> ExpandDeclaration(Type owner, string ownerPath)
+        private List<Contribution> ExpandDeclaration(Type owner)
         {
             var contents = new List<Contribution>();
             foreach (Type component in ReadTypes(owner, owner.GetCustomAttributes<WithComponentAttribute>(false).Select(attribute => attribute.Components), "WithComponent", "component"))
             {
                 if (IsTag(component)) Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is a tag; name it in [WithTag].");
                 else if (!component.IsDefined(typeof(ComponentAttribute), false)) Report($"{Describe(owner)} {owner}'s [WithComponent] names {component}, which is not marked [Component].");
-                else if (IsValidComponent(component)) contents.Add(new(component, ownerPath));
+                else if (IsValidComponent(component)) contents.Add(new(component));
             }
 
             foreach (Type tag in ReadTypes(owner, owner.GetCustomAttributes<WithTagAttribute>(false).Select(attribute => attribute.Tags), "WithTag", "tag"))
             {
                 if (!IsTag(tag)) Report($"{Describe(owner)} {owner}'s [WithTag] names {tag}, which is not marked [Tag].");
-                else if (IsValidTag(tag)) contents.Add(new(tag, ownerPath));
+                else if (IsValidTag(tag)) contents.Add(new(tag));
             }
 
             foreach (Type group in ReadTypes(owner, owner.GetCustomAttributes<WithGroupAttribute>(false).Select(attribute => attribute.Groups), "WithGroup", "group"))
@@ -161,7 +162,7 @@ internal sealed class RuntimeSchema
                 }
 
                 if (ExpandGroup(group) is { } groupContents)
-                    contents.AddRange(groupContents.Select(contribution => contribution with { Path = Via($"group {group}", contribution.Path) }));
+                    contents.AddRange(groupContents.Select(contribution => contribution.Through($"group {group}")));
             }
 
             return contents;
@@ -192,7 +193,7 @@ internal sealed class RuntimeSchema
             }
 
             _groupPath.Add(group);
-            List<Contribution> contents = ExpandDeclaration(group, "its own declaration");
+            List<Contribution> contents = ExpandDeclaration(group);
             _groupPath.RemoveAt(_groupPath.Count - 1);
             _groupContents[group] = contents;
             return contents;
@@ -255,13 +256,14 @@ internal sealed class RuntimeSchema
     /// <summary>Several violations as one, or null when there are none.</summary>
     private static string? JoinViolations(IEnumerable<string> violations) => string.Join("; ", violations) is { Length: > 0 } joined ? joined : null;
 
-    /// <summary>A component or tag reaching an archetype, and the path it took.</summary>
-    private readonly record struct Contribution(Type Member, string Path);
+    /// <summary>A component or tag that a type contributes, and the groups and [PartOf] it came through, or null when the type itself declares it.</summary>
+    private readonly record struct Contribution(Type Member, string? Path = null)
+    {
+        /// <summary>The same contribution reached through <paramref name="outer"/>, which goes before the path it already has.</summary>
+        internal Contribution Through(string outer) => this with { Path = Path is null ? outer : outer + " via " + Path };
+    }
 
     private static bool IsTag(Type type) => type.IsDefined(typeof(TagAttribute), false);
-
-    /// <summary>A path through a group: the group alone when the component is its own, otherwise the group followed by the inner path.</summary>
-    private static string Via(string outer, string inner) => inner == "its own declaration" ? outer : outer + " via " + inner;
 
     private static string Describe(Type type) =>
         typeof(IArchetype).IsAssignableFrom(type) ? "Archetype" : type.IsDefined(typeof(ComponentGroupAttribute), false) ? "Group" : IsTag(type) ? "Tag" : "Component";
