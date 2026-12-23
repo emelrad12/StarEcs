@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Physics;
@@ -11,11 +12,12 @@ namespace StarEcs.Physics;
 internal static partial class StepQueries
 {
     /// <summary>
-    /// Adds the number of rigid and immovable bodies, everything with a shape, to <see cref="PhysicsSpace.Counter"/>, and records the first body found whose
-    /// shape id the table does not hold, so <see cref="PhysicsSpace.StepBodies{TWorld}"/> throws before it moves anything.
+    /// Adds the number of rigid and immovable bodies the index will hold, those on some layer, to <see cref="PhysicsSpace.Counter"/>, and records the first
+    /// body found, on a layer or not, whose shape id the table does not hold, so <see cref="PhysicsSpace.StepBodies{TWorld}"/> throws before it moves anything.
     /// </summary>
     [VectorizedQuery(VectorSize = 64)]
-    private static void CountShaped<TWorld>(QueryBatch<TWorld> batch, ShapeComponent.ReadOnlyColumns shapes, PhysicsSpace space) where TWorld : struct, IWorld
+    private static void CountShaped<TWorld>(QueryBatch<TWorld> batch, ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
+        where TWorld : struct, IWorld
     {
         ulong mask = batch.Mask[0];
         ShapeTable table = space.Table;
@@ -27,12 +29,12 @@ internal static partial class StepQueries
                 (space.InvalidShapeEntity, space.InvalidShapeId) = (batch.GetEntity(lane), shape);
         }
 
-        Interlocked.Add(ref space.Counter, BitOperations.PopCount(mask));
+        AddLanes(ref space.Counter, LayeredLanes(mask, filters));
     }
 
     /// <summary>
-    /// Moves the rigid bodies of a piece under their wrench and drag, and writes an index entry for each, with its start pose, its path and
-    /// its bounds.
+    /// Moves the rigid bodies of a piece under their wrench and drag, and writes an index entry for each that is on a layer, with its start pose, its path
+    /// and its bounds.
     /// </summary>
     [VectorizedQuery(VectorSize = 64)]
     private static void MoveRigid<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, RotationComponent.Columns rotations,
@@ -40,13 +42,12 @@ internal static partial class StepQueries
         InertiaComponent.ReadOnlyColumns inertias, DragComponent.ReadOnlyColumns drags, ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters,
         PhysicsSpace space) where TWorld : struct, IWorld
     {
-        ulong mask = batch.Mask[0];
-        int count = BitOperations.PopCount(mask);
-        int first = Interlocked.Add(ref space.BodyCount, count) - count;
+        ulong mask = batch.Mask[0], indexed = LayeredLanes(mask, filters);
+        int first = AddLanes(ref space.BodyCount, indexed);
         BodyEntry[] bodies = space.Bodies;
 
         int entry = first;
-        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        for (ulong bits = indexed; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
         {
             int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
             ref BodyEntry body = ref bodies[entry++];
@@ -62,7 +63,7 @@ internal static partial class StepQueries
 
         ShapeTable table = space.Table;
         entry = first;
-        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        for (ulong bits = indexed; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
         {
             int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
             int index = entry++;
@@ -78,7 +79,7 @@ internal static partial class StepQueries
         }
     }
 
-    /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass.</summary>
+    /// <summary>Writes an index entry for each immovable body of a piece that is on a layer: it stands still, with infinite mass.</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(LinearVelocityComponent))]
     private static void GatherImmovable<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
         ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld =>
@@ -94,12 +95,11 @@ internal static partial class StepQueries
     private static void Gather<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
         ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld
     {
-        ulong mask = batch.Mask[0];
-        int count = BitOperations.PopCount(mask);
-        int entry = Interlocked.Add(ref space.BodyCount, count) - count;
+        ulong indexed = LayeredLanes(batch.Mask[0], filters);
+        int entry = AddLanes(ref space.BodyCount, indexed);
         BodyEntry[] bodies = space.Bodies;
         ShapeTable table = space.Table;
-        for (ulong bits = mask; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        for (ulong bits = indexed; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
         {
             int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
             int index = entry++;
@@ -125,6 +125,29 @@ internal static partial class StepQueries
         body.Push = Vector3.Zero;
         body.TouchedIn = 0;
         space.SetBodyBounds(index, body, table.Shapes[shape].BoundRadius);
+    }
+
+    /// <summary>
+    /// The lanes of <paramref name="matched"/> whose body or particle is on some layer. The filter rule needs a layer on both sides, and a ray or range query
+    /// sees only the layers of its mask, so nothing can hit or find the others: the step moves them and spends nothing more on them.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ulong LayeredLanes(ulong matched, CollisionFilterComponent.ReadOnlyColumns filters)
+    {
+        ulong none = 0;
+        for (int index = 0; index < filters.Layers.Span.Length; index += Vector256<uint>.Count)
+            none |= (ulong)Vector256.Equals(filters.Layers.Load(index), Vector256<uint>.Zero).ExtractMostSignificantBits() << index;
+
+        return matched & ~none;
+    }
+
+    /// <summary>Adds the number of <paramref name="lanes"/> to a count every worker adds to, and returns what it was before.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AddLanes(ref int counter, ulong lanes)
+    {
+        if (lanes == 0) return 0;
+        int count = BitOperations.PopCount(lanes);
+        return Interlocked.Add(ref counter, count) - count;
     }
 
     /// <summary>Counts the interceptors into <see cref="PhysicsSpace.InterceptorCount"/> and gathers the layers their masks can hit.</summary>
@@ -214,13 +237,23 @@ internal static partial class StepQueries
     /// light body with little restitution is still closing on that body's old motion, meets it again at once and stops at the contact for the rest of the
     /// tick. It never sinks in, and from the next tick on the two move apart or together as the impulse left them.
     /// </para>
+    /// <para>A particle on no layer can hit nothing, so it moves to the end of its path without a cast.</para>
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Cast<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.Columns velocities, MassComponent.ReadOnlyColumns masses,
         ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space, bool hitsParticles) where TWorld : struct, IWorld
     {
         float seconds = (float)space.Seconds;
-        for (ulong bits = batch.Mask[0]; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        ulong layered = LayeredLanes(batch.Mask[0], filters);
+        for (ulong bits = batch.Mask[0] & ~layered; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
+        {
+            int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
+            positions.X.Span[lane] += velocities.X.Span[lane] * seconds;
+            positions.Y.Span[lane] += velocities.Y.Span[lane] * seconds;
+            positions.Z.Span[lane] += velocities.Z.Span[lane] * seconds;
+        }
+
+        for (ulong bits = layered; bits != 0; bits = Bmi1.X64.ResetLowestSetBit(bits))
         {
             int lane = (int)Bmi1.X64.TrailingZeroCount(bits);
             var start = new Double3(positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);

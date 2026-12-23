@@ -323,6 +323,10 @@ Game code reads contacts to apply damage or play effects. A tick may be 20 to 20
 `CollisionFilterComponent` holds the layers a body is on, the layers it collides with, and an optional group. Two bodies collide when each one's mask
 covers the other's layers and they do not share a nonzero group. A ship and its own shells share a group so they never hit each other.
 
+A body or particle on no layer (`Layers` is zero) collides with nothing, and no ray cast or range query finds it. The step only moves it: it takes no part
+in the index or the search for contacts, which are most of a tick's cost, so leave the layers at zero for whatever does not collide. A body on a layer with
+an empty mask collides with nothing either, but queries find it, so it stays in the index.
+
 ### Ray casts and range queries
 
 `RayCast` finds the closest rigid or immovable body along a ray, optionally with a radius. `QueryRange` finds every body whose shape comes within a

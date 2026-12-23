@@ -201,7 +201,8 @@ public partial struct ShapeComponent : IColumnarValidator<ShapeComponent.ReadOnl
 
 /// <summary>
 /// Which bodies a body collides with. <see cref="Layers"/> holds the body's own layer bits and <see cref="Mask"/> the layers it collides with. Two bodies are
-/// tested only when each one's mask meets the other's layers, and they do not share a nonzero <see cref="Group"/>.
+/// tested only when each one's mask meets the other's layers, and they do not share a nonzero <see cref="Group"/>. A body on no layer collides with nothing
+/// and no ray or range query finds it, so the step only moves it, which costs a small part of what stepping a body on a layer does.
 /// </summary>
 [Component(Layout = ComponentLayout.Columns)]
 public partial struct CollisionFilterComponent

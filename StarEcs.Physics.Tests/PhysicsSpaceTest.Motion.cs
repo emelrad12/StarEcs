@@ -122,6 +122,26 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_SeededBodiesSomeOnNoLayer_AllMatchRigidMotionStepBitForBit()
+        {
+            using WorldLifetime<NoLayerWorld> world = Ecs.CreateWorld<NoLayerWorld>();
+            int shape = _space.Shapes.Sphere(0.5f);
+            var random = new Random(20261223);
+            var ships = new Entity<NoLayerWorld, TestShip>[150];
+            for (int index = 0; index < ships.Length; index++) ships[index] = SpawnDefaultRigid<NoLayerWorld, TestShip>(shape);
+            MotionState[] expected = [.. ships.Select(ship => Randomize<NoLayerWorld>(ship, random, shape, 0.1))];
+            // A whole piece of 64 on no layer, then pieces that mix both.
+            for (int index = 0; index < ships.Length; index++)
+            {
+                if (index < 64 || index % 3 == 0) ships[index].Set(new CollisionFilterComponent());
+            }
+
+            RunTick<NoLayerWorld>(0.1);
+
+            for (int index = 0; index < ships.Length; index++) AssertMovedExactly<NoLayerWorld>(expected[index], ships[index], $"body {index}");
+        }
+
+        [TestMethod]
         public void StepBodies_DestroyedSlotsBetweenLiveBodies_AreNotWritten()
         {
             using WorldLifetime<HoleWorld> world = Ecs.CreateWorld<HoleWorld>();
@@ -219,6 +239,8 @@ public partial class PhysicsSpaceTest
         private readonly struct StillWorld : IWorld;
 
         private readonly struct SeededWorld : IWorld;
+
+        private readonly struct NoLayerWorld : IWorld;
 
         private readonly struct HoleWorld : IWorld;
     }
