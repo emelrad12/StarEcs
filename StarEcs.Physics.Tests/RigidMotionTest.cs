@@ -15,10 +15,15 @@ public class RigidMotionTest
 
     private MotionState _state = new() { X = 10, Y = 20, Z = 30, Rotation = Quaternion.Identity };
 
+    /// <summary>A small, slender body with much drag for its inertia, above all about Y.</summary>
+    private static readonly BodyProperties Slender = new(300, new Vector3(400, 10, 400), Vector3.Zero, new Vector3(200));
+
     private void Run(int ticks, in BodyProperties body, Wrench applied)
     {
         for (int tick = 0; tick < ticks; tick++) RigidMotion.Step(ref _state, body, applied, Tick);
     }
+
+    private Vector3 Momentum(in BodyProperties body) => Vector3.Transform(body.Inertia * _state.Angular, _state.Rotation);
 
     [TestClass]
     public class Step : RigidMotionTest
@@ -149,12 +154,124 @@ public class RigidMotionTest
         public void Step_TumblingWithoutTorqueOrDrag_KeepsAngularMomentum()
         {
             _state.Angular = new Vector3(0.2f, 0.01f, 0.05f);
-            Vector3 Momentum() => Vector3.Transform(Undragged.Inertia * _state.Angular, _state.Rotation);
-            Vector3 before = Momentum();
+            Vector3 before = Momentum(Undragged);
 
             Run(1000, Undragged, Wrench.Zero);
 
-            Assert.AreEqual(0f, (Momentum() - before).Length(), before.Length() * 1e-3f);
+            Assert.AreEqual(0f, (Momentum(Undragged) - before).Length(), before.Length() * 1e-3f);
+        }
+
+        [TestMethod]
+        [DataRow(150f)]
+        [DataRow(1e4f)]
+        [DataRow(1e8f)]
+        public void Step_FastTumblingWithoutDrag_KeepsAngularMomentum(float spin)
+        {
+            _state.Angular = new Vector3(spin, -0.6f * spin, 0.8f * spin);
+            Vector3 before = Momentum(Undragged);
+
+            Run(100, Undragged, Wrench.Zero);
+
+            Assert.AreEqual(0f, (Momentum(Undragged) - before).Length(), before.Length() * 1e-3f);
+            Assert.AreEqual(1f, _state.Rotation.Length(), 1e-5f);
+        }
+
+        [TestMethod]
+        [DataRow(0, 1f)]
+        [DataRow(1, 1f)]
+        [DataRow(2, 1f)]
+        [DataRow(0, 1e3f)]
+        [DataRow(1, 1e3f)]
+        [DataRow(2, -1e3f)]
+        [DataRow(0, 1e8f)]
+        [DataRow(1, -1e8f)]
+        [DataRow(2, 1e8f)]
+        public void Step_SpinAboutAPrincipalAxisWithDrag_SlowsAsTheExactSolutionDoes(int axis, float spin)
+        {
+            _state.Angular[axis] = spin;
+            double damping = Slender.AngularDrag[axis] / (double)Slender.Inertia[axis];
+
+            for (int tick = 1; tick <= 20; tick++)
+            {
+                Run(1, Slender, Wrench.Zero);
+
+                double expected = spin / (1 + damping * Math.Abs(spin) * tick * Tick);
+                Assert.AreEqual(expected, _state.Angular[axis], Math.Abs(expected) * 1e-5, $"tick {tick}");
+                Assert.AreEqual(Math.Abs(_state.Angular[axis]), _state.Angular.Length(), $"tick {tick}: spin about another axis");
+            }
+        }
+
+        [TestMethod]
+        [DataRow(20f)]
+        [DataRow(1e3f)]
+        [DataRow(1e8f)]
+        public void Step_FastTumblingWithDrag_LosesAngularMomentumInEveryTick(float spin)
+        {
+            _state.Angular = new Vector3(spin, 0.7f * spin, -1.3f * spin);
+            float momentum = Momentum(Slender).Length();
+
+            for (int tick = 1; tick <= 100; tick++)
+            {
+                Run(1, Slender, Wrench.Zero);
+
+                float after = Momentum(Slender).Length();
+                Assert.IsLessThan(momentum, after, $"tick {tick}");
+                momentum = after;
+            }
+
+            Assert.IsLessThan(1f, _state.Angular.Length());
+        }
+
+        [TestMethod]
+        public void Step_ConstantTorqueWithQuadraticDrag_SettlesAtTheTerminalSpin()
+        {
+            Run(300, Slender, new Wrench(Vector3.Zero, new Vector3(0, 1800, 0)));
+
+            Assert.AreEqual(RigidMotion.TerminalSpeed(1800, 200), _state.Angular.Y, 1e-5);
+        }
+
+        [TestMethod]
+        [DataRow(false, 0f, DisplayName = "No drag, no torque")]
+        [DataRow(true, 0f, DisplayName = "Drag")]
+        [DataRow(false, 40f, DisplayName = "Torque")]
+        [DataRow(true, 40f, DisplayName = "Drag and torque")]
+        public void Step_ThreeSecondsOfTumbling_FollowsEulersEquations(bool dragged, float torque)
+        {
+            BodyProperties body = Undragged with { AngularDrag = dragged ? new Vector3(60) : Vector3.Zero };
+            var applied = new Vector3(torque, -0.5f * torque, 0.8f * torque);
+            _state.Angular = new Vector3(1, 0.4f, -0.8f);
+            (Vector3 spin, Quaternion rotation) = Reference(_state.Angular, body, applied, 3);
+
+            Run(30, body, new Wrench(Vector3.Zero, applied));
+
+            Assert.AreEqual(0f, (_state.Angular - spin).Length(), 2e-3f, $"{_state.Angular} is not {spin}");
+            Assert.AreEqual(1f, MathF.Abs(Quaternion.Dot(_state.Rotation, rotation)), 1e-6f, $"{_state.Rotation} is not {rotation}");
+        }
+
+        /// <summary>Euler's equations and the rotation, integrated together in doubles with steps so short that their error is far below that of a float.</summary>
+        private static (Vector3 Spin, Quaternion Rotation) Reference(Vector3 spin, in BodyProperties body, Vector3 torque, double seconds)
+        {
+            const double h = 1e-3;
+            double[] inertia = [body.Inertia.X, body.Inertia.Y, body.Inertia.Z], drag = [body.AngularDrag.X, body.AngularDrag.Y, body.AngularDrag.Z], applied = [torque.X, torque.Y, torque.Z];
+            // The spin about X, Y and Z, then the rotation's X, Y, Z and W.
+            double[] state = [spin.X, spin.Y, spin.Z, 0, 0, 0, 1];
+            double[] Rate(double[] at)
+            {
+                (double wx, double wy, double wz, double x, double y, double z, double w) = (at[0], at[1], at[2], at[3], at[4], at[5], at[6]);
+                double[] gyroscopic = [(inertia[2] - inertia[1]) * wy * wz, (inertia[0] - inertia[2]) * wz * wx, (inertia[1] - inertia[0]) * wx * wy];
+                double Spin(int axis) => (applied[axis] - drag[axis] * at[axis] * Math.Abs(at[axis]) - gyroscopic[axis]) / inertia[axis];
+                return [Spin(0), Spin(1), Spin(2), (w * wx + y * wz - z * wy) / 2, (w * wy + z * wx - x * wz) / 2, (w * wz + x * wy - y * wx) / 2, -(x * wx + y * wy + z * wz) / 2];
+            }
+
+            double[] Moved(double[] rate, double by) => [.. state.Zip(rate, (value, change) => value + change * by)];
+            for (int step = 0; step < Math.Round(seconds / h); step++)
+            {
+                double[] k1 = Rate(state), k2 = Rate(Moved(k1, h / 2)), k3 = Rate(Moved(k2, h / 2)), k4 = Rate(Moved(k3, h));
+                for (int index = 0; index < state.Length; index++) state[index] += h / 6 * (k1[index] + 2 * k2[index] + 2 * k3[index] + k4[index]);
+            }
+
+            return (new Vector3((float)state[0], (float)state[1], (float)state[2]),
+                Quaternion.Normalize(new Quaternion((float)state[3], (float)state[4], (float)state[5], (float)state[6])));
         }
 
         [TestMethod]

@@ -200,6 +200,8 @@ public partial class PhysicsSpaceTest
             double mass = 10 + random.NextDouble() * 1e6;
             var inertia = new Vector3(Range(5, 5000), Range(5, 5000), Range(5, 5000));
             var linearDrag = new Vector3(random.Next(4) == 0 ? 0 : Range(0, 5), random.Next(4) == 0 ? 0 : Range(0, 5), random.Next(4) == 0 ? 0 : Range(0, 5));
+            // Some spin far faster than their drag lets a body spin for long.
+            float spin = random.Next(4) == 0 ? 3e4f : 3;
             var angularDrag = new Vector3(random.Next(4) == 0 ? 0 : Range(0, 50), random.Next(4) == 0 ? 0 : Range(0, 50), random.Next(4) == 0 ? 0 : Range(0, 50));
             var state = new MotionState
             {
@@ -208,7 +210,7 @@ public partial class PhysicsSpaceTest
                 Z = (random.NextDouble() * 2 - 1) * 1e7,
                 Rotation = Quaternion.Normalize(new Quaternion(Range(-1, 1), Range(-1, 1), Range(-1, 1), Range(-1, 1))),
                 Linear = new Vector3(Range(-200, 200), Range(-200, 200), Range(-200, 200)),
-                Angular = new Vector3(Range(-3, 3), Range(-3, 3), Range(-3, 3)),
+                Angular = new Vector3(Range(-spin, spin), Range(-spin, spin), Range(-spin, spin)),
             };
             var applied = new Wrench(new Vector3(Range(-5e4f, 5e4f), Range(-5e4f, 5e4f), Range(-5e4f, 5e4f)), new Vector3(Range(-5e3f, 5e3f), Range(-5e3f, 5e3f), Range(-5e3f, 5e3f)));
 
@@ -235,6 +237,7 @@ public partial class PhysicsSpaceTest
 
         private static void AssertMovedExactly<TWorld>(in MotionState expected, Entity<TWorld> body, string what) where TWorld : struct, IWorld
         {
+            Assert.IsTrue(float.IsFinite(expected.Angular.Length()), $"{what}: the spin is {expected.Angular}");
             Assert.AreEqual(new PositionComponent { X = expected.X, Y = expected.Y, Z = expected.Z }, body.Read<PositionComponent>(), $"{what}: position");
             Assert.AreEqual(new RotationComponent { X = expected.Rotation.X, Y = expected.Rotation.Y, Z = expected.Rotation.Z, W = expected.Rotation.W }, body.Read<RotationComponent>(),
                 $"{what}: rotation");
