@@ -257,9 +257,9 @@ public class PhysicsBenchmarks
 internal readonly struct PhysicsBenchmarkWorld : IWorld;
 
 /// <summary>A rigid body for the physics benchmarks.</summary>
-[WithGroup(typeof(RigidBody))]
+[WithGroup(typeof(RigidBody), typeof(Collider))]
 public partial struct PhysicsBenchmarkShip : IArchetype;
 
 /// <summary>A particle for the physics benchmarks; an interceptor with the <see cref="Interceptor"/> tag.</summary>
-[WithGroup(typeof(Particle))]
+[WithGroup(typeof(Particle), typeof(ParticleCollider))]
 public partial struct PhysicsBenchmarkBullet : IArchetype;

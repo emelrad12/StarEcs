@@ -21,6 +21,17 @@ internal static class TestBodies
         return ship.Commit();
     }
 
+    internal static Entity<TWorld, TestDrifter> Drifter<TWorld>(Vector3D position = default, Vector3 velocity = default) where TWorld : struct, IWorld
+    {
+        SpawnReservation<TWorld, TestDrifter> drifter = Ecs.Spawn<TWorld, TestDrifter>();
+        drifter.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
+        drifter.Set(new RotationComponent { W = 1 });
+        drifter.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
+        drifter.Set(new MassComponent { Kilograms = 1 });
+        drifter.Set(new InertiaComponent { X = 1, Y = 1, Z = 1 });
+        return drifter.Commit();
+    }
+
     internal static Entity<TWorld, TestRock> Rock<TWorld>(int shape, Vector3D position = default, uint layers = AllLayers, uint mask = AllLayers, uint group = 0)
         where TWorld : struct, IWorld
     {
@@ -43,6 +54,16 @@ internal static class TestBodies
         bullet.Set(new CollisionFilterComponent { Layers = layers, Mask = mask, Group = group });
         if (interceptor) bullet.SetTag<Interceptor>();
         return bullet.Commit();
+    }
+
+    internal static Entity<TWorld, TestSpark> Spark<TWorld>(Vector3D position = default, Vector3 velocity = default, float radius = 0) where TWorld : struct, IWorld
+    {
+        SpawnReservation<TWorld, TestSpark> spark = Ecs.Spawn<TWorld, TestSpark>();
+        spark.Set(new PositionComponent { X = position.X, Y = position.Y, Z = position.Z });
+        spark.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
+        spark.Set(new MassComponent { Kilograms = 1 });
+        spark.Set(new ParticleComponent { Radius = radius });
+        return spark.Commit();
     }
 
     /// <summary>Registers a capsule around the body origin, its segment along local <paramref name="axis"/>.</summary>
