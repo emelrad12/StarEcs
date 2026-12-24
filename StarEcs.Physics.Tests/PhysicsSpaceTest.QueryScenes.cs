@@ -313,11 +313,13 @@ file sealed class QueryScene
 
     private (Vector3D Position, double Size) Body(Random random) => _bodies[random.Next(_bodies.Count)];
 
-    private static int RandomShape(PhysicsSpace space, Random random, float size) => random.Next(4) switch
+    private static int RandomShape(PhysicsSpace space, Random random, float size) => random.Next(6) switch
     {
         0 => space.Shapes.Sphere(size),
         1 => space.Shapes.Register(new ShapeDefinition(new[] { Primitive.Capsule(Direction(random) * -size, Direction(random) * size, size * 0.3f) }, 0, 0)),
         2 => space.Shapes.Register(new ShapeDefinition(new[] { Primitive.Box(Vector3.Zero, Quaternion.Identity, new Vector3(size, size * 0.5f, size * 0.2f)) }, 0, 0)),
+        3 => space.Shapes.Hull(TestHulls.Cloud(random, 12, new Vector3(size, size * 0.6f, size * 0.3f), onSurface: true)),
+        4 => space.Shapes.Register(new ShapeDefinition(TestHulls.Tube(walls: 6, lengths: 2, inner: size * 0.5f, outer: size * 0.8f, halfLength: size * 0.6f), 0, 0)),
         _ => space.Shapes.Register(new ShapeDefinition(
             new[] { Primitive.Sphere(Vector3.Zero, size * 0.5f), Primitive.Box(Direction(random) * size, Quaternion.Identity, new Vector3(size * 0.4f)) }, 0, 0)),
     };

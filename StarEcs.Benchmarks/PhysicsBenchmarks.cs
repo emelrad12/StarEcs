@@ -7,7 +7,7 @@ using StarEcs.Scheduling;
 namespace StarEcs.Benchmarks;
 
 /// <summary>
-/// Six physics scenes: an invocation is one tick of the three step calls, or one batch of public queries issued from a parallel loop. Each case builds only
+/// Seven physics scenes: an invocation is one tick of the three step calls, or one batch of public queries issued from a parallel loop. Each case builds only
 /// its own scene. The environment variable <c>STARECS_PHYSICS_BENCHMARK_SCALE</c> scales every count, 1 when unset; a smoke run that only proves the scenes
 /// run sets it to a few hundredths.
 /// </summary>
@@ -92,6 +92,31 @@ public class PhysicsBenchmarks
     /// <summary>100,000 rigid bodies in clusters of a thousand falling in on themselves: many contacts a tick, chained and at once.</summary>
     [Benchmark]
     public void DenseClusters() => Tick();
+
+    [GlobalSetup(Target = nameof(CraftInHangar))]
+    public void SetupCraftInHangar()
+    {
+        Start();
+        Ship(_space.Shapes.Register(new ShapeDefinition(Hangar(), 1, 0)), Vector3.Zero, Vector3.Zero, mass: 1e12, inertia: 1e16f);
+        int craft = _space.Shapes.Register(new ShapeDefinition(Craft(), 1, 0));
+        const int across = 5, up = 5;
+        int count = Count(300), along = (count + across * up - 1) / (across * up);
+        for (int index = 0; index < count; index++)
+        {
+            var at = new Vector3((index % across - (across - 1) / 2f) * 18, (index / across % up - (up - 1) / 2f) * 10, (index / (across * up) - (along - 1) / 2f) * 16);
+            Ship(craft, at, Inside() * 20, mass: 1e4, inertia: 2e5f);
+        }
+
+        // By now the craft have left the grid they start in.
+        for (int tick = 0; tick < 100; tick++) Tick();
+    }
+
+    /// <summary>
+    /// 300 craft of 50 convex hulls each flying about in a closed hangar of 100 hulls, with 24 corners a hull as the pieces of a ship model have. They bounce off
+    /// its walls and each other without losing speed, so every tick finds each craft among the hangar's pieces and close to a few others.
+    /// </summary>
+    [Benchmark]
+    public void CraftInHangar() => Tick();
 
     [GlobalSetup(Target = nameof(RayCasts))]
     public void SetupRayCasts()
@@ -214,14 +239,89 @@ public class PhysicsBenchmarks
             Bullet(Uniform(extent), Vector3.Normalize(Inside() + new Vector3(1e-3f)) * 2000, InterceptorLayer, ParticleLayer, interceptor: true);
     }
 
-    private static void Ship(int shape, Vector3 at, Vector3 velocity)
+    /// <summary>A room 100 m wide, 60 m high and 200 m long inside, its walls 100 slabs 2 m thick.</summary>
+    private static Primitive[] Hangar()
+    {
+        var half = new Vector3(50, 30, 100);
+        var slabs = new List<Primitive>();
+        for (int side = -1; side <= 1; side += 2)
+        {
+            for (int along = 0; along < 8; along++)
+            {
+                float z = (along - 3.5f) * 25;
+                for (int across = 0; across < 4; across++)
+                    slabs.Add(Slab(new Vector3((across - 1.5f) * 25, side * (half.Y + 1), z), Vector3.UnitY * side, new Vector3(12.5f, 1, 12.5f)));
+                for (int up = -1; up <= 1; up += 2)
+                    slabs.Add(Slab(new Vector3(side * (half.X + 1), up * 15, z), Vector3.UnitX * side, new Vector3(15, 1, 12.5f)));
+            }
+
+            for (int across = -1; across <= 1; across += 2)
+                slabs.Add(Slab(new Vector3(across * 25, 0, side * (half.Z + 1)), Vector3.UnitZ * side, new Vector3(25, 1, 30)));
+        }
+
+        return [.. slabs];
+    }
+
+    /// <summary>A slab facing <paramref name="outward"/>, with cut corners and a bevel around its outer face.</summary>
+    private static Primitive Slab(Vector3 centre, Vector3 outward, Vector3 half)
+    {
+        Quaternion turn = outward.Y != 0 ? Quaternion.CreateFromAxisAngle(Vector3.UnitX, outward.Y > 0 ? 0 : MathF.PI)
+            : outward.X != 0 ? Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -outward.X * MathF.PI / 2) : Quaternion.CreateFromAxisAngle(Vector3.UnitX, outward.Z * MathF.PI / 2);
+        var points = new List<Vector3>();
+        foreach ((float y, float size) in new[] { (-1f, 1f), (0f, 1f), (1f, 0.95f) })
+        {
+            foreach ((float x, float z) in new[] { (1f, 0.98f), (0.98f, 1f), (-0.98f, 1f), (-1f, 0.98f), (-1f, -0.98f), (-0.98f, -1f), (0.98f, -1f), (1f, -0.98f) })
+                points.Add(centre + Vector3.Transform(new Vector3(x * size, y, z * size) * half, turn));
+        }
+
+        return Primitive.Hull(points.ToArray());
+    }
+
+    /// <summary>A craft 16 m long and 12 m wide of 50 pieces: a body of 14, two wings of 10, four engines of 3 and four fins.</summary>
+    private static Primitive[] Craft()
+    {
+        var pieces = new List<Primitive>();
+        for (int ring = 0; ring < 14; ring++)
+        {
+            float z = (ring - 6.5f) * 16 / 14, size = 0.5f + 0.5f * MathF.Sin(MathF.PI * (ring + 1) / 15);
+            pieces.Add(Barrel(new Vector3(0, 0, z), new Vector3(1.6f * size, 1.4f * size, 8f / 14)));
+        }
+
+        foreach (int side in new[] { -1, 1 })
+        {
+            for (int rib = 0; rib < 10; rib++)
+                pieces.Add(Barrel(new Vector3(side * (1.4f + rib * 0.46f), 0, 1 + rib * 0.2f), new Vector3(0.24f, 0.2f, 2.5f - rib * 0.18f)));
+            foreach (float up in new[] { -0.8f, 0.8f })
+            {
+                for (int part = 0; part < 3; part++) pieces.Add(Barrel(new Vector3(side * 2.2f, up, 3 + part * 1.4f), new Vector3(0.6f, 0.6f, 0.7f) * (1 - part * 0.1f)));
+                pieces.Add(Barrel(new Vector3(side * 1.2f, up * 2.4f, 6), new Vector3(0.12f, 0.9f, 1)));
+            }
+        }
+
+        return [.. pieces];
+    }
+
+    /// <summary>A prism of twelve sides that lies along the z axis and fills a box of the half extents given.</summary>
+    private static Primitive Barrel(Vector3 centre, Vector3 half)
+    {
+        var points = new Vector3[24];
+        for (int index = 0; index < points.Length; index++)
+        {
+            (float sin, float cos) = (MathF.Sin(index / 2 * MathF.PI / 6), MathF.Cos(index / 2 * MathF.PI / 6));
+            points[index] = centre + new Vector3(cos, sin, index % 2 * 2 - 1) * half;
+        }
+
+        return Primitive.Hull(points);
+    }
+
+    private static void Ship(int shape, Vector3 at, Vector3 velocity, double mass = 1000, float inertia = 1000)
     {
         SpawnReservation<PhysicsBenchmarkWorld, PhysicsBenchmarkShip> ship = Ecs.Spawn<PhysicsBenchmarkWorld, PhysicsBenchmarkShip>();
         ship.Set(new PositionComponent { X = at.X, Y = at.Y, Z = at.Z });
         ship.Set(new RotationComponent { W = 1 });
         ship.Set(new LinearVelocityComponent { X = velocity.X, Y = velocity.Y, Z = velocity.Z });
-        ship.Set(new MassComponent { Kilograms = 1000 });
-        ship.Set(new InertiaComponent { X = 1000, Y = 1000, Z = 1000 });
+        ship.Set(new MassComponent { Kilograms = mass });
+        ship.Set(new InertiaComponent { X = inertia, Y = inertia, Z = inertia });
         ship.Set(new ShapeComponent { Id = shape });
         ship.Set(new CollisionFilterComponent { Layers = BodyLayer, Mask = BodyLayer | ParticleLayer });
         ship.Commit();

@@ -14,6 +14,9 @@ internal struct WorldPrimitive
     public float Radius;
     public float BoundRadius;
 
+    /// <summary>The corners, faces and edges of a hull or a box, around <see cref="Centre"/> along the axes; null for the round kinds.</summary>
+    public HullData? Hull;
+
     /// <summary>Places <paramref name="primitive"/> of a body whose origin is at <paramref name="bodyOrigin"/> in the frame and which is turned by <paramref name="rotation"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static WorldPrimitive Place(in PrimitiveData primitive, Vector3 bodyOrigin, Quaternion rotation) => new()
@@ -27,6 +30,7 @@ internal struct WorldPrimitive
         HalfLength = primitive.HalfLength,
         Radius = primitive.Radius,
         BoundRadius = primitive.BoundRadius,
+        Hull = primitive.Hull,
     };
 
     /// <summary>A sphere of <paramref name="radius"/> at <paramref name="centre"/>; with radius zero, a point.</summary>
@@ -35,6 +39,15 @@ internal struct WorldPrimitive
 
     /// <summary>The half of a capsule's segment that points along its axis.</summary>
     public readonly Vector3 HalfSegment => AxisY * HalfLength;
+
+    /// <summary>Half the size of a box along the given axes that holds the primitive.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly Vector3 Extents(Vector3 axisX, Vector3 axisY, Vector3 axisZ) => new Vector3(Reach(axisX), Reach(axisY), Reach(axisZ)) + new Vector3(Radius);
+
+    /// <summary>How far the primitive reaches from its centre along unit <paramref name="axis"/>, without its radius. A kind has no size along the axes it does not use.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private readonly float Reach(Vector3 axis) =>
+        MathF.Abs(Vector3.Dot(AxisX, axis)) * HalfExtents.X + MathF.Abs(Vector3.Dot(AxisY, axis)) * (HalfExtents.Y + HalfLength) + MathF.Abs(Vector3.Dot(AxisZ, axis)) * HalfExtents.Z;
 
     /// <summary>A vector's components along this primitive's axes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -93,7 +106,7 @@ internal static class HitOrder
 /// <summary>
 /// Distances between primitives and swept tests of one primitive against another. A sphere is a point with a radius, a capsule a segment
 /// with a radius and a box has none, so every distance is the distance between two of point, segment and box, less the radii. Those distances are exact,
-/// except between two boxes, which are tested along their separating axes.
+/// except between two boxes, which are tested along their separating axes. <see cref="HullMath"/> measures the pairs with a convex hull in them.
 /// </summary>
 internal static class PrimitiveMath
 {
@@ -103,13 +116,13 @@ internal static class PrimitiveMath
     private const float Epsilon = 1e-9f;
 
     /// <summary>How far from square to a direction, as a cosine, an edge or a capsule still counts as square to it, so it offers its whole length.</summary>
-    private const float FeatureSlack = 1e-3f;
+    internal const float FeatureSlack = 1e-3f;
 
     /// <summary>
     /// How close, as a fraction of a segment's length, a point or segment comes to it before they count as meeting. Rounding leaves meeting cores a hair
     /// apart, and the direction across that hair is noise.
     /// </summary>
-    private const float MeetSlack = 1e-5f;
+    internal const float MeetSlack = 1e-5f;
 
     /// <summary>
     /// How close two surfaces must come to count as touching: 1 cm, or 0.1% of the smaller primitive, whichever is larger, and never less
@@ -126,6 +139,12 @@ internal static class PrimitiveMath
     /// <summary>The separation of <paramref name="a"/> and <paramref name="b"/> as they stand. Two boxes are not supported here; see <see cref="SweepBoxes"/>.</summary>
     internal static Separation Measure(in WorldPrimitive a, in WorldPrimitive b)
     {
+        if (a.Kind == PrimitiveKind.Hull || b.Kind == PrimitiveKind.Hull)
+        {
+            TryMeasureHull(a, b, Tolerance(a, b), Approach.Any, out Separation separation);
+            return separation;
+        }
+
         Separation core;
         switch (a.Kind, b.Kind)
         {
@@ -157,10 +176,37 @@ internal static class PrimitiveMath
                 throw new NotSupportedException("Two boxes are measured by SweepBoxes.");
         }
 
+        AddRadii(a, b, ref core);
+        return core;
+    }
+
+    /// <summary>
+    /// As <see cref="Measure"/>, but false as soon as it is certain that <paramref name="b"/>, moving by <paramref name="motion"/> while <paramref name="a"/>
+    /// rests, comes no nearer than <paramref name="tolerance"/> before <paramref name="latest"/>. Only a pair with a hull is ever given up early.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TryMeasure(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, float tolerance, out Separation separation)
+    {
+        if (a.Kind == PrimitiveKind.Hull || b.Kind == PrimitiveKind.Hull)
+            return TryMeasureHull(a, b, tolerance, new Approach(motion, latest, tolerance + a.Radius + b.Radius), out separation);
+        separation = Measure(a, b);
+        return true;
+    }
+
+    private static bool TryMeasureHull(in WorldPrimitive a, in WorldPrimitive b, float tolerance, in Approach approach, out Separation separation)
+    {
+        if (!HullMath.TryMeasure(a, b, tolerance, approach, out separation)) return false;
+        AddRadii(a, b, ref separation);
+        return true;
+    }
+
+    /// <summary>Turns the separation of two cores into that of the surfaces around them.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AddRadii(in WorldPrimitive a, in WorldPrimitive b, ref Separation core)
+    {
         core.Distance -= a.Radius + b.Radius;
         core.PointA += core.Normal * a.Radius;
         core.PointB -= core.Normal * b.Radius;
-        return core;
     }
 
     /// <summary>
@@ -173,7 +219,12 @@ internal static class PrimitiveMath
         float tolerance = Tolerance(a, b);
         if (a.Kind == PrimitiveKind.Box && b.Kind == PrimitiveKind.Box) return SweepBoxes(a, b, motion, latest, tolerance, out hit);
 
-        Separation separation = Measure(a, b);
+        if (!TryMeasure(a, b, motion, latest, tolerance, out Separation separation))
+        {
+            hit = default;
+            return false;
+        }
+
         float closing = -Vector3.Dot(motion, separation.Normal);
         if (separation.Distance <= tolerance)
         {
@@ -200,7 +251,12 @@ internal static class PrimitiveMath
             }
 
             moved.Centre = b.Centre + motion * time;
-            separation = Measure(a, moved);
+            if (!TryMeasure(a, moved, motion, latest - time, tolerance, out separation))
+            {
+                hit = default;
+                return false;
+            }
+
             if (separation.Distance <= tolerance)
             {
                 hit = new SweepHit { Time = time, Normal = separation.Normal, Point = ContactPoint(a, moved, separation.Normal) };
@@ -224,6 +280,12 @@ internal static class PrimitiveMath
     /// <summary>The distance from <paramref name="point"/> to the surface of <paramref name="primitive"/>, zero inside it.</summary>
     internal static float DistanceToPoint(Vector3 point, in WorldPrimitive primitive)
     {
+        if (primitive.Kind == PrimitiveKind.Hull)
+        {
+            HullMath.PointHull(point, primitive, Approach.Any, out Separation separation);
+            return MathF.Max(separation.Distance, 0);
+        }
+
         Separation core = primitive.Kind switch
         {
             PrimitiveKind.Sphere => PointPoint(point, primitive.Centre),
@@ -587,10 +649,21 @@ internal static class PrimitiveMath
     /// its surface that reaches farthest toward the other, a point, a segment or a box face, and the smaller is clipped to the larger. So a face or a capsule
     /// lying flat on another body gives the middle of the patch they share, and the response turns neither body when the hit is square.
     /// </summary>
+    internal static Vector3 ContactPoint(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal) =>
+        a.Kind == PrimitiveKind.Hull || b.Kind == PrimitiveKind.Hull ? HullContactPoint(a, b, normal) : SimpleContactPoint(a, b, normal);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static Vector3 ContactPoint(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal)
+    private static Vector3 SimpleContactPoint(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal) =>
+        ContactPoint(a, b, normal, stackalloc Vector3[4], stackalloc Vector3[4]);
+
+    /// <summary>With room for the faces of a hull, which only a pair with one pays for.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Vector3 HullContactPoint(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal) =>
+        ContactPoint(a, b, normal, stackalloc Vector3[HullData.MaxPoints], stackalloc Vector3[HullData.MaxPoints]);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector3 ContactPoint(in WorldPrimitive a, in WorldPrimitive b, Vector3 normal, Span<Vector3> featureA, Span<Vector3> featureB)
     {
-        Span<Vector3> featureA = stackalloc Vector3[4], featureB = stackalloc Vector3[4];
         int countA = Feature(a, normal, featureA), countB = Feature(b, -normal, featureB);
         Vector3 point = Meeting(featureA[..countA], featureB[..countB]);
         float middle = (Vector3.Dot(featureA[0], normal) + Vector3.Dot(featureB[0], normal)) * 0.5f;
@@ -599,10 +672,11 @@ internal static class PrimitiveMath
 
     /// <summary>
     /// The points of <paramref name="primitive"/>'s surface that reach farthest along <paramref name="direction"/>: one point, the two ends of a capsule lying
-    /// square to it, or the corners of a box's edge or face, a face's in order around it.
+    /// square to it, or the corners of a box's or hull's edge or face, a face's in order around it.
     /// </summary>
     private static int Feature(in WorldPrimitive primitive, Vector3 direction, Span<Vector3> points)
     {
+        if (primitive.Kind == PrimitiveKind.Hull) return HullMath.Feature(primitive, direction, points);
         if (primitive.Kind == PrimitiveKind.Box) return SupportCorners(primitive, direction, points);
 
         Vector3 lifted = primitive.Centre + direction * primitive.Radius;
@@ -688,7 +762,9 @@ internal static class PrimitiveMath
     /// <summary>The middle of the part of face <paramref name="clipped"/> that lies over face <paramref name="face"/>, seen square to them.</summary>
     private static bool ClipFace(ReadOnlySpan<Vector3> clipped, ReadOnlySpan<Vector3> face, out Vector3 middle)
     {
-        Span<Vector3> polygon = stackalloc Vector3[16], next = stackalloc Vector3[16];
+        // Each edge of the face adds at most one corner to the part that remains; the rest is room for corners that rounding puts on both sides of an edge.
+        int room = 2 * (clipped.Length + face.Length);
+        Span<Vector3> polygon = stackalloc Vector3[room], next = stackalloc Vector3[room];
         clipped.CopyTo(polygon);
         int count = clipped.Length;
         Vector3 centre = Average(face);

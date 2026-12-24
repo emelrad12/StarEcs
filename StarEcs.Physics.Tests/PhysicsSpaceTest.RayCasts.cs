@@ -15,7 +15,7 @@ public partial class PhysicsSpaceTest
         [TestMethod]
         public void RayCast_EachPrimitiveKindWithAndWithoutRadius_ReturnsTheDistancePointAndNormalOfTheHit()
         {
-            foreach (string kind in new[] { "sphere", "capsule", "box" })
+            foreach (string kind in new[] { "sphere", "capsule", "box", "hull" })
             foreach (float radius in new[] { 0f, 0.5f })
             {
                 string what = $"{kind}, radius {radius}";
@@ -25,6 +25,7 @@ public partial class PhysicsSpaceTest
                 {
                     "sphere" => space.Shapes.Sphere(2),
                     "capsule" => space.Shapes.Capsule(Vector3.UnitZ, 3, 2),
+                    "hull" => space.Shapes.Hull(TestHulls.BoxCorners(new Vector3(2))),
                     _ => space.Shapes.Box(new Vector3(2)),
                 });
                 space.StepBodies<KindsWorld>(0.1);

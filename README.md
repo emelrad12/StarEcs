@@ -295,8 +295,8 @@ radians. Velocities are in world space, and angular velocity, inertia, drag and 
 
 ### Shapes
 
-A shape is a set of spheres, capsules and boxes placed in the body's frame, registered once with the space's registry. A body names its shape by id in
-`ShapeComponent`. Restitution and friction belong to the shape. Registration checks the definition and lists every problem in one exception.
+A shape is a set of spheres, capsules, boxes and convex hulls placed in the body's frame, registered once with the space's registry. A body names its shape
+by id in `ShapeComponent`. Restitution and friction belong to the shape. Registration checks the definition and lists every problem in one exception.
 
 ```csharp
 var space = new PhysicsSpace();
@@ -304,6 +304,13 @@ int hull = space.Shapes.Register(new ShapeDefinition(
     new[] { Primitive.Capsule(new Vector3(0, 0, -40), new Vector3(0, 0, 40), 12), Primitive.Box(new Vector3(0, 15, 0), Quaternion.Identity, new Vector3(10, 4, 20)) },
     Restitution: 0.2f, Friction: 0.5f));
 ```
+
+`Primitive.Hull` takes 4 to 64 points and is the smallest convex solid around them. Points inside it or in the middle of its faces change nothing. Points
+that all lie in one plane are refused. Registration works out the solid's faces and edges once, so list each hull once and share the shape between bodies.
+
+A shape with a hollow, such as a carrier with a hangar, is made of several hulls, because one hull closes over every hollow it spans. Shapes may have
+hundreds of pieces: one with more than 8 gets a tree of them at registration, so a body near it is tested only against the pieces it passes. A contact does
+not say which piece was hit.
 
 ### A tick
 
@@ -363,7 +370,9 @@ runs while each is valid.
   one, by at most one tick's travel, and is pushed out the next tick.
 - **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with
   little restitution stops at the contact for the rest of the tick. It never sinks in.
-- **One contact point per pair a tick**, at the middle of the touching patch.
+- **One contact point per pair a tick**, at the middle of the touching patch. A body lies still when one piece of it is pressed onto one flat face. Where
+  several pieces touch, the contact moves from one patch to another between ticks and the body rocks, mostly by a few degrees. One pushed down hard for
+  minutes without friction can tip over.
 - **No joints, no sleeping, no continuous rotation.** Every body is stepped every tick.
 - **Touching tolerance.** Surfaces count as touching within 1 cm, or 0.1% of the smaller shape for large ones.
 

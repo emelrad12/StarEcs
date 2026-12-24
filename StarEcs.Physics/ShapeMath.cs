@@ -7,6 +7,12 @@ namespace StarEcs.Physics;
 internal static class ShapeMath
 {
     /// <summary>
+    /// The most primitives a shape has before registration builds a tree of them. A search of a shape with a tree visits only the pieces near the other shape; for
+    /// fewer pieces, testing each one's bounding sphere is as fast.
+    /// </summary>
+    internal const int MaxPiecesWithoutTree = 8;
+
+    /// <summary>
     /// Whether shape B, whose body origin starts at <paramref name="offsetB"/> from A's and moves by <paramref name="motion"/> over the tick while A rests,
     /// touches shape A, and where, in the frame of A's origin. Shapes that overlap at the start give their deepest overlap at time zero; otherwise the
     /// primitive pair that touches first gives the hit.
@@ -14,6 +20,8 @@ internal static class ShapeMath
     internal static bool SweepShapes(ShapeTable table, in ShapeData shapeA, Quaternion rotationA, in ShapeData shapeB, Quaternion rotationB, Vector3 offsetB, Vector3 motion,
         out SweepHit hit)
     {
+        if (shapeA.Pieces is not null || shapeB.Pieces is not null) return SweepPieces(table, shapeA, rotationA, shapeB, rotationB, offsetB, motion, out hit);
+
         hit = default;
         bool found = false;
         float latest = 1;
@@ -37,6 +45,124 @@ internal static class ShapeMath
         return found;
     }
 
+    /// <summary>As <see cref="SweepShapes"/>, for shapes of which at least one has a tree of its pieces. It gives the same hit as testing every pair does.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool SweepPieces(ShapeTable table, in ShapeData shapeA, Quaternion rotationA, in ShapeData shapeB, Quaternion rotationB, Vector3 offsetB, Vector3 motion, out SweepHit hit)
+    {
+        // The pieces of the shape with fewer look for those of the other near them.
+        bool isOuterA = shapeB.Pieces is not null && shapeB.Count >= shapeA.Count;
+        var search = new PieceSearch
+        {
+            Pieces = table.Primitives, FirstA = shapeA.First, FirstB = shapeB.First, CountB = shapeB.Count, RotationA = rotationA, RotationB = rotationB, OffsetB = offsetB, Motion = motion, Latest = 1,
+            IsOuterA = isOuterA, InnerTree = (isOuterA ? shapeB : shapeA).Pieces!, InnerFrame = isOuterA ? BodyFrame.Of(rotationB, offsetB) : BodyFrame.Of(rotationA, Vector3.Zero),
+            Slack = 0.011f + 1e-6f * (offsetB.Length() + shapeA.BoundRadius + shapeB.BoundRadius + motion.Length()),
+        };
+
+        BoxTree? outerTree = (isOuterA ? shapeA : shapeB).Pieces;
+        if (outerTree is null)
+        {
+            int count = isOuterA ? shapeA.Count : shapeB.Count;
+            for (int piece = 0; piece < count; piece++) search.FindFor(piece);
+        }
+        else
+        {
+            // First only those of its pieces near the other shape as a whole.
+            BodyFrame outer = isOuterA ? BodyFrame.Of(rotationA, Vector3.Zero) : BodyFrame.Of(rotationB, offsetB);
+            (Vector3 low, Vector3 high) = search.InnerTree.Bounds;
+            Vector3 half = (high - low) * 0.5f, centre = search.InnerFrame.Origin + search.InnerFrame.FromLocal((low + high) * 0.5f);
+            Vector3 extents = new(Reach(search.InnerFrame, half, outer.X), Reach(search.InnerFrame, half, outer.Y), Reach(search.InnerFrame, half, outer.Z));
+            var visitor = new OuterVisitor(ref search);
+            Query(outerTree, outer.ToLocal(centre - outer.Origin), extents + new Vector3(search.Slack * 2), outer.ToLocal(isOuterA ? motion : -motion), ref visitor);
+        }
+
+        hit = search.Hit;
+        return search.Found;
+    }
+
+    /// <summary>Visits the pieces in a tree that a box of half size <paramref name="extents"/>, moving from <paramref name="centre"/> by <paramref name="motion"/>, passes near.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Query<TVisitor>(BoxTree tree, Vector3 centre, Vector3 extents, Vector3 motion, ref TVisitor visitor) where TVisitor : struct, IBoxVisitor, allows ref struct
+    {
+        Vector3 end = centre + motion, low = Vector3.Min(centre, end) - extents, high = Vector3.Max(centre, end) + extents;
+        tree.QueryBox(low.X, low.Y, low.Z, high.X, high.Y, high.Z, ref visitor);
+    }
+
+    private static float Reach(in BodyFrame frame, Vector3 half, Vector3 axis) =>
+        MathF.Abs(Vector3.Dot(frame.X, axis)) * half.X + MathF.Abs(Vector3.Dot(frame.Y, axis)) * half.Y + MathF.Abs(Vector3.Dot(frame.Z, axis)) * half.Z;
+
+    /// <summary>Where a body's axes and origin are in the frame of a test.</summary>
+    private readonly record struct BodyFrame(Vector3 X, Vector3 Y, Vector3 Z, Vector3 Origin)
+    {
+        public static BodyFrame Of(Quaternion rotation, Vector3 origin) =>
+            new(Vector3.Transform(Vector3.UnitX, rotation), Vector3.Transform(Vector3.UnitY, rotation), Vector3.Transform(Vector3.UnitZ, rotation), origin);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector3 ToLocal(Vector3 vector) => new(Vector3.Dot(vector, X), Vector3.Dot(vector, Y), Vector3.Dot(vector, Z));
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public Vector3 FromLocal(Vector3 local) => X * local.X + Y * local.Y + Z * local.Z;
+    }
+
+    /// <summary>
+    /// The search for the first contact between two shapes of many pieces: each piece of the outer shape looks through the tree of the inner one's. Equal hits
+    /// go to the pair that comes first, so the outcome does not depend on the order in which the trees give the pieces.
+    /// </summary>
+    private struct PieceSearch
+    {
+        public PrimitiveData[] Pieces;
+        public int FirstA, FirstB, CountB;
+        public Quaternion RotationA, RotationB;
+        public Vector3 OffsetB, Motion;
+        public BoxTree InnerTree;
+        public BodyFrame InnerFrame;
+        public bool IsOuterA;
+
+        /// <summary>How far apart two boxes may be while their pieces still count as touching, apart from the part that grows with the piece's size.</summary>
+        public float Slack;
+
+        public bool Found;
+        public SweepHit Hit;
+        public float Latest;
+        private int _pair;
+
+        /// <summary>Tests one piece of the outer shape against the pieces of the inner one it passes near.</summary>
+        public void FindFor(int outerPiece)
+        {
+            WorldPrimitive outer = IsOuterA ? WorldPrimitive.Place(Pieces[FirstA + outerPiece], Vector3.Zero, RotationA) : WorldPrimitive.Place(Pieces[FirstB + outerPiece], OffsetB, RotationB);
+            Vector3 extents = outer.Extents(InnerFrame.X, InnerFrame.Y, InnerFrame.Z) + new Vector3(Slack + 0.0011f * outer.BoundRadius);
+            var visitor = new InnerVisitor(ref this, ref outer, outerPiece);
+            Query(InnerTree, InnerFrame.ToLocal(outer.Centre - InnerFrame.Origin), extents, InnerFrame.ToLocal(IsOuterA ? -Motion : Motion) * Latest, ref visitor);
+        }
+
+        public void Test(in WorldPrimitive outer, int outerPiece, int innerPiece)
+        {
+            ref readonly PrimitiveData data = ref Pieces[(IsOuterA ? FirstB : FirstA) + innerPiece];
+            WorldPrimitive inner = IsOuterA ? WorldPrimitive.Place(data, OffsetB, RotationB) : WorldPrimitive.Place(data, Vector3.Zero, RotationA);
+            Vector3 between = IsOuterA ? inner.Centre - outer.Centre : outer.Centre - inner.Centre;
+            if (!MayTouch(between, Motion, Latest, outer.BoundRadius + inner.BoundRadius)) return;
+            if (!(IsOuterA ? PrimitiveMath.Sweep(outer, inner, Motion, Latest, out SweepHit candidate) : PrimitiveMath.Sweep(inner, outer, Motion, Latest, out candidate))) return;
+
+            int pair = IsOuterA ? outerPiece * CountB + innerPiece : innerPiece * CountB + outerPiece;
+            if (Found && !HitOrder.IsBetter(candidate, pair, Hit, _pair)) return;
+            (Found, Hit, Latest, _pair) = (true, candidate, candidate.Time, pair);
+        }
+    }
+
+    private readonly ref struct OuterVisitor(ref PieceSearch search) : IBoxVisitor
+    {
+        private readonly ref PieceSearch _search = ref search;
+
+        public void Visit(int item) => _search.FindFor(item);
+    }
+
+    private readonly ref struct InnerVisitor(ref PieceSearch search, ref WorldPrimitive outer, int outerPiece) : IBoxVisitor
+    {
+        private readonly ref PieceSearch _search = ref search;
+        private readonly ref WorldPrimitive _outer = ref outer;
+
+        public void Visit(int item) => _search.Test(_outer, outerPiece, item);
+    }
+
     /// <summary>
     /// Whether a ball of <paramref name="radius"/> that rests at the frame's origin is touched by a shape whose body origin starts at
     /// <paramref name="offset"/> and moves by <paramref name="motion"/>, no later than <paramref name="latest"/>. A ray or a particle moving along a path is
@@ -44,6 +170,18 @@ internal static class ShapeMath
     /// </summary>
     internal static bool SweepBall(ShapeTable table, float radius, in ShapeData shape, Quaternion rotation, Vector3 offset, Vector3 motion, float latest, out SweepHit hit)
     {
+        if (shape.Pieces is { } tree)
+        {
+            // In the body's frame, where the pieces rest and the ball moves the other way.
+            BodyFrame frame = BodyFrame.Of(rotation, offset);
+            Vector3 start = frame.ToLocal(-offset), path = frame.ToLocal(-motion);
+            float slack = 0.011f + 0.0011f * radius + 1e-6f * (offset.Length() + shape.BoundRadius + motion.Length());
+            var visitor = new BallVisitor(table.PrimitivesOf(shape), WorldPrimitive.Ball(Vector3.Zero, radius), rotation, offset, motion, latest);
+            tree.QueryRay(start.X, start.Y, start.Z, path.X, path.Y, path.Z, radius + slack, latest, ref visitor);
+            hit = visitor.Hit;
+            return visitor.Found;
+        }
+
         hit = default;
         bool found = false;
         WorldPrimitive ball = WorldPrimitive.Ball(Vector3.Zero, radius);
@@ -61,9 +199,41 @@ internal static class ShapeMath
         return found;
     }
 
-    /// <summary>The distance from the frame's origin to the surface of a shape whose body origin is at <paramref name="offset"/>; zero inside it.</summary>
-    internal static float DistanceToOrigin(ShapeTable table, in ShapeData shape, Quaternion rotation, Vector3 offset)
+    /// <summary>Sweeps a ball against the pieces a tree finds along its path; equal hits go to the piece that comes first.</summary>
+    private ref struct BallVisitor(ReadOnlySpan<PrimitiveData> pieces, WorldPrimitive ball, Quaternion rotation, Vector3 offset, Vector3 motion, float latest) : IRayVisitor
     {
+        private readonly ReadOnlySpan<PrimitiveData> _pieces = pieces;
+        private float _latest = latest;
+        private int _piece;
+
+        public bool Found;
+        public SweepHit Hit;
+
+        public double Visit(int item, double latest)
+        {
+            WorldPrimitive piece = WorldPrimitive.Place(_pieces[item], offset, rotation);
+            if (!PrimitiveMath.Sweep(ball, piece, motion, _latest, out SweepHit candidate)) return latest;
+            if (Found && !HitOrder.IsBetter(candidate, item, Hit, _piece)) return latest;
+            (Found, Hit, _latest, _piece) = (true, candidate, candidate.Time, item);
+            return candidate.Time;
+        }
+    }
+
+    /// <summary>
+    /// The distance from the frame's origin to the surface of a shape whose body origin is at <paramref name="offset"/>; zero inside it. A distance greater than
+    /// <paramref name="within"/> may come back as any greater one.
+    /// </summary>
+    internal static float DistanceToOrigin(ShapeTable table, in ShapeData shape, Quaternion rotation, Vector3 offset, float within = float.PositiveInfinity)
+    {
+        if (shape.Pieces is { } tree && float.IsFinite(within))
+        {
+            Vector3 origin = BodyFrame.Of(rotation, offset).ToLocal(-offset);
+            double reach = within * 1.000001 + 1e-6 * (offset.Length() + shape.BoundRadius);
+            var visitor = new DistanceVisitor(table.PrimitivesOf(shape), rotation, offset);
+            tree.QueryBox(origin.X - reach, origin.Y - reach, origin.Z - reach, origin.X + reach, origin.Y + reach, origin.Z + reach, ref visitor);
+            return visitor.Nearest;
+        }
+
         float nearest = float.PositiveInfinity;
         foreach (ref readonly PrimitiveData data in table.PrimitivesOf(shape))
         {
@@ -72,6 +242,15 @@ internal static class ShapeMath
         }
 
         return nearest;
+    }
+
+    private ref struct DistanceVisitor(ReadOnlySpan<PrimitiveData> pieces, Quaternion rotation, Vector3 offset) : IBoxVisitor
+    {
+        private readonly ReadOnlySpan<PrimitiveData> _pieces = pieces;
+
+        public float Nearest = float.PositiveInfinity;
+
+        public void Visit(int item) => Nearest = MathF.Min(Nearest, PrimitiveMath.DistanceToPoint(Vector3.Zero, WorldPrimitive.Place(_pieces[item], offset, rotation)));
     }
 
     /// <summary>

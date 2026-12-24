@@ -105,8 +105,8 @@ public partial class PhysicsSpaceTest
         [TestMethod]
         public void StepBodies_FlatSideHittingAFaceSquare_TurnsNeitherBodyOnItsOwnAxis()
         {
-            foreach (string targetKind in new[] { "box", "capsule" })
-            foreach (string moverKind in new[] { "box", "capsule" })
+            foreach (string targetKind in new[] { "box", "capsule", "hull" })
+            foreach (string moverKind in new[] { "box", "capsule", "hull" })
             foreach (float offset in new[] { 0f, 1.5f })
             {
                 string what = $"{moverKind} square onto {targetKind}, {offset} m off centre";

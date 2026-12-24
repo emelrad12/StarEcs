@@ -402,8 +402,9 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Tests each rigid body of the range against the bodies whose bounds overlap its own. Two rigid bodies are tested from the one with the
-    /// lower index, and an immovable body only from the rigid one.
+    /// Tests each rigid body of the range against the bodies whose bounds overlap its own. Two rigid bodies are tested from the one with the smaller shape, or
+    /// the lower index when they are the same size, so hundreds of craft inside one carrier are shared out among the workers. An immovable body is tested
+    /// only from the rigid one.
     /// </summary>
     private void FindPairs(int start, int end)
     {
@@ -415,17 +416,27 @@ public sealed class PhysicsSpace
         }
     }
 
-    private readonly struct PairVisitor(PhysicsSpace space, int first) : IBoxVisitor
+    private readonly struct PairVisitor(PhysicsSpace space, int searching) : IBoxVisitor
     {
-        public void Visit(int second)
+        public void Visit(int found)
         {
+            if (found == searching) return;
             BodyEntry[] bodies = space.Bodies;
+            ShapeTable table = space.Table;
+            (int first, int second) = (searching, found);
+            if (bodies[found].IsRigid)
+            {
+                float size = table.Shapes[bodies[searching].Shape].BoundRadius, foundSize = table.Shapes[bodies[found].Shape].BoundRadius;
+                if (foundSize < size || (foundSize == size && found < searching)) return;
+
+                // Whichever body searches, the one with the lower index comes first in the contact.
+                if (found < searching) (first, second) = (found, searching);
+            }
+
             ref readonly BodyEntry a = ref bodies[first];
             ref readonly BodyEntry b = ref bodies[second];
-            if (second == first || (b.IsRigid && second < first)) return;
             if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return;
 
-            ShapeTable table = space.Table;
             var offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ));
             Vector3 motion = b.Path - a.Path;
             if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
@@ -826,7 +837,7 @@ internal ref struct BodyRange(PhysicsSpace space, RangeQuery query, Span<RangeHi
         ShapeTable table = space.Table;
         ref readonly ShapeData shape = ref table.Shapes[body.Shape];
         float distance = Math.Max(Math.Abs(dx), Math.Max(Math.Abs(dy), Math.Abs(dz))) <= float.MaxValue
-            ? ShapeMath.DistanceToOrigin(table, shape, body.EndRotation, new Vector3((float)dx, (float)dy, (float)dz))
+            ? ShapeMath.DistanceToOrigin(table, shape, body.EndRotation, new Vector3((float)dx, (float)dy, (float)dz), query.Radius)
             : (float)Math.Max(Math.Sqrt(dx * dx + dy * dy + dz * dz) - shape.BoundRadius, 0);
         if (!(distance <= query.Radius) || !body.Entity.IsAlive) return;
         if (Count < _hits.Length) _hits[Count] = new RangeHit { Entity = body.Entity, Distance = distance };

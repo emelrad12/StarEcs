@@ -14,23 +14,28 @@ public enum PrimitiveKind : byte
 
     /// <summary>An oriented box.</summary>
     Box,
+
+    /// <summary>The smallest convex solid around a set of points.</summary>
+    Hull,
 }
 
 /// <summary>
-/// One sphere, capsule or oriented box in a body's local frame. Build it with <see cref="Sphere"/>, <see cref="Capsule(Vector3, Quaternion, float, float)"/> or
-/// <see cref="Box"/>, which leave the fields a kind does not use at zero. A capsule is a segment of <see cref="HalfLength"/> each way along its local Y axis,
-/// with <see cref="Radius"/> around it.
+/// One sphere, capsule, oriented box or convex hull in a body's local frame. Build it with <see cref="Sphere"/>,
+/// <see cref="Capsule(Vector3, Quaternion, float, float)"/>, <see cref="Box"/> or <see cref="Hull"/>, which leave the fields a kind does not use at zero. A
+/// capsule is a segment of <see cref="HalfLength"/> each way along its local Y axis, with <see cref="Radius"/> around it. A hull is given by
+/// <see cref="Points"/> alone, which lie in the body's frame.
 /// </summary>
-public readonly record struct Primitive(PrimitiveKind Kind, Vector3 Centre, Quaternion Rotation, float Radius, float HalfLength, Vector3 HalfExtents)
+public readonly record struct Primitive(PrimitiveKind Kind, Vector3 Centre, Quaternion Rotation, float Radius, float HalfLength, Vector3 HalfExtents, ReadOnlyMemory<Vector3> Points)
 {
     /// <summary>A sphere of <paramref name="radius"/> around <paramref name="centre"/>.</summary>
-    public static Primitive Sphere(Vector3 centre, float radius) => new(PrimitiveKind.Sphere, centre, Quaternion.Identity, radius, 0, Vector3.Zero);
+    public static Primitive Sphere(Vector3 centre, float radius) => new(PrimitiveKind.Sphere, centre, Quaternion.Identity, radius, 0, Vector3.Zero, default);
 
     /// <summary>
     /// A capsule around <paramref name="centre"/> whose segment runs <paramref name="halfLength"/> each way along its local Y axis, turned by
     /// <paramref name="rotation"/>, with <paramref name="radius"/> around it.
     /// </summary>
-    public static Primitive Capsule(Vector3 centre, Quaternion rotation, float halfLength, float radius) => new(PrimitiveKind.Capsule, centre, rotation, radius, halfLength, Vector3.Zero);
+    public static Primitive Capsule(Vector3 centre, Quaternion rotation, float halfLength, float radius) =>
+        new(PrimitiveKind.Capsule, centre, rotation, radius, halfLength, Vector3.Zero, default);
 
     /// <summary>A capsule around the segment from <paramref name="from"/> to <paramref name="to"/>, which must differ.</summary>
     public static Primitive Capsule(Vector3 from, Vector3 to, float radius)
@@ -38,11 +43,17 @@ public readonly record struct Primitive(PrimitiveKind Kind, Vector3 Centre, Quat
         Vector3 axis = to - from;
         float length = axis.Length();
         Quaternion rotation = length > 0 ? RotationBetween(Vector3.UnitY, axis / length) : Quaternion.Identity;
-        return new(PrimitiveKind.Capsule, (from + to) * 0.5f, rotation, radius, length * 0.5f, Vector3.Zero);
+        return new(PrimitiveKind.Capsule, (from + to) * 0.5f, rotation, radius, length * 0.5f, Vector3.Zero, default);
     }
 
     /// <summary>A box around <paramref name="centre"/> reaching <paramref name="halfExtents"/> each way along its local axes, turned by <paramref name="rotation"/>.</summary>
-    public static Primitive Box(Vector3 centre, Quaternion rotation, Vector3 halfExtents) => new(PrimitiveKind.Box, centre, rotation, 0, 0, halfExtents);
+    public static Primitive Box(Vector3 centre, Quaternion rotation, Vector3 halfExtents) => new(PrimitiveKind.Box, centre, rotation, 0, 0, halfExtents, default);
+
+    /// <summary>
+    /// The smallest convex solid around <paramref name="points"/>, 4 to 64 of them in the body's frame that do not all lie in one plane. Points inside the solid
+    /// change nothing. A concave body is a shape of several hulls.
+    /// </summary>
+    public static Primitive Hull(ReadOnlyMemory<Vector3> points) => new(PrimitiveKind.Hull, Vector3.Zero, Quaternion.Identity, 0, 0, Vector3.Zero, points);
 
     /// <summary>The shortest rotation that turns unit vector <paramref name="from"/> onto unit vector <paramref name="to"/>.</summary>
     private static Quaternion RotationBetween(Vector3 from, Vector3 to)
@@ -71,19 +82,27 @@ internal struct PrimitiveData
     public PrimitiveKind Kind;
     public Vector3 Centre;
 
-    /// <summary>The primitive's local axes in the body frame. A capsule's segment runs along <see cref="AxisY"/>.</summary>
+    /// <summary>The primitive's local axes in the body frame. A capsule's segment runs along <see cref="AxisY"/>, and a hull's axes are the body's.</summary>
     public Vector3 AxisX, AxisY, AxisZ;
 
     public float Radius;
     public float HalfLength;
+
+    /// <summary>Half the size of a box, or of a hull's bounding box, along the axes.</summary>
     public Vector3 HalfExtents;
 
     /// <summary>The radius of the sphere around <see cref="Centre"/> that holds the primitive.</summary>
     public float BoundRadius;
+
+    /// <summary>The corners, faces and edges of a hull or a box, around <see cref="Centre"/> along the axes; null for the round kinds.</summary>
+    public HullData? Hull;
 }
 
-/// <summary>A registered shape: where its primitives are in the registry's table, its surface values, and the sphere around the body origin that holds it.</summary>
-internal readonly record struct ShapeData(int First, int Count, float Restitution, float Friction, float BoundRadius);
+/// <summary>
+/// A registered shape: where its primitives are in the registry's table, its surface values, the sphere around the body origin that holds it, and for a shape of
+/// more than <see cref="ShapeMath.MaxPiecesWithoutTree"/> primitives a tree of their bounding boxes in the body's frame.
+/// </summary>
+internal readonly record struct ShapeData(int First, int Count, float Restitution, float Friction, float BoundRadius, BoxTree? Pieces);
 
 /// <summary>The registry's contents at one moment. Registration publishes a new table, so a table a step holds never changes.</summary>
 internal sealed class ShapeTable(ShapeData[] shapes, PrimitiveData[] primitives, int shapeCount)
@@ -110,6 +129,7 @@ internal sealed class ShapeTable(ShapeData[] shapes, PrimitiveData[] primitives,
 public sealed class ShapeRegistry
 {
     private ShapeTable _table = ShapeTable.Empty;
+    private readonly BoxTreeScratch _scratch = new();
 
     internal ShapeTable Table => Volatile.Read(ref _table);
 
@@ -119,13 +139,14 @@ public sealed class ShapeRegistry
     /// <summary>
     /// Registers <paramref name="definition"/> and returns its id, which is 1 for the first shape. Throws <see cref="ArgumentException"/> listing every problem
     /// when the definition has no primitives, a non-finite number, a size that is not greater than zero, a rotation that is not a unit quaternion, a
-    /// restitution outside 0 to 1, or a negative friction.
+    /// restitution outside 0 to 1, a negative friction, or a hull with fewer than 4 or more than 64 points or whose points all lie in one plane.
     /// </summary>
     public int Register(ShapeDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
         ReadOnlySpan<Primitive> primitives = definition.Primitives.Span;
-        List<string> problems = Validate(definition, primitives);
+        var hulls = new HullData?[primitives.Length];
+        List<string> problems = Validate(definition, primitives, hulls);
         if (problems.Count > 0) throw new ArgumentException($"The shape definition is invalid: {string.Join("; ", problems)}.", nameof(definition));
 
         ShapeTable table = Table;
@@ -134,19 +155,40 @@ public sealed class ShapeRegistry
         float boundRadius = 0;
         for (int index = 0; index < primitives.Length; index++)
         {
-            PrimitiveData data = Convert(primitives[index]);
+            PrimitiveData data = Convert(primitives[index], hulls[index]);
             allPrimitives[table.Primitives.Length + index] = data;
             boundRadius = MathF.Max(boundRadius, data.Centre.Length() + data.BoundRadius);
         }
 
         var shapes = new ShapeData[table.ShapeCount + 1];
         Array.Copy(table.Shapes, shapes, table.ShapeCount);
-        shapes[table.ShapeCount] = new ShapeData(table.Primitives.Length, primitives.Length, definition.Restitution, definition.Friction, boundRadius);
+        shapes[table.ShapeCount] = new ShapeData(table.Primitives.Length, primitives.Length, definition.Restitution, definition.Friction, boundRadius,
+            BuildTree(allPrimitives.AsSpan(table.Primitives.Length)));
         Volatile.Write(ref _table, new ShapeTable(shapes, allPrimitives, table.ShapeCount + 1));
         return table.ShapeCount;
     }
 
-    private static List<string> Validate(ShapeDefinition definition, ReadOnlySpan<Primitive> primitives)
+    /// <summary>The tree of a shape's pieces, in the body's frame, or null when it has few enough to test each.</summary>
+    private BoxTree? BuildTree(ReadOnlySpan<PrimitiveData> pieces)
+    {
+        int count = pieces.Length;
+        if (count <= ShapeMath.MaxPiecesWithoutTree) return null;
+        double[] minX = new double[count], minY = new double[count], minZ = new double[count], maxX = new double[count], maxY = new double[count], maxZ = new double[count];
+        for (int index = 0; index < count; index++)
+        {
+            WorldPrimitive piece = WorldPrimitive.Place(pieces[index], Vector3.Zero, Quaternion.Identity);
+            Vector3 low = piece.Centre - piece.Extents(Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ), high = piece.Centre * 2 - low;
+            (minX[index], minY[index], minZ[index]) = (low.X, low.Y, low.Z);
+            (maxX[index], maxY[index], maxZ[index]) = (high.X, high.Y, high.Z);
+        }
+
+        var tree = new BoxTree(_scratch);
+        tree.Build(count, minX, minY, minZ, maxX, maxY, maxZ);
+        return tree;
+    }
+
+    /// <summary>Lists every problem of the definition, and works out <paramref name="hulls"/>, one for each valid hull or box.</summary>
+    private static List<string> Validate(ShapeDefinition definition, ReadOnlySpan<Primitive> primitives, HullData?[] hulls)
     {
         var problems = new List<string>();
         if (primitives.IsEmpty) problems.Add("it has no primitives");
@@ -165,6 +207,7 @@ public sealed class ShapeRegistry
                 PrimitiveKind.Capsule => CheckSize(problems, name, "radius", primitive.Radius) & CheckSize(problems, name, "half length", primitive.HalfLength),
                 PrimitiveKind.Box => CheckSize(problems, name, "half extent X", primitive.HalfExtents.X) & CheckSize(problems, name, "half extent Y", primitive.HalfExtents.Y)
                     & CheckSize(problems, name, "half extent Z", primitive.HalfExtents.Z),
+                PrimitiveKind.Hull => CheckPoints(problems, name, primitive.Points.Span),
                 _ => false,
             };
 
@@ -180,6 +223,14 @@ public sealed class ShapeRegistry
                 case PrimitiveKind.Box:
                     CheckRotation(problems, name, primitive.Rotation);
                     boundRadius = primitive.HalfExtents.Length();
+                    if (sizesValid) hulls[index] = HullData.Box(primitive.HalfExtents);
+                    break;
+                case PrimitiveKind.Hull:
+                    if (!sizesValid) break;
+                    boundRadius = Farthest(primitive.Points.Span);
+                    if (!float.IsFinite(boundRadius)) break;
+                    hulls[index] = HullData.Around(primitive.Points.Span);
+                    if (hulls[index] is null) problems.Add(Invariant($"{name} is flat: its points all lie in one plane"));
                     break;
                 default:
                     problems.Add(Invariant($"{name} has the unknown kind {primitive.Kind}"));
@@ -202,13 +253,41 @@ public sealed class ShapeRegistry
         return false;
     }
 
+    private static bool CheckPoints(List<string> problems, string name, ReadOnlySpan<Vector3> points)
+    {
+        int before = problems.Count;
+        if (points.Length is < HullData.MinPoints or > HullData.MaxPoints)
+            problems.Add(Invariant($"{name} has {points.Length} points, not {HullData.MinPoints} to {HullData.MaxPoints}"));
+        for (int point = 0; point < points.Length; point++)
+            if (!PhysicsValidation.IsFinite(points[point]))
+                problems.Add(Invariant($"{name} has a point {point} that is not finite"));
+        return problems.Count == before;
+    }
+
+    /// <summary>How far the farthest of <paramref name="points"/> is from the origin, or infinity when the square of that distance is beyond a float.</summary>
+    private static float Farthest(ReadOnlySpan<Vector3> points)
+    {
+        float farthest = 0;
+        foreach (Vector3 point in points) farthest = MathF.Max(farthest, point.Length());
+        return farthest;
+    }
+
     private static void CheckRotation(List<string> problems, string name, Quaternion rotation)
     {
         if (!PhysicsValidation.IsUnitQuaternion(rotation)) problems.Add(Invariant($"{name} has a rotation that is not a unit quaternion"));
     }
 
-    private static PrimitiveData Convert(in Primitive primitive)
+    private static PrimitiveData Convert(in Primitive primitive, HullData? hull)
     {
+        if (primitive.Kind == PrimitiveKind.Hull)
+        {
+            return new PrimitiveData
+            {
+                Kind = PrimitiveKind.Hull, Centre = hull!.Centre, AxisX = Vector3.UnitX, AxisY = Vector3.UnitY, AxisZ = Vector3.UnitZ, HalfExtents = hull.HalfExtents,
+                BoundRadius = hull.BoundRadius, Hull = hull,
+            };
+        }
+
         Quaternion rotation = primitive.Kind == PrimitiveKind.Sphere ? Quaternion.Identity : primitive.Rotation;
         return new PrimitiveData
         {
@@ -226,6 +305,7 @@ public sealed class ShapeRegistry
                 PrimitiveKind.Capsule => primitive.HalfLength + primitive.Radius,
                 _ => primitive.HalfExtents.Length(),
             },
+            Hull = hull,
         };
     }
 }

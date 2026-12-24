@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace StarEcs.Physics.Tests;
 
@@ -96,8 +97,14 @@ internal static class DoubleGeometry
         Vector3D Turn(Vector3 vector) => Rotate(rotation, Of(vector));
         Vector3D centre = Turn(primitive.Centre);
         var position = new Vector3D(body.StartX + body.Path.X + centre.X, body.StartY + body.Path.Y + centre.Y, body.StartZ + body.Path.Z + centre.Z);
-        return new Solid(primitive.Kind, position, Turn(primitive.AxisX), Turn(primitive.AxisY), Turn(primitive.AxisZ), primitive.Radius, primitive.HalfLength, Of(primitive.HalfExtents));
+        return new Solid(primitive.Kind, position, Turn(primitive.AxisX), Turn(primitive.AxisY), Turn(primitive.AxisZ), primitive.Radius, primitive.HalfLength, Of(primitive.HalfExtents),
+            primitive.Kind == PrimitiveKind.Hull ? Hulls.GetValue(primitive.Hull!, Reference) : null);
     }
+
+    /// <summary>The reference solid of each registered hull, around the hull's centre.</summary>
+    private static readonly ConditionalWeakTable<HullData, ReferenceHull> Hulls = [];
+
+    private static ReferenceHull Reference(HullData hull) => new([.. Enumerable.Range(0, hull.CornerCount).Select(corner => Of(hull.Corner(corner)))]);
 
     private static Vector3D Rotate(Quaternion rotation, Vector3D vector)
     {
@@ -109,9 +116,10 @@ internal static class DoubleGeometry
         return new Vector3D(vector.X + w * twice.X + inner.X, vector.Y + w * twice.Y + inner.Y, vector.Z + w * twice.Z + inner.Z);
     }
 
-    private static Vector3D Cross(Vector3D a, Vector3D b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+    public static Vector3D Cross(Vector3D a, Vector3D b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
 
-    private readonly record struct Solid(PrimitiveKind Kind, Vector3D Centre, Vector3D AxisX, Vector3D AxisY, Vector3D AxisZ, double Radius, double HalfLength, Vector3D HalfExtents)
+    private readonly record struct Solid(PrimitiveKind Kind, Vector3D Centre, Vector3D AxisX, Vector3D AxisY, Vector3D AxisZ, double Radius, double HalfLength, Vector3D HalfExtents,
+        ReferenceHull? Hull)
     {
         public double Distance(Vector3D point)
         {
@@ -124,6 +132,8 @@ internal static class DoubleGeometry
                 case PrimitiveKind.Capsule:
                     double along = y - Math.Clamp(y, -HalfLength, HalfLength);
                     return Math.Sqrt(x * x + along * along + z * z) - Radius;
+                case PrimitiveKind.Hull:
+                    return Hull!.Distance(new Vector3D(x, y, z));
                 default:
                     double qx = Math.Abs(x) - HalfExtents.X, qy = Math.Abs(y) - HalfExtents.Y, qz = Math.Abs(z) - HalfExtents.Z;
                     double outside = Math.Sqrt(Math.Pow(Math.Max(qx, 0), 2) + Math.Pow(Math.Max(qy, 0), 2) + Math.Pow(Math.Max(qz, 0), 2));

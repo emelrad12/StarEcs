@@ -33,7 +33,7 @@ public partial class PhysicsSpaceTest
         {
             foreach (float speed in new[] { 5e4f, 1e6f, 3e6f })
             foreach (double seconds in new[] { 0.02, 0.2 })
-            foreach (string kind in new[] { "sphere", "capsule", "box", "compound" })
+            foreach (string kind in new[] { "sphere", "capsule", "box", "hull", "compound" })
             {
                 // The frame of the test is the particle's start, half a path from the body, so the stop tolerance grows with the path.
                 float halfPath = speed * (float)seconds / 2;
@@ -60,13 +60,14 @@ public partial class PhysicsSpaceTest
             "sphere" => space.Shapes.Sphere(5),
             "capsule" => space.Shapes.Capsule(Vector3.UnitZ, 3, 2),
             "box" => space.Shapes.Box(new Vector3(5)),
+            "hull" => space.Shapes.Hull(TestHulls.BoxCorners(new Vector3(5))),
             _ => space.Shapes.Register(new ShapeDefinition(new[] { Primitive.Sphere(Vector3.Zero, 2), Primitive.Box(new Vector3(0, 6, 0), Quaternion.Identity, Vector3.One) }, 0, 0)),
         };
 
         /// <summary>How far off the X axis, along Y, a particle crossing along X just touches the body's surface.</summary>
         private static float Edge(string kind) => kind switch
         {
-            "sphere" or "box" => 5,
+            "sphere" or "box" or "hull" => 5,
             "capsule" => 2,
             _ => 7,
         };

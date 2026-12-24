@@ -19,7 +19,7 @@ public partial class PhysicsSpaceTest
         public void RayCast_LongRayPassingJustInsideAndOutsideASmallBodyFarAlongIt_HitsOnlyInsideAndAtItsSurface()
         {
             foreach (double length in new[] { 6e9, 1e12 })
-            foreach (string kind in new[] { "sphere", "box", "capsule" })
+            foreach (string kind in new[] { "sphere", "box", "hull", "capsule" })
             foreach (bool inside in new[] { true, false })
             {
                 string what = $"{length} m, {kind}, {(inside ? "5 cm inside" : "5 cm outside")}";
@@ -39,7 +39,7 @@ public partial class PhysicsSpaceTest
         [TestMethod]
         public void StepParticles_FastParticlePassingJustInsideAndOutsideASmallBodyFarAlongItsPath_HitsOnlyInsideAndAtItsSurface()
         {
-            foreach (string kind in new[] { "sphere", "box", "capsule" })
+            foreach (string kind in new[] { "sphere", "box", "hull", "capsule" })
             foreach (bool inside in new[] { true, false })
             {
                 string what = $"{kind}, {(inside ? "5 cm inside" : "5 cm outside")}";
@@ -72,7 +72,7 @@ public partial class PhysicsSpaceTest
 
         /// <summary>
         /// A 20 m body <paramref name="along"/> metres along the line, square to it, whose surface the line passes 5 cm inside or outside: a sphere of radius
-        /// 10, a cube of half side 10 entered through a face, and a capsule of radius 5 lying across the line.
+        /// 10, a cube of half side 10 entered through a face, as a box or a hull, and a capsule of radius 5 lying across the line.
         /// </summary>
         private static void Place<TWorld>(PhysicsSpace space, string kind, bool inside, Vector3D origin, Vector3D direction, double along) where TWorld : struct, IWorld
         {
@@ -84,6 +84,7 @@ public partial class PhysicsSpaceTest
             {
                 "sphere" => (space.Shapes.Sphere(10), 10.0),
                 "box" => (space.Shapes.Box(new Vector3(10)), 10.0),
+                "hull" => (space.Shapes.Hull(TestHulls.BoxCorners(new Vector3(10))), 10.0),
                 _ => (space.Shapes.Capsule(Vector3.UnitZ, 5, 5), 5.0),
             };
             double offset = surface + (inside ? -0.05 : 0.05);

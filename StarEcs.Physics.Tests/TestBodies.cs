@@ -74,6 +74,10 @@ internal static class TestBodies
     internal static int Box(this ShapeRegistry shapes, Vector3 halfExtents, float restitution = 0, float friction = 0) =>
         shapes.Register(new ShapeDefinition(new[] { Primitive.Box(Vector3.Zero, Quaternion.Identity, halfExtents) }, restitution, friction));
 
+    /// <summary>Registers the hull of <paramref name="points"/>.</summary>
+    internal static int Hull(this ShapeRegistry shapes, Vector3[] points, float restitution = 0, float friction = 0) =>
+        shapes.Register(new ShapeDefinition(new[] { Primitive.Hull(points) }, restitution, friction));
+
     /// <summary>Every contact of the space's most recent step call, buffer after buffer.</summary>
     internal static List<Contact> All(this ContactList contacts)
     {

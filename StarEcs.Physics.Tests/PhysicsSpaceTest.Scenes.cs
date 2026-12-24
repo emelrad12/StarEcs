@@ -186,6 +186,8 @@ file sealed class DenseScene<TWorld> where TWorld : struct, IWorld
             space.Shapes.Capsule(Vector3.UnitY, 0.8f, 0.5f, restitution: 0.3f, friction: 0.5f),
             space.Shapes.Box(new Vector3(0.9f, 0.6f, 0.4f), restitution: 0.2f, friction: 0.6f),
             space.Shapes.Register(new ShapeDefinition(new[] { Primitive.Sphere(Vector3.Zero, 0.6f), Primitive.Box(new Vector3(0, 1, 0), Quaternion.Identity, new Vector3(0.3f)) }, 0.4f, 0.4f)),
+            space.Shapes.Hull(TestHulls.Prism(7, 0.7f, 0.5f), restitution: 0.3f, friction: 0.4f),
+            space.Shapes.Register(new ShapeDefinition(TestHulls.Tube(walls: 6, lengths: 2, inner: 0.7f, outer: 1, halfLength: 0.6f), 0.3f, 0.4f)),
         ];
         int rock = space.Shapes.Sphere(3);
 

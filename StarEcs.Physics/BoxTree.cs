@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
@@ -20,9 +21,10 @@ internal interface IRayVisitor
 /// <summary>
 /// A bounding volume hierarchy over axis-aligned boxes in doubles, four children to a node. The boxes are sorted along a space-filling
 /// curve, and the tree is implicit in that order: the items are level 0, and node <c>n</c> of each level above holds nodes <c>4n</c> to <c>4n + 3</c> of the
-/// level below. It is built from nothing each time and keeps its arrays, so building allocates only at a new peak.
+/// level below. It is built from nothing each time and keeps its arrays, so building allocates only at a new peak. What only building needs is in
+/// <paramref name="scratch"/>, which trees that are not built at the same time can share.
 /// </summary>
-internal sealed class BoxTree
+internal sealed class BoxTree(BoxTreeScratch scratch)
 {
     private const int MaxLevels = 16;
 
@@ -34,12 +36,24 @@ internal sealed class BoxTree
 
     private int[] _itemAt = [];
     private int[] _positionOf = [];
-    private int[] _scratch = [];
-    private ulong[] _keyHigh = [], _keyLow = [];
-    private readonly int[] _histogram = new int[1 << 16];
+
+    /// <summary>A tree with scratch space of its own.</summary>
+    internal BoxTree() : this(new BoxTreeScratch())
+    {
+    }
 
     /// <summary>The number of items in the tree.</summary>
     internal int Count { get; private set; }
+
+    /// <summary>The box around every item of a tree that has some.</summary>
+    internal (Vector3 Low, Vector3 High) Bounds
+    {
+        get
+        {
+            int root = _levelStart[_levels - 1];
+            return (new((float)_minX[root], (float)_minY[root], (float)_minZ[root]), new((float)_maxX[root], (float)_maxY[root], (float)_maxZ[root]));
+        }
+    }
 
     /// <summary>
     /// Builds the tree over <paramref name="count"/> boxes, item <c>i</c> having bounds <c>minX[i]</c> to <c>maxX[i]</c> and so on. Every bound must be finite.
@@ -250,10 +264,9 @@ internal sealed class BoxTree
             int capacity = Math.Max(count, _itemAt.Length * 2);
             _itemAt = new int[capacity];
             _positionOf = new int[capacity];
-            _scratch = new int[capacity];
-            _keyHigh = new ulong[capacity];
-            _keyLow = new ulong[capacity];
         }
+
+        scratch.Reserve(count);
     }
 
     /// <summary>Fills positions with boxes nothing reaches: a box query fails on their minimum and a ray query on entering them.</summary>
@@ -305,24 +318,25 @@ internal sealed class BoxTree
             highZ = Math.Max(highZ, z);
         }
 
+        ulong[] keyHigh = scratch.KeyHigh, keyLow = scratch.KeyLow;
         double scaleX = Scale(lowX, highX), scaleY = Scale(lowY, highY), scaleZ = Scale(lowZ, highZ);
         for (int item = 0; item < count; item++)
         {
             uint x = (uint)((minX[item] + maxX[item] - lowX) * scaleX), y = (uint)((minY[item] + maxY[item] - lowY) * scaleY), z = (uint)((minZ[item] + maxZ[item] - lowZ) * scaleZ);
-            _keyHigh[item] = Interleave(x >> 16, y >> 16, z >> 16);
-            _keyLow[item] = Interleave(x & 0xFFFF, y & 0xFFFF, z & 0xFFFF);
+            keyHigh[item] = Interleave(x >> 16, y >> 16, z >> 16);
+            keyLow[item] = Interleave(x & 0xFFFF, y & 0xFFFF, z & 0xFFFF);
             _itemAt[item] = item;
         }
 
-        int[] from = _itemAt, to = _scratch;
+        int[] from = _itemAt, to = scratch.Items;
         for (int pass = 0; pass < 6; pass++)
         {
-            ulong[] keys = pass < 3 ? _keyLow : _keyHigh;
+            ulong[] keys = pass < 3 ? keyLow : keyHigh;
             int shift = pass % 3 * 16;
             if (SortByDigit(count, keys, shift, from, to)) (from, to) = (to, from);
         }
 
-        if (!ReferenceEquals(from, _itemAt)) (_itemAt, _scratch) = (_scratch, _itemAt);
+        if (!ReferenceEquals(from, _itemAt)) from.AsSpan(0, count).CopyTo(_itemAt);
     }
 
     private static double Scale(double low, double high) => high > low ? uint.MaxValue / (high - low) : 0;
@@ -335,7 +349,7 @@ internal sealed class BoxTree
     /// <summary>One stable counting pass on 16 bits of each item's key. Returns false, having moved nothing, when every item has the same digit.</summary>
     private bool SortByDigit(int count, ulong[] keys, int shift, int[] from, int[] to)
     {
-        Span<int> histogram = _histogram;
+        Span<int> histogram = scratch.Histogram;
         histogram.Clear();
         for (int index = 0; index < count; index++) histogram[(int)(keys[from[index]] >> shift) & 0xFFFF]++;
         if (histogram[(int)(keys[from[0]] >> shift) & 0xFFFF] == count) return false;
@@ -355,5 +369,24 @@ internal sealed class BoxTree
         }
 
         return true;
+    }
+}
+
+/// <summary>What building a <see cref="BoxTree"/> needs and searching it does not: the items' sort keys, room to reorder them and the counts of a sorting pass.</summary>
+internal sealed class BoxTreeScratch
+{
+    internal readonly int[] Histogram = new int[1 << 16];
+
+    internal int[] Items { get; private set; } = [];
+
+    internal ulong[] KeyHigh { get; private set; } = [];
+
+    internal ulong[] KeyLow { get; private set; } = [];
+
+    internal void Reserve(int count)
+    {
+        if (Items.Length >= count) return;
+        int capacity = Math.Max(count, Items.Length * 2);
+        (Items, KeyHigh, KeyLow) = (new int[capacity], new ulong[capacity], new ulong[capacity]);
     }
 }
