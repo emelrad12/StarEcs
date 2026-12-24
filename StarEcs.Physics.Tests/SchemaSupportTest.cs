@@ -67,9 +67,9 @@ public class SchemaSupportTest
             Assert.IsFalse(SchemaSupport.Of([Archetype([typeof(Interceptor)])]).AnyInterceptor);
 
         [TestMethod]
-        [DataRow(new[] { typeof(LinearVelocityComponent), typeof(ShapeComponent) }, nameof(CollisionFilterComponent), DisplayName = "a shape without a filter")]
-        [DataRow(new[] { typeof(LinearVelocityComponent), typeof(CollisionFilterComponent) }, nameof(ShapeComponent), DisplayName = "a filter without a shape")]
-        [DataRow(new[] { typeof(ParticleComponent), typeof(ShapeComponent), typeof(CollisionFilterComponent) }, nameof(ParticleComponent), DisplayName = "a particle with a shape")]
+        [DataRow(new[] { typeof(PositionComponent), typeof(ShapeComponent) }, nameof(CollisionFilterComponent), DisplayName = "a shape without a filter")]
+        [DataRow(new[] { typeof(PositionComponent), typeof(CollisionFilterComponent) }, nameof(ShapeComponent), DisplayName = "a filter without a shape")]
+        [DataRow(new[] { typeof(PositionComponent), typeof(ParticleComponent), typeof(ShapeComponent), typeof(CollisionFilterComponent) }, nameof(ParticleComponent), DisplayName = "a solid particle")]
         public void Of_IncompleteCollider_ThrowsNamingTheArchetypeAndTheComponent(Type[] components, string named)
         {
             InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => SchemaSupport.Of([Archetype(components)]));
@@ -79,13 +79,23 @@ public class SchemaSupportTest
         }
 
         [TestMethod]
+        [DataRow(typeof(CollisionFilterComponent), true, DisplayName = "a filter")]
+        [DataRow(typeof(ShapeComponent), false, DisplayName = "a shape")]
+        public void Of_PartOfAColliderWithoutAPosition_IsNoBodyAndNoProblem(Type part, bool isFilter)
+        {
+            SchemaSupport support = SchemaSupport.Of([Archetype([part])]);
+
+            Assert.AreEqual(new SchemaSupport(AnyLinearVelocity: false, AnyInterceptor: false, AnyCollisionFilter: isFilter), support);
+        }
+
+        [TestMethod]
         public void Of_SeveralIncompleteColliders_ListsEveryOne()
         {
             InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => SchemaSupport.Of(
             [
-                (typeof(TestArchetype), [typeof(ShapeComponent)], []),
-                (typeof(TestShip), [typeof(ShapeComponent), typeof(CollisionFilterComponent)], []),
-                (typeof(TestOtherArchetype), [typeof(CollisionFilterComponent)], []),
+                (typeof(TestArchetype), [typeof(PositionComponent), typeof(ShapeComponent)], []),
+                (typeof(TestShip), [typeof(PositionComponent), typeof(ShapeComponent), typeof(CollisionFilterComponent)], []),
+                (typeof(TestOtherArchetype), [typeof(PositionComponent), typeof(CollisionFilterComponent)], []),
             ]));
 
             StringAssert.Contains(failure.Message, typeof(TestArchetype).FullName!);

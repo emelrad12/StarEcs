@@ -285,7 +285,8 @@ A body collides when its archetype also includes a collider group:
 
 A body without a collider passes through everything, and no ray cast or range query finds it. The step moves it and does nothing else with it: finding
 contacts is most of a tick's cost, and the queries that do it visit only archetypes with a collider. So leave the group out of whatever never collides. The
-first step call throws if an archetype has only a part of a collider, such as a shape and no filter.
+first step call throws if an archetype with a position has only a part of a collider, such as a shape and no filter. An archetype without a position is no
+body, so it may keep either one for a use of its own.
 
 A particle with the `Interceptor` tag is an interceptor, such as a point-defence round: it moves before the other particles and can hit them.
 

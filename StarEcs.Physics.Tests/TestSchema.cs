@@ -29,3 +29,7 @@ public struct TestBullet : IArchetype;
 /// <summary>A particle without a collider: it flies straight through everything.</summary>
 [WithGroup(typeof(Particle))]
 public struct TestSpark : IArchetype;
+
+/// <summary>No body: it only keeps a filter, as a sensor may for its ray casts. The step must leave it alone.</summary>
+[WithComponent(typeof(CollisionFilterComponent))]
+public struct TestSensor : IArchetype;

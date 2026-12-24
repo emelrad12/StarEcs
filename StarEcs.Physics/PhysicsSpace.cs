@@ -151,7 +151,7 @@ public sealed class PhysicsSpace
     /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among the bodies that have a collider.
     /// Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
     /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, when a body's shape id
-    /// is not registered, or when an archetype in the schema has only a part of a collider.
+    /// is not registered, or when an archetype of bodies in the schema has only a part of a collider.
     /// </summary>
     public void StepBodies<TWorld>(double seconds) where TWorld : struct, IWorld
     {
