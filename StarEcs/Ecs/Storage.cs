@@ -291,7 +291,7 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
         if (requiredCapacity <= ArchetypeState<TWorld, TArchetype>.Generations.Length) return 0;
         if (requiredCapacity <= StorageArrays.MinimumCapacity) return StorageArrays.MinimumCapacity;
         var capacity = BitOperations.RoundUpToPowerOf2((uint)requiredCapacity);
-        if (capacity == 0 || capacity > Array.MaxLength) throw new OutOfMemoryException($"StarEcs cannot grow an archetype to {requiredCapacity} slots.");
+        if (capacity == 0 || capacity > Array.MaxLength) throw new InvalidOperationException($"StarEcs cannot grow an archetype to {requiredCapacity} slots.");
         return (int)capacity;
     }
 }

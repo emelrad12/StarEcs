@@ -37,9 +37,9 @@ public partial class EcsGeneratorTest
             var result = GeneratorTestHost.Run(Snippet("[Query(typeof(Ship))]"));
 
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, global::Game.Ship>()");
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.WalkSlots(");
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetIndexCount<");
+            Assert.Contains("global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, global::Game.Ship>()", result.GeneratedSource);
+            Assert.Contains("global::StarEcs.GeneratedQuery.WalkSlots(", result.GeneratedSource);
+            Assert.Contains("global::StarEcs.GeneratedQuery.GetIndexCount<", result.GeneratedSource);
             Assert.DoesNotContain("for (var slot", result.GeneratedSource);
             Assert.DoesNotContain("GetGenerations", result.GeneratedSource);
         }
@@ -55,9 +55,9 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Dead>()]");
-            StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Hidden>()]");
-            StringAssert.Contains(source, "global::StarEcs.GeneratedQuery.WalkSlots(");
+            Assert.Contains($"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Dead>()]", source);
+            Assert.Contains($"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Hidden>()]", source);
+            Assert.Contains("global::StarEcs.GeneratedQuery.WalkSlots(", source);
         }
 
         [TestMethod]
@@ -65,9 +65,9 @@ public partial class EcsGeneratorTest
         {
             var result = GeneratorTestHost.Run(Snippet("[Query, IfTag(typeof(Dead))]"));
 
-            StringAssert.Contains(result.GeneratedSource,
-                "ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
-                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, 1, global::StarEcs.Scheduling.JobWeightHint.Huge);");
+            Assert.Contains("ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
+                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, 1, global::StarEcs.Scheduling.JobWeightHint.Huge);",
+result.GeneratedSource);
         }
 
         [TestMethod]
@@ -76,7 +76,7 @@ public partial class EcsGeneratorTest
             var result = GeneratorTestHost.Run(Snippet("[Query]"));
 
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "__StarEcsMoveStateWithout, [], [], 1, global::StarEcs.Scheduling.JobWeightHint.Huge);");
+            Assert.Contains("__StarEcsMoveStateWithout, [], [], 1, global::StarEcs.Scheduling.JobWeightHint.Huge);", result.GeneratedSource);
         }
 
         [TestMethod]

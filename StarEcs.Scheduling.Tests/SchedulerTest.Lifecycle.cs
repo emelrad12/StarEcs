@@ -40,7 +40,9 @@ public partial class SchedulerTest
             Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
             try
             {
-                Assert.ThrowsExactly<InvalidOperationException>(() => Task.Run(Scheduler.Dispose).GetAwaiter().GetResult());
+#pragma warning disable MSTEST0064 // Awaiting could resume on another thread, and only this one may dispose the scheduler afterwards.
+                Assert.ThrowsExactly<InvalidOperationException>(() => Task.Run(Scheduler.Dispose, TestContext.CancellationToken).GetAwaiter().GetResult());
+#pragma warning restore MSTEST0064
             }
             finally { Scheduler.Dispose(); }
         }
@@ -65,11 +67,11 @@ public partial class SchedulerTest
                 using var started = new ManualResetEventSlim();
                 using var release = new ManualResetEventSlim();
                 var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release, Environment.CurrentManagedThreadId), 0, 2, JobWeightHint.Huge);
-                Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
-                var closing = Task.Run(group.CompleteAndClose);
-                Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(20)));
+                Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+                var closing = Task.Run(group.CompleteAndClose, TestContext.CancellationToken);
+                Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(20), TestContext.CancellationToken));
                 release.Set();
-                Assert.IsTrue(closing.Wait(TimeSpan.FromSeconds(10)));
+                Assert.IsTrue(closing.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
                 handle.Complete();
                 Assert.IsTrue(handle.IsCompleted);
             }
@@ -95,5 +97,7 @@ public partial class SchedulerTest
                 Release.Wait();
             }
         }
+
+        public TestContext TestContext { get; set; }
     }
 }

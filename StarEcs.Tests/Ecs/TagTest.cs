@@ -6,7 +6,6 @@ using StarEcs.SchemaFixtures.Mod;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>A tag's index is per archetype, dense from 0 in ordinal full-name order, and resolves only for a tag the archetype declares.</summary>
-[TestClass]
 public class TagTest
 {
     [TestClass]
@@ -29,8 +28,8 @@ public class TagTest
         {
             var exception = Assert.ThrowsExactly<InvalidOperationException>(() => Tag<GameWall, GameDocked>.Id);
 
-            StringAssert.Contains(exception.Message, typeof(GameWall).FullName);
-            StringAssert.Contains(exception.Message, typeof(GameDocked).FullName);
+            Assert.Contains(typeof(GameWall).FullName!, exception.Message);
+            Assert.Contains(typeof(GameDocked).FullName!, exception.Message);
         }
 
         [TestMethod]
@@ -38,7 +37,7 @@ public class TagTest
         {
             var exception = Assert.ThrowsExactly<InvalidOperationException>(() => Tag<GameShip, GameHealth>.Id);
 
-            StringAssert.Contains(exception.Message, typeof(GameHealth).FullName);
+            Assert.Contains(typeof(GameHealth).FullName!, exception.Message);
         }
 
         [TestMethod]
@@ -46,8 +45,8 @@ public class TagTest
         {
             var exception = Assert.ThrowsExactly<InvalidOperationException>(() => Tag<LibraryStray, LibraryResting>.Id);
 
-            StringAssert.Contains(exception.Message, typeof(LibraryStray).FullName);
-            StringAssert.Contains(exception.Message, "EcsSettings.Assemblies");
+            Assert.Contains(typeof(LibraryStray).FullName!, exception.Message);
+            Assert.Contains("EcsSettings.Assemblies", exception.Message);
         }
     }
 }

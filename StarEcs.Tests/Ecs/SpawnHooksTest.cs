@@ -4,7 +4,6 @@ using StarEcs.TestSupport;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>Validators and <c>OnSpawned</c> hooks of components and archetypes, on direct commits and on replays. Each test uses its own world.</summary>
-[TestClass]
 public sealed class SpawnHooksTest
 {
     [TestClass]
@@ -25,9 +24,9 @@ public sealed class SpawnHooksTest
 
             var failure = Assert.ThrowsExactly<SpawnValidationException>(CommitInvalid);
 
-            CollectionAssert.AreEquivalent(new[] { typeof(CheckedValue), typeof(CheckedBody), typeof(HookedArchetype) }, failure.Failures.Select(item => item.Owner).ToArray());
+            Assert.AreSequenceEqual(new[] { typeof(CheckedValue), typeof(CheckedBody), typeof(HookedArchetype) }, failure.Failures.Select(item => item.Owner).ToArray(), SequenceOrder.InAnyOrder);
             Assert.IsTrue(failure.Failures.All(item => item.Archetype == typeof(HookedArchetype)));
-            StringAssert.Contains(failure.Message, "Value must not be negative.");
+            Assert.Contains("Value must not be negative.", failure.Message);
             Assert.AreEqual(0, ArchetypeState<FailingWorld, HookedArchetype>.ActiveCount);
         }
 
@@ -37,15 +36,17 @@ public sealed class SpawnHooksTest
             using var world = OffPathWorld.Create<ReservedWorld>();
             Entity<ReservedWorld, HookedArchetype> rejected = default;
 
-            Assert.ThrowsExactly<SpawnValidationException>(() =>
+            Assert.ThrowsExactly<SpawnValidationException>(CommitWithoutValues);
+
+            Assert.AreEqual(0u, ArchetypeState<ReservedWorld, HookedArchetype>.Generations[rejected.Slot]);
+            Assert.AreEqual(rejected.Generation, ArchetypeState<ReservedWorld, HookedArchetype>.Reserved[rejected.Slot]);
+
+            void CommitWithoutValues()
             {
                 var reservation = global::StarEcs.Ecs.Spawn<ReservedWorld, HookedArchetype>();
                 rejected = reservation.Entity;
                 reservation.Commit();
-            });
-
-            Assert.AreEqual(0u, ArchetypeState<ReservedWorld, HookedArchetype>.Generations[rejected.Slot]);
-            Assert.AreEqual(rejected.Generation, ArchetypeState<ReservedWorld, HookedArchetype>.Reserved[rejected.Slot]);
+            }
         }
 
         [TestMethod]
@@ -79,16 +80,18 @@ public sealed class SpawnHooksTest
             using var world = OffPathWorld.Create<ThrowingValidatorWorld>();
             var thrown = new HookFailure();
 
-            var failure = Assert.ThrowsExactly<HookFailure>(() =>
+            var failure = Assert.ThrowsExactly<HookFailure>(CommitWithThrowingValidator);
+
+            Assert.AreSame(thrown, failure);
+            Assert.AreEqual(0, ArchetypeState<ThrowingValidatorWorld, HookedArchetype>.ActiveCount);
+
+            void CommitWithThrowingValidator()
             {
                 var reservation = global::StarEcs.Ecs.Spawn<ThrowingValidatorWorld, HookedArchetype>();
                 Hooked.WriteValid(reservation);
                 reservation.Get<CheckedValue>().Validate = (ValidateAction<ThrowingValidatorWorld>)((_, _) => throw thrown);
                 reservation.Commit();
-            });
-
-            Assert.AreSame(thrown, failure);
-            Assert.AreEqual(0, ArchetypeState<ThrowingValidatorWorld, HookedArchetype>.ActiveCount);
+            }
         }
 
         [TestMethod]
@@ -152,7 +155,7 @@ public sealed class SpawnHooksTest
             var spawned = reservation.Commit();
 
             Assert.AreEqual("validate", calls[0]);
-            CollectionAssert.AreEquivalent(new[] { "component True", "columnar True", "archetype True" }, calls.Skip(1).ToArray());
+            Assert.AreSequenceEqual(["component True", "columnar True", "archetype True"], calls.Skip(1).ToArray(), SequenceOrder.InAnyOrder);
             Assert.IsTrue(spawned.IsAlive);
         }
 
@@ -162,16 +165,18 @@ public sealed class SpawnHooksTest
             using var world = OffPathWorld.Create<ThrowingSpawnedWorld>();
             var thrown = new HookFailure();
 
-            var failure = Assert.ThrowsExactly<HookFailure>(() =>
+            var failure = Assert.ThrowsExactly<HookFailure>(CommitWithThrowingHook);
+
+            Assert.AreSame(thrown, failure);
+            Assert.AreEqual(1, ArchetypeState<ThrowingSpawnedWorld, HookedArchetype>.ActiveCount);
+
+            void CommitWithThrowingHook()
             {
                 var reservation = global::StarEcs.Ecs.Spawn<ThrowingSpawnedWorld, HookedArchetype>();
                 Hooked.WriteValid(reservation);
                 reservation.Get<ArchetypeHooks>().Spawned = (SpawnedAction<ThrowingSpawnedWorld>)(_ => throw thrown);
                 reservation.Commit();
-            });
-
-            Assert.AreSame(thrown, failure);
-            Assert.AreEqual(1, ArchetypeState<ThrowingSpawnedWorld, HookedArchetype>.ActiveCount);
+            }
         }
 
         [TestMethod]
@@ -248,7 +253,7 @@ public sealed class SpawnHooksTest
 
             global::StarEcs.Ecs.Replay<OrderWorld>();
 
-            CollectionAssert.AreEqual(new[] { (1, 3), (2, 3), (3, 3) }, calls.ToArray());
+            Assert.AreSequenceEqual(new[] { (1, 3), (2, 3), (3, 3) }, calls.ToArray());
         }
 
         [TestMethod]

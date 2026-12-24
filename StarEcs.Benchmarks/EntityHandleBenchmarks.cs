@@ -12,7 +12,7 @@ public class EntityHandleBenchmarks
     private readonly Entity<HandleWorld, EntityWithNumericComponents>[] _typed = new Entity<HandleWorld, EntityWithNumericComponents>[EntityCount];
     private readonly Entity<HandleWorld>[] _world = new Entity<HandleWorld>[EntityCount];
     private readonly Entity[] _plain = new Entity[EntityCount];
-    private IDisposable _lifetime = null!;
+    private WorldLifetime<HandleWorld> _lifetime = null!;
     private int _setupThreadId;
 
     [GlobalSetup]

@@ -33,10 +33,10 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "public void VisitWord(int first, ulong bits)");
-            StringAssert.Contains(source, "new global::System.Span<global::Game.Position>(_component0, first, 64)");
-            StringAssert.Contains(source, "new global::System.ReadOnlySpan<global::Game.Velocity>(_component1, first, 64)");
-            StringAssert.Contains(source, "new global::System.Span<uint>(_generations, first, 64)");
+            Assert.Contains("public void VisitWord(int first, ulong bits)", source);
+            Assert.Contains("new global::System.Span<global::Game.Position>(_component0, first, 64)", source);
+            Assert.Contains("new global::System.ReadOnlySpan<global::Game.Velocity>(_component1, first, 64)", source);
+            Assert.Contains("new global::System.Span<uint>(_generations, first, 64)", source);
             Assert.DoesNotContain("[slot]", source);
         }
 
@@ -48,11 +48,11 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "var __starEcsIndex = (nint)global::System.Runtime.Intrinsics.X86.Bmi1.X64.TrailingZeroCount(bits);");
-            StringAssert.Contains(source, "ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef0, __starEcsIndex)");
-            StringAssert.Contains(source, "in global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef1, __starEcsIndex)");
-            StringAssert.Contains(source, "first + (int)(__starEcsIndex)");
-            StringAssert.Contains(source, "global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, __starEcsIndex))");
+            Assert.Contains("var __starEcsIndex = (nint)global::System.Runtime.Intrinsics.X86.Bmi1.X64.TrailingZeroCount(bits);", source);
+            Assert.Contains("ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef0, __starEcsIndex)", source);
+            Assert.Contains("in global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef1, __starEcsIndex)", source);
+            Assert.Contains("first + (int)(__starEcsIndex)", source);
+            Assert.Contains("global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, __starEcsIndex))", source);
             Assert.DoesNotContain("[__starEcsIndex]", source);
             Assert.DoesNotContain("& 63", source);
         }
@@ -65,17 +65,17 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "ref var __starEcsRef0 = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent0);");
-            StringAssert.Contains(source, "ref var __starEcsRef1 = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent1);");
-            StringAssert.Contains(source, "ref var __starEcsGenerationRef = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsGenerations);");
-            StringAssert.Contains(source, "for (nint __starEcsGroup = 0; __starEcsGroup < 64; __starEcsGroup += 8)");
+            Assert.Contains("ref var __starEcsRef0 = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent0);", source);
+            Assert.Contains("ref var __starEcsRef1 = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsComponent1);", source);
+            Assert.Contains("ref var __starEcsGenerationRef = ref global::System.Runtime.InteropServices.MemoryMarshal.GetReference(__starEcsGenerations);", source);
+            Assert.Contains("for (nint __starEcsGroup = 0; __starEcsGroup < 64; __starEcsGroup += 8)", source);
             for (var offset = 0; offset < 8; offset++)
             {
                 var index = offset == 0 ? "__starEcsGroup" : "__starEcsGroup + " + offset;
-                StringAssert.Contains(source, "ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef0, " + index + ")");
-                StringAssert.Contains(source, "in global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef1, " + index + ")");
-                StringAssert.Contains(source, "first + (int)(" + index + ")");
-                StringAssert.Contains(source, "global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, " + index + "))");
+                Assert.Contains("ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef0, " + index + ")", source);
+                Assert.Contains("in global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef1, " + index + ")", source);
+                Assert.Contains("first + (int)(" + index + ")", source);
+                Assert.Contains("global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, " + index + "))", source);
             }
 
             Assert.DoesNotContain("__starEcsGroup + 8", source);

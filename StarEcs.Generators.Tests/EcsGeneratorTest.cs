@@ -2,7 +2,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Generators.Tests;
 
-[TestClass]
 public partial class EcsGeneratorTest
 {
     [TestClass]
@@ -52,8 +51,8 @@ public partial class EcsGeneratorTest
                 """);
 
             GeneratorAssert.NoCompilationErrors(result);
-            CollectionAssert.AreEquivalent(
-                new[] { "Game.Movement.Queries.g.cs", "Game.Outer.Queries.g.cs", "Game.Outer+Inner.Queries.g.cs", "Queries.Queries.g.cs" }, result.HintNames.ToArray());
+            Assert.AreSequenceEqual(
+                ["Game.Movement.Queries.g.cs", "Game.Outer.Queries.g.cs", "Game.Outer+Inner.Queries.g.cs", "Queries.Queries.g.cs"], result.HintNames.ToArray(), SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -76,7 +75,7 @@ public partial class EcsGeneratorTest
                 """);
 
             GeneratorAssert.NoCompilationErrors(result);
-            CollectionAssert.AreEquivalent(new[] { "Game.Mover.Queries.g.cs", "Game.mover_2.Queries.g.cs" }, result.HintNames.ToArray());
+            Assert.AreSequenceEqual(["Game.Mover.Queries.g.cs", "Game.mover_2.Queries.g.cs"], result.HintNames.ToArray(), SequenceOrder.InAnyOrder);
         }
     }
 
@@ -98,7 +97,7 @@ public partial class EcsGeneratorTest
                 """);
 
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "private readonly struct __StarEcsMoveState<TWorld>");
+            Assert.Contains("private readonly struct __StarEcsMoveState<TWorld>", result.GeneratedSource);
             Assert.DoesNotContain("__StarEcsQueryState", result.GeneratedSource);
         }
 
@@ -122,8 +121,8 @@ public partial class EcsGeneratorTest
                 """);
 
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "private readonly struct __StarEcsMoveState<TWorld>");
-            StringAssert.Contains(result.GeneratedSource, "private static readonly global::System.Type[] " + typeList + " =");
+            Assert.Contains("private readonly struct __StarEcsMoveState<TWorld>", result.GeneratedSource);
+            Assert.Contains("private static readonly global::System.Type[] " + typeList + " =", result.GeneratedSource);
             Assert.DoesNotContain("__StarEcsQueryState", result.GeneratedSource);
         }
     }

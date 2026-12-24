@@ -11,16 +11,18 @@ public sealed class ColumnarSpawnHooksTest
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ColumnarFailureWorld>();
 
-        var failure = Assert.ThrowsExactly<SpawnValidationException>(() =>
+        var failure = Assert.ThrowsExactly<SpawnValidationException>(CommitNegativeMass);
+
+        Assert.AreEqual(typeof(CheckedBody), failure.Failures.Single().Owner);
+        Assert.Contains("Mass -2 must be positive.", failure.Failures.Single().Message);
+
+        static void CommitNegativeMass()
         {
             var reservation = global::StarEcs.Ecs.Spawn<ColumnarFailureWorld, HookedArchetype>();
             Hooked.WriteValid(reservation);
             reservation.Set(new CheckedBody { Mass = -2 });
             reservation.Commit();
-        });
-
-        Assert.AreEqual(typeof(CheckedBody), failure.Failures.Single().Owner);
-        StringAssert.Contains(failure.Failures.Single().Message, "Mass -2 must be positive.");
+        }
     }
 
     [TestMethod]

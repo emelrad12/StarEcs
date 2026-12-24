@@ -7,7 +7,6 @@ namespace StarEcs.Tests.Ecs;
 /// An archetype outside the schema satisfies the <see cref="IArchetype"/> constraint, but no world has storage for it, so every operation that resolves its
 /// runtime id throws. The archetype comes from an assembly the test host does not list, so the generic APIs are reached by reflection.
 /// </summary>
-[TestClass]
 public class ArchetypeIdTest
 {
     private static readonly Type Stray = SchemaAssemblies.Load("public struct Stray : IArchetype;")[0].GetType("Stray", throwOnError: true)!;
@@ -107,7 +106,7 @@ public class ArchetypeIdTest
     {
         var failure = Assert.ThrowsExactly<TargetInvocationException>(operation);
         Assert.IsInstanceOfType<InvalidOperationException>(failure.InnerException);
-        StringAssert.Contains(failure.InnerException!.Message, "Stray");
-        StringAssert.Contains(failure.InnerException.Message, "not in the StarEcs schema");
+        Assert.Contains("Stray", failure.InnerException!.Message);
+        Assert.Contains("not in the StarEcs schema", failure.InnerException.Message);
     }
 }

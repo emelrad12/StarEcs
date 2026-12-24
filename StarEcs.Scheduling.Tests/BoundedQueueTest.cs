@@ -109,7 +109,7 @@ public class BoundedQueueTest
                 }
             });
 
-            CollectionAssert.AreEqual(Enumerable.Repeat(1, seen.Length).ToArray(), seen);
+            Assert.AreSequenceEqual(Enumerable.Repeat(1, seen.Length).ToArray(), seen);
         }
     }
 }

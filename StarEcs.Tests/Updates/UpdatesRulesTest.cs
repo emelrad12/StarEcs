@@ -12,7 +12,7 @@ public sealed class UpdatesRulesTest
         var rules = new UpdatesRules(stages);
         stages[0] = typeof(OtherStage);
 
-        CollectionAssert.AreEqual(new[] { typeof(BaseStage) }, rules.BaseStages.ToArray());
+        Assert.AreSequenceEqual(new[] { typeof(BaseStage) }, rules.BaseStages.ToArray());
     }
 
     [TestMethod]

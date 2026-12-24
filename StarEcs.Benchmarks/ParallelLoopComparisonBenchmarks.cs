@@ -41,7 +41,7 @@ public class ParallelLoopComparisonBenchmarks
     private const string SchedulerCases = nameof(SchedulerParallelFor) + "," + nameof(SchedulerRangeJob);
 
     private LoopArrays _arrays = null!;
-    private IDisposable? _world;
+    private WorldLifetime<LoopComparisonWorld>? _world;
     private JobGroup? _group;
     private int _setupThreadId;
 

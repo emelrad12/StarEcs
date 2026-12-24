@@ -17,17 +17,16 @@ public partial class RuntimeSchemaTest
         [TestMethod]
         public void Build_ListedGameAndMod_GivesEachArchetypeComponentsFromEveryAssembly()
         {
-            CollectionAssert.AreEqual(
-                new[] { typeof(GameCargo), typeof(GameHealth), typeof(LibraryPosition), typeof(LibraryVelocity), typeof(ModFuel), typeof(ModShield) },
-                ComponentsOf(typeof(GameShip)));
-            CollectionAssert.AreEqual(new[] { typeof(LibraryPosition), typeof(ModShield) }, ComponentsOf(typeof(GameWall)));
+            Assert.AreSequenceEqual(
+                new[] { typeof(GameCargo), typeof(GameHealth), typeof(LibraryPosition), typeof(LibraryVelocity), typeof(ModFuel), typeof(ModShield) }, ComponentsOf(typeof(GameShip)));
+            Assert.AreSequenceEqual(new[] { typeof(LibraryPosition), typeof(ModShield) }, ComponentsOf(typeof(GameWall)));
         }
 
         [TestMethod]
         public void Build_ListedGameAndMod_GivesEachArchetypeTagsFromEveryAssembly()
         {
-            CollectionAssert.AreEqual(new[] { typeof(GameDocked), typeof(LibraryResting), typeof(ModShieldsUp), typeof(ModTargeted) }, TagsOf(typeof(GameShip)));
-            CollectionAssert.AreEqual(new[] { typeof(ModShieldsUp) }, TagsOf(typeof(GameWall)));
+            Assert.AreSequenceEqual(new[] { typeof(GameDocked), typeof(LibraryResting), typeof(ModShieldsUp), typeof(ModTargeted) }, TagsOf(typeof(GameShip)));
+            Assert.AreSequenceEqual(new[] { typeof(ModShieldsUp) }, TagsOf(typeof(GameWall)));
         }
 
         [TestMethod]
@@ -63,7 +62,7 @@ public partial class RuntimeSchemaTest
             var totals = new int[2];
             SumQuery<QueryWorld>(totals).Complete();
 
-            CollectionAssert.AreEqual(new[] { 6, 60 }, totals);
+            Assert.AreSequenceEqual([6, 60], totals);
         }
 
         [Query(typeof(GameShip))]

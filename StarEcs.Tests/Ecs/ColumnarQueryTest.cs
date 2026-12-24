@@ -42,7 +42,7 @@ public class ColumnarQueryTest
         var masses = new ConcurrentBag<float>();
         ColumnarQueries.CollectMassesQuery<ReadWorld>(masses).Complete();
 
-        CollectionAssert.AreEquivalent(Enumerable.Range(0, ShipCount).Where(index => !destroyed.Contains(index)).Select(static index => (float)index).ToArray(), masses.ToArray());
+        Assert.AreSequenceEqual(Enumerable.Range(0, ShipCount).Where(index => !destroyed.Contains(index)).Select(static index => (float)index).ToArray(), masses.ToArray(), SequenceOrder.InAnyOrder);
     }
 
     [TestMethod]
@@ -93,8 +93,8 @@ public class ColumnarQueryTest
         var seen = new ConcurrentBag<(int Pair, int Slot)>();
         ColumnarQueries.CollectUndockedQuery<VectorTagWorld>(seen).Complete();
 
-        CollectionAssert.AreEquivalent(Enumerable.Range(0, ShipCount).Where(index => !destroyed.Contains(index) && !docked.Contains(index)).ToArray(),
-            seen.Select(static entry => entry.Pair).ToArray());
+        Assert.AreSequenceEqual(Enumerable.Range(0, ShipCount).Where(index => !destroyed.Contains(index) && !docked.Contains(index)).ToArray(), seen.Select(static entry => entry.Pair).ToArray(),
+            SequenceOrder.InAnyOrder);
         Assert.IsTrue(seen.All(static entry => entry.Pair == entry.Slot));
     }
 

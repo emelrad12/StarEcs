@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
@@ -46,29 +47,34 @@ public partial class EcsGeneratorTest
         private readonly CSharpCompilation _compilation;
         private readonly GeneratorDriver _driver;
 
-        public Incrementality()
+        public Incrementality(TestContext testContext)
         {
+            TestContext = testContext;
             _compilation = GeneratorTestHost.Compile(_declarations, _movement, GeneratorTestHost.Parse(Steering));
-            _driver = GeneratorTestHost.CreateTrackingDriver().RunGenerators(_compilation);
+            _driver = GeneratorTestHost.CreateTrackingDriver().RunGenerators(_compilation, TestContext.CancellationToken);
         }
 
         [TestMethod]
-        public void Generate_RerunWithoutChanges_CachesEveryOutput() => OutputSteps.AssertAllCached(_driver.RunGenerators(_compilation.Clone()));
+        public void Generate_RerunWithoutChanges_CachesEveryOutput() => OutputSteps.AssertAllCached(_driver.RunGenerators(_compilation.Clone(), TestContext.CancellationToken));
 
         [TestMethod]
         public void Generate_FileWithoutQueriesAdded_CachesEveryOutput() =>
-            OutputSteps.AssertAllCached(_driver.RunGenerators(_compilation.AddSyntaxTrees(GeneratorTestHost.Parse("namespace Game; public static class Extra { }"))));
+            OutputSteps.AssertAllCached(_driver.RunGenerators(_compilation.AddSyntaxTrees(GeneratorTestHost.Parse("namespace Game; public static class Extra { }")), TestContext.CancellationToken));
 
         [TestMethod]
-        public void Generate_NonQueryMethodBodyEdited_CachesEveryOutput() =>
-            OutputSteps.AssertAllCached(_driver.RunGenerators(_compilation.ReplaceSyntaxTree(_declarations, GeneratorTestHost.Parse(Declarations.Replace("=> 1;", "=> 2;")))));
+        public void Generate_NonQueryMethodBodyEdited_CachesEveryOutput()
+        {
+            var edited = _compilation.ReplaceSyntaxTree(_declarations, GeneratorTestHost.Parse(Declarations.Replace("=> 1;", "=> 2;")));
+
+            OutputSteps.AssertAllCached(_driver.RunGenerators(edited, TestContext.CancellationToken));
+        }
 
         [TestMethod]
         public void Generate_OneTypesQueryEdited_RegeneratesOnlyThatTypesFile()
         {
             var edited = Movement.Replace("ref Position position)", "ref Position position, int step)");
 
-            var reasons = OutputSteps.ReadReasons(_driver.RunGenerators(_compilation.ReplaceSyntaxTree(_movement, GeneratorTestHost.Parse(edited))));
+            var reasons = OutputSteps.ReadReasons(_driver.RunGenerators(_compilation.ReplaceSyntaxTree(_movement, GeneratorTestHost.Parse(edited)), TestContext.CancellationToken));
 
             Assert.AreEqual(IncrementalStepRunReason.Modified, OutputSteps.ReasonFor(reasons, "Game.Movement.Queries.g.cs"));
             Assert.AreEqual(IncrementalStepRunReason.Cached, OutputSteps.ReasonFor(reasons, "Game.Steering.Queries.g.cs"));
@@ -76,6 +82,8 @@ public partial class EcsGeneratorTest
 
         [TestMethod]
         public void Generate_Models_HoldNoCompilerObjects() => OutputSteps.AssertModelsHoldNoCompilerObjects(_driver);
+
+        public TestContext TestContext { get; }
     }
 }
 
@@ -141,7 +149,7 @@ file static class OutputSteps
         Assert.AreNotEqual(0, checkedSteps, "No pipeline step produced a generator-defined value.");
     }
 
-    private static IEnumerable<IncrementalGeneratorRunStep> ReadSteps(GeneratorDriver driver) =>
+    private static ImmutableArray<IncrementalGeneratorRunStep> ReadSteps(GeneratorDriver driver) =>
         driver.GetRunResult().Results.Single().TrackedOutputSteps.TryGetValue(SourceOutput, out var steps) ? steps : [];
 
     // Roslyn records a source output's value as a tuple whose first item holds the output's generated sources, of an internal type with a HintName property.

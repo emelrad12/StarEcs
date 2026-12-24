@@ -5,7 +5,7 @@ namespace StarEcs.Physics.Tests;
 
 /// <summary>Initializes StarEcs once for the assembly, on an owner thread that also disposes it.</summary>
 [TestClass]
-public sealed class PhysicsTestHost
+public static class PhysicsTestHost
 {
     private static readonly BlockingCollection<Action> OwnerActions = [];
     private static readonly ManualResetEventSlim StartupCompleted = new(false);
@@ -44,7 +44,7 @@ public sealed class PhysicsTestHost
     {
         _ownerThread = new Thread(RunOwnerThread) { IsBackground = true, Name = "StarEcs physics test owner" };
         _ownerThread.Start();
-        if (!StartupCompleted.Wait(TimeSpan.FromSeconds(30))) throw new TimeoutException("StarEcs physics test initialization timed out.");
+        if (!StartupCompleted.Wait(TimeSpan.FromSeconds(30), _.CancellationToken)) throw new TimeoutException("StarEcs physics test initialization timed out.");
         if (_startupFailure is not null) throw new InvalidOperationException("StarEcs physics test initialization failed.", _startupFailure);
     }
 

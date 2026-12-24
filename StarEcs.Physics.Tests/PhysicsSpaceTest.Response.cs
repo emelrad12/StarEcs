@@ -415,7 +415,7 @@ public partial class PhysicsSpaceTest
 
             Assert.IsGreaterThanOrEqualTo(2, RunTick<StillWorld>(space, 0.1).Count);
             byte[][] after = Components(rock);
-            for (int index = 0; index < before.Length; index++) CollectionAssert.AreEqual(before[index], after[index], $"component {index}");
+            for (int index = 0; index < before.Length; index++) Assert.AreSequenceEqual(before[index], after[index], $"component {index}");
         }
 
         [TestMethod]
@@ -443,7 +443,7 @@ public partial class PhysicsSpaceTest
                 withOthers = Motion(body);
             }
 
-            for (int index = 0; index < alone.Length; index++) CollectionAssert.AreEqual(alone[index], withOthers[index], $"component {index}");
+            for (int index = 0; index < alone.Length; index++) Assert.AreSequenceEqual(alone[index], withOthers[index], $"component {index}");
         }
 
         private static Entity<TWorld> Lonely<TWorld>(PhysicsSpace space) where TWorld : struct, IWorld
@@ -486,7 +486,7 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual(-0.9, ball.Position().X, 1e-4);
             var found = new Collect([]);
             space.BodyTree.QueryBox(-1.8, -0.1, -0.1, -1.5, 0.1, 0.1, ref found);
-            CollectionAssert.Contains(found.Items, EntryOf(space, ball), "the pushed ball reaches past the bounds it was swept with, [-1, 1]");
+            Assert.Contains(EntryOf(space, ball), found.Items, "the pushed ball reaches past the bounds it was swept with, [-1, 1]");
         }
 
         private struct Collect(List<int> items) : IBoxVisitor
@@ -597,7 +597,7 @@ public partial class PhysicsSpaceTest
             Assert.HasCount(6, contacts, "a body's contacts at the same time are not later than its first, so none is dropped");
             Assert.IsTrue(contacts.All(contact => contact.Time == contacts[0].Time));
             int[] keys = [.. contacts.Select(contact => EntryOf(space, contact.A) * 1000 + EntryOf(space, contact.B))];
-            CollectionAssert.AreEqual(keys.Order().ToArray(), keys, "equal times are ordered by the pair's entries");
+            Assert.AreSequenceEqual(keys.Order().ToArray(), keys, "equal times are ordered by the pair's entries");
             foreach (Entity<TieWorld> body in ring) Assert.AreEqual(0f, body.Linear().Length(), 1e-3f, "each one stopped");
             Assert.IsLessThan(1e-5f, middle.Linear().Length(), "the heavy middle barely moves");
         }

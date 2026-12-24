@@ -24,7 +24,7 @@ public sealed class WorldLifetimeTest
 
             world.Dispose();
 
-            CollectionAssert.AreEquivalent(new[] { "first", "second" }, log.Calls.Skip(callsBeforeDisposal).ToArray());
+            Assert.AreSequenceEqual(["first", "second"], log.Calls.Skip(callsBeforeDisposal).ToArray(), SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -37,7 +37,7 @@ public sealed class WorldLifetimeTest
 
             world.Dispose();
 
-            CollectionAssert.AreEquivalent(new[] { "target", "queued" }, log.Calls);
+            Assert.AreSequenceEqual(["target", "queued"], log.Calls, SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -160,18 +160,18 @@ public sealed class WorldLifetimeTest
                 if (start == 1)
                 {
                     workerEntered.Set();
-                    allowWorkerToRecord.Wait(TimeSpan.FromSeconds(10));
+                    allowWorkerToRecord.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
                     global::StarEcs.Ecs.SpawnBuffered<DrainBufferWorld, PlainArchetype>().Commit();
                 }
             }), 0, 2, JobWeightHint.Huge);
 
-            Assert.IsTrue(workerEntered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.IsTrue(workerEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
 
             var releaser = Task.Run(() =>
             {
                 SpinWait.SpinUntil(() => (int)stateField.GetValue(jobs)! < 0, TimeSpan.FromSeconds(10));
                 allowWorkerToRecord.Set();
-            });
+            }, TestContext.CancellationToken);
 
             try
             {
@@ -208,6 +208,8 @@ public sealed class WorldLifetimeTest
         private readonly struct ManyFailuresWorld : IWorld;
 
         private readonly struct SpawnGuardWorld : IWorld;
+
+        public TestContext TestContext { get; set; }
     }
 
     [TestMethod]

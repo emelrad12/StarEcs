@@ -11,9 +11,8 @@ public sealed class StageCatalogTest
         StageCatalog catalog = StageCatalog.Create([typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage), typeof(AfterBeforeStage)]);
         StagePlan plan = catalog.Compile(new UpdatesRules(typeof(BaseStage)));
 
-        CollectionAssert.AreEquivalent(
-            new[] { typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage), typeof(AfterBeforeStage) },
-            plan.StageTypes);
+        Assert.AreSequenceEqual(
+            new[] { typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage), typeof(AfterBeforeStage) }, plan.StageTypes, SequenceOrder.InAnyOrder);
     }
 
     [TestMethod]
@@ -28,8 +27,8 @@ public sealed class StageCatalogTest
     {
         InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() =>
             StageCatalog.Create([typeof(BaseStage), typeof(CycleA), typeof(CycleB)]));
-        StringAssert.Contains(failure.Message, nameof(CycleA));
-        StringAssert.Contains(failure.Message, nameof(CycleB));
+        Assert.Contains(nameof(CycleA), failure.Message);
+        Assert.Contains(nameof(CycleB), failure.Message);
     }
 
     [TestMethod]
@@ -38,7 +37,7 @@ public sealed class StageCatalogTest
         StageCatalog catalog = StageCatalog.Create([typeof(BaseA), typeof(BaseB), typeof(ListJoin)]);
 
         Assert.ThrowsExactly<InvalidOperationException>(() => catalog.Compile(new UpdatesRules(typeof(BaseA))));
-        CollectionAssert.Contains(catalog.Compile(new UpdatesRules(typeof(BaseA), typeof(BaseB))).StageTypes.ToArray(), typeof(ListJoin));
+        Assert.Contains(typeof(ListJoin), catalog.Compile(new UpdatesRules(typeof(BaseA), typeof(BaseB))).StageTypes.ToArray());
     }
 
     [TestMethod]
@@ -49,7 +48,7 @@ public sealed class StageCatalogTest
     public void Create_InvalidRelationList_ThrowsNamingTheStage(Type stage)
     {
         InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => StageCatalog.Create([typeof(BaseStage), stage]));
-        StringAssert.Contains(failure.Message, stage.Name);
+        Assert.Contains(stage.Name, failure.Message);
     }
 
     [TestMethod]

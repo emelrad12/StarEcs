@@ -10,7 +10,6 @@ namespace StarEcs.Tests.Ecs;
 /// handles are in <see cref="EntityFamilyTest"/>. A world outside the schema satisfies the <see cref="IWorld"/> constraint but has no runtime id, so it is
 /// reached by reflection, as <see cref="ArchetypeIdTest"/> reaches a stray archetype.
 /// </summary>
-[TestClass]
 public class EntityTest
 {
     private static readonly Type Stray = SchemaAssemblies.Load("public struct Stray : IWorld;")[0].GetType("Stray", throwOnError: true)!;
@@ -45,8 +44,8 @@ public class EntityTest
             Entity plain = global::StarEcs.Ecs.Spawn<OwnWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => plain.As<OtherWorld>());
-            StringAssert.Contains(failure.Message, nameof(OwnWorld));
-            StringAssert.Contains(failure.Message, nameof(OtherWorld));
+            Assert.Contains(nameof(OwnWorld), failure.Message);
+            Assert.Contains(nameof(OtherWorld), failure.Message);
         }
 
         [TestMethod]
@@ -56,8 +55,8 @@ public class EntityTest
             Entity plain = global::StarEcs.Ecs.Spawn<ArchetypeWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => plain.As<ArchetypeWorld, GameWall>());
-            StringAssert.Contains(failure.Message, nameof(GameShip));
-            StringAssert.Contains(failure.Message, nameof(GameWall));
+            Assert.Contains(nameof(GameShip), failure.Message);
+            Assert.Contains(nameof(GameWall), failure.Message);
         }
 
         [TestMethod]
@@ -67,8 +66,8 @@ public class EntityTest
             Entity plain = global::StarEcs.Ecs.Spawn<TypedOwnWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => plain.As<TypedOtherWorld, GameWall>());
-            StringAssert.Contains(failure.Message, nameof(TypedOwnWorld));
-            StringAssert.Contains(failure.Message, nameof(TypedOtherWorld));
+            Assert.Contains(nameof(TypedOwnWorld), failure.Message);
+            Assert.Contains(nameof(TypedOtherWorld), failure.Message);
         }
 
         [TestMethod]
@@ -89,8 +88,8 @@ public class EntityTest
 
             var failure = Assert.ThrowsExactly<TargetInvocationException>(() => narrow.Invoke(plain, null));
             Assert.IsInstanceOfType<InvalidOperationException>(failure.InnerException);
-            StringAssert.Contains(failure.InnerException!.Message, "Stray");
-            StringAssert.Contains(failure.InnerException.Message, "EcsSettings.Assemblies");
+            Assert.Contains("Stray", failure.InnerException!.Message);
+            Assert.Contains("EcsSettings.Assemblies", failure.InnerException.Message);
         }
 
         private readonly struct WorldMatchWorld : IWorld;

@@ -21,7 +21,7 @@ public class SchedulerBenchmarks
     public void Setup() => _scenario = new(SchedulerMode);
 
     [Benchmark]
-    public void NoWorkJobs() => _scenario.NoWorkJobs();
+    public void NoWorkJobs() => SchedulerBenchmarkScenario.NoWorkJobs();
 
     [Benchmark]
     public ulong UnevenWorkJobs() => _scenario.UnevenWorkJobs();
@@ -43,7 +43,7 @@ internal sealed class SchedulerBenchmarkScenario : IDisposable
         _unevenWork = index => _values[index] = BenchmarkHelper.UnevenLoad((uint)index);
     }
 
-    internal void NoWorkJobs() => Scheduler.ParallelFor(0, ItemCount, static _ => { });
+    internal static void NoWorkJobs() => Scheduler.ParallelFor(0, ItemCount, static _ => { });
 
     internal ulong UnevenWorkJobs()
     {
@@ -54,7 +54,7 @@ internal sealed class SchedulerBenchmarkScenario : IDisposable
     internal static ulong RunValidation(BenchmarkSchedulerMode mode)
     {
         using var scenario = new SchedulerBenchmarkScenario(mode);
-        scenario.NoWorkJobs();
+        NoWorkJobs();
         scenario.UnevenWorkJobs();
         return scenario.Checksum();
     }

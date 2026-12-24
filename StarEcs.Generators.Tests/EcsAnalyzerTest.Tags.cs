@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -190,7 +191,7 @@ public partial class EcsAnalyzerTest
 
             Diagnostic diagnostic = result.AnalyzerDiagnostics.Single();
             Assert.AreEqual(InvalidTagFilterDiagnostic, diagnostic.Id);
-            StringAssert.Contains(diagnostic.GetMessage(), rule);
+            Assert.Contains(rule, diagnostic.GetMessage(CultureInfo.InvariantCulture));
         }
 
         [TestMethod]
@@ -203,7 +204,7 @@ public partial class EcsAnalyzerTest
 
             Diagnostic diagnostic = result.AnalyzerDiagnostics.Single();
             Assert.AreEqual(RepeatedAttributeTypeDiagnostic, diagnostic.Id);
-            StringAssert.EndsWith(diagnostic.GetMessage(), "names type 'Game.Dead' more than once in [IfTag] and [IfNotTag]");
+            Assert.EndsWith("names type 'Game.Dead' more than once in [IfTag] and [IfNotTag]", diagnostic.GetMessage(CultureInfo.InvariantCulture));
         }
 
         [TestMethod]
@@ -215,7 +216,7 @@ public partial class EcsAnalyzerTest
 
             Diagnostic diagnostic = result.AnalyzerDiagnostics.Single();
             Assert.AreEqual(InvalidTagFilterDiagnostic, diagnostic.Id);
-            StringAssert.Contains(diagnostic.GetMessage(), "only on a [Query]");
+            Assert.Contains("only on a [Query]", diagnostic.GetMessage(CultureInfo.InvariantCulture));
         }
 
         [TestMethod]
@@ -226,7 +227,7 @@ public partial class EcsAnalyzerTest
         {
             var result = GeneratorTestHost.Run("using StarEcs; namespace Game; [Tag] public struct Dead; public static class Holder { " + member + " }");
 
-            Assert.IsTrue(result.Compilation.GetDiagnostics().Any(static diagnostic => diagnostic.Id == InvalidAttributeTargetDiagnostic));
+            Assert.IsTrue(result.Compilation.GetDiagnostics(TestContext.CancellationToken).Any(static diagnostic => diagnostic.Id == InvalidAttributeTargetDiagnostic));
         }
 
         private static string QuerySnippet(string attributes) => $$"""
@@ -238,6 +239,8 @@ public partial class EcsAnalyzerTest
                 {{attributes}} private static void Move<TWorld>(ref Position position) where TWorld : struct, IWorld { }
             }
             """;
+
+        public TestContext TestContext { get; set; }
     }
 
     /// <summary>A snippet with the two tags, the declarations under test, a component, and a typed-handle method whose body is <paramref name="body"/>.</summary>

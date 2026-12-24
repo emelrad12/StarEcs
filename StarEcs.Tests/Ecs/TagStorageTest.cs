@@ -11,7 +11,6 @@ namespace StarEcs.Tests.Ecs;
 /// of 4. They grow with the generation array, a destroyed slot's bits are cleared, and they are released with the world. Each test uses its own world, so the
 /// tests run in parallel.
 /// </summary>
-[TestClass]
 public class TagStorageTest
 {
     [TestClass]
@@ -298,8 +297,8 @@ public class TagStorageTest
             TagFamily.SetTag<Entity<LayoutWorld, GameShip>, GameDocked>(slot64);
 
             Assert.AreEqual(64, slot64.Slot);
-            CollectionAssert.AreEqual(new ulong[] { 0, 1, 0, 0 }, TagArray<LayoutWorld, GameShip, GameDocked>.Words![..4]);
-            CollectionAssert.AreEqual(new ulong[4], TagArray<LayoutWorld, GameShip, ModTargeted>.Words![..4]);
+            Assert.AreSequenceEqual(new ulong[] { 0, 1, 0, 0 }, TagArray<LayoutWorld, GameShip, GameDocked>.Words![..4]);
+            Assert.AreSequenceEqual(new ulong[4], TagArray<LayoutWorld, GameShip, ModTargeted>.Words![..4]);
         }
 
         [TestMethod]
@@ -311,7 +310,7 @@ public class TagStorageTest
             TagFamily.SetTag<Entity<ZeroWorld, GameShip>, GameDocked>(ship);
             TagFamily.SetTag<Entity<ZeroWorld, GameShip>, ModTargeted>(ship);
 
-            CollectionAssert.AreEqual(new ulong[4], ArchetypeState<ZeroWorld, GameShip>.ZeroWords);
+            Assert.AreSequenceEqual(new ulong[4], ArchetypeState<ZeroWorld, GameShip>.ZeroWords);
         }
 
         private readonly struct LayoutWorld : IWorld;

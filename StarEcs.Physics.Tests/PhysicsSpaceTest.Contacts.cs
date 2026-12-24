@@ -194,7 +194,7 @@ public partial class PhysicsSpaceTest
 
             float[] times = [.. space.Contacts.All().Select(contact => contact.Time)];
             Assert.HasCount(4, times);
-            CollectionAssert.AreEqual(times.Order().ToArray(), times);
+            Assert.AreSequenceEqual(times.Order().ToArray(), times);
         }
 
         private readonly struct FieldWorld : IWorld;

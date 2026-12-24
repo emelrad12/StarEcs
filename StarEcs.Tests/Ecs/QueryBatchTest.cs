@@ -51,7 +51,7 @@ public class QueryBatchTest
             ulong[] word = [0b1010_0110UL];
             var batch = new QueryBatch(word, 8, 8, isFull: false);
 
-            CollectionAssert.AreEqual(new[] { 0u, ~0u, ~0u, 0u, 0u, ~0u, 0u, ~0u }, ToArray(batch.LaneMask<uint>(0)));
+            Assert.AreSequenceEqual(new[] { 0u, ~0u, ~0u, 0u, 0u, ~0u, 0u, ~0u }, ToArray(batch.LaneMask<uint>(0)));
         }
 
         [TestMethod]
@@ -154,7 +154,7 @@ public class QueryBatchTest
                 selected[index] = batch.IsSelected(index);
             }
 
-            CollectionAssert.AreEqual(new[] { false, true, true, false, false, true, false, true }, selected);
+            Assert.AreSequenceEqual([false, true, true, false, false, true, false, true], selected);
         }
 
         [TestMethod]
@@ -182,7 +182,7 @@ public class QueryBatchTest
             Assert.AreEqual(128, batch.FirstSlot);
             Assert.AreEqual(128, batch.Length);
             Assert.IsTrue(batch.IsFull);
-            CollectionAssert.AreEqual(words, batch.Mask.ToArray());
+            Assert.AreSequenceEqual(words, batch.Mask.ToArray());
         }
     }
 

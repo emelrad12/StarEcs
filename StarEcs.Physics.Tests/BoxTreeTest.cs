@@ -3,7 +3,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>The body index, checked against brute force on random scenes.</summary>
-[TestClass]
 public class BoxTreeTest
 {
     /// <summary>Item counts around the padding and level boundaries of a four-wide tree.</summary>
@@ -122,7 +121,7 @@ public class BoxTreeTest
                 for (int query = 0; query < 50; query++)
                 {
                     double x = (random.NextDouble() - 0.5) * 120, y = (random.NextDouble() - 0.5) * 120, z = (random.NextDouble() - 0.5) * 120, half = random.NextDouble() * 20;
-                    CollectionAssert.AreEqual(BruteBox(scene, x - half, y - half, z - half, x + half, y + half, z + half), QueryBox(x - half, y - half, z - half, x + half, y + half, z + half),
+                    Assert.AreSequenceEqual(BruteBox(scene, x - half, y - half, z - half, x + half, y + half, z + half), QueryBox(x - half, y - half, z - half, x + half, y + half, z + half),
                         $"{count} items, query {query}");
                 }
             }
@@ -135,7 +134,7 @@ public class BoxTreeTest
             {
                 Build(Scene.Random(count, count, 100));
 
-                CollectionAssert.AreEqual(Enumerable.Range(0, count).ToArray(), QueryBox(-1e9, -1e9, -1e9, 1e9, 1e9, 1e9), $"{count} items");
+                Assert.AreSequenceEqual(Enumerable.Range(0, count).ToArray(), QueryBox(-1e9, -1e9, -1e9, 1e9, 1e9, 1e9), $"{count} items");
             }
         }
 
@@ -150,7 +149,7 @@ public class BoxTreeTest
                 int around = random.Next(scene.Count);
                 double x = (scene.MinX[around] + scene.MaxX[around]) / 2, y = (scene.MinY[around] + scene.MaxY[around]) / 2, z = (scene.MinZ[around] + scene.MaxZ[around]) / 2;
                 double half = Math.Pow(10, random.NextDouble() * 6 - 1);
-                CollectionAssert.AreEqual(BruteBox(scene, x - half, y - half, z - half, x + half, y + half, z + half), QueryBox(x - half, y - half, z - half, x + half, y + half, z + half),
+                Assert.AreSequenceEqual(BruteBox(scene, x - half, y - half, z - half, x + half, y + half, z + half), QueryBox(x - half, y - half, z - half, x + half, y + half, z + half),
                     $"query {query}");
             }
         }
@@ -183,7 +182,7 @@ public class BoxTreeTest
             Scene small = Scene.Random(5, 2, 100);
             Build(small);
 
-            CollectionAssert.AreEqual(Enumerable.Range(0, 5).ToArray(), QueryBox(-1e9, -1e9, -1e9, 1e9, 1e9, 1e9));
+            Assert.AreSequenceEqual(Enumerable.Range(0, 5).ToArray(), QueryBox(-1e9, -1e9, -1e9, 1e9, 1e9, 1e9));
         }
 
         [TestMethod]
@@ -197,8 +196,8 @@ public class BoxTreeTest
 
                 _tree.Extend(item, 500, 500, 500, 501, 501, 501);
 
-                CollectionAssert.AreEqual(new[] { item }, QueryBox(499, 499, 499, 502, 502, 502), $"{count} items");
-                CollectionAssert.Contains(QueryBox(scene.MinX[item], scene.MinY[item], scene.MinZ[item], scene.MaxX[item], scene.MaxY[item], scene.MaxZ[item]), item);
+                Assert.AreSequenceEqual(new[] { item }, QueryBox(499, 499, 499, 502, 502, 502), $"{count} items");
+                Assert.Contains(item, QueryBox(scene.MinX[item], scene.MinY[item], scene.MinZ[item], scene.MaxX[item], scene.MaxY[item], scene.MaxZ[item]));
             }
         }
     }
@@ -219,7 +218,7 @@ public class BoxTreeTest
                     double ox = (random.NextDouble() - 0.5) * 150, oy = (random.NextDouble() - 0.5) * 150, oz = (random.NextDouble() - 0.5) * 150;
                     double dx = (random.NextDouble() - 0.5) * 200, dy = (random.NextDouble() - 0.5) * 200, dz = (random.NextDouble() - 0.5) * 200;
                     double radius = query % 2 == 0 ? 0 : random.NextDouble() * 3;
-                    CollectionAssert.AreEqual(BruteRay(scene, ox, oy, oz, dx, dy, dz, radius), QueryRay(ox, oy, oz, dx, dy, dz, radius), $"{count} items, ray {query}");
+                    Assert.AreSequenceEqual(BruteRay(scene, ox, oy, oz, dx, dy, dz, radius), QueryRay(ox, oy, oz, dx, dy, dz, radius), $"{count} items, ray {query}");
                 }
             }
         }
@@ -235,7 +234,7 @@ public class BoxTreeTest
                 double ox = (random.NextDouble() - 0.5) * 150, oy = (random.NextDouble() - 0.5) * 150, oz = (random.NextDouble() - 0.5) * 150;
                 double length = (random.NextDouble() - 0.5) * 400;
                 (double dx, double dy, double dz) = (query % 3) switch { 0 => (length, 0.0, 0.0), 1 => (0.0, length, 0.0), _ => (0.0, 0.0, length) };
-                CollectionAssert.AreEqual(BruteRay(scene, ox, oy, oz, dx, dy, dz, 0), QueryRay(ox, oy, oz, dx, dy, dz, 0), $"ray {query}");
+                Assert.AreSequenceEqual(BruteRay(scene, ox, oy, oz, dx, dy, dz, 0), QueryRay(ox, oy, oz, dx, dy, dz, 0), $"ray {query}");
             }
         }
 
@@ -247,8 +246,8 @@ public class BoxTreeTest
             scene.Set(0, 10, 0, 0, 1);
             Build(scene);
 
-            CollectionAssert.AreEqual(new[] { 0 }, QueryRay(0, 1, 0, 20, 0, 0, 0));
-            CollectionAssert.AreEqual(new[] { 0 }, QueryRay(0, -1, 1, 20, 0, 0, 0));
+            Assert.AreSequenceEqual([0], QueryRay(0, 1, 0, 20, 0, 0, 0));
+            Assert.AreSequenceEqual([0], QueryRay(0, -1, 1, 20, 0, 0, 0));
         }
 
         [TestMethod]
@@ -276,7 +275,7 @@ public class BoxTreeTest
                 for (int component = 0; component < 3; component++) direction[component] = sign * (component == axis ? 3000 : 0);
 
                 int[] reached = QueryRay(origin[0], origin[1], origin[2], direction[0], direction[1], direction[2], 0);
-                CollectionAssert.AreEqual(Enumerable.Range(0, count).ToArray(), reached, $"{count} boxes, axis {axis}, sign {sign}, face {face}");
+                            Assert.AreSequenceEqual(Enumerable.Range(0, count).ToArray(), reached, $"{count} boxes, axis {axis}, sign {sign}, face {face}");
             }
         }
 
@@ -286,7 +285,7 @@ public class BoxTreeTest
             Scene scene = Scene.Random(200, 5, 50, 0.5, 3);
             Build(scene);
 
-            CollectionAssert.AreEqual(BruteRay(scene, 1, 2, 3, 0, 0, 0, 0.5), QueryRay(1, 2, 3, 0, 0, 0, 0.5));
+            Assert.AreSequenceEqual(BruteRay(scene, 1, 2, 3, 0, 0, 0, 0.5), QueryRay(1, 2, 3, 0, 0, 0, 0.5));
         }
 
         [TestMethod]
@@ -295,7 +294,7 @@ public class BoxTreeTest
             Scene scene = Scene.Random(500, 6, 100, 0.5, 3);
             Build(scene);
 
-            CollectionAssert.AreEqual(BruteRay(scene, -60, 0, 0, 120, 0.1, 0.2, 1, 0.4), QueryRay(-60, 0, 0, 120, 0.1, 0.2, 1, 0.4));
+            Assert.AreSequenceEqual(BruteRay(scene, -60, 0, 0, 120, 0.1, 0.2, 1, 0.4), QueryRay(-60, 0, 0, 120, 0.1, 0.2, 1, 0.4));
         }
 
         [TestMethod]
@@ -309,7 +308,7 @@ public class BoxTreeTest
                 int target = random.Next(scene.Count);
                 double tx = (scene.MinX[target] + scene.MaxX[target]) / 2, ty = (scene.MinY[target] + scene.MaxY[target]) / 2, tz = (scene.MinZ[target] + scene.MaxZ[target]) / 2;
                 double ox = tx - 50_000, oy = ty + (random.NextDouble() - 0.5) * 100, oz = tz + (random.NextDouble() - 0.5) * 100;
-                CollectionAssert.AreEqual(BruteRay(scene, ox, oy, oz, 100_000, 0, 0, 0.1), QueryRay(ox, oy, oz, 100_000, 0, 0, 0.1), $"ray {query}");
+                Assert.AreSequenceEqual(BruteRay(scene, ox, oy, oz, 100_000, 0, 0, 0.1), QueryRay(ox, oy, oz, 100_000, 0, 0, 0.1), $"ray {query}");
             }
         }
 
@@ -338,8 +337,8 @@ public class BoxTreeTest
             scene.Set(0, 5, 5, 5, 5);
             Build(scene);
 
-            CollectionAssert.AreEqual(new[] { 0 }, QueryRay(0, 5, 5, -1e-320, 1, 0, 0));
-            CollectionAssert.AreEqual(new[] { 0 }, QueryRay(10, 5, 5, 1e-320, 1, 0, 0));
+            Assert.AreSequenceEqual([0], QueryRay(0, 5, 5, -1e-320, 1, 0, 0));
+            Assert.AreSequenceEqual([0], QueryRay(10, 5, 5, 1e-320, 1, 0, 0));
         }
 
         /// <summary>Keeps the earliest entry time of any reached box, and narrows the search to it, as a particle's ray cast does.</summary>

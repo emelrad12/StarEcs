@@ -7,7 +7,6 @@ using StarEcs.SchemaFixtures.Mod;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>The world handle <see cref="Entity{TWorld}"/>. The behaviors it shares with the other handles are in <see cref="EntityFamilyTest"/>.</summary>
-[TestClass]
 public class WorldEntityTest
 {
     [TestClass]
@@ -51,7 +50,7 @@ public class WorldEntityTest
             Entity<LackingWorld> wall = global::StarEcs.Ecs.Spawn<LackingWorld, GameWall>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => wall.Get<GameHealth>());
-            StringAssert.Contains(failure.Message, nameof(GameHealth));
+            Assert.Contains(nameof(GameHealth), failure.Message);
         }
 
         private readonly struct GetWorld : IWorld;
@@ -118,8 +117,8 @@ public class WorldEntityTest
             Entity<MismatchWorld> entity = global::StarEcs.Ecs.Spawn<MismatchWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => entity.As<GameWall>());
-            StringAssert.Contains(failure.Message, nameof(GameShip));
-            StringAssert.Contains(failure.Message, nameof(GameWall));
+            Assert.Contains(nameof(GameShip), failure.Message);
+            Assert.Contains(nameof(GameWall), failure.Message);
         }
 
         [TestMethod]
@@ -129,7 +128,7 @@ public class WorldEntityTest
             Entity<StrayWorld> entity = global::StarEcs.Ecs.Spawn<StrayWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => entity.As<LibraryStray>());
-            StringAssert.Contains(failure.Message, nameof(LibraryStray));
+            Assert.Contains(nameof(LibraryStray), failure.Message);
         }
 
         [TestMethod]
@@ -172,7 +171,7 @@ public class WorldEntityTest
             Entity<StrayWorld> entity = global::StarEcs.Ecs.Spawn<StrayWorld, GameShip>().Commit();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => entity.TryAs<LibraryStray>(out _));
-            StringAssert.Contains(failure.Message, nameof(LibraryStray));
+            Assert.Contains(nameof(LibraryStray), failure.Message);
         }
 
         [TestMethod]

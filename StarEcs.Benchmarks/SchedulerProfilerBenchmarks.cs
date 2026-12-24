@@ -32,7 +32,7 @@ public class SchedulerProfilerBenchmarks
     }
 
     [Benchmark]
-    public void NoWorkJobs() => _scenario.NoWorkJobs();
+    public void NoWorkJobs() => SchedulerBenchmarkScenario.NoWorkJobs();
 
     [Benchmark]
     public ulong UnevenWorkJobs() => _scenario.UnevenWorkJobs();

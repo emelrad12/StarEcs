@@ -127,13 +127,9 @@ public sealed class SchedulerAffinityTest
     }
 
     [TestMethod]
+    [OSCondition(OperatingSystems.Windows)]
     public void CreatingThreadAffinityIsAppliedAndRestored()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         var plan = SchedulerAffinityDetector.DetectPlan();
         var affinityBefore = CurrentThreadAffinity.Read();
         var scheduler = new ProductionScheduler(SchedulerThreadingMode.MultiThreaded);

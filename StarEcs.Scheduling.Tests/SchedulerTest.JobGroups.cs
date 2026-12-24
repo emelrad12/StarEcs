@@ -16,7 +16,7 @@ public partial class SchedulerTest
                 var group = Scheduler.CreateJobGroup();
                 var visits = new int[4];
                 Scheduler.ScheduleRange(group, new CountJob(visits), 0, 4).Complete();
-                CollectionAssert.AreEqual(new[] { 1, 1, 1, 1 }, visits);
+                Assert.AreSequenceEqual([1, 1, 1, 1], visits);
                 group.CompleteAndClose();
             }
             finally
@@ -73,7 +73,7 @@ public partial class SchedulerTest
                 var group = Scheduler.CreateJobGroup();
                 var visits = new int[16_384];
                 Scheduler.ScheduleRange(group, new AtomicCountJob(visits), 0, visits.Length).Complete();
-                CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+                Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
                 group.CompleteAndClose();
             }
             finally { Scheduler.Dispose(); }

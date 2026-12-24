@@ -101,7 +101,7 @@ public partial class PhysicsSpaceTest
 
                 Contact next = RunTick<StaleCrossWorld>(space, 0.1).Single();
                 Assert.AreEqual(0f, next.Time, what);
-                CollectionAssert.AreEquivalent(new[] { (Entity)b, (Entity)c }, new[] { next.A, next.B }, $"{what}: the next tick finds B against C");
+                Assert.AreSequenceEqual(new[] { (Entity)b, (Entity)c }, new[] { next.A, next.B }, SequenceOrder.InAnyOrder, $"{what}: the next tick finds B against C");
                 Assert.IsGreaterThan(0f, next.ClosingSpeed, what);
                 Assert.IsGreaterThanOrEqualTo(-0.02f, space.Gap(b, c), what);
             }

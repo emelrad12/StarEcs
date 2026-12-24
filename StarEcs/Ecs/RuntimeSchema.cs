@@ -130,7 +130,7 @@ internal sealed class RuntimeSchema
         }
 
         /// <summary>Every non-archetype type in the listed assemblies that carries a schema attribute, so each is checked even when nothing uses it.</summary>
-        private IEnumerable<Type> GetDeclaredTypes() => TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(PartOfAttribute), typeof(ComponentAttribute),
+        private List<Type> GetDeclaredTypes() => TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(PartOfAttribute), typeof(ComponentAttribute),
             typeof(ComponentGroupAttribute), typeof(WithComponentAttribute), typeof(WithGroupAttribute), typeof(TagAttribute), typeof(WithTagAttribute));
 
         /// <summary>

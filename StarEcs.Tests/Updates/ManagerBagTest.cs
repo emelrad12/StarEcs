@@ -47,7 +47,7 @@ public sealed class ManagerBagTest
     public void Create_InvalidDependencyList_ThrowsNamingTheManager(Type manager)
     {
         InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([manager, typeof(OtherManager)]));
-        StringAssert.Contains(failure.Message, manager.Name);
+        Assert.Contains(manager.Name, failure.Message);
     }
 
     [TestMethod]
@@ -87,7 +87,7 @@ public sealed class ManagerBagTest
         var bag = ManagerBag.Create([typeof(DisposableDependentManager), typeof(DisposableManager)]);
         bag.Dispose();
 
-        CollectionAssert.AreEqual(new[] { "dependent", "root" }, DisposalOrder.ToArray());
+        Assert.AreSequenceEqual(["dependent", "root"], DisposalOrder.ToArray());
     }
 
     [TestMethod]
@@ -100,7 +100,7 @@ public sealed class ManagerBagTest
         var failure = Assert.ThrowsExactly<ObjectDisposedException>(bag.Dispose);
 
         Assert.AreEqual(typeof(ManagerBag).FullName, failure.ObjectName);
-        CollectionAssert.AreEqual(new[] { "root" }, DisposalOrder.ToArray());
+        Assert.AreSequenceEqual(["root"], DisposalOrder.ToArray());
     }
 
     [TestMethod]

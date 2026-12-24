@@ -64,7 +64,7 @@ public partial class MutationBufferTest
             using (sync.EnterScope())
             {
                 var retrieval = StartOnOwnThread(WorldState<DefaultBufferFastPathWorld>.GetDefaultBuffer);
-                Assert.IsTrue(retrieval.Wait(TimeSpan.FromSeconds(1)), "An initialized default-buffer lookup waited for the world lock.");
+                Assert.IsTrue(retrieval.Wait(TimeSpan.FromSeconds(1), TestContext.CancellationToken), "An initialized default-buffer lookup waited for the world lock.");
                 Assert.AreSame(expected, retrieval.Result);
             }
         }
@@ -183,7 +183,7 @@ public partial class MutationBufferTest
                     buffer.Spawn<StorageArchetype>().Commit(out var pending);
                     return pending;
                 });
-                finishedWhileLocked = spawn.Wait(TimeSpan.FromSeconds(1));
+                finishedWhileLocked = spawn.Wait(TimeSpan.FromSeconds(1), TestContext.CancellationToken);
             }
 
             // Replayed before asserting, so a failure still leaves the buffer empty for the world's disposal.
@@ -339,5 +339,7 @@ public partial class MutationBufferTest
             Assert.AreEqual(2, ArchetypeState<ReuseWorld, StorageArchetype>.ActiveCount);
             buffer.ThrowIfNotEmpty();
         }
+
+        public TestContext TestContext { get; set; }
     }
 }

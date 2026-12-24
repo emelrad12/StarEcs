@@ -159,7 +159,7 @@ public static class GeneratedQuery
 
     /// <summary>Pieces of fewer than 64 slots: each gets its bits moved down into <paramref name="piece"/>, a word of its own.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void VisitSubWordPieces<TVisitor>(ref TVisitor visitor, Span<ulong> words, Span<ulong> piece, int blockStart) where TVisitor : struct, IBatchVisitor
+    private static void VisitSubWordPieces<TVisitor>(ref TVisitor visitor, ReadOnlySpan<ulong> words, Span<ulong> piece, int blockStart) where TVisitor : struct, IBatchVisitor
     {
         var pieceBits = (1UL << TVisitor.VectorSize) - 1;
         for (var lane = 0; lane < 4; lane++)

@@ -99,7 +99,7 @@ public partial class PhysicsSpaceTest
             var space = new PhysicsSpace();
             TestBodies.Rock<InvalidRayWorld>(space.Shapes.Sphere(1));
             Ray good = RayAlong(default, Vector3.UnitX, 10);
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => space.RayCast(good, out _)).Message, "StepBodies");
+            Assert.Contains("StepBodies", Assert.ThrowsExactly<InvalidOperationException>(() => space.RayCast(good, out _)).Message);
 
             space.StepBodies<InvalidRayWorld>(0.1);
             Ray[] invalid =
@@ -131,8 +131,8 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual((Entity)rock, hit.Entity);
             Assert.AreEqual(5e11f - 1e5f, hit.Distance, 3e5f, "within the stop tolerance at that reach, 4e-7 of it");
             foreach (float length in new[] { PhysicsSpace.MaxRayLength * 1.001f, 2e19f })
-                StringAssert.Contains(Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => space.RayCast(RayAlong(default, Vector3.UnitX, length), out _)).Message,
-                    "MaxRayLength");
+                Assert.Contains("MaxRayLength",
+Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => space.RayCast(RayAlong(default, Vector3.UnitX, length), out _)).Message);
         }
 
         [TestMethod]
@@ -205,9 +205,9 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual(1, right.Position().X, 0.011, "the other stop happened");
             float[] afterBodies = Probe(space, probes);
             space.StepInterceptors<AfterStepWorld>();
-            CollectionAssert.AreEqual(afterBodies, Probe(space, probes), "the same after the interceptor phase");
+            Assert.AreSequenceEqual(afterBodies, Probe(space, probes), "the same after the interceptor phase");
             space.StepParticles<AfterStepWorld>();
-            CollectionAssert.AreEqual(afterBodies, Probe(space, probes), "the same after the particle phase");
+            Assert.AreSequenceEqual(afterBodies, Probe(space, probes), "the same after the particle phase");
         }
 
         /// <summary>For each body: a ray straight down onto it from 50 m above where the ECS has it, and a point query at that place.</summary>

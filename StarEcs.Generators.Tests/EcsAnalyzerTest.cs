@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Generators.Tests;
@@ -12,7 +13,7 @@ public partial class EcsAnalyzerTest
     {
         var result = GeneratorTestHost.Run(TestSources.InvalidDeclarations);
 
-        CollectionAssert.AreEquivalent(new[] { "SECS005", "SECS006", "SECS008" }, result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray());
+        Assert.AreSequenceEqual(["SECS005", "SECS006", "SECS008"], result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray(), SequenceOrder.InAnyOrder);
     }
 
     [TestMethod]
@@ -34,7 +35,7 @@ public partial class EcsAnalyzerTest
         Assert.HasCount(2, overloads);
         foreach (var overload in overloads)
         {
-            StringAssert.Contains(overload.GetMessage(), "it must not share its name with another query callback in this type");
+            Assert.Contains("it must not share its name with another query callback in this type", overload.GetMessage(CultureInfo.InvariantCulture));
             Assert.IsTrue(overload.Location.IsInSource, "The diagnostic must point at the overloaded callback.");
         }
 
@@ -58,7 +59,7 @@ public partial class EcsAnalyzerTest
 
         GeneratorAssert.NoStarEcsDiagnostics(result);
         GeneratorAssert.NoCompilationErrors(result);
-        StringAssert.Contains(result.GeneratedSource, "MoveQuery");
+        Assert.Contains("MoveQuery", result.GeneratedSource);
     }
 
     [TestMethod]
@@ -76,7 +77,7 @@ public partial class EcsAnalyzerTest
             }
             """);
 
-        CollectionAssert.Contains(result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray(), "SECS005");
+        Assert.Contains("SECS005", result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray());
     }
 
     [TestMethod]
@@ -94,7 +95,7 @@ public partial class EcsAnalyzerTest
             }
             """);
 
-        CollectionAssert.Contains(result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray(), "SECS008");
+        Assert.Contains("SECS008", result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray());
     }
 
     [TestMethod]
@@ -112,7 +113,7 @@ public partial class EcsAnalyzerTest
             }
             """);
 
-        CollectionAssert.Contains(result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray(), "SECS014");
+        Assert.Contains("SECS014", result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray());
     }
 
     [TestMethod]
@@ -129,7 +130,7 @@ public partial class EcsAnalyzerTest
             }
             """);
 
-        CollectionAssert.Contains(result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray(), "SECS014");
+        Assert.Contains("SECS014", result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray());
     }
 
     [TestMethod]
@@ -152,10 +153,10 @@ public partial class EcsAnalyzerTest
             """);
 
         var repeated = result.AnalyzerDiagnostics.Single(static diagnostic => diagnostic.Id == "SECS011");
-        StringAssert.Contains(repeated.GetMessage(), "VectorizedQuery");
+        Assert.Contains("VectorizedQuery", repeated.GetMessage(CultureInfo.InvariantCulture));
 
         var invalidWithout = result.AnalyzerDiagnostics.Single(static diagnostic => diagnostic.Id == "SECS014");
-        StringAssert.Contains(invalidWithout.GetMessage(), "VectorizedQuery");
+        Assert.Contains("VectorizedQuery", invalidWithout.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [TestMethod]
@@ -166,7 +167,7 @@ public partial class EcsAnalyzerTest
 
         foreach (var descriptor in new EcsAnalyzer().SupportedDiagnostics)
         {
-            StringAssert.Contains(content, descriptor.Id);
+            Assert.Contains(descriptor.Id, content);
         }
     }
 

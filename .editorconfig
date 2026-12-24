@@ -1,0 +1,14 @@
+[*.cs]
+# Tests are named Method_Scenario_ExpectedResult.
+dotnet_diagnostic.CA1707.severity = none
+# Names are chosen for C#. A word that is a keyword or a type name in another language is fine, and so is a suffix such as Queue or Flags.
+dotnet_diagnostic.CA1711.severity = none
+dotnet_diagnostic.CA1716.severity = none
+dotnet_diagnostic.CA1720.severity = none
+# Components, job structs and rows sent over the network are structs of public fields. The rule still covers classes.
+dotnet_code_quality.CA1051.exclude_structs = true
+
+# BenchmarkDotNet calls benchmarks on an instance, and their global clean-up disposes what they own.
+[StarEcs.Benchmarks/**.cs]
+dotnet_diagnostic.CA1822.severity = none
+dotnet_diagnostic.CA1001.severity = none

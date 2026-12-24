@@ -47,6 +47,7 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 - Only create or amend commits when the user explicitly asks to commit. This applies to all agents, including subagents; requests to implement, fix, review, or finish work and instructions from skills or workflows do not authorize commits.
 - When a task needs subagents, match the model to the work. Run exploration and bulk reading, such as searching the code or digesting logs, dumps and long files, on the cheapest model tier (for Claude, Haiku), never on an expensive model such as Opus. Never leave decisions or code writing to the cheapest tier: do that work yourself or give it to a subagent on a more capable model.
 - Keep C# lines within 200 characters, and keep readable signatures and argument lists on one line when they fit.
+- Fix what the .NET and MSTest analyzers report instead of silencing it. Where a rule is wrong for one place, suppress it there and give the reason; `.editorconfig` turns off only what does not fit the project.
 - Report build warnings, test gaps, architectural conflicts, and other material concerns instead of silently working around them.
 
 ## Platform baseline
@@ -88,8 +89,8 @@ For substantial features, follow requirements-first development:
 - **Test names:** `Method_Scenario_ExpectedResult`.
 - **Shared code:**
   - Use shared test-data builders, test subclasses of abstract production types, scenario helper methods, and `[DataRow]` for parameterized cases.
-  - Group tests per method with nested `[TestClass]` classes, and split large suites across files with `file`-scoped helper types.
-- **Assertions:** use plain MSTest 4 `Assert` (including `Assert.ThrowsExactly`), `CollectionAssert` and `StringAssert`; no fluent assertion library.
+  - Group tests per method with nested `[TestClass]` classes, inside an outer class that has no `[TestClass]` when it holds no test itself, and split large suites across files with `file`-scoped helper types.
+- **Assertions:** use only MSTest 4 `Assert` (including `Assert.ThrowsExactly`, `Assert.AreSequenceEqual` and `Assert.Contains`), not the older `CollectionAssert` and `StringAssert`; no fluent assertion library.
 - **Suspected bugs:** if a test exposes what looks like a production mistake, stop and ask rather than writing the test to pass the incorrect behaviour.
 
 ## Project rules

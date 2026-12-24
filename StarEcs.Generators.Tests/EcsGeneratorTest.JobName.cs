@@ -36,7 +36,7 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "[global::StarEcs.Scheduling.JobName(\"QuerySystem.Move\")]");
+            Assert.Contains("[global::StarEcs.Scheduling.JobName(\"QuerySystem.Move\")]", result.GeneratedSource);
         }
     }
 }

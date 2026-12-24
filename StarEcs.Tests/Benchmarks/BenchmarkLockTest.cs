@@ -27,9 +27,9 @@ public sealed class BenchmarkLockTest : IDisposable
 
         var error = Assert.ThrowsExactly<InvalidOperationException>(() => BenchmarkLock.Acquire(_path));
 
-        StringAssert.Contains(error.Message, $"process {Environment.ProcessId} ");
-        StringAssert.Contains(error.Message, Environment.CurrentDirectory);
-        StringAssert.Contains(error.Message, Environment.CommandLine);
+        Assert.Contains($"process {Environment.ProcessId} ", error.Message);
+        Assert.Contains(Environment.CurrentDirectory, error.Message);
+        Assert.Contains(Environment.CommandLine, error.Message);
     }
 
     [TestMethod]

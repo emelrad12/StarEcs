@@ -17,7 +17,7 @@ public partial class GeneratedQueryTest
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => TouchQuery<DisposedWorld>());
 
-            StringAssert.Contains(failure.Message, "is not active");
+            Assert.Contains("is not active", failure.Message);
         }
 
         [Query(typeof(GameShip))]

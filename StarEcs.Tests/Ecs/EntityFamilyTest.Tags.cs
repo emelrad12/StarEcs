@@ -125,8 +125,8 @@ public partial class EntityFamilyTest
 
         private static void AssertNamesTagAndArchetype(InvalidOperationException exception)
         {
-            StringAssert.Contains(exception.Message, nameof(GameDocked));
-            StringAssert.Contains(exception.Message, nameof(GameWall));
+            Assert.Contains(nameof(GameDocked), exception.Message);
+            Assert.Contains(nameof(GameWall), exception.Message);
         }
 
         private readonly struct SharedWorld : IWorld;
@@ -199,7 +199,7 @@ public partial class EntityFamilyTest
             Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity<RangeWorld>, GameDocked>(outside));
             Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity, GameDocked>(outside));
 
-            CollectionAssert.AreEqual(new ulong[4], TagArray<RangeWorld, GameShip, GameDocked>.Words);
+            Assert.AreSequenceEqual(new ulong[4], TagArray<RangeWorld, GameShip, GameDocked>.Words);
         }
 
         [TestMethod]
@@ -307,8 +307,7 @@ public partial class EntityFamilyTest
                 TagFamily.ClearTag<Entity<SetWorld, GameShip>, GameDocked>(neighbour);
             });
 
-            CollectionAssert.AreEqual(new[] { true }.Concat(Enumerable.Repeat(false, Neighbours - 1)).ToArray(),
-                ships.Select(ship => TagFamily.HasTag<Entity<SetWorld, GameShip>, GameDocked>(ship)).ToArray());
+            Assert.AreSequenceEqual(Enumerable.Repeat(false, Neighbours - 1).Prepend(true).ToArray(), ships.Select(ship => TagFamily.HasTag<Entity<SetWorld, GameShip>, GameDocked>(ship)).ToArray());
         }
 
         [TestMethod]
@@ -334,8 +333,7 @@ public partial class EntityFamilyTest
                 TagFamily.SetTag<Entity<ClearWorld, GameShip>, GameDocked>(neighbour);
             });
 
-            CollectionAssert.AreEqual(new[] { false }.Concat(Enumerable.Repeat(true, Neighbours - 1)).ToArray(),
-                ships.Select(ship => TagFamily.HasTag<Entity<ClearWorld, GameShip>, GameDocked>(ship)).ToArray());
+            Assert.AreSequenceEqual(Enumerable.Repeat(true, Neighbours - 1).Prepend(false).ToArray(), ships.Select(ship => TagFamily.HasTag<Entity<ClearWorld, GameShip>, GameDocked>(ship)).ToArray());
         }
 
         /// <summary>64 ships in slots 0 to 63, which share the first word of every tag array.</summary>

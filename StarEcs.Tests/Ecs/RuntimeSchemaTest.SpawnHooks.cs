@@ -69,8 +69,8 @@ public partial class RuntimeSchemaTest
             string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype, IArchetypeSpawned<Ship> { " +
                 "public static void OnSpawned<TWorld>(Entity<TWorld, Ship> e) where TWorld : struct, IWorld { } }\n" + Shared + "\n" + declaration);
 
-            StringAssert.Contains(failure, subject);
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(subject, failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -83,8 +83,8 @@ public partial class RuntimeSchemaTest
             string failure = SchemaAssemblies.BuildFailure(declaration + "\npublic struct Other : IArchetype, IArchetypeValidator<Other> { " +
                 "public static void Validate<TWorld>(ReadOnlyEntity<TWorld, Other> e, ValidationContext x) where TWorld : struct, IWorld { } }");
 
-            StringAssert.Contains(failure, "Archetype Ship is invalid");
-            StringAssert.Contains(failure, rule);
+            Assert.Contains("Archetype Ship is invalid", failure);
+            Assert.Contains(rule, failure);
         }
     }
 }

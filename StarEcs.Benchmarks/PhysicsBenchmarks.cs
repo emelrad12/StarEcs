@@ -214,7 +214,7 @@ public class PhysicsBenchmarks
             Bullet(Uniform(extent), Vector3.Normalize(Inside() + new Vector3(1e-3f)) * 2000, InterceptorLayer, ParticleLayer, interceptor: true);
     }
 
-    private void Ship(int shape, Vector3 at, Vector3 velocity)
+    private static void Ship(int shape, Vector3 at, Vector3 velocity)
     {
         SpawnReservation<PhysicsBenchmarkWorld, PhysicsBenchmarkShip> ship = Ecs.Spawn<PhysicsBenchmarkWorld, PhysicsBenchmarkShip>();
         ship.Set(new PositionComponent { X = at.X, Y = at.Y, Z = at.Z });
@@ -227,7 +227,7 @@ public class PhysicsBenchmarks
         ship.Commit();
     }
 
-    private void Bullet(Vector3 at, Vector3 velocity, uint layers, uint mask, bool interceptor)
+    private static void Bullet(Vector3 at, Vector3 velocity, uint layers, uint mask, bool interceptor)
     {
         SpawnReservation<PhysicsBenchmarkWorld, PhysicsBenchmarkBullet> bullet = Ecs.Spawn<PhysicsBenchmarkWorld, PhysicsBenchmarkBullet>();
         bullet.Set(new PositionComponent { X = at.X, Y = at.Y, Z = at.Z });

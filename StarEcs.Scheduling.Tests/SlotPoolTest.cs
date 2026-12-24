@@ -20,7 +20,7 @@ public class SlotPoolTest
             var rented = PoolScenario.RentAll<ExhaustedValue>();
             try
             {
-                CollectionAssert.AreEquivalent(Enumerable.Range(0, SlotPool<ExhaustedValue>.Capacity).ToArray(), rented);
+                Assert.AreSequenceEqual(Enumerable.Range(0, SlotPool<ExhaustedValue>.Capacity).ToArray(), rented, SequenceOrder.InAnyOrder);
                 Assert.IsFalse(SlotPool<ExhaustedValue>.TryRent(out _));
             }
             finally

@@ -101,7 +101,9 @@ public static partial class StaticQuerySystem
 
 public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualResetEventSlim release)
 {
-    public int Calls;
+    private int _calls;
+
+    public int Calls => _calls;
 
     [Query(typeof(EntityWithQueryComponents), Weight = JobWeightHint.Huge)]
     private void Hold<TWorld>(Entity<TWorld, EntityWithQueryComponents> entity, ref FirstQueryComponent first) where TWorld : struct, IWorld
@@ -113,7 +115,7 @@ public sealed partial class InstanceQuerySystem(CountdownEvent entered, ManualRe
         }
 
         first.Value++;
-        Interlocked.Increment(ref Calls);
+        Interlocked.Increment(ref _calls);
     }
 
 }

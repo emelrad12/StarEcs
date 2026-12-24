@@ -7,7 +7,6 @@ namespace StarEcs.Physics.Tests;
 /// The Newtonian step of one rigid body: the expectations of the game's <c>RigidBodyTest</c>, which this step replaces, on
 /// the framework's <see cref="MotionState"/>.
 /// </summary>
-[TestClass]
 public class RigidMotionTest
 {
     private const double Tick = 0.1;

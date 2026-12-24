@@ -100,7 +100,7 @@ public partial class GeneratedQueryTest
             {
                 first = StaticQuerySystem.HoldFirstReadQuery<ReaderWorld>(firstEntered, firstRelease);
                 firstScheduled = true;
-                Assert.IsTrue(firstEntered.Wait(TimeSpan.FromSeconds(10)), "The first reader never entered its callback.");
+                Assert.IsTrue(firstEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The first reader never entered its callback.");
 
                 second = StaticQuerySystem.HoldFirstReadQuery<ReaderWorld>(secondEntered, secondRelease);
                 secondScheduled = true;
@@ -143,7 +143,7 @@ public partial class GeneratedQueryTest
             {
                 writer = StaticQuerySystem.HoldFirstWriteQuery<OverlappingQueryWorld>(writerEntered, writerRelease);
                 writerScheduled = true;
-                Assert.IsTrue(writerEntered.Wait(TimeSpan.FromSeconds(10)), "The writer never entered its callback.");
+                Assert.IsTrue(writerEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The writer never entered its callback.");
 
                 reader = StaticQuerySystem.HoldFirstReadQuery<OverlappingQueryWorld>(readerEntered, writerRelease);
                 readerScheduled = true;
@@ -191,7 +191,7 @@ public partial class GeneratedQueryTest
             {
                 first = StaticQuerySystem.HoldFirstWriteQuery<DisjointWriterWorld>(firstEntered, release);
                 firstScheduled = true;
-                Assert.IsTrue(firstEntered.Wait(TimeSpan.FromSeconds(10)), "The first writer never entered its callback.");
+                Assert.IsTrue(firstEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The first writer never entered its callback.");
 
                 second = StaticQuerySystem.HoldSecondWriteQuery<DisjointWriterWorld>(secondEntered, release);
                 secondScheduled = true;
@@ -231,7 +231,7 @@ public partial class GeneratedQueryTest
             {
                 handle = StaticQuerySystem.HoldFirstReadQuery<CallerMutationWorld>(entered, release);
                 scheduled = true;
-                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)), "The query never entered its callback.");
+                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The query never entered its callback.");
 
                 // The callback is parked and does not access component storage while the caller mutates it.
                 if (buffered)
@@ -299,7 +299,7 @@ public partial class GeneratedQueryTest
 
             try
             {
-                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)), "The instance query never entered its callback.");
+                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The instance query never entered its callback.");
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
@@ -362,5 +362,7 @@ public partial class GeneratedQueryTest
         }
 
         private readonly record struct ScheduledInstanceQuery(JobHandle Handle, WeakReference Target);
+
+        public TestContext TestContext { get; set; }
     }
 }

@@ -19,7 +19,7 @@ public sealed class MutationCommandTest
             .Select(static field => (field.Name, field.FieldType))
             .ToArray();
 
-        CollectionAssert.AreEqual(
+        Assert.AreSequenceEqual(
             new[]
             {
                 (nameof(MutationCommand.Operation), typeof(MutationOperation)),
@@ -27,7 +27,6 @@ public sealed class MutationCommandTest
                 (nameof(MutationCommand.Slot), typeof(int)),
                 (nameof(MutationCommand.Generation), typeof(uint)),
                 (nameof(MutationCommand.PendingId), typeof(long)),
-            },
-            fields);
+            }, fields);
     }
 }

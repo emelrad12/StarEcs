@@ -54,9 +54,9 @@ public sealed class PendingEntityTest
             .Any(static parameter => parameter.ParameterType.Name.StartsWith("PendingEntity", StringComparison.Ordinal));
 
         Assert.IsFalse(forbidden);
-        Assert.IsFalse(typeof(MutationBuffer<ReceiptWorld>).GetMethods(BindingFlags.Public | BindingFlags.Instance)
-            .Where(static method => method.Name == nameof(MutationBuffer<ReceiptWorld>.Destroy))
-            .SelectMany(static method => method.GetParameters())
-            .Any(static parameter => parameter.ParameterType.Name.StartsWith("PendingEntity", StringComparison.Ordinal)));
+        Assert.DoesNotContain(static parameter => parameter.ParameterType.Name.StartsWith("PendingEntity", StringComparison.Ordinal),
+            typeof(MutationBuffer<ReceiptWorld>).GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .Where(static method => method.Name == nameof(MutationBuffer<ReceiptWorld>.Destroy))
+                .SelectMany(static method => method.GetParameters()));
     }
 }

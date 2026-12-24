@@ -3,7 +3,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>Where a columnar component's columns start.</summary>
-[TestClass]
 public class ColumnPlacementTest
 {
     [TestClass]

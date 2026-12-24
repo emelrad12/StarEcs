@@ -26,7 +26,7 @@ public class BodyGroupsTest
     [DataRow(typeof(TestRock), typeof(CollisionFilterComponent))]
     [DataRow(typeof(TestBullet), typeof(CollisionFilterComponent))]
     public void GetComponents_ArchetypeWithItsGroups_HasTheGroupsComponents(Type archetype, Type component) =>
-        CollectionAssert.Contains(Ecs.GetComponents(archetype).ToArray(), component);
+        Assert.Contains(component, Ecs.GetComponents(archetype).ToArray());
 
     [TestMethod]
     [DataRow(typeof(TestDrifter))]
@@ -35,8 +35,8 @@ public class BodyGroupsTest
     {
         Type[] components = [.. Ecs.GetComponents(archetype)];
 
-        CollectionAssert.DoesNotContain(components, typeof(ShapeComponent));
-        CollectionAssert.DoesNotContain(components, typeof(CollisionFilterComponent));
+        Assert.DoesNotContain(typeof(ShapeComponent), components);
+        Assert.DoesNotContain(typeof(CollisionFilterComponent), components);
         Assert.IsEmpty(Ecs.GetTags(archetype));
     }
 

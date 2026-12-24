@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace StarEcs;
 
 /// <summary>
@@ -9,6 +11,7 @@ public static class Tag<TArchetype, TTag> where TArchetype : struct, IArchetype 
     private static SchemaCache<int>? _cache;
 
     /// <summary>The tag's index in the archetype. A tag the archetype lacks, an archetype outside the schema, or an uninitialized program throws.</summary>
+    [SuppressMessage("Design", "CA1000", Justification = "The index belongs to the closed type.")]
     public static unsafe int Id => SchemaCache<int>.Get(ref _cache, &Resolve);
 
     private static int Resolve(RuntimeSchema schema)

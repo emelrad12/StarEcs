@@ -3,7 +3,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>Which hit a ray or particle search keeps, whatever order the index visits its items in.</summary>
-[TestClass]
 public class HitOrderTest
 {
     private static SweepHit Hit(float time, float depth = 0) => new() { Time = time, Depth = depth };
