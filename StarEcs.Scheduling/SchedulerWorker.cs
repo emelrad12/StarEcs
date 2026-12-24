@@ -17,8 +17,7 @@ internal sealed unsafe class SchedulerWorker : IDisposable
     private readonly SchedulerEngine _scheduler;
     private readonly ManualResetEventSlim _startupComplete = new(false, spinCount: 0);
     private readonly Thread _thread;
-    private readonly ManualResetEventSlim _workAvailable = new(false, spinCount: 0);
-    private int _isWaiting;
+    private readonly WorkerWakeSignal _wakeSignal = new();
     private Exception? _startupException;
     private int _stopRequested;
 
@@ -37,7 +36,7 @@ internal sealed unsafe class SchedulerWorker : IDisposable
     internal void RequestStop()
     {
         Volatile.Write(ref _stopRequested, 1);
-        _workAvailable.Set();
+        _wakeSignal.Signal();
     }
 
     internal void Join() => _thread.Join();
@@ -52,15 +51,13 @@ internal sealed unsafe class SchedulerWorker : IDisposable
     /// <summary>Whether the calling thread is a worker of <paramref name="engine"/>.</summary>
     internal static bool IsWorkerOf(SchedulerEngine engine) => ReferenceEquals(t_engine, engine);
 
-    internal void SignalIfWaiting()
-    {
-        if (Volatile.Read(ref _isWaiting) != 0) _workAvailable.Set();
-    }
+    /// <summary>Wakes this worker if it sleeps or is about to; the caller has published work for it.</summary>
+    internal void SignalIfWaiting() => _wakeSignal.SignalIfWaiting();
 
     public void Dispose()
     {
         _startupComplete.Dispose();
-        _workAvailable.Dispose();
+        _wakeSignal.Dispose();
     }
 
     [MethodImpl(MethodImplOptions.AggressiveOptimization)]
@@ -119,14 +116,11 @@ internal sealed unsafe class SchedulerWorker : IDisposable
 
             if (sleeping)
             {
-                Volatile.Write(ref _isWaiting, 1);
-                _workAvailable.Reset();
-
-                // Recheck after Reset so publication cannot be lost between the
-                // producer observing _isWaiting and this worker going to sleep.
+                // A producer that published before it could see this wait does not signal, so its work is found by looking once more.
+                _wakeSignal.BeginWait();
                 if (TryTakeWork(out item))
                 {
-                    Volatile.Write(ref _isWaiting, 0);
+                    _wakeSignal.EndWait();
                     SchedulerProfiler.EndIdle();
                     _scheduler.Execute(item);
                     executedWork = true;
@@ -135,13 +129,12 @@ internal sealed unsafe class SchedulerWorker : IDisposable
 
                 if (Volatile.Read(ref _stopRequested) != 0)
                 {
-                    Volatile.Write(ref _isWaiting, 0);
+                    _wakeSignal.EndWait();
                     return;
                 }
 
                 SchedulerProfiler.BeginIdle(ProfileEventKind.Sleeping);
-                _workAvailable.Wait(WorkerIdleBackoff.SleepMilliseconds);
-                Volatile.Write(ref _isWaiting, 0);
+                _wakeSignal.Wait(WorkerIdleBackoff.SleepMilliseconds);
                 SchedulerProfiler.EndIdle();
                 continue;
             }

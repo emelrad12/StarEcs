@@ -51,7 +51,9 @@ Ranges go to direct mailboxes only when the publisher is the initializing thread
 - `AvailableThreads` is the worker count, plus the calling thread unless it is a worker. Splitting uses it.
 - Each worker records its engine in a `[ThreadStatic]` field and attaches a profiler lane.
 
-The loop in `SchedulerWorker.RunScheduler`: take work (own mailbox, then the shared queue) and run it. With none, raise the steal request and check the stop flag. Spin with `Pause` for about one millisecond, then sleep on a `ManualResetEventSlim` for at most 10 ms. A worker sets `_isWaiting` before sleeping and rechecks for work after resetting the event, so a publication cannot be lost. Producers signal only sleeping workers. With an affinity plan, shared-queue wakes go only to the concurrent-only workers.
+The loop in `SchedulerWorker.RunScheduler`: take work (own mailbox, then the shared queue) and run it. With none, raise the steal request and check the stop flag. Spin with `Pause` for about one millisecond, then sleep on a `ManualResetEventSlim` for at most 10 ms. Producers signal only sleeping workers. With an affinity plan, shared-queue wakes go only to the concurrent-only workers.
+
+`WorkerWakeSignal` keeps a publication from being lost between the two. The worker announces its wait and then looks for work once more; the producer publishes and then looks for the wait. Each side has a full fence between its write and its read, because x86 lets a processor read before its own earlier write is seen by others, and then both could miss each other. So the worker finds the work or the producer wakes it, and the 10 ms limit is not what delivers a wake.
 
 ## Mailboxes and the shared queue
 
@@ -156,7 +158,7 @@ SchedulerProfiler.StopLive();
 - `StarEcs.Scheduling/Scheduler.cs`: `Scheduler`: lifecycle, `ScheduleRange`, `CreateJobGroup`, `QueueDetached`.
 - `StarEcs.Scheduling/ParallelLoops.cs`: `Scheduler` loop methods and the `IndexLoop`, `ArrayLoop`, `EnumerableLoop` jobs.
 - `StarEcs.Scheduling/SchedulerEngine.cs`: `SchedulerEngine`: worker creation, `PublishRange`, `ExecuteStealable`, `DonateTail`.
-- `StarEcs.Scheduling/SchedulerWorker.cs`: `SchedulerWorker`: the worker loop. `SchedulerPrimitives.cs`: `SchedulerWorkItem`, `WorkerIdleBackoff`.
+- `StarEcs.Scheduling/SchedulerWorker.cs`: `SchedulerWorker`: the worker loop. `WorkerWakeSignal.cs`: `WorkerWakeSignal`: a worker's sleep and its wake. `SchedulerPrimitives.cs`: `SchedulerWorkItem`, `WorkerIdleBackoff`.
 - `StarEcs.Scheduling/DirectMailbox.cs`: `DirectMailboxes`, `DirectMailboxSlice`, `DirectJobSlot`.
 - `StarEcs.Scheduling/BoundedQueue.cs`: `BoundedQueue<T>`. `SlotPool.cs`: `SlotPool<T>`.
 - `StarEcs.Scheduling/JobState.cs`: `JobState`, `JobRecord`, `JobFailure`. `JobTypes.cs`: `JobTypeInfo`, `JobTypes`, `JobType<TJob>`. `JobHandle.cs`: `JobHandle`. `JobGroup.cs`: `JobGroup`.
