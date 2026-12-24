@@ -96,6 +96,21 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_ShapeOnWhatIsNoBody_IsNeitherCheckedNorCounted()
+        {
+            using WorldLifetime<BlueprintWorld> world = Ecs.CreateWorld<BlueprintWorld>();
+            TestBodies.Ship<BlueprintWorld>(_space.Shapes.Sphere(1));
+            SpawnReservation<BlueprintWorld, TestBlueprint> blueprint = Ecs.Spawn<BlueprintWorld, TestBlueprint>();
+            blueprint.Set(new ShapeComponent { Id = 9 });
+            blueprint.Commit();
+
+            RunTick<BlueprintWorld>(0.1);
+
+            Assert.AreEqual(1, _space.Counter);
+            Assert.AreEqual(1, _space.BodyCount);
+        }
+
+        [TestMethod]
         public void Spawn_RockWithShapeIdZero_ThrowsSpawnValidationException()
         {
             using OffPathWorld.Scope<ZeroWorld> world = OffPathWorld.Create<ZeroWorld>();
@@ -131,18 +146,6 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual(new WrenchComponent { ForceX = 5, TorqueZ = 2 }, good.Read<WrenchComponent>());
         }
 
-        [TestMethod]
-        public void StepBodies_AfterUnknownShapeId_NeedsAnotherStepBodiesBeforeTheParticlePhases()
-        {
-            using WorldLifetime<RetryWorld> world = Ecs.CreateWorld<RetryWorld>();
-            Entity<RetryWorld, TestShip> ship = TestBodies.Ship<RetryWorld>(3);
-            Assert.ThrowsExactly<InvalidOperationException>(() => _space.StepBodies<RetryWorld>(0.1));
-
-            Assert.ThrowsExactly<InvalidOperationException>(_space.StepInterceptors<RetryWorld>);
-            ship.Set(new ShapeComponent { Id = _space.Shapes.Sphere(1) });
-            RunTick<RetryWorld>(0.1);
-        }
-
         private void RunTick<TWorld>(double seconds) where TWorld : struct, IWorld
         {
             _space.StepBodies<TWorld>(seconds);
@@ -166,9 +169,9 @@ public partial class PhysicsSpaceTest
 
         private readonly struct UnknownWorld : IWorld;
 
-        private readonly struct ZeroWorld : IWorld;
+        private readonly struct BlueprintWorld : IWorld;
 
-        private readonly struct RetryWorld : IWorld;
+        private readonly struct ZeroWorld : IWorld;
 
         private readonly struct StillWorld : IWorld;
     }

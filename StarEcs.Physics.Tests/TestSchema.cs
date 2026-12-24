@@ -33,3 +33,7 @@ public struct TestSpark : IArchetype;
 /// <summary>No body: it only keeps a filter, as a sensor may for its ray casts. The step must leave it alone.</summary>
 [WithComponent(typeof(CollisionFilterComponent))]
 public struct TestSensor : IArchetype;
+
+/// <summary>No body: it only keeps a shape id, as a blueprint may for the bodies it stands for. It has no position, so the step must leave it alone.</summary>
+[WithComponent(typeof(ShapeComponent))]
+public struct TestBlueprint : IArchetype;
