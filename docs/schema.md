@@ -119,7 +119,7 @@ If the proof fails, the build fails (`SECS005` for a component, `SECS015` for a 
 
 ## Query-relevant schema
 
-Queries name archetypes in `[Query(typeof(A), ...)]` and `[VectorizedQuery(...)]`, or match by component when no archetype is named. A query over an argument-free `[Query]` resolves its matching archetypes at runtime, on the first call per world type, and throws if a `[Without]` component exists in no archetype. The query rules are in [queries.md](queries.md).
+Queries name archetypes in `[Query(typeof(A), ...)]` and `[VectorizedQuery(...)]`, or match by component when no archetype is named. A query over an argument-free `[Query]` resolves its matching archetypes at runtime, on the first call per world type. A `[Without]` component that exists in no archetype excludes nothing. The query rules are in [queries.md](queries.md).
 
 ## Worlds
 

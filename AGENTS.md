@@ -21,8 +21,6 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 | `StarEcs.Tests/`, `StarEcs.Generators.Tests/`, `StarEcs.Scheduling.Tests/`, `StarEcs.Physics.Tests/` | MSTest suites. |
 | `StarEcs.TestSupport/` | Shared test helpers. |
 | `StarEcs.SchemaFixtures.*/`, `StarEcs.UpdateFixtures/` | Fixture assemblies that model a library, a game and a mod for schema and update tests. |
-| `StarEcs.Physics.SchemaFixtures/` | Fixture assembly of archetypes that break the physics schema, for tests that expect startup to fail. |
-| `StarEcs.Physics.MotionFixtures/` | Fixture assembly of a schema whose bodies have no colliders, for tests of physics that only moves. |
 | `StarEcs.Benchmarks/` | BenchmarkDotNet suites; run in Release. |
 
 ## Design documentation

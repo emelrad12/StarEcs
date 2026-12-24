@@ -115,12 +115,12 @@ public partial class GeneratedQueryTest
         [TestMethod]
         [DataRow(true, DisplayName = "[IfTag]")]
         [DataRow(false, DisplayName = "[IfNotTag]")]
-        public void ScheduleMatching_FilterTagNoArchetypeHas_ThrowsNamingIt(bool required)
+        public void ScheduleMatching_FilterTagNoArchetypeHas_IsClearOnEveryEntity(bool required)
         {
             // Data rows run in parallel, so each gets its own world.
-            var failure = required ? ScheduleUnused<UnusedIfWorld>(UnusedIfTagQuery<UnusedIfWorld>) : ScheduleUnused<UnusedIfNotWorld>(UnusedIfNotTagQuery<UnusedIfNotWorld>);
+            var total = required ? SumUnused<UnusedIfWorld>(UnusedIfTagQuery<UnusedIfWorld>) : SumUnused<UnusedIfNotWorld>(UnusedIfNotTagQuery<UnusedIfNotWorld>);
 
-            StringAssert.Contains(failure.Message, nameof(UnusedTag));
+            Assert.AreEqual(required ? 0 : 1 + 2 + 10, total);
         }
 
         [TestMethod]
@@ -154,10 +154,14 @@ public partial class GeneratedQueryTest
             Assert.AreEqual(1, totals[0]);
         }
 
-        private static InvalidOperationException ScheduleUnused<TWorld>(Func<int[], JobHandle> query) where TWorld : struct, IWorld
+        private static int SumUnused<TWorld>(Func<int[], JobHandle> query) where TWorld : struct, IWorld
         {
             using var world = global::StarEcs.Ecs.CreateWorld<TWorld>();
-            return Assert.ThrowsExactly<InvalidOperationException>(() => query(new int[1]));
+            SpawnTaggableArena<TWorld>();
+
+            var totals = new int[1];
+            query(totals).Complete();
+            return totals[0];
         }
 
         private static (Entity<TWorld, GameShip> First, Entity<TWorld, GameShip> Second, Entity<TWorld, GameWall> Wall) SpawnTaggableArena<TWorld>() where TWorld : struct, IWorld

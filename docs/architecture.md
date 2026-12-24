@@ -28,8 +28,6 @@ Paths are relative to the `StarEcs` folder. `StarEcs/StarEcs.sln` contains every
 | `StarEcs.Physics.Tests` | net11.0, MSTest | Tests for the physics library: shape and contact math, motion, queries, and whole scenes for repeatability, invariants and allocation. |
 | `StarEcs.TestSupport` | net11.0 | Test helpers: `ILUseScanner` reads compiled IL to find what a method uses, and `ThreadUseRules` lists the APIs that would run work off StarEcs's worker threads. The tests use them to enforce the threading rules. |
 | `StarEcs.SchemaFixtures.Library`, `.Game`, `.Mod` | net11.0 | Declaration fixtures for schema tests. `Game` references `Library`, and `Mod` references `Game`, so cross-assembly `[PartOf]` extensions can be tested. |
-| `StarEcs.Physics.SchemaFixtures` | net11.0 | Archetypes that break the physics schema, for tests that expect `Ecs.Initialize` to fail. |
-| `StarEcs.Physics.MotionFixtures` | net11.0 | A schema whose bodies have no colliders, for tests that start StarEcs with it in place of the physics test schema. |
 | `StarEcs.UpdateFixtures` | net11.0 | Stage and manager declarations for the updates tests. |
 | `StarEcs.Benchmarks` | net11.0, BenchmarkDotNet, Exe | Benchmark suites. See [benchmarks.md](benchmarks.md). |
 
