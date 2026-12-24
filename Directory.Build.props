@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- The rules that do not fit this code are turned off in .editorconfig. -->
+    <AnalysisMode>Recommended</AnalysisMode>
+    <MSTestAnalysisMode>Recommended</MSTestAnalysisMode>
+  </PropertyGroup>
+</Project>

@@ -28,10 +28,10 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetIndexCount<__StarEcsWorld, global::Game.Ship>(1);");
-            StringAssert.Contains(result.GeneratedSource, "__starEcsIndexCount, global::StarEcs.Scheduling.JobWeightHint.");
-            StringAssert.Contains(result.GeneratedSource, "                start,");
-            StringAssert.Contains(result.GeneratedSource, "                end);");
+            Assert.Contains("global::StarEcs.GeneratedQuery.GetIndexCount<__StarEcsWorld, global::Game.Ship>(1);", result.GeneratedSource);
+            Assert.Contains("__starEcsIndexCount, global::StarEcs.Scheduling.JobWeightHint.", result.GeneratedSource);
+            Assert.Contains("                start,", result.GeneratedSource);
+            Assert.Contains("                end);", result.GeneratedSource);
         }
 
         [TestMethod]
@@ -41,9 +41,9 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.GetIndexCount<__StarEcsWorld, global::Game.Ship>(16);");
-            StringAssert.Contains(result.GeneratedSource, "start * 16,");
-            StringAssert.Contains(result.GeneratedSource, "end * 16);");
+            Assert.Contains("global::StarEcs.GeneratedQuery.GetIndexCount<__StarEcsWorld, global::Game.Ship>(16);", result.GeneratedSource);
+            Assert.Contains("start * 16,", result.GeneratedSource);
+            Assert.Contains("end * 16);", result.GeneratedSource);
         }
 
         [TestMethod]
@@ -58,8 +58,8 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, schedule);
-            StringAssert.Contains(result.GeneratedSource, $", {slotsPerIndex}, global::StarEcs.Scheduling.JobWeightHint.Huge);");
+            Assert.Contains(schedule, result.GeneratedSource);
+            Assert.Contains($", {slotsPerIndex}, global::StarEcs.Scheduling.JobWeightHint.Huge);", result.GeneratedSource);
         }
 
         private static GeneratorTestResult Run(string attribute, string parameters) => GeneratorTestHost.Run(Schema + $$"""

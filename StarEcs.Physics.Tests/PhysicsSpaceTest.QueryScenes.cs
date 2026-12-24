@@ -35,7 +35,7 @@ public partial class PhysicsSpaceTest
                     int count = space.QueryRange(query, buffer);
                     Dictionary<Entity, float> brute = QueryScene.BruteRange(space, query);
                     Dictionary<Entity, float> found = Found(buffer, count);
-                    CollectionAssert.AreEquivalent(brute.Keys.ToArray(), found.Keys.ToArray(), $"seed {seed}, query {query}");
+                    Assert.AreSequenceEqual(brute.Keys.ToArray(), found.Keys.ToArray(), SequenceOrder.InAnyOrder, $"seed {seed}, query {query}");
                     foreach ((Entity entity, float distance) in brute) Assert.AreEqual(distance, found[entity], $"seed {seed}, query {query}");
                 }
             }
@@ -117,10 +117,10 @@ file sealed class Answers(int rays, int ranges)
 
     public void AssertSame(Answers other, string how)
     {
-        CollectionAssert.AreEqual(Found, other.Found, how);
-        CollectionAssert.AreEqual(Hits, other.Hits, how);
-        CollectionAssert.AreEqual(Counts, other.Counts, how);
-        for (int index = 0; index < Counts.Length; index++) CollectionAssert.AreEqual(RangeHits[index], other.RangeHits[index], $"{how}: range query {index}");
+        Assert.AreSequenceEqual(Found, other.Found, how);
+        Assert.AreSequenceEqual(Hits, other.Hits, how);
+        Assert.AreSequenceEqual(Counts, other.Counts, how);
+        for (int index = 0; index < Counts.Length; index++) Assert.AreSequenceEqual(RangeHits[index], other.RangeHits[index], $"{how}: range query {index}");
     }
 }
 

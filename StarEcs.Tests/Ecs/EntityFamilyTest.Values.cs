@@ -32,8 +32,8 @@ public partial class EntityFamilyTest
             Entity<LacksWorld> worldHandle = wall;
             Entity plain = wall;
 
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Values.Set<Entity<LacksWorld>, GameHealth>(worldHandle, default)).Message, nameof(GameHealth));
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Values.Set<Entity, GameHealth>(plain, default)).Message, nameof(GameHealth));
+            Assert.Contains(nameof(GameHealth), Assert.ThrowsExactly<InvalidOperationException>(() => Values.Set<Entity<LacksWorld>, GameHealth>(worldHandle, default)).Message);
+            Assert.Contains(nameof(GameHealth), Assert.ThrowsExactly<InvalidOperationException>(() => Values.Set<Entity, GameHealth>(plain, default)).Message);
         }
 
         [TestMethod]
@@ -88,8 +88,8 @@ public partial class EntityFamilyTest
             Entity<LacksWorld> worldHandle = wall;
             Entity plain = wall;
 
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Values.Read<Entity<LacksWorld>, GameHealth>(worldHandle)).Message, nameof(GameHealth));
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Values.Read<Entity, GameHealth>(plain)).Message, nameof(GameHealth));
+            Assert.Contains(nameof(GameHealth), Assert.ThrowsExactly<InvalidOperationException>(() => Values.Read<Entity<LacksWorld>, GameHealth>(worldHandle)).Message);
+            Assert.Contains(nameof(GameHealth), Assert.ThrowsExactly<InvalidOperationException>(() => Values.Read<Entity, GameHealth>(plain)).Message);
         }
 
         [TestMethod]

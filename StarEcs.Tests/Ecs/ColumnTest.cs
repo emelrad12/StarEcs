@@ -5,7 +5,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary><see cref="Column{T}"/> and <see cref="ReadOnlyColumn{T}"/> over one piece.</summary>
-[TestClass]
 public class ColumnTest
 {
     [TestClass]
@@ -107,7 +106,7 @@ public class ColumnTest
             column.Store(0, Vector256.Create(-1.0));
             column.Store(4, Vector256.Create(-1.0));
 
-            CollectionAssert.AreEqual(new double[] { 10, -1, 12, 13, 14, 15, -1, 17 }, _values);
+            Assert.AreSequenceEqual(new double[] { 10, -1, 12, 13, 14, 15, -1, 17 }, _values);
         }
 
         [TestMethod]
@@ -117,7 +116,7 @@ public class ColumnTest
 
             column.Store(4, Vector256.Create(-1.0));
 
-            CollectionAssert.AreEqual(new double[] { 10, 11, 12, 13, -1, -1, -1, -1 }, _values);
+            Assert.AreSequenceEqual(new double[] { 10, 11, 12, 13, -1, -1, -1, -1 }, _values);
         }
 
         [TestMethod]
@@ -127,7 +126,7 @@ public class ColumnTest
 
             column.StoreUnmasked(0, Vector256.Create(-1.0));
 
-            CollectionAssert.AreEqual(new double[] { -1, -1, -1, -1, 14, 15, 16, 17 }, _values);
+            Assert.AreSequenceEqual(new double[] { -1, -1, -1, -1, 14, 15, 16, 17 }, _values);
         }
 
         [TestMethod]
@@ -138,7 +137,7 @@ public class ColumnTest
 
             column.Store(0, Vector256.Create((byte)9));
 
-            CollectionAssert.AreEqual(Enumerable.Range(0, 32).Select(static lane => lane is 0 or 31 ? (byte)9 : (byte)0).ToArray(), bytes);
+            Assert.AreSequenceEqual(Enumerable.Range(0, 32).Select(static lane => lane is 0 or 31 ? (byte)9 : (byte)0).ToArray(), bytes);
         }
 
         [TestMethod]

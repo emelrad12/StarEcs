@@ -15,7 +15,7 @@ public partial class SchedulerTest
             {
                 var visits = new int[4096];
                 Scheduler.ParallelFor(0, visits.Length, index => Interlocked.Increment(ref visits[index]));
-                CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+                Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
                 var handle = Scheduler.ParallelForAsync(0, 0, _ => Assert.Fail("Empty range ran."));
                 Assert.IsTrue(handle.IsCompleted);
                 handle.Complete();
@@ -62,9 +62,9 @@ public partial class SchedulerTest
             {
                 var visits = new int[8_000];
                 var producers = Enumerable.Range(0, 8).Select(part => Task.Run(() =>
-                    Scheduler.ParallelFor(part * 1_000, (part + 1) * 1_000, index => Interlocked.Increment(ref visits[index])))).ToArray();
+                    Scheduler.ParallelFor(part * 1_000, (part + 1) * 1_000, index => Interlocked.Increment(ref visits[index])), TestContext.CancellationToken)).ToArray();
                 Assert.IsTrue(Task.WaitAll(producers, TimeSpan.FromSeconds(10)));
-                CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+                Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
             }
             finally { Scheduler.Dispose(); }
         }
@@ -93,7 +93,7 @@ public partial class SchedulerTest
             {
                 Assert.ThrowsExactly<ArgumentNullException>(() => Scheduler.ParallelForAsync(0, 1, null!));
                 Assert.ThrowsExactly<ArgumentNullException>(() => Scheduler.ParallelForEachAsync<int>(null!, _ => { }));
-                Assert.ThrowsExactly<ArgumentNullException>(() => Scheduler.ParallelForEachAsync(new[] { 1 }, null!));
+                Assert.ThrowsExactly<ArgumentNullException>(() => Scheduler.ParallelForEachAsync([1], null!));
             }
             finally { Scheduler.Dispose(); }
         }
@@ -166,5 +166,7 @@ public partial class SchedulerTest
                 }
             }
         }
+
+        public TestContext TestContext { get; set; }
     }
 }

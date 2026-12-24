@@ -18,7 +18,7 @@ public class IWorldTest
         {
             var owner = parameter.DeclaringMethod is { } method ? method.DeclaringType!.FullName + "." + method.Name : parameter.DeclaringType!.FullName;
             Assert.IsTrue(parameter.GenericParameterAttributes.HasFlag(GenericParameterAttributes.NotNullableValueTypeConstraint), $"TWorld on {owner} is not constrained to struct.");
-            CollectionAssert.AreEqual(new[] { typeof(IWorld) }, parameter.GetGenericParameterConstraints().Where(static type => type != typeof(ValueType)).ToArray(),
+            Assert.AreSequenceEqual(new[] { typeof(IWorld) }, parameter.GetGenericParameterConstraints().Where(static type => type != typeof(ValueType)).ToArray(),
                 $"TWorld on {owner} must have IWorld as its only type constraint.");
         }
     }

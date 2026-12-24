@@ -22,6 +22,9 @@ internal static class StarEcsSymbols
 
     internal static bool IsPartOfAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "PartOfAttribute");
 
+    /// <summary>Whether the attribute is <c>[UpdatesIn]</c>, which marks a manager's update method.</summary>
+    internal static bool IsUpdatesInAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "UpdatesInAttribute");
+
     /// <summary>Whether the attribute is <c>[IfTag]</c> or <c>[IfNotTag]</c>, a query's tag filter.</summary>
     internal static bool IsTagFilterAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "IfTagAttribute") || IsStarEcsAttribute(attribute, "IfNotTagAttribute");
 

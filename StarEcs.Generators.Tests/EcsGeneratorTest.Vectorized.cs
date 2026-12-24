@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Generators.Tests;
@@ -31,13 +32,13 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "global::StarEcs.GeneratedQuery.WalkBatches(");
-            StringAssert.Contains(source, "start * 8,");
-            StringAssert.Contains(source, "end * 8);");
-            StringAssert.Contains(source, "public static int VectorSize => 8;");
-            StringAssert.Contains(source, "global::StarEcs.GeneratedQuery.CreateBatch<TWorld, global::Game.Ship>(batch, _generations)");
-            StringAssert.Contains(source, "new global::System.Span<global::Game.Position>(_component0, batch.FirstSlot, batch.Length)");
-            StringAssert.Contains(source, "new global::System.ReadOnlySpan<global::Game.Velocity>(_component1, batch.FirstSlot, batch.Length)");
+            Assert.Contains("global::StarEcs.GeneratedQuery.WalkBatches(", source);
+            Assert.Contains("start * 8,", source);
+            Assert.Contains("end * 8);", source);
+            Assert.Contains("public static int VectorSize => 8;", source);
+            Assert.Contains("global::StarEcs.GeneratedQuery.CreateBatch<TWorld, global::Game.Ship>(batch, _generations)", source);
+            Assert.Contains("new global::System.Span<global::Game.Position>(_component0, batch.FirstSlot, batch.Length)", source);
+            Assert.Contains("new global::System.ReadOnlySpan<global::Game.Velocity>(_component1, batch.FirstSlot, batch.Length)", source);
         }
 
         [TestMethod]
@@ -49,7 +50,7 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.CreateBatch<TWorld>(batch, _generations, _archetypeId)");
+            Assert.Contains("global::StarEcs.GeneratedQuery.CreateBatch<TWorld>(batch, _generations, _archetypeId)", result.GeneratedSource);
         }
 
         [TestMethod]
@@ -75,10 +76,10 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "global::StarEcs.GeneratedQuery.WalkBatches(");
-            StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Dead>()]");
-            StringAssert.Contains(source, $"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Hidden>()]");
-            StringAssert.Contains(source, "public static int VectorSize => 8;");
+            Assert.Contains("global::StarEcs.GeneratedQuery.WalkBatches(", source);
+            Assert.Contains($"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Dead>()]", source);
+            Assert.Contains($"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Hidden>()]", source);
+            Assert.Contains("public static int VectorSize => 8;", source);
         }
 
         [TestMethod]
@@ -94,7 +95,7 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, "global::StarEcs.GeneratedQuery.WalkBatches(");
+            Assert.Contains("global::StarEcs.GeneratedQuery.WalkBatches(", result.GeneratedSource);
             Assert.DoesNotContain("GetGenerations", result.GeneratedSource);
         }
 
@@ -183,7 +184,7 @@ public partial class EcsGeneratorTest
             var diagnostics = result.Diagnostics.Where(static diagnostic => diagnostic.Id.StartsWith("SECS", StringComparison.Ordinal)).ToArray();
             Assert.HasCount(1, diagnostics, string.Join(Environment.NewLine, diagnostics.Select(static diagnostic => diagnostic.ToString())));
             Assert.AreEqual(id, diagnostics[0].Id);
-            StringAssert.Contains(diagnostics[0].GetMessage(), message);
+            Assert.Contains(message, diagnostics[0].GetMessage(CultureInfo.InvariantCulture));
         }
     }
 }

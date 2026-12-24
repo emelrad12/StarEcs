@@ -5,7 +5,6 @@ using Moq;
 namespace StarEcs.Scheduling.Tests;
 
 /// <summary>The x86-64-v3 check, driven through its inputs seam, and the real machine, which must meet it.</summary>
-[TestClass]
 public class PlatformBaselineTest
 {
     /// <summary>Every feature in baseline order, with the name the check reports for it.</summary>
@@ -43,7 +42,7 @@ public class PlatformBaselineTest
         {
             var result = PlatformBaseline.GetMissingFeatures(Inputs(missing).Object);
 
-            CollectionAssert.AreEqual(Features.Select(feature => feature.Name).Where(missing.Contains).ToArray(), result.ToArray());
+            Assert.AreSequenceEqual(Features.Select(feature => feature.Name).Where(missing.Contains).ToArray(), result.ToArray());
         }
     }
 
@@ -55,9 +54,9 @@ public class PlatformBaselineTest
         {
             var exception = Assert.ThrowsExactly<PlatformNotSupportedException>(() => PlatformBaseline.EnsureSupported(Inputs("AVX2", "MOVBE").Object, "StarEcs"));
 
-            StringAssert.Contains(exception.Message, "AVX2");
-            StringAssert.Contains(exception.Message, "MOVBE");
-            StringAssert.Contains(exception.Message, "StarEcs requires");
+            Assert.Contains("AVX2", exception.Message);
+            Assert.Contains("MOVBE", exception.Message);
+            Assert.Contains("StarEcs requires", exception.Message);
         }
 
         [TestMethod]
@@ -74,9 +73,9 @@ public class PlatformBaselineTest
         {
             var message = PlatformBaseline.GetMessage(product, ["AVX2", "BMI2"]);
 
-            StringAssert.StartsWith(message, "This machine's CPU lacks AVX2, BMI2.");
-            StringAssert.Contains(message, product + " requires an x86-64-v3 CPU");
-            StringAssert.Contains(message, "Haswell");
+            Assert.StartsWith("This machine's CPU lacks AVX2, BMI2.", message);
+            Assert.Contains(product + " requires an x86-64-v3 CPU", message);
+            Assert.Contains("Haswell", message);
         }
     }
 

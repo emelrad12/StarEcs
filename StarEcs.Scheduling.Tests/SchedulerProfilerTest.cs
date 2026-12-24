@@ -105,11 +105,11 @@ public class SchedulerProfilerTest
             {
                 SchedulerProfiler.StartLive();
                 isLive.Set();
-                Assert.IsTrue(spanEnded.Wait(SchedulerScenario.Timeout));
+                Assert.IsTrue(spanEnded.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
                 window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
-            }));
+            }), TestContext.CancellationToken);
 
-            Assert.IsTrue(isLive.Wait(SchedulerScenario.Timeout));
+            Assert.IsTrue(isLive.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
             SchedulerProfiler.Span(TestSpan).Dispose();
             spanEnded.Set();
             next.GetAwaiter().GetResult();
@@ -130,8 +130,8 @@ public class SchedulerProfilerTest
             Assert.IsNotEmpty(spans);
             foreach (var span in spans)
             {
-                Assert.IsTrue(ranges.Any(range => range.Lane == span.Lane && range.Event.Start <= span.Event.Start && range.Event.End >= span.Event.End
-                    && range.Event.Depth + 1 == span.Event.Depth), "A span is not nested in a range of its worker.");
+                Assert.Contains(range => range.Lane == span.Lane && range.Event.Start <= span.Event.Start && range.Event.End >= span.Event.End
+                    && range.Event.Depth + 1 == span.Event.Depth, ranges, "A span is not nested in a range of its worker.");
             }
         });
 
@@ -171,7 +171,7 @@ public class SchedulerProfilerTest
 
             Assert.IsNotEmpty(EventsNamed(first, "Test.WorkerJob", ProfileEventKind.Range).ToArray());
             Assert.IsEmpty(second.NewNames);
-            Assert.IsFalse(second.Lanes.SelectMany(static events => events).Any(static profileEvent => profileEvent.Kind == ProfileEventKind.Range));
+            Assert.DoesNotContain(static profileEvent => profileEvent.Kind == ProfileEventKind.Range, second.Lanes.SelectMany(static events => events));
         });
 
         [TestMethod]
@@ -185,7 +185,7 @@ public class SchedulerProfilerTest
             SchedulerProfiler.MarkTickEnd(TestRules, 7);
             var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            CollectionAssert.AreEqual(
+            Assert.AreSequenceEqual(
                 new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.StageStart, ProfileMarkerKind.StageEnd, ProfileMarkerKind.TickEnd },
                 window.Markers.Select(static marker => marker.Kind).ToArray());
             Assert.AreEqual(7, window.Markers[0].Value);
@@ -270,7 +270,7 @@ public class SchedulerProfilerTest
                     {
                     }
                 }
-            })).ToArray();
+            }, TestContext.CancellationToken)).ToArray();
 
             for (var round = 0; round < 50; round++)
             {
@@ -282,7 +282,7 @@ public class SchedulerProfilerTest
             }
 
             stop.Cancel();
-            Task.WaitAll(readers);
+            Task.WaitAll(readers, TestContext.CancellationToken);
         });
 
         [TestMethod]
@@ -293,8 +293,10 @@ public class SchedulerProfilerTest
             SchedulerProfiler.RegisterName("Test.AfterOutOfBoundsCursor");
             var second = SchedulerProfiler.ReadLive(first.Next);
 
-            CollectionAssert.Contains(second.NewNames.ToArray(), "Test.AfterOutOfBoundsCursor");
+            Assert.Contains("Test.AfterOutOfBoundsCursor", second.NewNames.ToArray());
         });
+
+        public TestContext TestContext { get; set; }
     }
 
     [TestClass]
@@ -314,12 +316,12 @@ public class SchedulerProfilerTest
             }
 
             var capture = handle.GetCapture();
-            CollectionAssert.AreEqual(new long[] { 1, 1, 2, 2 }, capture.Markers.ToArray().Select(static marker => marker.Value).ToArray());
+            Assert.AreSequenceEqual(new long[] { 1, 1, 2, 2 }, capture.Markers.ToArray().Select(static marker => marker.Value).ToArray());
             Assert.IsNotEmpty(EventsNamed(capture, "Test.WorkerJob", ProfileEventKind.Range).ToArray());
             foreach (var lane in capture.Lanes)
             {
                 var starts = lane.ToArray().Select(static profileEvent => profileEvent.Start).ToArray();
-                CollectionAssert.AreEqual(starts.Order().ToArray(), starts);
+                Assert.AreSequenceEqual(starts.Order().ToArray(), starts);
             }
 
             Assert.IsFalse(SchedulerProfiler.IsCapturing);
@@ -339,7 +341,7 @@ public class SchedulerProfilerTest
             SchedulerProfiler.MarkTickEnd(TestRules, 2);
 
             var markers = handle.GetCapture().Markers.ToArray();
-            CollectionAssert.AreEqual(new long[] { 2, 3, 3, 2 }, markers.Select(static marker => marker.Value).ToArray());
+            Assert.AreSequenceEqual(new long[] { 2, 3, 3, 2 }, markers.Select(static marker => marker.Value).ToArray());
         });
 
         [TestMethod]
@@ -438,19 +440,18 @@ public class SchedulerProfilerTest
                         SchedulerProfiler.MarkStage(TestSpan, start: false);
                         Thread.SpinWait(50);
                     }
-                })).ToArray();
+                }, TestContext.CancellationToken)).ToArray();
 
                 SchedulerProfiler.MarkTickStart(TestRules, round + 1);
                 Thread.SpinWait(10_000);
                 SchedulerProfiler.MarkTickEnd(TestRules, round + 1);
                 stop.Cancel();
-                Task.WaitAll(markerNoise);
+                Task.WaitAll(markerNoise, TestContext.CancellationToken);
 
                 var capture = handle.GetCapture();
                 var tickMarkers = capture.Markers.ToArray().Where(marker => marker.NameId == TestRules.Id).ToArray();
-                CollectionAssert.AreEqual(
-                    new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.TickEnd },
-                    tickMarkers.Select(static marker => marker.Kind).ToArray());
+                Assert.AreSequenceEqual(
+                    new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.TickEnd }, tickMarkers.Select(static marker => marker.Kind).ToArray());
             }
         });
 
@@ -494,6 +495,8 @@ public class SchedulerProfilerTest
                 controlField.SetValue(null, 0);
             }
         }
+
+        public TestContext TestContext { get; set; }
     }
 
     [JobName("Test.WorkerJob")]

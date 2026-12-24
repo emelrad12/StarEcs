@@ -20,7 +20,7 @@ Paths are relative to the `StarEcs` folder. `StarEcs/StarEcs.sln` contains every
 |---|---|---|
 | `StarEcs/StarEcs.csproj` | net11.0, unsafe allowed | The runtime: schema, storage, handles, mutation, generated-query support, staged updates. Sources in `StarEcs/Ecs/`, `StarEcs/Discovery/` and `StarEcs/Updates/`. References `StarEcs.Scheduling`. Does not reference the generator. |
 | `StarEcs.Scheduling/StarEcs.Scheduling.csproj` | net11.0, unsafe allowed | The lock-free job scheduler and `PlatformBaseline`, the one place the x86-64-v3 check lives. Its `InternalsVisibleTo` lists `StarEcs` and the scheduler, runtime and benchmark test assemblies. |
-| `StarEcs.Generators/StarEcs.Generators.csproj` | netstandard2.0 | `EcsGenerator`, an incremental source generator that emits query methods, and `EcsAnalyzer`, which reports the `SECS` diagnostics. Consumers reference it as an analyzer. |
+| `StarEcs.Generators/StarEcs.Generators.csproj` | netstandard2.0 | `EcsGenerator`, an incremental source generator that emits query methods, `EcsAnalyzer`, which reports the `SECS` diagnostics, and `UpdateMethodSuppressor`, which silences CA1822 on update methods. Consumers reference it as an analyzer. |
 | `StarEcs.Physics/StarEcs.Physics.csproj` | net11.0, unsafe allowed | An optional library that moves and collides bodies stored as ordinary entities. References `StarEcs` and uses the generator as an analyzer, as any consumer does; nothing in StarEcs depends on it. |
 | `StarEcs.Scheduling.Tests` | net11.0, MSTest, Moq | Tests for the scheduler and `PlatformBaseline`. |
 | `StarEcs.Tests` | net11.0, MSTest | Runtime tests: schema, storage, handles, mutation, queries, columnar components and updates. Uses the generator as an analyzer, so its fixtures compile with the same proofs as consumers. |
@@ -107,6 +107,7 @@ The scheduler's workers run all parallel work. Calling threads run queued work w
 - `StarEcs/Discovery/TypeHelper.cs`: assembly scans.
 - `StarEcs.Scheduling/PlatformBaseline.cs`: the platform check and its inputs seam.
 - `StarEcs.Generators/EcsGenerator.cs`, `EcsAnalyzer.cs`, `Diagnostics.cs`: generator, analyzer and `SECS` descriptors.
+- `Directory.Build.props`, `.editorconfig`: the recommended .NET and MSTest analyzer rules for every project, less the ones that do not fit the code.
 
 ## Testing
 

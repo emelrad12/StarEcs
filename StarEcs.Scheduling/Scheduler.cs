@@ -106,7 +106,7 @@ public static unsafe partial class Scheduler
     internal static JobHandle ScheduleRange<TJob>(JobGroup group, TJob job, int start, int end, long nanoseconds) where TJob : struct, IRangeJob
     {
         ArgumentNullException.ThrowIfNull(group);
-        if (end <= start) throw new ArgumentOutOfRangeException(nameof(end));
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(end, start);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(nanoseconds);
 
         var engine = Engine;

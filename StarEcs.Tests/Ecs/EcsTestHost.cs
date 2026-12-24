@@ -4,7 +4,7 @@ using System.Collections.Concurrent;
 namespace StarEcs.Tests.Ecs;
 
 [TestClass]
-public sealed class EcsTestHost
+public static class EcsTestHost
 {
     private static readonly BlockingCollection<Action> OwnerActions = [];
     private static readonly ManualResetEventSlim StartupCompleted = new(false);
@@ -23,7 +23,7 @@ public sealed class EcsTestHost
         };
         _ownerThread.Start();
 
-        if (!StartupCompleted.Wait(TimeSpan.FromSeconds(30)))
+        if (!StartupCompleted.Wait(TimeSpan.FromSeconds(30), _.CancellationToken))
         {
             throw new TimeoutException("StarEcs test initialization timed out.");
         }

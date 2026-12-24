@@ -18,7 +18,7 @@ public class ColumnarStorageTest
 
         var columns = ComponentColumns<FirstWorld, ColumnarShip, ColumnarBody>.Columns;
 
-        CollectionAssert.AreEqual(new[] { typeof(byte[]), typeof(float[]), typeof(string[]), typeof(ColumnarPair[]), typeof(double[]), typeof(double[]) },
+        Assert.AreSequenceEqual(new[] { typeof(byte[]), typeof(float[]), typeof(string[]), typeof(ColumnarPair[]), typeof(double[]), typeof(double[]) },
             Enumerable.Range(0, columns.Count).Select(column => columns.GetArray(column).GetType()).ToArray());
         Assert.AreEqual(StorageArrays.MinimumCapacity, columns.Capacity);
         Columns.AssertEachFits(columns);
@@ -116,7 +116,7 @@ public class ColumnarStorageTest
 
         // Flags, Mass, Name, Pair, X, Y: 4096 bytes of slack in elements of 1, 4, 8, 8 and 8 bytes; Name is managed and has none.
         var capacity = StorageArrays.MinimumCapacity;
-        CollectionAssert.AreEqual(new[] { capacity + 4096, capacity + 1024, capacity, capacity + 512, capacity + 512, capacity + 512 },
+        Assert.AreSequenceEqual(new[] { capacity + 4096, capacity + 1024, capacity, capacity + 512, capacity + 512, capacity + 512 },
             Enumerable.Range(0, columns.Count).Select(column => columns.GetArray(column).Length).ToArray());
     }
 

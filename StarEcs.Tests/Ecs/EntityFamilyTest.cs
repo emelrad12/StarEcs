@@ -10,7 +10,6 @@ namespace StarEcs.Tests.Ecs;
 /// over <see cref="IEntity"/>, so the three forms are shown to answer alike through one constrained call. The typed handle's <c>Get</c> is
 /// unchecked by design, so the none and missing-component cases of <c>Get</c> cover the two runtime-checked handles only.
 /// </summary>
-[TestClass]
 public partial class EntityFamilyTest
 {
     [TestClass]
@@ -182,8 +181,8 @@ public partial class EntityFamilyTest
             Entity<LacksWorld> worldHandle = wall;
             Entity plain = wall;
 
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Family.Get<Entity<LacksWorld>, GameHealth>(worldHandle)).Message, nameof(GameHealth));
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Family.Get<Entity, GameHealth>(plain)).Message, nameof(GameHealth));
+            Assert.Contains(nameof(GameHealth), Assert.ThrowsExactly<InvalidOperationException>(() => Family.Get<Entity<LacksWorld>, GameHealth>(worldHandle)).Message);
+            Assert.Contains(nameof(GameHealth), Assert.ThrowsExactly<InvalidOperationException>(() => Family.Get<Entity, GameHealth>(plain)).Message);
         }
 
         [TestMethod]
@@ -216,7 +215,7 @@ public partial class EntityFamilyTest
             }
 
             var getFailure = Assert.ThrowsExactly<InvalidOperationException>(() => _ = worldShip.Get<GameHealth>());
-            StringAssert.Contains(getFailure.Message, "not active");
+            Assert.Contains("not active", getFailure.Message);
             Assert.ThrowsExactly<InvalidOperationException>(() => ship.Has<GameHealth>());
         }
 
@@ -267,7 +266,7 @@ public partial class EntityFamilyTest
             Family.Destroy<Entity<DestructorWorld>>(viaWorld);
             Family.Destroy(viaTyped);
 
-            CollectionAssert.AreEqual(new[] { "plain", "world", "typed" }, log.Calls);
+            Assert.AreSequenceEqual(["plain", "world", "typed"], log.Calls);
         }
 
         [TestMethod]
@@ -371,7 +370,7 @@ public partial class EntityFamilyTest
             global::StarEcs.Ecs.Replay<DestructorWorld>();
 
             Assert.AreEqual(0, callsBeforeReplay);
-            CollectionAssert.AreEqual(new[] { "plain", "world", "typed" }, log.Calls);
+            Assert.AreSequenceEqual(["plain", "world", "typed"], log.Calls);
         }
 
         private readonly struct BufferedWorld : IWorld;

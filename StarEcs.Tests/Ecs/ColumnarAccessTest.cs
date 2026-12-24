@@ -3,7 +3,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>Bare and whole-value access to a columnar component through each handle.</summary>
-[TestClass]
 public class ColumnarAccessTest
 {
     [TestClass]
@@ -45,8 +44,8 @@ public class ColumnarAccessTest
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
             var rock = global::StarEcs.Ecs.Spawn<LacksWorld, ColumnarRock>().Commit();
 
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => ColumnarBody.Of((Entity<LacksWorld>)rock)).Message, nameof(ColumnarBody));
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => ColumnarBody.Of((Entity)rock)).Message, nameof(ColumnarBody));
+            Assert.Contains(nameof(ColumnarBody), Assert.ThrowsExactly<InvalidOperationException>(() => ColumnarBody.Of((Entity<LacksWorld>)rock)).Message);
+            Assert.Contains(nameof(ColumnarBody), Assert.ThrowsExactly<InvalidOperationException>(() => ColumnarBody.Of((Entity)rock)).Message);
         }
 
         [TestMethod]
@@ -125,8 +124,8 @@ public class ColumnarAccessTest
             Entity<LacksWorld> worldHandle = rock;
             Entity plain = rock;
 
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Access.Set<Entity<LacksWorld>, ColumnarBody>(worldHandle, default)).Message, nameof(ColumnarBody));
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => Access.Read<Entity, ColumnarBody>(plain)).Message, nameof(ColumnarBody));
+            Assert.Contains(nameof(ColumnarBody), Assert.ThrowsExactly<InvalidOperationException>(() => Access.Set<Entity<LacksWorld>, ColumnarBody>(worldHandle, default)).Message);
+            Assert.Contains(nameof(ColumnarBody), Assert.ThrowsExactly<InvalidOperationException>(() => Access.Read<Entity, ColumnarBody>(plain)).Message);
         }
 
         [TestMethod]
@@ -141,11 +140,11 @@ public class ColumnarAccessTest
             var fromWorld = Assert.ThrowsExactly<InvalidOperationException>(() => Access.Get<Entity<GetWorld>, ColumnarBody>(worldHandle)).Message;
             var fromPlain = Assert.ThrowsExactly<InvalidOperationException>(() => Access.Get<Entity, ColumnarBody>(plain)).Message;
 
-            StringAssert.Contains(fromTyped, "columnar");
-            StringAssert.Contains(fromTyped, "ColumnarBody.Of");
-            StringAssert.Contains(fromWorld, "columnar");
-            StringAssert.Contains(fromWorld, "ColumnarBody.Of");
-            StringAssert.Contains(fromPlain, "columnar");
+            Assert.Contains("columnar", fromTyped);
+            Assert.Contains("ColumnarBody.Of", fromTyped);
+            Assert.Contains("columnar", fromWorld);
+            Assert.Contains("ColumnarBody.Of", fromWorld);
+            Assert.Contains("columnar", fromPlain);
         }
 
         private readonly struct HasWorld : IWorld;

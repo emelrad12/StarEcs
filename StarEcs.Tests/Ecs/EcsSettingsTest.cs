@@ -3,7 +3,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-[TestClass]
 public class EcsSettingsTest
 {
     private static readonly Assembly First = typeof(EcsSettingsTest).Assembly;
@@ -17,7 +16,7 @@ public class EcsSettingsTest
         {
             var settings = new EcsSettings { Assemblies = [Second, First] };
 
-            CollectionAssert.AreEqual(new[] { Second, First }, settings.ReadAssemblies());
+            Assert.AreSequenceEqual(new[] { Second, First }, settings.ReadAssemblies());
         }
 
         [TestMethod]
@@ -26,7 +25,7 @@ public class EcsSettingsTest
             var settings = new EcsSettings { Assemblies = [First, Second, First] };
 
             var failure = Assert.ThrowsExactly<ArgumentException>(settings.ReadAssemblies);
-            StringAssert.Contains(failure.Message, First.FullName!);
+            Assert.Contains(First.FullName!, failure.Message);
         }
 
         [TestMethod]

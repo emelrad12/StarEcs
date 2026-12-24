@@ -7,7 +7,6 @@ namespace StarEcs.Generators.Tests;
 /// The world-typed destroy entry points constrain their handle on <c>IEntity&lt;TWorld&gt;</c>, so the compiler rejects a handle of another world and the
 /// plain <c>Entity</c>, which is narrowed first. Checked here because this project compiles snippets against StarEcs.
 /// </summary>
-[TestClass]
 public class IEntityTest
 {
     [TestClass]
@@ -27,8 +26,8 @@ public class IEntityTest
 
             var result = GeneratorTestHost.Run(source);
 
-            var errors = result.Compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
-            Assert.IsTrue(errors.Any(error => error.Location.GetLineSpan().StartLinePosition.Line == line),
+            var errors = result.Compilation.GetDiagnostics(TestContext.CancellationToken).Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+            Assert.Contains(error => error.Location.GetLineSpan().StartLinePosition.Line == line, errors,
                 "The statement must not compile. Errors: " + string.Join(Environment.NewLine, errors.Select(static error => error.ToString())));
         }
 
@@ -61,5 +60,7 @@ public class IEntityTest
                 }
             }
             """;
+
+        public TestContext TestContext { get; set; }
     }
 }

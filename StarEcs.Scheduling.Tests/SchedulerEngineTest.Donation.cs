@@ -22,14 +22,14 @@ public partial class SchedulerEngineTest
                 var handle = Scheduler.ScheduleRange(group, new BlockingFirstBlockJob(visits, calls, new int[1], Environment.CurrentManagedThreadId, started, release), 0, visits.Length);
                 try
                 {
-                    Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
+                    Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
                     Scheduler.Engine.RequestSteal();
                 }
                 finally { release.Set(); }
 
                 handle.Complete();
                 Assert.IsGreaterThan(initialRanges, calls[0]);
-                CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+                Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
                 group.CompleteAndClose();
             }
             finally { Scheduler.Dispose(); }
@@ -60,7 +60,7 @@ public partial class SchedulerEngineTest
                 var handle = Scheduler.ScheduleRange(group, job, 0, visits.Length, JobWeightHint.Small);
                 try
                 {
-                    Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
+                    Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
                     Scheduler.Engine.RequestSteal();
                 }
                 finally { release.Set(); }
@@ -68,7 +68,7 @@ public partial class SchedulerEngineTest
                 handle.Complete();
                 group.CompleteAndClose();
                 Assert.AreEqual(10, calls[0]);
-                CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+                Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
             }
             finally { Scheduler.Dispose(); }
         }
@@ -88,5 +88,7 @@ public partial class SchedulerEngineTest
                 for (var index = start; index < end; index++) Interlocked.Increment(ref Visits[index]);
             }
         }
+
+        public TestContext TestContext { get; set; }
     }
 }

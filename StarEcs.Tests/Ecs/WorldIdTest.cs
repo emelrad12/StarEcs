@@ -8,7 +8,6 @@ namespace StarEcs.Tests.Ecs;
 /// schema satisfies the <see cref="IWorld"/> constraint but cannot be created, so it is reached by reflection, as
 /// <see cref="ArchetypeIdTest"/> reaches a stray archetype.
 /// </summary>
-[TestClass]
 public class WorldIdTest
 {
     private static readonly Type Stray = SchemaAssemblies.Load("public struct Stray : IWorld;")[0].GetType("Stray", throwOnError: true)!;
@@ -28,7 +27,7 @@ public class WorldIdTest
             int[] ids = [.. worlds.Select(static world => (int)typeof(WorldId<>).MakeGenericType(world).GetMethod(nameof(WorldId<IdWorld>.Get), BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, null)!)];
 
             Assert.IsNotEmpty(worlds);
-            CollectionAssert.AreEqual(Enumerable.Range(0, worlds.Length).ToArray(), ids);
+            Assert.AreSequenceEqual(Enumerable.Range(0, worlds.Length).ToArray(), ids);
         }
 
         [TestMethod]
@@ -38,8 +37,8 @@ public class WorldIdTest
 
             var failure = Assert.ThrowsExactly<TargetInvocationException>(() => ((IDisposable)create.Invoke(null, null)!).Dispose());
             Assert.IsInstanceOfType<InvalidOperationException>(failure.InnerException);
-            StringAssert.Contains(failure.InnerException!.Message, "Stray");
-            StringAssert.Contains(failure.InnerException.Message, "not in the StarEcs schema");
+            Assert.Contains("Stray", failure.InnerException!.Message);
+            Assert.Contains("not in the StarEcs schema", failure.InnerException.Message);
         }
 
         private readonly struct IdWorld : IWorld;

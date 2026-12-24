@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -54,8 +55,8 @@ public partial class PhysicsSpaceTest
             Assert.IsGreaterThan(1000, first!.Contacts.Count, "the scene has plenty of contacts to order");
             Assert.IsTrue(first.ContactKinds.SetEquals(["bodies", "interceptors", "particles"]), "contacts of every phase");
             Assert.HasCount(first.Contacts.Count, second!.Contacts);
-            for (int index = 0; index < first.Contacts.Count; index++) CollectionAssert.AreEqual(first.Contacts[index], second.Contacts[index], $"contact {index}");
-            CollectionAssert.AreEqual(first.State, second.State, "every component of every entity");
+            for (int index = 0; index < first.Contacts.Count; index++) Assert.AreSequenceEqual(first.Contacts[index], second.Contacts[index], $"contact {index}");
+            Assert.AreSequenceEqual(first.State, second.State, "every component of every entity");
         }
 
         [TestMethod]
@@ -97,7 +98,7 @@ public partial class PhysicsSpaceTest
                 // Every pair left overlapping by a tick is found at time zero by the next and pushed apart. New overlaps come only from the documented limit of
                 // second legs: a body stopped on its second leg can be run into by a third body, by no more than the closing distance of one tick.
                 foreach ((Entity a, Entity b, float _) in overlapping)
-                    Assert.IsTrue(scene.LastBodyContacts.Any(contact => contact.Time == 0 && contact.Depth > 0 && SamePair(contact, a, b)), $"tick {tick}: {a} and {b} were left overlapping");
+                    Assert.Contains(contact => contact.Time == 0 && contact.Depth > 0 && SamePair(contact, a, b), scene.LastBodyContacts, $"tick {tick}: {a} and {b} were left overlapping");
                 overlapping = scene.Overlapping();
                 float deepest = overlapping.Count == 0 ? 0 : overlapping.Max(pair => pair.Depth);
                 Assert.IsLessThanOrEqualTo(2 * scene.FastestBody() * (float)PhysicsSpaceTest.SceneSeconds + 0.1f, deepest, $"tick {tick}: the deepest overlap");
@@ -422,7 +423,7 @@ file sealed class DenseScene<TWorld> where TWorld : struct, IWorld
                 yield return BitConverter.DoubleToInt64Bits(number);
                 break;
             case int or uint or long or ulong or bool:
-                yield return Convert.ToInt64(value);
+                yield return Convert.ToInt64(value, CultureInfo.InvariantCulture);
                 break;
             default:
                 foreach (FieldInfo field in value.GetType().GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))

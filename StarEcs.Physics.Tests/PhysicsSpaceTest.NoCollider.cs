@@ -31,7 +31,7 @@ public partial class PhysicsSpaceTest
 
             var indexed = new List<Entity>();
             for (int index = 0; index < _space.BodyCount; index++) indexed.Add(_space.Bodies[index].Entity);
-            CollectionAssert.AreEquivalent(colliding, indexed);
+            Assert.AreSequenceEqual(colliding, indexed, SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -46,7 +46,7 @@ public partial class PhysicsSpaceTest
             List<Contact> contacts = RunPhases<BetweenWorld>(_space, 0.1).Bodies;
 
             Assert.HasCount(1, contacts);
-            CollectionAssert.AreEquivalent(new[] { left, right }, new[] { contacts[0].A, contacts[0].B });
+            Assert.AreSequenceEqual(new[] { left, right }, new[] { contacts[0].A, contacts[0].B }, SequenceOrder.InAnyOrder);
             Assert.AreEqual(0.5, between.Position().Y, 1e-6);
             Assert.AreEqual(new Vector3(0, 5, 0), between.Linear());
         }
@@ -78,7 +78,7 @@ public partial class PhysicsSpaceTest
             foreach ((Entity<FlyWorld, TestSpark> spark, Vector3D start, _) in free) Assert.AreEqual(start, spark.Position(), $"{spark} waits for the particle phase");
             _space.StepParticles<FlyWorld>();
 
-            CollectionAssert.AreEquivalent(blocked, _space.Contacts.All().Select(contact => contact.A).ToList());
+            Assert.AreSequenceEqual(blocked, _space.Contacts.All().Select(contact => contact.A).ToList(), SequenceOrder.InAnyOrder);
             foreach ((Entity<FlyWorld, TestSpark> spark, Vector3D start, Vector3 velocity) in free)
             {
                 Vector3 path = velocity * (float)seconds;

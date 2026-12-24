@@ -17,8 +17,8 @@ public partial class SchedulerTest
             try
             {
                 var failure = Assert.ThrowsExactly<InvalidOperationException>(() => Scheduler.ScheduleRange(group, new PayloadFillerJob(), 0, 1));
-                StringAssert.Contains(failure.Message, nameof(PayloadFillerJob));
-                StringAssert.Contains(failure.Message, SlotPool<PayloadFillerJob>.Capacity.ToString(CultureInfo.InvariantCulture));
+                Assert.Contains(nameof(PayloadFillerJob), failure.Message);
+                Assert.Contains(SlotPool<PayloadFillerJob>.Capacity.ToString(CultureInfo.InvariantCulture), failure.Message);
             }
             finally
             {
@@ -35,8 +35,8 @@ public partial class SchedulerTest
             try
             {
                 var failure = Assert.ThrowsExactly<InvalidOperationException>(() => Scheduler.ScheduleRange(group, new RecordFillerJob(), 0, 1));
-                StringAssert.Contains(failure.Message, nameof(RecordFillerJob));
-                StringAssert.Contains(failure.Message, SlotPool<JobRecord>.Capacity.ToString(CultureInfo.InvariantCulture));
+                Assert.Contains(nameof(RecordFillerJob), failure.Message);
+                Assert.Contains(SlotPool<JobRecord>.Capacity.ToString(CultureInfo.InvariantCulture), failure.Message);
             }
             finally
             {
@@ -84,7 +84,7 @@ public partial class SchedulerTest
 
             // Its own first range of each job is two indices; anything beyond that it ran because the queue was full.
             Assert.IsGreaterThan(jobCount * 2, publisher.Visits);
-            CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+            Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
         });
 
         [TestMethod]
@@ -97,7 +97,7 @@ public partial class SchedulerTest
 
             Assert.IsTrue(handle.IsCompleted);
             Assert.AreEqual(1, publisher.RangesRun);
-            CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+            Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
             handle.Complete();
         });
 
@@ -149,7 +149,7 @@ public partial class SchedulerTest
 
             Assert.AreEqual(caller, Volatile.Read(ref visitors[0]), "The calling thread did not run the first index before returning.");
             handle.Complete();
-            CollectionAssert.AreEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
+            Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
         });
 
         [TestMethod]
@@ -169,22 +169,22 @@ public partial class SchedulerTest
             using var completed = new ManualResetEventSlim();
             var watchdog = Task.Run(() =>
             {
-                if (!completed.Wait(TimeSpan.FromSeconds(5)))
+                if (!completed.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken))
                 {
                     Volatile.Write(ref watchdogFired, true);
                     gate.Open();
                 }
-            });
+            }, TestContext.CancellationToken);
 
             // Four ranges: this thread runs the first, and the other three go to the mailboxes of workers held at the gate.
             Scheduler.ScheduleRange(group, new CountJob(visits), 0, visits.Length, JobWeightHint.Huge).Complete();
             completed.Set();
-            watchdog.Wait();
+            watchdog.Wait(TestContext.CancellationToken);
             gate.Open();
             blocker.Complete();
 
             Assert.IsFalse(Volatile.Read(ref watchdogFired), "The waiting thread left the mailbox ranges to the held workers.");
-            CollectionAssert.AreEqual(new[] { 1, 1, 1, 1 }, visits);
+            Assert.AreSequenceEqual([1, 1, 1, 1], visits);
         });
 
         [TestMethod]
@@ -243,6 +243,8 @@ public partial class SchedulerTest
         {
             public void ExecuteRange(int start, int end) { }
         }
+
+        public TestContext TestContext { get; set; }
     }
 
     [TestClass]
@@ -346,7 +348,7 @@ public partial class SchedulerTest
                 SchedulerScenario.OnThreads(threadCount, _ =>
                 {
                     var won = false;
-                    start.SignalAndWait();
+                    start.SignalAndWait(TestContext.CancellationToken);
                     try
                     {
                         Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
@@ -358,7 +360,7 @@ public partial class SchedulerTest
                         Interlocked.Increment(ref refused);
                     }
 
-                    attempted.SignalAndWait();
+                    attempted.SignalAndWait(TestContext.CancellationToken);
                     if (won)
                     {
                         Scheduler.Dispose();
@@ -369,6 +371,8 @@ public partial class SchedulerTest
                 Assert.AreEqual(threadCount - 1, refused, $"Iteration {iteration}.");
             }
         }
+
+        public TestContext TestContext { get; set; }
     }
 
     [TestClass]
@@ -415,7 +419,7 @@ public partial class SchedulerTest
                 JobGroup? created = null;
                 var creator = Task.Run(() =>
                 {
-                    start.SignalAndWait();
+                    start.SignalAndWait(TestContext.CancellationToken);
                     try
                     {
                         created = Scheduler.CreateJobGroup();
@@ -424,8 +428,8 @@ public partial class SchedulerTest
                     {
                         // The scheduler stopped first.
                     }
-                });
-                start.SignalAndWait();
+                }, TestContext.CancellationToken);
+                start.SignalAndWait(TestContext.CancellationToken);
                 var disposed = false;
                 try
                 {
@@ -437,7 +441,7 @@ public partial class SchedulerTest
                     // The group was created first.
                 }
 
-                Assert.IsTrue(creator.Wait(SchedulerScenario.Timeout));
+                Assert.IsTrue(creator.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
                 if (disposed)
                 {
                     Assert.IsNull(created, $"Iteration {iteration}: a group was created on a stopped scheduler.");
@@ -449,6 +453,8 @@ public partial class SchedulerTest
                 Scheduler.Dispose();
             }
         });
+
+        public TestContext TestContext { get; set; }
     }
 
     [TestClass]

@@ -7,7 +7,6 @@ namespace StarEcs.Tests.Ecs;
 /// A <see cref="ColumnSet"/> reached through <see cref="ColumnSlot"/> and <see cref="ColumnPiece"/>: each column starts at its start
 /// element, and a slot range is checked once against the capacity rather than against the arrays, which may hold slack past it.
 /// </summary>
-[TestClass]
 public class ColumnSetTest
 {
     [TestClass]
@@ -26,7 +25,7 @@ public class ColumnSetTest
             Assert.AreEqual(11, slot.Get<double>(0));
             Assert.AreEqual(21, slot.Get<int>(1));
             slot.Get<double>(0) = -1;
-            CollectionAssert.AreEqual(new double[] { 0, 0, 10, -1, 12, 13, 0, 0 }, _first);
+            Assert.AreSequenceEqual(new double[] { 0, 0, 10, -1, 12, 13, 0, 0 }, _first);
         }
 
         [TestMethod]

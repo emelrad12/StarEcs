@@ -17,7 +17,7 @@ public partial class RuntimeSchemaTest
                 [Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Body { public double X; public string? Name; public int[]? Values; }
                 """));
 
-            CollectionAssert.AreEqual(new[] { "Game.Body" }, schema.Archetypes[0].Components.Select(component => component.FullName).ToArray());
+            Assert.AreSequenceEqual(["Game.Body"], schema.Archetypes[0].Components.Select(component => component.FullName).ToArray());
         }
 
         [TestMethod]
@@ -36,8 +36,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype;\n[Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] " + declaration);
 
-            StringAssert.Contains(failure, "Body is invalid");
-            StringAssert.Contains(failure, rule);
+            Assert.Contains("Body is invalid", failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -46,8 +46,8 @@ public partial class RuntimeSchemaTest
             string failure = SchemaAssemblies.BuildFailure(
                 "public struct Ship : IArchetype;\npublic class Outer { [Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Body { public double X; } }");
 
-            StringAssert.Contains(failure, "Outer+Body is invalid");
-            StringAssert.Contains(failure, "lacks its generated views");
+            Assert.Contains("Outer+Body is invalid", failure);
+            Assert.Contains("lacks its generated views", failure);
         }
 
         [TestMethod]
@@ -56,8 +56,8 @@ public partial class RuntimeSchemaTest
             string failure = SchemaAssemblies.BuildFailure(
                 "public struct Ship : IArchetype;\n[Component(Layout = ComponentLayout.Columns), PartOf(typeof(Ship))] public partial struct Body { private double _x; public readonly int Y; }");
 
-            StringAssert.Contains(failure, "field _x is not public");
-            StringAssert.Contains(failure, "field Y is readonly");
+            Assert.Contains("field _x is not public", failure);
+            Assert.Contains("field Y is readonly", failure);
         }
 
         [TestMethod]
@@ -95,8 +95,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype;\n" + declaration);
 
-            StringAssert.Contains(failure, subject);
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(subject, failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]

@@ -14,8 +14,8 @@ public class ColliderValidationTest
     {
         InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ColliderValidation.ThrowIfAnyPartial([(typeof(TestArchetype), components)]));
 
-        StringAssert.Contains(failure.Message, typeof(TestArchetype).FullName!);
-        StringAssert.Contains(failure.Message, named);
+        Assert.Contains(typeof(TestArchetype).FullName!, failure.Message);
+        Assert.Contains(named, failure.Message);
     }
 
     [TestMethod]
@@ -37,8 +37,8 @@ public class ColliderValidationTest
             (typeof(TestOtherArchetype), [typeof(PositionComponent), typeof(CollisionFilterComponent)]),
         ]));
 
-        StringAssert.Contains(failure.Message, typeof(TestArchetype).FullName!);
-        StringAssert.Contains(failure.Message, typeof(TestOtherArchetype).FullName!);
+        Assert.Contains(typeof(TestArchetype).FullName!, failure.Message);
+        Assert.Contains(typeof(TestOtherArchetype).FullName!, failure.Message);
         Assert.DoesNotContain(typeof(TestShip).FullName!, failure.Message);
     }
 

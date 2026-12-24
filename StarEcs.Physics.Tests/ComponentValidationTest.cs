@@ -8,7 +8,6 @@ namespace StarEcs.Physics.Tests;
 /// commit or replay before the entity ever becomes alive. Off-path cases use <see cref="OffPathWorld"/> so no world is reused or disposed normally after a
 /// failed validation.
 /// </summary>
-[TestClass]
 public class ComponentValidationTest
 {
     private static SpawnReservation<TWorld, TestShip> ReserveValidShip<TWorld>() where TWorld : struct, IWorld
@@ -50,10 +49,10 @@ public class ComponentValidationTest
 
             Assert.IsFalse(handle.IsAlive);
             Type[] owners = [.. failure.Failures.Select(item => item.Owner)];
-            CollectionAssert.Contains(owners, typeof(RotationComponent));
-            CollectionAssert.Contains(owners, typeof(MassComponent));
-            CollectionAssert.Contains(owners, typeof(InertiaComponent));
-            CollectionAssert.Contains(owners, typeof(ShapeComponent));
+            Assert.Contains(typeof(RotationComponent), owners);
+            Assert.Contains(typeof(MassComponent), owners);
+            Assert.Contains(typeof(InertiaComponent), owners);
+            Assert.Contains(typeof(ShapeComponent), owners);
         }
 
         [TestMethod]

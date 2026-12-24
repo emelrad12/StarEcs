@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -129,7 +130,7 @@ public sealed class QueryReaderTest
             """);
 
         var diagnostic = result.AnalyzerDiagnostics.Single(static candidate => candidate.Id == QueryTargetDiagnostic);
-        StringAssert.EndsWith(diagnostic.GetMessage(), message);
+        Assert.EndsWith(message, diagnostic.GetMessage(CultureInfo.InvariantCulture));
     }
 
     [TestMethod]
@@ -171,7 +172,7 @@ public sealed class QueryReaderTest
 
         AssertNoCompilationErrors(result);
         AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
-        StringAssert.Contains(result.GeneratedSource, schedule);
+        Assert.Contains(schedule, result.GeneratedSource);
     }
 
     [TestMethod]
@@ -228,7 +229,7 @@ public sealed class QueryReaderTest
             }
             """);
 
-        StringAssert.Contains(AssertHasDiagnostic(result, QueryDeclarationDiagnostic).GetMessage(), "constrained exactly to struct, IWorld");
+        Assert.Contains("constrained exactly to struct, IWorld", AssertHasDiagnostic(result, QueryDeclarationDiagnostic).GetMessage(CultureInfo.InvariantCulture));
     }
 
     [TestMethod]
@@ -268,8 +269,8 @@ public sealed class QueryReaderTest
             }
             """);
 
-        var errors = result.Compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
-        CollectionAssert.AreEqual(new[] { "CS0315" }, errors.Select(static error => error.Id).ToArray(), string.Join(Environment.NewLine, errors.Select(static error => error.ToString())));
+        var errors = result.Compilation.GetDiagnostics(TestContext.CancellationToken).Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
+        Assert.AreSequenceEqual(["CS0315"], errors.Select(static error => error.Id).ToArray(), string.Join(Environment.NewLine, errors.Select(static error => error.ToString())));
     }
 
     [TestMethod]
@@ -466,7 +467,7 @@ public sealed class QueryReaderTest
             """);
 
         AssertNoCompilationErrors(result);
-        StringAssert.Contains(result.GeneratedSource, "global::Game.QuerySystem.ExecuteRange");
+        Assert.Contains("global::Game.QuerySystem.ExecuteRange", result.GeneratedSource);
     }
 
     [TestMethod]
@@ -520,10 +521,10 @@ public sealed class QueryReaderTest
         AssertParameters(methods[0], parameterTypes);
     }
 
-    private static void AssertParameters(IMethodSymbol method, IReadOnlyList<string> expectedTypes)
+    private static void AssertParameters(IMethodSymbol method, string[] expectedTypes)
     {
-        Assert.HasCount(expectedTypes.Count, method.Parameters);
-        for (var index = 0; index < expectedTypes.Count; index++)
+        Assert.HasCount(expectedTypes.Length, method.Parameters);
+        for (var index = 0; index < expectedTypes.Length; index++)
         {
             Assert.AreEqual(RefKind.None, method.Parameters[index].RefKind);
             Assert.AreEqual(expectedTypes[index], method.Parameters[index].Type.ToDisplayString());
@@ -544,4 +545,6 @@ public sealed class QueryReaderTest
         var errors = result.Compilation.GetDiagnostics().Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error).ToArray();
         Assert.IsEmpty(errors, string.Join(Environment.NewLine, errors.Select(static error => error.ToString())));
     }
+
+    public TestContext TestContext { get; set; }
 }

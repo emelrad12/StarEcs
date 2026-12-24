@@ -4,7 +4,6 @@ using StarEcs.TestSupport;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>Destroying entities whose components have destructors, split across files by method.</summary>
-[TestClass]
 public sealed partial class EcsTest
 {
     [TestClass]
@@ -19,7 +18,7 @@ public sealed partial class EcsTest
 
             global::StarEcs.Ecs.Destroy(entity);
 
-            CollectionAssert.AreEquivalent(new[] { "first", "second" }, log.Calls);
+            Assert.AreSequenceEqual(["first", "second"], log.Calls, SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -97,7 +96,7 @@ public sealed partial class EcsTest
             global::StarEcs.Ecs.Destroy(target);
 
             Assert.IsFalse(queued.IsAlive);
-            CollectionAssert.AreEqual(new[] { "queued" }, log.Calls);
+            Assert.AreSequenceEqual(["queued"], log.Calls);
         }
 
         [TestMethod]
@@ -111,7 +110,7 @@ public sealed partial class EcsTest
 
             global::StarEcs.Ecs.Destroy(first);
 
-            CollectionAssert.AreEqual(new[] { "first", "middle", "last" }, log.Calls);
+            Assert.AreSequenceEqual(["first", "middle", "last"], log.Calls);
             Assert.IsFalse(middle.IsAlive);
             Assert.IsFalse(last.IsAlive);
         }
@@ -127,7 +126,7 @@ public sealed partial class EcsTest
 
             global::StarEcs.Ecs.Destroy(first);
 
-            CollectionAssert.AreEqual(new[] { "first", "second" }, log.Calls);
+            Assert.AreSequenceEqual(["first", "second"], log.Calls);
             Assert.IsFalse(second.IsAlive);
         }
 
@@ -143,7 +142,7 @@ public sealed partial class EcsTest
 
             global::StarEcs.Ecs.Destroy(target);
 
-            CollectionAssert.AreEqual(new[] { "target", "early", "sibling", "late" }, log.Calls);
+            Assert.AreSequenceEqual(["target", "early", "sibling", "late"], log.Calls);
         }
 
         [TestMethod]
@@ -261,7 +260,7 @@ public sealed partial class EcsTest
             global::StarEcs.Ecs.Destroy(entity);
 
             Assert.IsFalse(entity.IsAlive);
-            CollectionAssert.AreEqual(new[] { "first" }, log.Calls);
+            Assert.AreSequenceEqual(["first"], log.Calls);
         }
 
         [TestMethod]
@@ -293,7 +292,7 @@ public sealed partial class EcsTest
             global::StarEcs.Ecs.Destroy(entity);
 
             Assert.IsFalse(entity.IsAlive);
-            CollectionAssert.AreEqual(new[] { "first" }, log.Calls);
+            Assert.AreSequenceEqual(["first"], log.Calls);
         }
 
         [TestMethod]

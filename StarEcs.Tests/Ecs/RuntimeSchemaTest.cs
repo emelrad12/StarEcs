@@ -2,7 +2,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-[TestClass]
 public partial class RuntimeSchemaTest
 {
     [TestClass]
@@ -20,9 +19,9 @@ public partial class RuntimeSchemaTest
                 [Component, PartOf(typeof(Station))] public struct Inventory { public string? Name; public int[]? Values; }
                 """));
 
-            CollectionAssert.AreEqual(new[] { "Game.Ship", "Game.Station" }, schema.Archetypes.Select(archetype => archetype.Type.FullName).ToArray());
-            CollectionAssert.AreEqual(new[] { "Game.Fuel", "Game.Position" }, schema.Archetypes[0].Components.Select(component => component.FullName).ToArray());
-            CollectionAssert.AreEqual(new[] { "Game.Inventory", "Game.Position" }, schema.Archetypes[1].Components.Select(component => component.FullName).ToArray());
+            Assert.AreSequenceEqual(["Game.Ship", "Game.Station"], schema.Archetypes.Select(archetype => archetype.Type.FullName).ToArray());
+            Assert.AreSequenceEqual(["Game.Fuel", "Game.Position"], schema.Archetypes[0].Components.Select(component => component.FullName).ToArray());
+            Assert.AreSequenceEqual(["Game.Inventory", "Game.Position"], schema.Archetypes[1].Components.Select(component => component.FullName).ToArray());
         }
 
         [TestMethod]
@@ -32,8 +31,8 @@ public partial class RuntimeSchemaTest
         {
             RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(source));
 
-            CollectionAssert.AreEqual(new[] { "Alpha", "Zebra" }, schema.Archetypes.Select(archetype => archetype.Type.Name).ToArray());
-            CollectionAssert.AreEqual(new[] { 0, 1 }, schema.Archetypes.Select(archetype => archetype.Id).ToArray());
+            Assert.AreSequenceEqual(["Alpha", "Zebra"], schema.Archetypes.Select(archetype => archetype.Type.Name).ToArray());
+            Assert.AreSequenceEqual([0, 1], schema.Archetypes.Select(archetype => archetype.Id).ToArray());
         }
 
         [TestMethod]
@@ -52,8 +51,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure(source);
 
-            StringAssert.Contains(failure, type);
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(type, failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -64,8 +63,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype;\n" + source);
 
-            StringAssert.Contains(failure, type);
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(type, failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -79,8 +78,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure($"public struct Ship : IArchetype; public struct NotAnArchetype; {attribute} public struct Position;");
 
-            StringAssert.Contains(failure, "Position");
-            StringAssert.Contains(failure, rule);
+            Assert.Contains("Position", failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -89,8 +88,8 @@ public partial class RuntimeSchemaTest
             var assemblies = SchemaAssemblies.Load("namespace Core; public struct Ship : IArchetype;", "namespace Mod; [Component, PartOf(typeof(Core.Ship))] public struct Fuel;");
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => RuntimeSchema.Build([assemblies[1]]));
-            StringAssert.Contains(failure.Message, "Mod.Fuel");
-            StringAssert.Contains(failure.Message, "not an archetype in the schema");
+            Assert.Contains("Mod.Fuel", failure.Message);
+            Assert.Contains("not an archetype in the schema", failure.Message);
         }
 
         [TestMethod]
@@ -98,7 +97,7 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("namespace Game; public struct Ship : IArchetype;", "namespace Game; public struct Ship : IArchetype;");
 
-            StringAssert.Contains(failure, "share the full name Game.Ship");
+            Assert.Contains("share the full name Game.Ship", failure);
         }
 
         [TestMethod]
@@ -108,7 +107,7 @@ public partial class RuntimeSchemaTest
                 "namespace Core { public struct Ship : IArchetype; } namespace Shared { [Component, PartOf(typeof(Core.Ship))] public struct Position; }",
                 "namespace Other { public struct Boat : IArchetype; } namespace Shared { [Component, PartOf(typeof(Other.Boat))] public struct Position; }");
 
-            StringAssert.Contains(failure, "share the full name Shared.Position");
+            Assert.Contains("share the full name Shared.Position", failure);
         }
 
         [TestMethod]
@@ -126,7 +125,7 @@ public partial class RuntimeSchemaTest
                 [Component, PartOf(typeof(Ship))] public struct Cargo;
                 """));
 
-            CollectionAssert.AreEqual(new[] { "Game.Cargo", "Game.Collider", "Game.Health", "Game.Position", "Game.Velocity" },
+            Assert.AreSequenceEqual(["Game.Cargo", "Game.Collider", "Game.Health", "Game.Position", "Game.Velocity"],
                 schema.Archetypes.Single().Components.Select(component => component.FullName).ToArray());
         }
 
@@ -139,7 +138,7 @@ public partial class RuntimeSchemaTest
 
             RuntimeSchema schema = RuntimeSchema.Build([assemblies[1]]);
 
-            CollectionAssert.AreEqual(new[] { "Library.Position" }, schema.Archetypes.Single().Components.Select(component => component.FullName).ToArray());
+            Assert.AreSequenceEqual(["Library.Position"], schema.Archetypes.Single().Components.Select(component => component.FullName).ToArray());
         }
 
         [TestMethod]
@@ -159,7 +158,7 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("[Component] public struct Position;\n" + source);
 
-            StringAssert.Contains(failure, "reaches archetype Ship more than once");
+            Assert.Contains("reaches archetype Ship more than once", failure);
         }
 
         [TestMethod]
@@ -173,10 +172,10 @@ public partial class RuntimeSchemaTest
                 [WithComponent(typeof(Position)), WithGroup(typeof(Core), typeof(Body))] public struct Ship : IArchetype;
                 """);
 
-            StringAssert.Contains(failure, "Component Position reaches archetype Ship more than once: its own declaration; group Core; group Body via group Core; ");
-            StringAssert.Contains(failure, "; its [PartOf]");
-            StringAssert.Contains(failure, "; group Extras's [PartOf]");
-            Assert.IsFalse(failure.Contains("via its own declaration"), failure);
+            Assert.Contains("Component Position reaches archetype Ship more than once: its own declaration; group Core; group Body via group Core; ", failure);
+            Assert.Contains("; its [PartOf]", failure);
+            Assert.Contains("; group Extras's [PartOf]", failure);
+            Assert.DoesNotContain("via its own declaration", failure, failure);
         }
 
         [TestMethod]
@@ -197,7 +196,7 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("[Component] public struct Position;\n" + source);
 
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -207,7 +206,7 @@ public partial class RuntimeSchemaTest
                 "namespace Game; public struct Ship : IArchetype; public struct Station : IArchetype;",
                 "namespace Mod; [Component, PartOf(typeof(Game.Ship), typeof(Game.Station))] public struct Heat;"));
 
-            CollectionAssert.AreEqual(new[] { "Mod.Heat", "Mod.Heat" }, schema.Archetypes.SelectMany(archetype => archetype.Components).Select(component => component.FullName).ToArray());
+            Assert.AreSequenceEqual(["Mod.Heat", "Mod.Heat"], schema.Archetypes.SelectMany(archetype => archetype.Components).Select(component => component.FullName).ToArray());
         }
 
         [TestMethod]
@@ -217,9 +216,9 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("public struct Ship : IArchetype;\n" + source);
 
-            StringAssert.Contains(failure, "Cargo");
-            StringAssert.Contains(failure, "[PartOf] needs a role marker: mark a component [Component]");
-            Assert.IsFalse(failure.Contains("reaches archetype"), failure);
+            Assert.Contains("Cargo", failure);
+            Assert.Contains("[PartOf] needs a role marker: mark a component [Component]", failure);
+            Assert.DoesNotContain("reaches archetype", failure, failure);
         }
 
         [TestMethod]
@@ -235,7 +234,7 @@ public partial class RuntimeSchemaTest
                 [ComponentGroup, PartOf(typeof(Game.Ship)), WithGroup(typeof(Defences)), WithComponent(typeof(Fuel))] public struct ShipExtras;
                 """));
 
-            CollectionAssert.AreEqual(new[] { "Mod.Fuel", "Mod.Shield" }, schema.Archetypes.Single().Components.Select(component => component.FullName).ToArray());
+            Assert.AreSequenceEqual(["Mod.Fuel", "Mod.Shield"], schema.Archetypes.Single().Components.Select(component => component.FullName).ToArray());
         }
 
         [TestMethod]
@@ -248,7 +247,7 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("[Component] public struct Position;\n" + source);
 
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -261,7 +260,7 @@ public partial class RuntimeSchemaTest
                 [WithGroup(typeof(A))] public struct Ship : IArchetype;
                 """);
 
-            StringAssert.Contains(failure, "Component groups form a cycle: A -> B -> A");
+            Assert.Contains("Component groups form a cycle: A -> B -> A", failure);
         }
 
         [TestMethod]
@@ -269,8 +268,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("public struct Generic<T> : IArchetype; [Component, PartOf] public struct Position;");
 
-            StringAssert.Contains(failure, "Generic`1");
-            StringAssert.Contains(failure, "names no archetypes");
+            Assert.Contains("Generic`1", failure);
+            Assert.Contains("names no archetypes", failure);
         }
 
         [TestMethod]
@@ -281,8 +280,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure(source);
 
-            StringAssert.Contains(failure, type);
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(type, failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -290,7 +289,7 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("namespace Game; public struct Main : IWorld;", "namespace Game; public struct Main : IWorld;");
 
-            StringAssert.Contains(failure, "share the full name Game.Main");
+            Assert.Contains("share the full name Game.Main", failure);
         }
 
         [TestMethod]
@@ -300,8 +299,8 @@ public partial class RuntimeSchemaTest
         {
             RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(source));
 
-            CollectionAssert.AreEqual(new[] { "Alpha", "Zebra" }, schema.Worlds.Select(world => world.Type.Name).ToArray());
-            CollectionAssert.AreEqual(new[] { 0, 1 }, schema.Worlds.Select(world => world.Id).ToArray());
+            Assert.AreSequenceEqual(["Alpha", "Zebra"], schema.Worlds.Select(world => world.Type.Name).ToArray());
+            Assert.AreSequenceEqual([0, 1], schema.Worlds.Select(world => world.Id).ToArray());
         }
 
         [TestMethod]

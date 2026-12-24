@@ -5,7 +5,6 @@ using StarEcs.TestSupport;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>The order of the step calls, their world, the tick length and shape ids.</summary>
-[TestClass]
 public partial class PhysicsSpaceTest
 {
     [TestClass]
@@ -78,7 +77,7 @@ public partial class PhysicsSpaceTest
 
             InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => _space.StepBodies<SecondWorld>(0.1));
 
-            StringAssert.Contains(failure.Message, nameof(SecondWorld));
+            Assert.Contains(nameof(SecondWorld), failure.Message);
             RunTick<FirstWorld2>(0.1);
         }
 
@@ -92,26 +91,25 @@ public partial class PhysicsSpaceTest
 
             InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => _space.StepBodies<UnknownWorld>(0.1));
 
-            StringAssert.Contains(failure.Message, bad.ToString());
-            StringAssert.Contains(failure.Message, "shape id 2");
+            Assert.Contains(bad.ToString(), failure.Message);
+            Assert.Contains("shape id 2", failure.Message);
         }
 
         [TestMethod]
         public void Spawn_RockWithShapeIdZero_ThrowsSpawnValidationException()
         {
             using OffPathWorld.Scope<ZeroWorld> world = OffPathWorld.Create<ZeroWorld>();
-            SpawnReservation<ZeroWorld, TestRock> rock = Ecs.Spawn<ZeroWorld, TestRock>();
-            rock.Set(new RotationComponent { W = 1 });
-            rock.Set(new ShapeComponent { Id = 0 });
 
-            try
+            SpawnValidationException failure = Assert.ThrowsExactly<SpawnValidationException>(SpawnRock);
+
+            Assert.AreEqual(typeof(ShapeComponent), failure.Failures.Single().Owner);
+
+            static void SpawnRock()
             {
+                SpawnReservation<ZeroWorld, TestRock> rock = Ecs.Spawn<ZeroWorld, TestRock>();
+                rock.Set(new RotationComponent { W = 1 });
+                rock.Set(new ShapeComponent { Id = 0 });
                 rock.Commit();
-                Assert.Fail("Expected SpawnValidationException.");
-            }
-            catch (SpawnValidationException failure)
-            {
-                Assert.AreEqual(typeof(ShapeComponent), failure.Failures.Single().Owner);
             }
         }
 

@@ -4,7 +4,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Discovery;
 
-[TestClass]
 public class TypeHelperTest
 {
     private static readonly Assembly[] TestAssembly = [typeof(TypeHelperTest).Assembly];
@@ -17,7 +16,8 @@ public class TypeHelperTest
         {
             List<Type> types = TypeHelper.GetAllTypesWithAttributeIn<MarkAttribute>(TestAssembly);
 
-            CollectionAssert.AreEquivalent(new[] { typeof(MarkedClass), typeof(MarkedStruct), typeof(TwiceMarked), typeof(DerivedMarked), typeof(MarkedBase), typeof(InheritsMark) }, types);
+            Assert.AreSequenceEqual(new[] { typeof(MarkedClass), typeof(MarkedStruct), typeof(TwiceMarked), typeof(DerivedMarked), typeof(MarkedBase), typeof(InheritsMark) }, types,
+                SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -25,7 +25,7 @@ public class TypeHelperTest
         {
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => TypeHelper.GetAllTypesWithAttributeIn<MarkAttribute>([new UnloadableAssembly()]));
 
-            StringAssert.Contains(failure.Message, UnloadableAssembly.Name);
+            Assert.Contains(UnloadableAssembly.Name, failure.Message);
         }
 
         [TestMethod]
@@ -56,7 +56,7 @@ public class TypeHelperTest
         {
             List<Type> types = TypeHelper.GetAllTypesImplementingIn<IShape>(TestAssembly);
 
-            CollectionAssert.AreEquivalent(new[] { typeof(Square), typeof(Dot) }, types);
+            Assert.AreSequenceEqual(new[] { typeof(Square), typeof(Dot) }, types, SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -84,7 +84,7 @@ public class TypeHelperTest
         {
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => TypeHelper.GetFirstGenericArgument(type));
 
-            StringAssert.Contains(failure.Message, type.Name);
+            Assert.Contains(type.Name, failure.Message);
         }
     }
 
@@ -96,7 +96,7 @@ public class TypeHelperTest
         {
             List<IWidget> widgets = TypeHelper.InstantiateAllTypes<IWidget>([typeof(SecondWidget), typeof(FirstWidget)]);
 
-            CollectionAssert.AreEqual(new[] { typeof(SecondWidget), typeof(FirstWidget) }, widgets.Select(widget => widget.GetType()).ToArray());
+            Assert.AreSequenceEqual(new[] { typeof(SecondWidget), typeof(FirstWidget) }, widgets.Select(widget => widget.GetType()).ToArray());
         }
 
         [TestMethod]
@@ -112,7 +112,7 @@ public class TypeHelperTest
         {
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => TypeHelper.InstantiateAllTypes<IShape>([typeof(Square), typeof(Dot)]));
 
-            StringAssert.Contains(failure.Message, nameof(Dot));
+            Assert.Contains(nameof(Dot), failure.Message);
         }
 
         [TestMethod]
@@ -120,7 +120,7 @@ public class TypeHelperTest
         {
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => TypeHelper.InstantiateAllTypes<IWidget>([typeof(Square)]));
 
-            StringAssert.Contains(failure.Message, nameof(Square));
+            Assert.Contains(nameof(Square), failure.Message);
         }
     }
 
@@ -133,7 +133,7 @@ public class TypeHelperTest
             List<INumbered> numbered = TypeHelper.InstantiateAllTypesAndGiveIdsIn<INumbered>(TestAssembly, null);
 
             Assert.HasCount(2, numbered);
-            CollectionAssert.AreEqual(new[] { 0, 1 }, numbered.Select(instance => instance.Id).ToArray());
+            Assert.AreSequenceEqual([0, 1], numbered.Select(instance => instance.Id).ToArray());
         }
 
         [TestMethod]

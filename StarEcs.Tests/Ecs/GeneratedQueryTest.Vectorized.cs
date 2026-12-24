@@ -101,7 +101,7 @@ public partial class GeneratedQueryTest
 
             bool Matches(int index) => index % 7 != 2 && index % 3 != 1 && index % 4 != 3;
             Entity<FilteredWorld, GameShip>[] expected = [.. ships.Where((_, index) => Matches(index))];
-            CollectionAssert.AreEquivalent(expected, selected.Cast<Entity<FilteredWorld, GameShip>>().ToArray());
+            Assert.AreSequenceEqual(expected, selected.Cast<Entity<FilteredWorld, GameShip>>().ToArray(), SequenceOrder.InAnyOrder);
             GameHealth[] healths = ComponentArray<FilteredWorld, GameShip, GameHealth>.Items;
             for (var index = 0; index < healths.Length; index++)
             {
@@ -122,7 +122,7 @@ public partial class GeneratedQueryTest
             CollectTypedEntitiesQuery<TypedWorld>(entities).Complete();
 
             Entity<TypedWorld, GameShip>[] expected = [.. ships.Where((_, index) => index != 10), replacement];
-            CollectionAssert.AreEquivalent(expected, entities.Cast<Entity<TypedWorld, GameShip>>().ToArray());
+            Assert.AreSequenceEqual(expected, entities.Cast<Entity<TypedWorld, GameShip>>().ToArray(), SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -136,7 +136,7 @@ public partial class GeneratedQueryTest
 
             CollectWorldEntitiesQuery<CrossWorld>(entities).Complete();
 
-            CollectionAssert.AreEquivalent(expected, entities.Cast<Entity<CrossWorld>>().ToArray());
+            Assert.AreSequenceEqual(expected, entities.Cast<Entity<CrossWorld>>().ToArray(), SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -173,7 +173,7 @@ public partial class GeneratedQueryTest
                 var wrongLengths = new int[1];
                 query(visited, wrongLengths).Complete();
 
-                CollectionAssert.AreEqual(kept, visited.Order().ToArray(), $"{count} entities");
+                Assert.AreSequenceEqual(kept, visited.Order().ToArray(), $"{count} entities");
                 Assert.AreEqual(0, wrongLengths[0], $"pieces not {vectorSize} long for {count} entities");
             }
         }

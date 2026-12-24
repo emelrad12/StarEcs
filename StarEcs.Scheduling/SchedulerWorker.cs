@@ -4,7 +4,7 @@ using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Scheduling;
 
-internal sealed unsafe class SchedulerWorker
+internal sealed unsafe class SchedulerWorker : IDisposable
 {
     /// <summary>The engine whose worker this thread is, or null on any other thread.</summary>
     [ThreadStatic]
@@ -57,7 +57,7 @@ internal sealed unsafe class SchedulerWorker
         if (Volatile.Read(ref _isWaiting) != 0) _workAvailable.Set();
     }
 
-    internal void Dispose()
+    public void Dispose()
     {
         _startupComplete.Dispose();
         _workAvailable.Dispose();

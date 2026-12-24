@@ -35,7 +35,7 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            StringAssert.Contains(result.GeneratedSource, ", " + weight + ");");
+            Assert.Contains(", " + weight + ");", result.GeneratedSource);
         }
     }
 }

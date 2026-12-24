@@ -2,7 +2,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Tests.Ecs;
 
-[TestClass]
 public sealed class DestroyContextTest
 {
     [TestClass]
@@ -22,7 +21,7 @@ public sealed class DestroyContextTest
             global::StarEcs.Ecs.Destroy(target);
 
             Assert.IsTrue(replacement.IsAlive);
-            CollectionAssert.AreEqual(new[] { "target" }, log.Calls);
+            Assert.AreSequenceEqual(["target"], log.Calls);
         }
 
         [TestMethod]
@@ -36,7 +35,7 @@ public sealed class DestroyContextTest
             global::StarEcs.Ecs.Destroy(target);
 
             Assert.IsFalse(queued.IsAlive);
-            CollectionAssert.AreEqual(new[] { "queued" }, log.Calls);
+            Assert.AreSequenceEqual(["queued"], log.Calls);
         }
 
         [TestMethod]
@@ -49,7 +48,7 @@ public sealed class DestroyContextTest
             global::StarEcs.Ecs.Destroy(target);
 
             Assert.IsFalse(target.IsAlive);
-            CollectionAssert.AreEqual(new[] { "target" }, log.Calls);
+            Assert.AreSequenceEqual(["target"], log.Calls);
         }
 
         [TestMethod]
@@ -95,7 +94,7 @@ public sealed class DestroyContextTest
 
             global::StarEcs.Ecs.Destroy(target);
 
-            CollectionAssert.AreEqual(new[] { "target" }, log.Calls);
+            Assert.AreSequenceEqual(["target"], log.Calls);
         }
 
         private readonly struct DeadWorld : IWorld;

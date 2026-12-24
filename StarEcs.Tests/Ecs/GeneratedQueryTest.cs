@@ -8,7 +8,6 @@ using StarEcs.Tests.Ecs.Storage;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>Cross-archetype queries over the listed fixtures: GameShip and GameWall share LibraryPosition and ModShield, and only GameShip has GameHealth.</summary>
-[TestClass]
 public partial class GeneratedQueryTest
 {
     [TestClass]
@@ -50,7 +49,7 @@ public partial class GeneratedQueryTest
 
             Assert.HasCount(3, entities);
             Assert.AreEqual(2, entities.Count(entity => entity.TryAs<GameShip>(out _)));
-            Assert.AreEqual(1, entities.Count(entity => entity.TryAs<GameWall>(out _)));
+            Assert.ContainsSingle(entity => entity.TryAs<GameWall>(out _), entities);
             Assert.IsTrue(entities.All(entity => entity.IsAlive && entity.Has<ModShield>()));
         }
 
@@ -196,8 +195,8 @@ public partial class GeneratedQueryTest
             using var world = global::StarEcs.Ecs.CreateWorld<StrayWorld>();
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => SumStrayQuery<StrayWorld>(new int[1]));
-            StringAssert.Contains(failure.Message, nameof(LibraryStray));
-            StringAssert.Contains(failure.Message, "not in the StarEcs schema");
+            Assert.Contains(nameof(LibraryStray), failure.Message);
+            Assert.Contains("not in the StarEcs schema", failure.Message);
         }
 
         [TestMethod]

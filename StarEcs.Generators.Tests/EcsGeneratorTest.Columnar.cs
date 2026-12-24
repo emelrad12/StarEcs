@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Generators.Tests;
@@ -79,10 +80,10 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            CollectionAssert.Contains(result.HintNames.ToArray(), "Game.Body.Columns.g.cs");
-            StringAssert.Contains(result.GeneratedSource, "public partial struct Body : global::StarEcs.IColumnarComponent<global::Game.Body>");
-            StringAssert.Contains(result.GeneratedSource, "public readonly ref struct Ref : global::StarEcs.IColumnarView<Ref>");
-            StringAssert.Contains(result.GeneratedSource, "public readonly ref struct ReadOnlyRef : global::StarEcs.IColumnarView<ReadOnlyRef>");
+            Assert.Contains("Game.Body.Columns.g.cs", result.HintNames.ToArray());
+            Assert.Contains("public partial struct Body : global::StarEcs.IColumnarComponent<global::Game.Body>", result.GeneratedSource);
+            Assert.Contains("public readonly ref struct Ref : global::StarEcs.IColumnarView<Ref>", result.GeneratedSource);
+            Assert.Contains("public readonly ref struct ReadOnlyRef : global::StarEcs.IColumnarView<ReadOnlyRef>", result.GeneratedSource);
         }
 
         [TestMethod]
@@ -99,7 +100,7 @@ public partial class EcsGeneratorTest
                 }
                 """);
 
-            CollectionAssert.Contains(result.Compilation.GetDiagnostics().Select(static diagnostic => diagnostic.Id).ToArray(), "CS0315");
+            Assert.Contains("CS0315", result.Compilation.GetDiagnostics(TestContext.CancellationToken).Select(static diagnostic => diagnostic.Id).ToArray());
         }
 
         [TestMethod]
@@ -109,14 +110,14 @@ public partial class EcsGeneratorTest
 
             // Name, Pair, X, Y, event: ordinal order puts upper case before lower case.
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "Name = ref __starEcsSlot.Get<string?>(0);");
-            StringAssert.Contains(source, "Pair = ref __starEcsSlot.Get<global::Game.Pair>(1);");
-            StringAssert.Contains(source, "X = ref __starEcsSlot.Get<float>(2);");
-            StringAssert.Contains(source, "Y = ref __starEcsSlot.Get<double>(3);");
-            StringAssert.Contains(source, "@event = ref __starEcsSlot.Get<int>(4);");
-            StringAssert.Contains(source, "__starEcsColumn3 = ref __starEcsPiece.Start<double>(3);");
-            StringAssert.Contains(source, "public global::StarEcs.Column<double> Y => __starEcsLanes.Over(ref __starEcsColumn3);");
-            StringAssert.Contains(source, "public global::StarEcs.ReadOnlyColumn<double> Y => __starEcsLanes.OverReadOnly(in __starEcsColumn3);");
+            Assert.Contains("Name = ref __starEcsSlot.Get<string?>(0);", source);
+            Assert.Contains("Pair = ref __starEcsSlot.Get<global::Game.Pair>(1);", source);
+            Assert.Contains("X = ref __starEcsSlot.Get<float>(2);", source);
+            Assert.Contains("Y = ref __starEcsSlot.Get<double>(3);", source);
+            Assert.Contains("@event = ref __starEcsSlot.Get<int>(4);", source);
+            Assert.Contains("__starEcsColumn3 = ref __starEcsPiece.Start<double>(3);", source);
+            Assert.Contains("public global::StarEcs.Column<double> Y => __starEcsLanes.Over(ref __starEcsColumn3);", source);
+            Assert.Contains("public global::StarEcs.ReadOnlyColumn<double> Y => __starEcsLanes.OverReadOnly(in __starEcsColumn3);", source);
         }
 
         [TestMethod]
@@ -125,9 +126,9 @@ public partial class EcsGeneratorTest
             var result = GeneratorTestHost.Run(Schema);
 
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "public readonly ref double Y;");
-            StringAssert.Contains(source, "public readonly ref readonly double Y;");
-            StringAssert.Contains(source, "public readonly ref int @event;");
+            Assert.Contains("public readonly ref double Y;", source);
+            Assert.Contains("public readonly ref readonly double Y;", source);
+            Assert.Contains("public readonly ref int @event;", source);
         }
 
         [TestMethod]
@@ -141,7 +142,7 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
-            CollectionAssert.Contains(result.HintNames.ToArray(), hintName);
+            Assert.Contains(hintName, result.HintNames.ToArray());
         }
 
         [TestMethod]
@@ -155,7 +156,7 @@ public partial class EcsGeneratorTest
         {
             var result = GeneratorTestHost.Run("using StarEcs;\nnamespace Game;\n" + declaration);
 
-            Assert.IsFalse(result.HintNames.Any(static name => name.EndsWith(".Columns.g.cs", StringComparison.Ordinal)));
+            Assert.DoesNotContain(static name => name.EndsWith(".Columns.g.cs", StringComparison.Ordinal), result.HintNames);
         }
 
         [TestMethod]
@@ -167,8 +168,8 @@ public partial class EcsGeneratorTest
             var result = GeneratorTestHost.Run("using StarEcs;\nnamespace Game;\n" + declaration);
 
             var diagnostic = result.Diagnostics.Single(static diagnostic => diagnostic.Id == "SECS017");
-            StringAssert.Contains(diagnostic.GetMessage(), $"'{component}'");
-            StringAssert.Contains(diagnostic.GetMessage(), $"'{nonPartial}' must be declared partial");
+            Assert.Contains($"'{component}'", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+            Assert.Contains($"'{nonPartial}' must be declared partial", diagnostic.GetMessage(CultureInfo.InvariantCulture));
         }
 
         [TestMethod]
@@ -183,8 +184,8 @@ public partial class EcsGeneratorTest
 
             var diagnostic = result.Diagnostics.Single(static diagnostic => diagnostic.Id.StartsWith("SECS", StringComparison.Ordinal));
             Assert.AreEqual("SECS018", diagnostic.Id);
-            StringAssert.Contains(diagnostic.GetMessage(), "Body.Ref");
-            StringAssert.Contains(diagnostic.GetMessage(), "Body.Columns");
+            Assert.Contains("Body.Ref", diagnostic.GetMessage(CultureInfo.InvariantCulture));
+            Assert.Contains("Body.Columns", diagnostic.GetMessage(CultureInfo.InvariantCulture));
         }
 
         [TestMethod]
@@ -204,7 +205,7 @@ public partial class EcsGeneratorTest
 
             var diagnostic = result.Diagnostics.Single(static diagnostic => diagnostic.Id.StartsWith("SECS", StringComparison.Ordinal));
             Assert.AreEqual("SECS018", diagnostic.Id);
-            StringAssert.Contains(diagnostic.GetMessage(), "Body.Of(entity)");
+            Assert.Contains("Body.Of(entity)", diagnostic.GetMessage(CultureInfo.InvariantCulture));
         }
 
         [TestMethod]
@@ -222,10 +223,10 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             string source = result.GeneratedSource;
-            StringAssert.Contains(source, "global::StarEcs.GeneratedColumns.GetColumns<TWorld, ");
-            StringAssert.Contains(source, "private readonly global::StarEcs.ColumnSet _component0;");
-            StringAssert.Contains(source, "new global::Game." + view + "(global::StarEcs.GeneratedColumns.");
-            StringAssert.Contains(source, reach);
+            Assert.Contains("global::StarEcs.GeneratedColumns.GetColumns<TWorld, ", source);
+            Assert.Contains("private readonly global::StarEcs.ColumnSet _component0;", source);
+            Assert.Contains("new global::Game." + view + "(global::StarEcs.GeneratedColumns.", source);
+            Assert.Contains(reach, source);
             Assert.IsFalse(source.Contains("__starEcsRef0", StringComparison.Ordinal));
         }
 
@@ -260,7 +261,7 @@ public partial class EcsGeneratorTest
 
             var diagnostic = result.Diagnostics.Single(static diagnostic => diagnostic.Id.StartsWith("SECS", StringComparison.Ordinal));
             Assert.AreEqual("SECS019", diagnostic.Id);
-            StringAssert.Contains(diagnostic.GetMessage(), $"takes {view}, which a {form} cannot pass; take {expected}");
+            Assert.Contains($"takes {view}, which a {form} cannot pass; take {expected}", diagnostic.GetMessage(CultureInfo.InvariantCulture));
         }
 
         [TestMethod]
@@ -312,7 +313,9 @@ public partial class EcsGeneratorTest
                 }
                 """);
 
-            Assert.IsFalse(result.Diagnostics.Any(static diagnostic => diagnostic.Id == "SECS005"), string.Join(Environment.NewLine, result.Diagnostics));
+            Assert.DoesNotContain(static diagnostic => diagnostic.Id == "SECS005", result.Diagnostics, string.Join(Environment.NewLine, result.Diagnostics));
         }
+
+        public TestContext TestContext { get; set; }
     }
 }

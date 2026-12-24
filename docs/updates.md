@@ -23,7 +23,7 @@ The relation kinds mean:
 
 A manager is a concrete class marked `[IsManager]`. It needs exactly one constructor that takes a `ManagerBag`, and it may declare `[RequiresManager(...)]` attributes naming other managers it depends on. `ManagerBag` (`StarEcs/Updates/ManagerBag.cs`) constructs each manager once, in dependency order, and rejects a dependency cycle. A constructor can fetch only the managers it declared, and only while the bag is constructing it. Disposal runs in reverse construction order, and disposing the bag twice throws. A constructor that throws propagates at once, and the managers already built are not disposed. A `Dispose` that throws propagates at once, and the managers after it in disposal order are not disposed. A failure at startup or shutdown is a bug the host stops on, so StarEcs adds no clean-up to make the half-built or half-disposed set consistent (see the error-handling rules in [architecture.md](architecture.md)).
 
-An update method is a method on a manager marked `[UpdatesIn(typeof(Stage))]`. It must be an instance method, `void`, non-generic, not `async`, and take exactly one `UpdateContext` parameter. It may be private. Annotated methods inherited from a base class are rejected, so an update method is always declared on the manager that runs it. The stage must be a registered stage.
+An update method is a method on a manager marked `[UpdatesIn(typeof(Stage))]`. It must be an instance method, `void`, non-generic, not `async`, and take exactly one `UpdateContext` parameter. It may be private. The .NET rule that asks for a static method (CA1822) is silent on update methods, through a suppressor that ships with the generators. Annotated methods inherited from a base class are rejected, so an update method is always declared on the manager that runs it. The stage must be a registered stage.
 
 Update methods are synchronous. A method that starts ECS jobs must complete them before it returns (see [Scheduled invocation state](#scheduled-invocation-state) for why the runtime cannot do this for it).
 
@@ -126,6 +126,7 @@ Each tick writes a `TickStart` marker with the profile's name and the tick numbe
 - `StarEcs/Updates/UpdatesRules.cs`: `UpdatesRules`: a profile's base stages and profiler name.
 - `StarEcs/Updates/UpdateContext.cs`: `UpdateContext`: the per-tick value bag.
 - `StarEcs/Updates/ManagerBag.cs`: `ManagerBag`: manager construction in dependency order, lookup and disposal.
+- `StarEcs.Generators/UpdateMethodSuppressor.cs`: silences CA1822 on update methods.
 - `StarEcs.UpdateFixtures/FixtureDeclarations.cs`: `ModStage`, `ModManager`: a mod-style stage and manager used by discovery tests.
 
 ## Testing

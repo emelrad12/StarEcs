@@ -25,7 +25,7 @@ public sealed class UpdateRuntimeTest
 
         runtime.RunTick(rules, context);
 
-        CollectionAssert.AreEqual(new[] { "before", "base", "in", "after" }, context.Get<ConcurrentQueue<string>>().ToArray());
+        Assert.AreSequenceEqual(["before", "base", "in", "after"], context.Get<ConcurrentQueue<string>>().ToArray());
     }
 
     [TestMethod]
@@ -38,7 +38,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
         finally { gate.Release.Set(); }
         await tick;
     }
@@ -53,7 +53,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
         finally { gate.Release.Set(); }
         await tick;
     }
@@ -68,7 +68,7 @@ public sealed class UpdateRuntimeTest
 
         runtime.RunTick(rules, context);
 
-        CollectionAssert.AreEqual(new[] { Environment.CurrentManagedThreadId }, context.Get<ConcurrentQueue<int>>().ToArray());
+        Assert.AreSequenceEqual(new[] { Environment.CurrentManagedThreadId }, context.Get<ConcurrentQueue<int>>().ToArray());
     }
 
     [TestMethod]
@@ -83,7 +83,7 @@ public sealed class UpdateRuntimeTest
         runtime.RunTick(rules, context);
 
         int caller = Environment.CurrentManagedThreadId;
-        CollectionAssert.AreEqual(new[] { caller, caller, caller, caller }, context.Get<ConcurrentQueue<int>>().ToArray());
+        Assert.AreSequenceEqual(new[] { caller, caller, caller, caller }, context.Get<ConcurrentQueue<int>>().ToArray());
     }
 
     [TestMethod]
@@ -100,14 +100,14 @@ public sealed class UpdateRuntimeTest
         {
             caller = Environment.CurrentManagedThreadId;
             runtime.RunTick(rules, context);
-        });
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        }, TestContext.CancellationToken);
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
         finally { gate.Release.Set(); }
         await tick;
 
         int[] threads = gate.Threads.ToArray();
         Assert.HasCount(2, threads);
-        Assert.AreEqual(1, threads.Count(thread => thread == caller));
+        Assert.ContainsSingle(thread => thread == caller, threads);
         Assert.AreNotEqual(threads[0], threads[1]);
         Assert.AreEqual(1, gate.WorkerEntries);
     }
@@ -127,7 +127,7 @@ public sealed class UpdateRuntimeTest
         });
 
         Assert.HasCount(100 * WideRecordingManager.MethodCount, poolThreads);
-        Assert.IsFalse(poolThreads.Any(onPool => onPool), "An update method ran on a .NET thread-pool thread.");
+        Assert.DoesNotContain(onPool => onPool, poolThreads, "An update method ran on a .NET thread-pool thread.");
     }
 
     [TestMethod]
@@ -173,11 +173,11 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
         finally { gate.Release.Set(); }
         AggregateException failure = await Assert.ThrowsExactlyAsync<AggregateException>(() => tick);
 
-        CollectionAssert.AreEquivalent(new[] { "first failed", "second failed" }, failure.InnerExceptions.Select(inner => inner.Message).ToArray());
+        Assert.AreSequenceEqual(["first failed", "second failed"], failure.InnerExceptions.Select(inner => inner.Message).ToArray(), SequenceOrder.InAnyOrder);
     }
 
     [TestMethod]
@@ -191,7 +191,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
         finally { gate.Release.Set(); }
         await tick;
     }
@@ -207,7 +207,7 @@ public sealed class UpdateRuntimeTest
 
         runtime.RunTick(rules, context);
 
-        CollectionAssert.AreEquivalent(new[] { "A", "B", "join" }, context.Get<ConcurrentQueue<string>>().ToArray());
+        Assert.AreSequenceEqual(["A", "B", "join"], context.Get<ConcurrentQueue<string>>().ToArray(), SequenceOrder.InAnyOrder);
         Assert.AreEqual("join", context.Get<ConcurrentQueue<string>>().Last());
     }
 
@@ -267,7 +267,7 @@ public sealed class UpdateRuntimeTest
         var rules = new UpdatesRules(typeof(BaseStage));
         InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() =>
             UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(NullStageManager)], rules));
-        StringAssert.Contains(failure.Message, nameof(NullStageManager));
+        Assert.Contains(nameof(NullStageManager), failure.Message);
     }
 
     [TestMethod]
@@ -289,7 +289,7 @@ public sealed class UpdateRuntimeTest
         Task first = StartTick(runtime, rules, context);
         try
         {
-            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
             Assert.ThrowsExactly<InvalidOperationException>(() => runtime.RunTick(rules, new UpdateContext()));
         }
         finally { gate.Release.Set(); }
@@ -308,7 +308,7 @@ public sealed class UpdateRuntimeTest
         Task tick = StartTick(runtime, rules, context);
         try
         {
-            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
             Assert.ThrowsExactly<InvalidOperationException>(runtime.Dispose);
         }
         finally { gate.Release.Set(); }
@@ -349,7 +349,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
         finally { gate.Release.Set(); }
 
         Exception? failure = null;
@@ -384,8 +384,8 @@ public sealed class UpdateRuntimeTest
     public void Discovery_finds_stage_and_manager_in_another_loaded_assembly()
     {
         var declarations = UpdateRuntime.Discover([typeof(ModStage).Assembly]);
-        CollectionAssert.Contains(declarations.Stages, typeof(ModStage));
-        CollectionAssert.Contains(declarations.Managers, typeof(ModManager));
+        Assert.Contains(typeof(ModStage), declarations.Stages);
+        Assert.Contains(typeof(ModManager), declarations.Managers);
     }
 
     [TestMethod]
@@ -405,7 +405,6 @@ public sealed class UpdateRuntimeTest
     /// profile's names are checked.
     /// </summary>
     [TestMethod]
-    [DoNotParallelize]
     public void RunTick_WhileCaptured_MarksTheTickAndEachStage()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
@@ -420,14 +419,14 @@ public sealed class UpdateRuntimeTest
         var capture = handle.GetCapture();
         var markers = capture.Markers.ToArray();
         var ticks = markers.Where(marker => marker.NameId == rules.ProfilerName.Id && marker.Kind is ProfileMarkerKind.TickStart or ProfileMarkerKind.TickEnd).ToArray();
-        CollectionAssert.AreEqual(new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.TickEnd }, ticks.Select(static marker => marker.Kind).ToArray());
+        Assert.AreSequenceEqual(new[] { ProfileMarkerKind.TickStart, ProfileMarkerKind.TickEnd }, ticks.Select(static marker => marker.Kind).ToArray());
         Assert.AreEqual("BaseStage", capture.Names[rules.ProfilerName.Id]);
         Assert.AreEqual(1, ticks[0].Value);
         string[] stages = ["BeforeStage", "BaseStage", "InStage", "AfterStage"];
         foreach (var kind in new[] { ProfileMarkerKind.StageStart, ProfileMarkerKind.StageEnd })
         {
             var named = markers.Where(marker => marker.Kind == kind).Select(marker => capture.Names[marker.NameId]).ToArray();
-            CollectionAssert.IsSubsetOf(stages, named);
+            Assert.ContainsAll(stages, named);
         }
     }
 
@@ -436,7 +435,6 @@ public sealed class UpdateRuntimeTest
     /// worker runs is recorded. Other tests' methods may land in the same capture, so only this manager's names are counted.
     /// </summary>
     [TestMethod]
-    [DoNotParallelize]
     public async Task RunTick_WhileCaptured_RecordsTheUpdateMethodAWorkerRuns()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
@@ -447,7 +445,7 @@ public sealed class UpdateRuntimeTest
         var handle = SchedulerProfiler.CaptureTicks(rules.ProfilerName, 1, 10_000);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10))); }
+        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
         finally { gate.Release.Set(); }
         await tick;
 
@@ -458,11 +456,10 @@ public sealed class UpdateRuntimeTest
             .Where(static name => name.StartsWith("ConcurrentMethodManager.", StringComparison.Ordinal))
             .ToArray();
         Assert.HasCount(1, recorded);
-        CollectionAssert.Contains(new[] { "ConcurrentMethodManager.First", "ConcurrentMethodManager.Second" }, recorded[0]);
+        Assert.Contains(recorded[0], ["ConcurrentMethodManager.First", "ConcurrentMethodManager.Second"]);
     }
 
     [TestMethod]
-    [DoNotParallelize]
     public void RunTick_OnTheMainThreadWhileCaptured_RecordsItsUpdateMethodsOnTheMainLane()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
@@ -474,12 +471,11 @@ public sealed class UpdateRuntimeTest
         var capture = CaptureTickOnMain(runtime, rules, context);
 
         string[] recorded = MainLane(capture, ProfileEventKind.UpdateMethod).Where(static name => name.StartsWith("PhaseThreadManager.", StringComparison.Ordinal)).ToArray();
-        CollectionAssert.AreEqual(new[] { "PhaseThreadManager.Before", "PhaseThreadManager.Base", "PhaseThreadManager.In", "PhaseThreadManager.After" }, recorded);
+        Assert.AreSequenceEqual(["PhaseThreadManager.Before", "PhaseThreadManager.Base", "PhaseThreadManager.In", "PhaseThreadManager.After"], recorded);
     }
 
     /// <summary>Whichever thread runs the second method, it is not finished when the main thread has run the first.</summary>
     [TestMethod]
-    [DoNotParallelize]
     public void RunTick_MainThreadWaitsForTheTicksOtherMethods_RecordsAWaitNamedAfterTheProfile()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
@@ -490,7 +486,7 @@ public sealed class UpdateRuntimeTest
 
         var capture = CaptureTickOnMain(runtime, rules, context);
 
-        CollectionAssert.AreEqual(new[] { "ConcurrentStage" }, MainLane(capture, ProfileEventKind.Wait));
+        Assert.AreSequenceEqual(["ConcurrentStage"], MainLane(capture, ProfileEventKind.Wait));
     }
 
     private static ProfileCapture CaptureTickOnMain(UpdateRuntime runtime, UpdatesRules rules, UpdateContext context) => Ecs.EcsTestHost.RunOnOwner(() =>
@@ -784,4 +780,6 @@ public sealed class UpdateRuntimeTest
             Release.Dispose();
         }
     }
+
+    public TestContext TestContext { get; set; }
 }

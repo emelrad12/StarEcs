@@ -70,7 +70,7 @@ public sealed class JobHandleTest
         var handle = ScheduleOnWorker<ConcurrentCompletionWorld>(() =>
         {
             entered.Set();
-            release.Wait();
+            release.Wait(TestContext.CancellationToken);
         });
         var completed = 0;
         var failures = new ConcurrentQueue<Exception>();
@@ -90,13 +90,13 @@ public sealed class JobHandleTest
 
         try
         {
-            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
             foreach (var waiter in waiters)
             {
                 waiter.Start();
             }
 
-            Assert.IsTrue(waiting.Wait(TimeSpan.FromSeconds(10)));
+            Assert.IsTrue(waiting.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
             Assert.IsFalse(handle.IsCompleted);
         }
         finally
@@ -133,12 +133,12 @@ public sealed class JobHandleTest
         using var release = new ManualResetEventSlim();
         var first = ScheduleOnWorker<FailingDisposeWorld>(() =>
         {
-            release.Wait();
+            release.Wait(TestContext.CancellationToken);
             throw new TestJobException(1);
         });
         var second = ScheduleOnWorker<FailingDisposeWorld>(() =>
         {
-            release.Wait();
+            release.Wait(TestContext.CancellationToken);
             throw new TestJobException(2);
         });
         release.Set();
@@ -159,22 +159,22 @@ public sealed class JobHandleTest
         var handle = ScheduleOnWorker<DrainRaceWorld>(() =>
         {
             entered.Set();
-            release.Wait();
+            release.Wait(TestContext.CancellationToken);
         });
-        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10)));
+        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
         var consumer = Task.Run(() =>
         {
             consumersStarted.Signal();
             handle.Complete();
-        });
+        }, TestContext.CancellationToken);
         var drain = Task.Run(() =>
         {
             consumersStarted.Signal();
             WorldState<DrainRaceWorld>.Jobs.Complete();
-        });
+        }, TestContext.CancellationToken);
         try
         {
-            Assert.IsTrue(consumersStarted.Wait(TimeSpan.FromSeconds(10)));
+            Assert.IsTrue(consumersStarted.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
         }
         finally
         {
@@ -208,10 +208,10 @@ public sealed class JobHandleTest
             handle = ScheduleOnWorker<ImmediateWorld>(() =>
             {
                 started.Set();
-                release.Wait();
+                release.Wait(TestContext.CancellationToken);
             });
             scheduled = true;
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The scheduled range never started.");
+            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The scheduled range never started.");
             Assert.IsFalse(handle.IsCompleted);
         }
         finally
@@ -262,7 +262,7 @@ public sealed class JobHandleTest
             if (end == 4_096)
             {
                 blockedRangeStarted.Set();
-                releaseBlockedRange.Wait();
+                releaseBlockedRange.Wait(TestContext.CancellationToken);
             }
         });
         var scheduled = false;
@@ -272,7 +272,7 @@ public sealed class JobHandleTest
         {
             handle = Schedule(state, 0, 4_096);
             scheduled = true;
-            Assert.IsTrue(blockedRangeStarted.Wait(TimeSpan.FromSeconds(10)), "The blocked range never started.");
+            Assert.IsTrue(blockedRangeStarted.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The blocked range never started.");
             Assert.IsFalse(handle.IsCompleted);
             releaseBlockedRange.Set();
             handle.Complete();
@@ -306,19 +306,19 @@ public sealed class JobHandleTest
             }
 
             workersBlocked.Signal();
-            releaseWorkers.Wait();
+            releaseWorkers.Wait(TestContext.CancellationToken);
         });
         var blockerHandle = Scheduler.ScheduleRange(WorldState<HelpingWorld>.Jobs, blocker, 0, workerCount + 1, JobWeightHint.Huge);
 
         try
         {
-            Assert.IsTrue(workersBlocked.Wait(TimeSpan.FromSeconds(10)), "The scheduler workers did not all reach the blocking job.");
+            Assert.IsTrue(workersBlocked.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The scheduler workers did not all reach the blocking job.");
             var completingThread = Environment.CurrentManagedThreadId;
             var executionThreads = new ConcurrentBag<int>();
             var target = new CallbackJob<HelpingWorld>((_, _) => executionThreads.Add(Environment.CurrentManagedThreadId));
             var targetHandle = Scheduler.ScheduleRange(WorldState<HelpingWorld>.Jobs, target, 0, 2, JobWeightHint.Huge);
             targetHandle.Complete();
-            CollectionAssert.AreEqual(new[] { completingThread, completingThread }, executionThreads.ToArray());
+            Assert.AreSequenceEqual(new[] { completingThread, completingThread }, executionThreads.ToArray());
         }
         finally
         {
@@ -500,7 +500,7 @@ public sealed class JobHandleTest
         var handle = ScheduleOnWorker<DisposalAccessWorld>(() =>
         {
             started.Set();
-            release.Wait();
+            release.Wait(TestContext.CancellationToken);
             try
             {
                 Assert.IsTrue(entity.IsAlive);
@@ -522,7 +522,7 @@ public sealed class JobHandleTest
             }
         });
 
-        Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)));
+        Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
         disposalThread.Start();
         try
         {
@@ -550,13 +550,13 @@ public sealed class JobHandleTest
         var handle = ScheduleOnWorker<DisposalWaitWorld>(() =>
         {
             started.Set();
-            release.Wait();
+            release.Wait(TestContext.CancellationToken);
         });
 
         var consumed = false;
         try
         {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10)), "The blocked world job never started.");
+            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The blocked world job never started.");
             WorldState<OtherDisposalWorld>.Jobs.Complete();
             Assert.IsFalse(handle.IsCompleted);
             release.Set();
@@ -656,10 +656,10 @@ public sealed class JobHandleTest
         var firstHandle = ScheduleOnWorker<MultipleDisposalFailureWorld>(() =>
         {
             firstStarted.Set();
-            releaseFirst.Wait();
+            releaseFirst.Wait(TestContext.CancellationToken);
             throw firstFailure;
         });
-        Assert.IsTrue(firstStarted.Wait(TimeSpan.FromSeconds(10)), "The first failing job never started.");
+        Assert.IsTrue(firstStarted.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The first failing job never started.");
         var secondHandle = Schedule(secondState, 0, 1);
         releaseFirst.Set();
         Assert.IsTrue(SpinWait.SpinUntil(() => firstHandle.IsCompleted && secondHandle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing jobs never completed.");
@@ -667,7 +667,7 @@ public sealed class JobHandleTest
         var exception = Assert.ThrowsExactly<AggregateException>(() => WorldState<MultipleDisposalFailureWorld>.Jobs.Complete());
         firstHandle.Complete();
         secondHandle.Complete();
-        CollectionAssert.AreEquivalent(new Exception[] { firstFailure, secondFailure }, exception.InnerExceptions.ToArray());
+        Assert.AreSequenceEqual(new Exception[] { firstFailure, secondFailure }, exception.InnerExceptions.ToArray(), SequenceOrder.InAnyOrder);
     }
 
     [TestMethod]
@@ -745,4 +745,6 @@ public sealed class JobHandleTest
     }
 
     private sealed class TestJobException(int rangeStart) : Exception($"Range {rangeStart} failed.");
+
+    public TestContext TestContext { get; set; }
 }

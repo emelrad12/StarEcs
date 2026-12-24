@@ -5,7 +5,6 @@ using static StarEcs.Physics.Tests.TestPrimitives;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>The one-pass impulse response between two bodies.</summary>
-[TestClass]
 public class ResponseTest
 {
     private static ImpulseBody Body(Vector3 linear, float mass, float inertia = 0, Quaternion? rotation = null, Vector3 angular = default) => new()

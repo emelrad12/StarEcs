@@ -101,7 +101,7 @@ public partial class PhysicsSpaceTest
 
             int count = space.QueryRange(RangeAt(default, 5, mask: 1, group: 7), hits);
 
-            CollectionAssert.AreEquivalent(new[] { (Entity)kept }, Found(hits, count).Keys.ToArray());
+            Assert.AreSequenceEqual(new[] { (Entity)kept }, Found(hits, count).Keys.ToArray(), SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -118,7 +118,7 @@ public partial class PhysicsSpaceTest
 
             Assert.AreEqual(5, space.QueryRange(RangeAt(new Vector3D(6, 0, 0), 20), buffer.AsSpan(0, 2)));
             Assert.IsTrue(bodies.Contains(buffer[0].Entity) && bodies.Contains(buffer[1].Entity) && buffer[0].Entity != buffer[1].Entity);
-            CollectionAssert.AreEqual(Enumerable.Repeat(sentinel, 4).ToArray(), buffer[2..], "nothing past the span");
+            Assert.AreSequenceEqual(Enumerable.Repeat(sentinel, 4).ToArray(), buffer[2..], "nothing past the span");
             Assert.AreEqual(5, space.QueryRange(RangeAt(new Vector3D(6, 0, 0), 20), Span<RangeHit>.Empty), "an empty buffer still counts");
         }
 
@@ -136,7 +136,7 @@ public partial class PhysicsSpaceTest
             int count = space.QueryRange(RangeAt(new Vector3D(9, 9, 0), 12), first);
 
             Assert.AreEqual(count, space.QueryRange(RangeAt(new Vector3D(9, 9, 0), 12), second));
-            CollectionAssert.AreEqual(first, second);
+            Assert.AreSequenceEqual(first, second);
         }
 
         [TestMethod]
@@ -146,7 +146,7 @@ public partial class PhysicsSpaceTest
             var space = new PhysicsSpace();
             Entity<InvalidRangeWorld> far = TestBodies.Rock<InvalidRangeWorld>(space.Shapes.Sphere(1), new Vector3D(1e9, -1e9, 1e9));
             RangeQuery good = RangeAt(default, 1);
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => space.QueryRange(good, Span<RangeHit>.Empty)).Message, "StepBodies");
+            Assert.Contains("StepBodies", Assert.ThrowsExactly<InvalidOperationException>(() => space.QueryRange(good, Span<RangeHit>.Empty)).Message);
 
             space.StepBodies<InvalidRangeWorld>(0.1);
             RangeQuery[] invalid =
@@ -223,8 +223,8 @@ public partial class PhysicsSpaceTest
         }
 
         private static void AssertOutsideWindow(PhysicsSpace space, RangeQuery query, string what) =>
-            StringAssert.Contains(Assert.ThrowsExactly<InvalidOperationException>(() => space.QueryParticleRange(query, Span<RangeHit>.Empty), what).Message,
-                "between StepInterceptors and StepParticles", what);
+            Assert.Contains("between StepInterceptors and StepParticles",
+Assert.ThrowsExactly<InvalidOperationException>(() => space.QueryParticleRange(query, Span<RangeHit>.Empty), what).Message, what);
 
         [TestMethod]
         public void QueryParticleRange_InTheWindow_SeesExactlyTheIndexedTargetsWhereTheyStood()
@@ -242,7 +242,7 @@ public partial class PhysicsSpaceTest
             int count = space.QueryParticleRange(RangeAt(default, 10), hits);
 
             Dictionary<Entity, float> found = Found(hits, count);
-            CollectionAssert.AreEquivalent(new[] { (Entity)reachable }, found.Keys.ToArray(),
+            Assert.AreSequenceEqual(new[] { (Entity)reachable }, found.Keys.ToArray(), SequenceOrder.InAnyOrder,
                 "not the particle on a layer no interceptor's mask covers, not the interceptor, not the rock");
             Assert.AreEqual(0f, found[reachable], "where it stood when the phase began, not where it is going");
         }
@@ -264,7 +264,7 @@ public partial class PhysicsSpaceTest
 
             int count = space.QueryParticleRange(RangeAt(default, 5, mask: 1, group: 7), hits);
 
-            CollectionAssert.AreEquivalent(new[] { (Entity)kept }, Found(hits, count).Keys.ToArray());
+            Assert.AreSequenceEqual(new[] { (Entity)kept }, Found(hits, count).Keys.ToArray(), SequenceOrder.InAnyOrder);
             Assert.AreEqual(1, count);
             Assert.AreEqual(3, space.QueryParticleRange(RangeAt(default, 5), hits[..1]), "unfiltered, into a buffer too small, it still counts every live hit");
         }

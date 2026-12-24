@@ -41,7 +41,7 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("[Tag] public struct Dead; " + source);
 
-            StringAssert.Matches(failure, new System.Text.RegularExpressions.Regex("Tag (Dead|Marked) reaches archetype Ship more than once"));
+            Assert.MatchesRegex(new System.Text.RegularExpressions.Regex("Tag (Dead|Marked) reaches archetype Ship more than once"), failure);
         }
 
         [TestMethod]
@@ -55,8 +55,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure(source);
 
-            StringAssert.Contains(failure, type);
-            StringAssert.Contains(failure, rule);
+            Assert.Contains(type, failure);
+            Assert.Contains(rule, failure);
         }
 
         [TestMethod]
@@ -75,8 +75,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure(source);
 
-            StringAssert.Contains(failure, type);
-            StringAssert.Contains(failure, "exactly one role marker");
+            Assert.Contains(type, failure);
+            Assert.Contains("exactly one role marker", failure);
         }
 
         [TestMethod]
@@ -91,7 +91,7 @@ public partial class RuntimeSchemaTest
         [DataRow("[Tag] public struct Dead; [WithTag(typeof(Dead))] public struct Loose;", "only archetypes and groups", DisplayName = "no role")]
         public void Build_InvalidWithTag_ReportsIt(string source, string rule)
         {
-            StringAssert.Contains(SchemaAssemblies.BuildFailure(source), rule);
+            Assert.Contains(rule, SchemaAssemblies.BuildFailure(source));
         }
 
         [TestMethod]
@@ -101,8 +101,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure(source);
 
-            StringAssert.Contains(failure, "Tag Dead is part of");
-            StringAssert.Contains(failure, "not an archetype in the schema");
+            Assert.Contains("Tag Dead is part of", failure);
+            Assert.Contains("not an archetype in the schema", failure);
         }
 
         [TestMethod]
@@ -110,7 +110,7 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("namespace Game; [Tag] public struct Dead;", "namespace Game; [Tag] public struct Dead;");
 
-            StringAssert.Contains(failure, "Several tags share the full name Game.Dead");
+            Assert.Contains("Several tags share the full name Game.Dead", failure);
         }
 
         [TestMethod]
@@ -130,7 +130,7 @@ public partial class RuntimeSchemaTest
             RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(tags + " [WithTag(typeof(Zebra)), WithTag(typeof(Alpha))] public struct Ship : IArchetype;"));
 
             ArchetypeDescriptor ship = schema.Archetypes.Single();
-            CollectionAssert.AreEqual(new[] { "Alpha", "Zebra" }, ship.Tags.Select(tag => tag.Name).ToArray());
+            Assert.AreSequenceEqual(["Alpha", "Zebra"], ship.Tags.Select(tag => tag.Name).ToArray());
             Assert.AreEqual(0, ship.GetTagIndex(ship.Tags[0]));
             Assert.AreEqual(1, ship.GetTagIndex(ship.Tags[1]));
         }
@@ -174,8 +174,8 @@ public partial class RuntimeSchemaTest
         {
             string failure = SchemaAssemblies.BuildFailure("[Tag] public struct Flag { public int Value; } [Component, PartOf] public struct Position;");
 
-            StringAssert.Contains(failure, "no instance fields");
-            StringAssert.Contains(failure, "names no archetypes");
+            Assert.Contains("no instance fields", failure);
+            Assert.Contains("names no archetypes", failure);
         }
     }
 }

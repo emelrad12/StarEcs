@@ -3,7 +3,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Tests.Ecs;
 
 /// <summary>Direct spawns: reserve, write and commit. Each test uses its own world.</summary>
-[TestClass]
 public sealed class SpawnReservationTest
 {
     [TestClass]

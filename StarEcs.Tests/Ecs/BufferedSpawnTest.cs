@@ -78,7 +78,7 @@ public sealed class BufferedSpawnTest
 
         var failure = Assert.ThrowsExactly<InvalidOperationException>(global::StarEcs.Ecs.Replay<NeverCommittedWorld>);
 
-        StringAssert.Contains(failure.Message, "without a commit");
+        Assert.Contains("without a commit", failure.Message);
         Assert.AreEqual(0, ArchetypeState<NeverCommittedWorld, PlainArchetype>.ActiveCount);
     }
 
@@ -97,7 +97,7 @@ public sealed class BufferedSpawnTest
 
         var values = Enumerable.Range(0, ArchetypeState<ParallelWorld, PlainArchetype>.UsedLength)
             .Select(slot => ComponentArray<ParallelWorld, PlainArchetype, DestructorPayload>.Items[slot].Value).Order().ToArray();
-        CollectionAssert.AreEqual(Enumerable.Range(0, 4_096).ToArray(), values);
+        Assert.AreSequenceEqual(Enumerable.Range(0, 4_096).ToArray(), values);
     }
 
     [TestMethod]

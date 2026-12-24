@@ -20,7 +20,7 @@ public sealed partial class EcsTest
 
             Assert.IsTrue(aliveBeforeReplay);
             Assert.IsFalse(entity.IsAlive);
-            CollectionAssert.AreEqual(new[] { "first" }, log.Calls);
+            Assert.AreSequenceEqual(["first"], log.Calls);
         }
 
         [TestMethod]
@@ -36,7 +36,7 @@ public sealed partial class EcsTest
 
             Assert.IsTrue(aliveBeforeReplay);
             Assert.IsFalse(entity.IsAlive);
-            CollectionAssert.AreEqual(new[] { "first" }, log.Calls);
+            Assert.AreSequenceEqual(["first"], log.Calls);
         }
 
         private readonly struct UntypedWorld : IWorld;
@@ -58,7 +58,7 @@ public sealed partial class EcsTest
             global::StarEcs.Ecs.Replay<CallsWorld>();
 
             Assert.IsFalse(entity.IsAlive);
-            CollectionAssert.AreEquivalent(new[] { "first", "second" }, log.Calls);
+            Assert.AreSequenceEqual(["first", "second"], log.Calls, SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
@@ -73,7 +73,7 @@ public sealed partial class EcsTest
             global::StarEcs.Ecs.Replay<QueueWorld>();
 
             Assert.IsFalse(queued.IsAlive);
-            CollectionAssert.AreEqual(new[] { "queued" }, log.Calls);
+            Assert.AreSequenceEqual(["queued"], log.Calls);
         }
 
         [TestMethod]
@@ -90,7 +90,7 @@ public sealed partial class EcsTest
 
             Assert.IsFalse(target.IsAlive);
             Assert.IsFalse(shared.IsAlive);
-            CollectionAssert.AreEqual(new[] { "shared" }, log.Calls);
+            Assert.AreSequenceEqual(["shared"], log.Calls);
         }
 
         [TestMethod]
@@ -106,7 +106,7 @@ public sealed partial class EcsTest
             global::StarEcs.Ecs.DestroyBuffered(secondCommand);
             global::StarEcs.Ecs.Replay<OrderWorld>();
 
-            CollectionAssert.AreEqual(new[] { "first command", "second command", "queued" }, log.Calls);
+            Assert.AreSequenceEqual(["first command", "second command", "queued"], log.Calls);
         }
 
         [TestMethod]

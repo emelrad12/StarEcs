@@ -23,7 +23,7 @@ public partial class GeneratedQueryTest
                 using var world = global::StarEcs.Ecs.CreateWorld<BoundaryWorld>();
                 SpawnShips<BoundaryWorld>(count);
 
-                CollectionAssert.AreEqual(Enumerable.Range(1, count).ToArray(), Visit<BoundaryWorld>(CollectShipsQuery<BoundaryWorld>), $"{count} entities");
+                Assert.AreSequenceEqual(Enumerable.Range(1, count).ToArray(), Visit<BoundaryWorld>(CollectShipsQuery<BoundaryWorld>), $"{count} entities");
             }
         }
 
@@ -61,7 +61,7 @@ public partial class GeneratedQueryTest
                     else kept.Add(index + 1);
                 }
 
-                CollectionAssert.AreEqual(kept, Visit<TWorld>(query), $"{count} entities");
+                Assert.AreSequenceEqual(kept, Visit<TWorld>(query), $"{count} entities");
             }
         }
 
@@ -76,7 +76,7 @@ public partial class GeneratedQueryTest
             }
 
             int[] expected = [.. Enumerable.Range(1, 130), .. Enumerable.Range(10_001, 70)];
-            CollectionAssert.AreEqual(expected, Visit<CrossRangesWorld>(CollectShipsAndWallsHugeQuery<CrossRangesWorld>));
+            Assert.AreSequenceEqual(expected, Visit<CrossRangesWorld>(CollectShipsAndWallsHugeQuery<CrossRangesWorld>));
         }
 
         /// <summary>Neighbouring ranges share tag words when cut mid-word; tag writes are atomic, so none is lost.</summary>
@@ -111,7 +111,7 @@ public partial class GeneratedQueryTest
                 else kept.Add(ship.Get<LibraryPosition>().X);
             }
 
-            CollectionAssert.AreEqual(kept, Visit<HolesWorld>(CollectShipsQuery<HolesWorld>));
+            Assert.AreSequenceEqual(kept, Visit<HolesWorld>(CollectShipsQuery<HolesWorld>));
         }
 
         [TestMethod]
@@ -129,7 +129,7 @@ public partial class GeneratedQueryTest
                 else kept.Add(index + 1);
             }
 
-            CollectionAssert.AreEqual(kept, Visit<MixedWorld>(CollectShipsQuery<MixedWorld>));
+            Assert.AreSequenceEqual(kept, Visit<MixedWorld>(CollectShipsQuery<MixedWorld>));
         }
 
         [TestMethod]
@@ -145,7 +145,7 @@ public partial class GeneratedQueryTest
             int[] expected = [.. Enumerable.Range(0, ships.Length).Where(index => index % 7 != 0).Select(index => index + 1)];
             for (var run = 0; run < 3; run++)
             {
-                CollectionAssert.AreEqual(expected, Visit<LargeWorld>(CollectShipsQuery<LargeWorld>), $"run {run}");
+                Assert.AreSequenceEqual(expected, Visit<LargeWorld>(CollectShipsQuery<LargeWorld>), $"run {run}");
             }
         }
 
@@ -160,7 +160,7 @@ public partial class GeneratedQueryTest
             }
 
             int[] expected = [.. Enumerable.Range(1, 130), .. Enumerable.Range(10_001, 70)];
-            CollectionAssert.AreEqual(expected, Visit<CrossWorld>(CollectShipsAndWallsQuery<CrossWorld>));
+            Assert.AreSequenceEqual(expected, Visit<CrossWorld>(CollectShipsAndWallsQuery<CrossWorld>));
         }
 
         [TestMethod]
@@ -175,8 +175,8 @@ public partial class GeneratedQueryTest
             CollectEntitiesQuery<GenerationWorld>(entities).Complete();
 
             Assert.HasCount(70, entities);
-            Assert.IsTrue(entities.Contains(replacement));
-            Assert.IsFalse(entities.Contains(ships[65]));
+            Assert.Contains(replacement, entities);
+            Assert.DoesNotContain(ships[65], entities);
             Assert.IsTrue(entities.Cast<Entity<GenerationWorld, GameShip>>().All(entity => entity.IsAlive));
         }
 

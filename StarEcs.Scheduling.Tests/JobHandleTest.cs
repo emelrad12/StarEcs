@@ -20,7 +20,7 @@ public class JobHandleTest
                 Scheduler.ScheduleRange(group, new CountJob(visits), 0, visits.Length).Complete();
             }
 
-            CollectionAssert.AreEqual(Enumerable.Repeat(jobCount, JobLength).ToArray(), visits);
+            Assert.AreSequenceEqual(Enumerable.Repeat(jobCount, JobLength).ToArray(), visits);
         });
 
         [TestMethod]
@@ -43,7 +43,7 @@ public class JobHandleTest
                 }
             }
 
-            CollectionAssert.AreEqual(Enumerable.Repeat(batchCount * batchSize, JobLength).ToArray(), visits);
+            Assert.AreSequenceEqual(Enumerable.Repeat(batchCount * batchSize, JobLength).ToArray(), visits);
         });
 
         [TestMethod]
@@ -78,7 +78,7 @@ public class JobHandleTest
 
             var failure = Assert.ThrowsExactly<AggregateException>(handle.Complete);
             Assert.IsGreaterThan(1, thrown.Count);
-            CollectionAssert.AreEquivalent(thrown.ToArray(), failure.InnerExceptions.ToArray());
+            Assert.AreSequenceEqual(thrown.ToArray(), failure.InnerExceptions.ToArray(), SequenceOrder.InAnyOrder);
             handle.Complete();
             group.ThrowPendingFailures();
         });
@@ -97,7 +97,7 @@ public class JobHandleTest
                 SchedulerScenario.OnThreads(handleObservers + 2, number =>
                 {
                     var copy = handle;
-                    start.SignalAndWait();
+                    start.SignalAndWait(TestContext.CancellationToken);
                     try
                     {
                         if (number < handleObservers)
@@ -166,5 +166,7 @@ public class JobHandleTest
             Assert.Fail("The record was never reused.");
             return default;
         }
+
+        public TestContext TestContext { get; set; }
     }
 }

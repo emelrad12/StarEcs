@@ -4,7 +4,6 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>Shape registration.</summary>
-[TestClass]
 public class ShapeRegistryTest
 {
     private static readonly Quaternion Turned = Quaternion.CreateFromYawPitchRoll(0.3f, -0.7f, 1.1f);
@@ -32,7 +31,7 @@ public class ShapeRegistryTest
 
             ShapeTable table = _shapes.Table;
             ShapeData shape = table.Shapes[id];
-            CollectionAssert.AreEqual(new[] { PrimitiveKind.Sphere, PrimitiveKind.Capsule, PrimitiveKind.Capsule, PrimitiveKind.Box },
+            Assert.AreSequenceEqual(new[] { PrimitiveKind.Sphere, PrimitiveKind.Capsule, PrimitiveKind.Capsule, PrimitiveKind.Box },
                 table.PrimitivesOf(shape).ToArray().Select(primitive => primitive.Kind).ToArray());
             Assert.AreEqual(0.5f, shape.Restitution);
             Assert.AreEqual(0.25f, shape.Friction);
@@ -52,7 +51,7 @@ public class ShapeRegistryTest
             int id = _shapes.Register(Define(Primitive.Sphere(Vector3.Zero, 2), Primitive.Capsule(Vector3.Zero, Turned, 3, 1), Primitive.Box(Vector3.Zero, Turned, new Vector3(1, 2, 2))));
 
             float[] bounds = _shapes.Table.PrimitivesOf(_shapes.Table.Shapes[id]).ToArray().Select(primitive => primitive.BoundRadius).ToArray();
-            CollectionAssert.AreEqual(new[] { 2f, 4f, 3f }, bounds);
+            Assert.AreSequenceEqual([2f, 4f, 3f], bounds);
             Assert.AreEqual(4f, _shapes.Table.Shapes[id].BoundRadius, 1e-5f);
         }
 
@@ -126,7 +125,7 @@ public class ShapeRegistryTest
 
             ArgumentException failure = Assert.ThrowsExactly<ArgumentException>(() => _shapes.Register(Invalid(problem)));
 
-            StringAssert.Contains(failure.Message, expected);
+            Assert.Contains(expected, failure.Message);
             Assert.AreEqual(before, _shapes.Count);
         }
 
@@ -137,10 +136,10 @@ public class ShapeRegistryTest
 
             ArgumentException failure = Assert.ThrowsExactly<ArgumentException>(() => _shapes.Register(definition));
 
-            StringAssert.Contains(failure.Message, "restitution 2");
-            StringAssert.Contains(failure.Message, "friction -1");
-            StringAssert.Contains(failure.Message, "primitive 0 has a radius of 0");
-            StringAssert.Contains(failure.Message, "primitive 1 has a rotation that is not a unit quaternion");
+            Assert.Contains("restitution 2", failure.Message);
+            Assert.Contains("friction -1", failure.Message);
+            Assert.Contains("primitive 0 has a radius of 0", failure.Message);
+            Assert.Contains("primitive 1 has a rotation that is not a unit quaternion", failure.Message);
         }
 
         private static ShapeDefinition Invalid(string problem) => problem switch

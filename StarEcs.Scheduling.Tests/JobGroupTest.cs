@@ -26,7 +26,7 @@ public class JobGroupTest
 
                 group.Complete();
                 Assert.IsTrue(handles.All(static handle => handle.IsCompleted));
-                CollectionAssert.AreEqual(Enumerable.Repeat(round * jobsPerRound, JobLength).ToArray(), visits);
+                Assert.AreSequenceEqual(Enumerable.Repeat(round * jobsPerRound, JobLength).ToArray(), visits);
             }
         });
 
@@ -48,7 +48,7 @@ public class JobGroupTest
 
             var failure = Assert.ThrowsExactly<AggregateException>(group.Complete);
             Assert.IsGreaterThan(1, thrown.Count);
-            CollectionAssert.AreEquivalent(thrown.ToArray(), failure.InnerExceptions.ToArray());
+            Assert.AreSequenceEqual(thrown.ToArray(), failure.InnerExceptions.ToArray(), SequenceOrder.InAnyOrder);
             group.Complete();
             handle.Complete();
         });
@@ -93,11 +93,11 @@ public class JobGroupTest
             var group = Scheduler.CreateJobGroup();
             using var gate = new JobGate();
             var handles = Enumerable.Range(0, 4).Select(_ => Scheduler.ScheduleRange(group, new GatedJob(gate), 0, JobLength)).ToArray();
-            var closing = Task.Run(group.CompleteAndClose);
+            var closing = Task.Run(group.CompleteAndClose, TestContext.CancellationToken);
 
-            Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(50)));
+            Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(50), TestContext.CancellationToken));
             gate.Open();
-            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout));
+            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
             Assert.IsTrue(handles.All(static handle => handle.IsCompleted));
         });
 
@@ -107,7 +107,7 @@ public class JobGroupTest
             var group = Scheduler.CreateJobGroup();
             using var gate = new JobGate();
             var held = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, JobLength);
-            var closing = Task.Run(group.CompleteAndClose);
+            var closing = Task.Run(group.CompleteAndClose, TestContext.CancellationToken);
             var visits = new int[JobLength];
             try
             {
@@ -130,7 +130,7 @@ public class JobGroupTest
                 gate.Open();
             }
 
-            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout));
+            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
             Assert.IsTrue(held.IsCompleted);
         });
 
@@ -142,12 +142,12 @@ public class JobGroupTest
             var tracker = new PayloadTracker();
             Scheduler.ScheduleRange(group, new TrackedJob(gate, tracker), 0, JobLength);
             Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered > 0, SchedulerScenario.Timeout));
-            var closing = Task.Run(group.CompleteAndClose);
+            var closing = Task.Run(group.CompleteAndClose, TestContext.CancellationToken);
 
-            Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(50)));
+            Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(50), TestContext.CancellationToken));
             Assert.AreEqual(0, tracker.Disposals);
             gate.Open();
-            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout));
+            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
             Assert.AreEqual(1, tracker.Disposals);
             Assert.AreEqual(0, tracker.DisposedWhileRunning);
         });
@@ -160,6 +160,8 @@ public class JobGroupTest
 
             Assert.ThrowsExactly<ObjectDisposedException>(group.CompleteAndClose);
         });
+
+        public TestContext TestContext { get; set; }
     }
 
     private sealed class PayloadTracker

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using BenchmarkDotNet.Attributes;
 
 namespace StarEcs.Benchmarks;
@@ -39,6 +40,7 @@ public class HandwrittenJobBenchmarks
 [MedianColumn]
 public class EcsJobBenchmarks
 {
+    [SuppressMessage("Performance", "CA1859", Justification = "Each entity count has its own world type.")]
     private IDisposable _world = null!;
     private int _setupThreadId;
 

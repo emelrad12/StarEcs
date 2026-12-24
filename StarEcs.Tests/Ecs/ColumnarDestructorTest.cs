@@ -36,7 +36,7 @@ public class ColumnarDestructorTest
 
         global::StarEcs.Ecs.Destroy(first);
 
-        CollectionAssert.AreEqual(new[] { 3, 7 }, destroyed);
+        Assert.AreSequenceEqual([3, 7], destroyed);
         Assert.IsFalse(other.IsAlive);
     }
 
@@ -52,7 +52,7 @@ public class ColumnarDestructorTest
         global::StarEcs.Ecs.Replay<ReplayWorld>();
 
         Assert.AreEqual(0, ranBeforeReplay);
-        CollectionAssert.AreEqual(new[] { 6 }, destroyed);
+        Assert.AreSequenceEqual([6], destroyed);
         Assert.IsFalse(entity.IsAlive);
     }
 
@@ -82,7 +82,7 @@ public class ColumnarDestructorTest
 
         world.Dispose();
 
-        CollectionAssert.AreEquivalent(new[] { 4, 5 }, destroyed);
+        Assert.AreSequenceEqual([4, 5], destroyed, SequenceOrder.InAnyOrder);
     }
 
     private static Entity<TWorld, ColumnarDestructibleArchetype> Spawn<TWorld>(ColumnarDestroyAction<TWorld> behavior, int value) where TWorld : struct, IWorld

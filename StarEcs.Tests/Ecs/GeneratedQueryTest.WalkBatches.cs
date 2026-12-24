@@ -33,11 +33,11 @@ public partial class GeneratedQueryTest
                 .Select(first => (First: first, Slots: SetSlots(alive, first, first + vectorSize)))
                 .Where(piece => piece.Slots.Length != 0)
                 .ToArray();
-            CollectionAssert.AreEqual(expected.Select(static piece => piece.First).ToArray(), pieces.Select(static piece => piece.First).ToArray());
+            Assert.AreSequenceEqual(expected.Select(static piece => piece.First).ToArray(), pieces.Select(static piece => piece.First).ToArray());
             for (var index = 0; index < pieces.Count; index++)
             {
                 Assert.AreEqual(vectorSize, pieces[index].Length);
-                CollectionAssert.AreEqual(expected[index].Slots, pieces[index].Slots, $"piece at {pieces[index].First}");
+                Assert.AreSequenceEqual(expected[index].Slots, pieces[index].Slots, $"piece at {pieces[index].First}");
                 Assert.AreEqual(expected[index].Slots.Length == vectorSize, pieces[index].IsFull, $"piece at {pieces[index].First}");
             }
         }
@@ -51,7 +51,7 @@ public partial class GeneratedQueryTest
             var pieces = Walk(alive, [excluded], 64, 0, Words * 64);
 
             int[] expected = [.. Enumerable.Range(0, Words * 64).Where(slot => (alive[slot >> 6] & ~excluded[slot >> 6] & (1UL << slot)) != 0)];
-            CollectionAssert.AreEqual(expected, pieces.SelectMany(static piece => piece.Slots).ToArray());
+            Assert.AreSequenceEqual(expected, pieces.SelectMany(static piece => piece.Slots).ToArray());
         }
 
         [TestMethod]

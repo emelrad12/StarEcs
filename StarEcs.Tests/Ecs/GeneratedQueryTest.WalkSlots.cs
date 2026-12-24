@@ -31,7 +31,7 @@ public partial class GeneratedQueryTest
 
             int[] visited = Walk(alive, [], [], start, end);
 
-            CollectionAssert.AreEqual(SetSlots(alive, start, end), visited);
+            Assert.AreSequenceEqual(SetSlots(alive, start, end), visited);
         }
 
         [TestMethod]
@@ -51,7 +51,7 @@ public partial class GeneratedQueryTest
 
             int[] visited = Walk(alive, [first, second], [excluded], start, end);
 
-            CollectionAssert.AreEqual(SetSlots(expected, start, end), visited);
+            Assert.AreSequenceEqual(SetSlots(expected, start, end), visited);
         }
 
         [TestMethod]
@@ -62,7 +62,7 @@ public partial class GeneratedQueryTest
 
             int[] visited = Walk(alive, [], [], 0, Words * 64);
 
-            CollectionAssert.AreEqual(Enumerable.Range(5 * 64, 64).ToArray(), visited);
+            Assert.AreSequenceEqual(Enumerable.Range(5 * 64, 64).ToArray(), visited);
         }
 
         [TestMethod]
@@ -72,7 +72,7 @@ public partial class GeneratedQueryTest
 
             int[] visited = Walk(alive, [], [new ulong[Words]], 0, Words * 64);
 
-            CollectionAssert.AreEqual(SetSlots(alive, 0, Words * 64), visited);
+            Assert.AreSequenceEqual(SetSlots(alive, 0, Words * 64), visited);
         }
 
         [TestMethod]
@@ -103,7 +103,7 @@ public partial class GeneratedQueryTest
                 .Select(word => (First: word << 6, Bits: alive[word] & RangeBits(word << 6, start, end)))
                 .Where(static word => word.Bits != 0)
                 .ToArray();
-            CollectionAssert.AreEqual(expected, words.ToArray());
+            Assert.AreSequenceEqual(expected, words.ToArray());
         }
 
         private static int[] Walk(ulong[] alive, ulong[][] required, ulong[][] excluded, int start, int end) =>

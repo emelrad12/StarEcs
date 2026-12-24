@@ -27,7 +27,7 @@ public class ProfilerRingsTest
 
             var events = ring.Read(0, out var next, out var lost);
 
-            CollectionAssert.AreEqual(new long[] { 0, 1, 2, 3, 4 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
+            Assert.AreSequenceEqual(new long[] { 0, 1, 2, 3, 4 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
             Assert.AreEqual(5, next);
             Assert.AreEqual(0, lost);
         }
@@ -40,7 +40,7 @@ public class ProfilerRingsTest
 
             var events = ring.Read(0, out var next, out var lost);
 
-            CollectionAssert.AreEqual(new long[] { 7, 8, 9 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
+            Assert.AreSequenceEqual(new long[] { 7, 8, 9 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
             Assert.AreEqual(10, next);
             Assert.AreEqual(7, lost);
         }
@@ -55,7 +55,7 @@ public class ProfilerRingsTest
 
             var events = ring.Read(cursor, out var next, out var lost);
 
-            CollectionAssert.AreEqual(new long[] { 3, 4 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
+            Assert.AreSequenceEqual(new long[] { 3, 4 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
             Assert.AreEqual(5, next);
             Assert.AreEqual(0, lost);
         }
@@ -68,7 +68,7 @@ public class ProfilerRingsTest
 
             var events = ring.Read(0, maxEvents: 2, out var next, out var lost);
 
-            CollectionAssert.AreEqual(new long[] { 4, 5 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
+            Assert.AreSequenceEqual(new long[] { 4, 5 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
             Assert.AreEqual(6, next);
             Assert.AreEqual(4, lost);
         }
@@ -93,7 +93,7 @@ public class ProfilerRingsTest
 
             var markers = buffer.Read(0, out var next, out var lost);
 
-            CollectionAssert.AreEqual(new long[] { 6, 7, 8, 9 }, markers.Select(static marker => marker.Value).ToArray());
+            Assert.AreSequenceEqual(new long[] { 6, 7, 8, 9 }, markers.Select(static marker => marker.Value).ToArray());
             Assert.AreEqual(10, next);
             Assert.AreEqual(6, lost);
         }
@@ -105,7 +105,7 @@ public class ProfilerRingsTest
             for (var value = 0; value < 4; value++) Assert.IsTrue(buffer.TryWrite(Marker(value)));
 
             Assert.IsFalse(buffer.TryWrite(Marker(4)));
-            CollectionAssert.AreEqual(new long[] { 0, 1, 2, 3 }, buffer.Read(0, out _, out _).Select(static marker => marker.Value).ToArray());
+            Assert.AreSequenceEqual(new long[] { 0, 1, 2, 3 }, buffer.Read(0, out _, out _).Select(static marker => marker.Value).ToArray());
         }
 
         [TestMethod]
@@ -118,7 +118,7 @@ public class ProfilerRingsTest
 
             var markers = buffer.Read(cursor, out var next, out var lost);
 
-            CollectionAssert.AreEqual(new long[] { 1 }, markers.Select(static marker => marker.Value).ToArray());
+            Assert.AreSequenceEqual(new long[] { 1 }, markers.Select(static marker => marker.Value).ToArray());
             Assert.AreEqual(2, next);
             Assert.AreEqual(0, lost);
         }
@@ -133,15 +133,15 @@ public class ProfilerRingsTest
 
             var writers = Enumerable.Range(0, threads).Select(thread => Task.Run(() =>
             {
-                start.Wait();
+                start.Wait(TestContext.CancellationToken);
                 for (var index = 0; index < perThread; index++)
                 {
                     Assert.IsTrue(buffer.TryWrite(Marker(thread * 1000L + index)));
                 }
-            })).ToArray();
+            }, TestContext.CancellationToken)).ToArray();
 
             start.Set();
-            Task.WaitAll(writers);
+            Task.WaitAll(writers, TestContext.CancellationToken);
             Assert.IsTrue(buffer.TryWrite(Marker(99_999)));
 
             var markers = buffer.ReadCapture();
@@ -165,7 +165,7 @@ public class ProfilerRingsTest
                 {
                     buffer.Read(cursor, out cursor, out _);
                 }
-            });
+            }, TestContext.CancellationToken);
 
             Parallel.For(0, threads, thread =>
             {
@@ -181,6 +181,8 @@ public class ProfilerRingsTest
             buffer.Read(cursor, out var finalCursor, out _);
             Assert.AreEqual(threads * perThread, finalCursor);
         }
+
+        public TestContext TestContext { get; set; }
     }
 
     [TestClass]
@@ -207,7 +209,7 @@ public class ProfilerRingsTest
 
             var events = buffer.Snapshot(3);
 
-            CollectionAssert.AreEqual(new long[] { 3, 4, 5 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
+            Assert.AreSequenceEqual(new long[] { 3, 4, 5 }, events.Select(static profileEvent => profileEvent.Start).ToArray());
         }
     }
 }
