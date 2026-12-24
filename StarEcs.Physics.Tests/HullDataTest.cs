@@ -7,7 +7,10 @@ namespace StarEcs.Physics.Tests;
 /// <summary>What registration works out from a hull's points.</summary>
 public class HullDataTest
 {
-    /// <summary>A closed convex solid: Euler's formula holds, every face lies on its plane with nothing beyond it, and every point given is held.</summary>
+    /// <summary>
+    /// A closed convex solid: Euler's formula holds, every face lies on its plane with nothing beyond it, every point given is held, and the corners reach as far as
+    /// the points do.
+    /// </summary>
     private static void AssertSound(HullData hull, IReadOnlyList<Vector3> points, float slack, string what)
     {
         Assert.AreEqual(2, hull.CornerCount - hull.EdgeCount + hull.FaceCount, $"{what}: {hull.CornerCount} corners, {hull.EdgeCount} edges, {hull.FaceCount} faces");
@@ -33,6 +36,25 @@ public class HullDataTest
 
         Assert.AreEqual(2 * hull.EdgeCount, sides, $"{what}: every edge has two faces");
         foreach (Vector3 point in points) Assert.IsLessThanOrEqualTo(hull.BoundRadius * 1.00001f, Vector3.Distance(hull.Centre, point), $"{what}: the bound holds {point}");
+        AssertReaches(hull, points, slack, what);
+    }
+
+    /// <summary>
+    /// That no end of the solid is missing. Planes that hold every point do not show it: where two faces run out to a point, the solid can end short of it with
+    /// the same planes. So the corners themselves must reach as far as the points do, along the line from every point to every other.
+    /// </summary>
+    private static void AssertReaches(HullData hull, IReadOnlyList<Vector3> points, float slack, string what)
+    {
+        Vector3[] corners = [.. Enumerable.Range(0, hull.CornerCount).Select(hull.Corner)], around = [.. points.Select(point => point - hull.Centre)];
+        foreach (Vector3 to in around)
+        foreach (Vector3 from in around)
+        {
+            if (to == from) continue;
+            Vector3 along = Vector3.Normalize(to - from);
+            float most = Vector3.Dot(to, along), reached = float.NegativeInfinity;
+            foreach (Vector3 corner in corners) reached = MathF.Max(reached, Vector3.Dot(corner, along));
+            Assert.IsLessThanOrEqualTo(reached + slack, most, $"{what}: the corners reach {to} along {along}");
+        }
     }
 
     [TestClass]
@@ -168,6 +190,50 @@ public class HullDataTest
 
                 Assert.IsNotNull(hull, $"round {round}");
                 AssertSound(hull, points, 1e-4f * size, $"round {round}, {points.Length} points of size {size}");
+            }
+        }
+
+        [TestMethod]
+        [DataRow("blade")]
+        [DataRow("lens")]
+        [DataRow("wedge")]
+        [DataRow("drum")]
+        [DataRow("cloud")]
+        public void Around_ThinSolid_KeepsItsSharpEnds(string kind)
+        {
+            // Toward a sharp end the two broad sides come closer to each other than the slack a face allows, and are still two sides.
+            var random = new Random(16);
+            int solids = 0;
+            for (int round = 0; round < 500; round++)
+            {
+                float size = MathF.Pow(10, 4 * (float)random.NextDouble() - 1), thickness = MathF.Pow(10, -5 + 3 * (float)random.NextDouble());
+                Quaternion turn = TestHulls.Turn(random);
+                Vector3[] points = [.. Thin(kind, random, random.Next(6, 50), thickness).Select(point => Vector3.Transform(point, turn) * size)];
+
+                if (HullData.Around(points) is not { } hull) continue;
+                solids++;
+                AssertSound(hull, points, 1e-4f * size, $"round {round}, {points.Length} points of size {size}, {thickness} thick");
+            }
+
+            Assert.IsGreaterThan(250, solids, "most are thick enough to be solids");
+        }
+
+        /// <summary>Points of a thin solid about 1 m in radius, broad along X and Y.</summary>
+        private static IEnumerable<Vector3> Thin(string kind, Random random, int count, float thickness)
+        {
+            for (int index = 0; index < count; index++)
+            {
+                float x = 2 * (float)random.NextDouble() - 1, y = 2 * (float)random.NextDouble() - 1, side = random.Next(2) * 2 - 1;
+                float angle = MathF.Tau * (float)random.NextDouble(), radius = MathF.Sqrt((float)random.NextDouble()), width = 0.3f * (1 - MathF.Abs(x));
+                yield return kind switch
+                {
+                    "blade" when index < 2 => new Vector3(2 * index - 1, 0, 0),
+                    "blade" => new Vector3(x, random.Next(2) == 0 ? width : -width, side * width * thickness),
+                    "lens" => new Vector3(radius * MathF.Cos(angle), radius * MathF.Sin(angle), side * (1 - radius * radius) * thickness),
+                    "wedge" => new Vector3(x, y, side * (1 + x) * thickness / 2),
+                    "drum" => new Vector3(MathF.Cos(angle), MathF.Sin(angle), side * thickness),
+                    _ => new Vector3(x, y, (2 * (float)random.NextDouble() - 1) * thickness),
+                };
             }
         }
 
