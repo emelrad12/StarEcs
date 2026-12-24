@@ -24,6 +24,22 @@ public class BodyGroupsTest
     [DataRow(typeof(TestCrate), typeof(TestCargo))]
     [DataRow(typeof(TestRock), typeof(ShapeComponent))]
     [DataRow(typeof(TestBullet), typeof(ParticleComponent))]
-    public void GetComponents_ArchetypeWithOneBodyGroup_HasTheGroupsComponents(Type archetype, Type component) =>
+    [DataRow(typeof(TestShip), typeof(ShapeComponent))]
+    [DataRow(typeof(TestShip), typeof(CollisionFilterComponent))]
+    [DataRow(typeof(TestRock), typeof(CollisionFilterComponent))]
+    [DataRow(typeof(TestBullet), typeof(CollisionFilterComponent))]
+    public void GetComponents_ArchetypeWithItsGroups_HasTheGroupsComponents(Type archetype, Type component) =>
         CollectionAssert.Contains(Ecs.GetComponents(archetype).ToArray(), component);
+
+    [TestMethod]
+    [DataRow(typeof(TestDrifter))]
+    [DataRow(typeof(TestSpark))]
+    public void GetComponents_BodyWithoutACollider_HasNothingToCollideWith(Type archetype)
+    {
+        Type[] components = [.. Ecs.GetComponents(archetype)];
+
+        CollectionAssert.DoesNotContain(components, typeof(ShapeComponent));
+        CollectionAssert.DoesNotContain(components, typeof(CollisionFilterComponent));
+        Assert.IsEmpty(Ecs.GetTags(archetype));
+    }
 }

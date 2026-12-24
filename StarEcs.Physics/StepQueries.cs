@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 
 namespace StarEcs.Physics;
@@ -7,6 +8,10 @@ namespace StarEcs.Physics;
 /// <summary>
 /// The queries of the step calls of <see cref="PhysicsSpace"/>. Each is argument-free, so every archetype that includes a body group takes part, and each
 /// receives the space it works for as a per-job argument: StarEcs does not allow queries in generic types, and the space is not generic over its world.
+/// <para>
+/// Whether a body collides is its archetype's choice. The queries that index, search and cast name <see cref="CollisionFilterComponent"/>, so they never visit
+/// a body without a collider; other queries, which exclude it, move those.
+/// </para>
 /// </summary>
 internal static partial class StepQueries
 {
@@ -55,10 +60,7 @@ internal static partial class StepQueries
             body.StartRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
         }
 
-        for (int index = 0; index < batch.Length; index += 8)
-        {
-            if (((mask >> index) & 0xFF) != 0) RigidMotion.StepLanes(index, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
-        }
+        Move(mask, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
 
         ShapeTable table = space.Table;
         entry = first;
@@ -75,6 +77,32 @@ internal static partial class StepQueries
             body.InverseInertia = Vector3.One / new Vector3(inertias.X.Span[lane], inertias.Y.Span[lane], inertias.Z.Span[lane]);
             body.IsRigid = true;
             FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
+        }
+    }
+
+    /// <summary>Moves the rigid bodies that have no collider under their wrench and drag.</summary>
+    [VectorizedQuery(VectorSize = 64), Without(typeof(CollisionFilterComponent))]
+    private static void MoveRigidWithoutCollider(QueryBatch batch, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
+        AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
+        DragComponent.ReadOnlyColumns drags, PhysicsSpace space) =>
+        Move(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+
+    /// <summary>As <see cref="MoveRigidWithoutCollider"/>, for a schema in which no archetype has a collider, so it moves every rigid body.</summary>
+    [VectorizedQuery(VectorSize = 64)]
+    private static void MoveEveryRigid(QueryBatch batch, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
+        AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
+        DragComponent.ReadOnlyColumns drags, PhysicsSpace space) =>
+        Move(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+
+    /// <summary>Moves the bodies of a piece whose bits <paramref name="mask"/> has, eight lanes at a time.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Move(ulong mask, float seconds, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
+        AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
+        DragComponent.ReadOnlyColumns drags)
+    {
+        for (int index = 0; index < 64; index += 8)
+        {
+            if (((mask >> index) & 0xFF) != 0) RigidMotion.StepLanes(index, seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
         }
     }
 
@@ -203,6 +231,41 @@ internal static partial class StepQueries
         MassComponent.ReadOnlyColumns masses, ParticleComponent.ReadOnlyColumns particles, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space)
         where TWorld : struct, IWorld =>
         Cast(batch, positions, velocities, masses, particles, filters, space, hitsParticles: false);
+
+    /// <summary>Moves the particles that have no collider to the end of their path.</summary>
+    [VectorizedQuery(VectorSize = 64), Without(typeof(CollisionFilterComponent))]
+    private static void MoveParticlesWithoutCollider(QueryBatch batch, PositionComponent.Columns positions, LinearVelocityComponent.ReadOnlyColumns velocities,
+        ParticleComponent.ReadOnlyColumns particles, PhysicsSpace space) =>
+        Coast(batch.Mask[0], (float)space.Seconds, positions, velocities);
+
+    /// <summary>As <see cref="MoveParticlesWithoutCollider"/>, for a schema in which no archetype has a collider, so it moves every particle.</summary>
+    [VectorizedQuery(VectorSize = 64)]
+    private static void MoveEveryParticle(QueryBatch batch, PositionComponent.Columns positions, LinearVelocityComponent.ReadOnlyColumns velocities,
+        ParticleComponent.ReadOnlyColumns particles, PhysicsSpace space) =>
+        Coast(batch.Mask[0], (float)space.Seconds, positions, velocities);
+
+    /// <summary>
+    /// Moves the particles of a piece whose bits <paramref name="mask"/> has along their velocity, eight lanes at a time. The path is the float product, widened
+    /// as it is added, the same path a particle that hits nothing takes in <see cref="Cast{TWorld}"/>, to the bit.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Coast(ulong mask, float seconds, PositionComponent.Columns positions, LinearVelocityComponent.ReadOnlyColumns velocities)
+    {
+        Vector256<float> time = Vector256.Create(seconds);
+        for (int index = 0; index < 64; index += 8)
+        {
+            if (((mask >> index) & 0xFF) == 0) continue;
+            (Vector256<double> xLow, Vector256<double> xHigh) = Vector256.Widen(velocities.X.Load(index) * time);
+            (Vector256<double> yLow, Vector256<double> yHigh) = Vector256.Widen(velocities.Y.Load(index) * time);
+            (Vector256<double> zLow, Vector256<double> zHigh) = Vector256.Widen(velocities.Z.Load(index) * time);
+            positions.X.Store(index, positions.X.Load(index) + xLow);
+            positions.X.Store(index + 4, positions.X.Load(index + 4) + xHigh);
+            positions.Y.Store(index, positions.Y.Load(index) + yLow);
+            positions.Y.Store(index + 4, positions.Y.Load(index + 4) + yHigh);
+            positions.Z.Store(index, positions.Z.Load(index) + zLow);
+            positions.Z.Store(index + 4, positions.Z.Load(index + 4) + zHigh);
+        }
+    }
 
     /// <summary>
     /// Moves each particle of a piece along its velocity for the tick, as a ray cast through the body index, and, when <paramref name="hitsParticles"/>,
