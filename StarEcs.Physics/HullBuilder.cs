@@ -7,8 +7,12 @@ namespace StarEcs.Physics;
 /// triangles the point sees with a fan of new ones. Then it merges triangles that lie in one plane into flat faces, so a face rests on another as one patch.
 /// <para>
 /// Points come from models in floats, so points meant to lie in one plane are off it by rounding. A point no farther outside than the slack, a few times that
-/// rounding, counts as inside, and triangles whose corners all lie within a few slacks of one plane are one face. Where a finely rounded side bends away from
-/// that plane, the triangles within the slacks need not form a convex face, and a tighter limit is tried.
+/// rounding, counts as inside, and triangles whose corners all lie within a few slacks of one plane, and that face the same way, are one face. Where a finely
+/// rounded side bends away from that plane, the triangles within the slacks need not form a convex face, and a tighter limit is tried.
+/// </para>
+/// <para>
+/// Such points make triangles far thinner than they are long, for which the side a point lies on is lost in the rounding of doubles, and one wrong side leaves a
+/// surface that does not close. So the points are put on a grid much finer than a float, and sides are told apart in whole numbers, exactly.
 /// </para>
 /// </summary>
 internal static class HullBuilder
@@ -25,13 +29,29 @@ internal static class HullBuilder
     /// <summary>How many slacks thick a solid must be; a thinner one is flat.</summary>
     private const double FlatSlacks = 10;
 
-    /// <summary>How far above a triangle a point is level with it, in slacks: more than the rounding of doubles and nothing else.</summary>
-    private const double Level = 1e-6;
+    /// <summary>
+    /// The bits of a coordinate on the grid, besides its sign. Two points are then at most 2^41 cells apart along an axis, so six times the volume of a tetrahedron,
+    /// a sum of six products of three such distances, fits in 127 bits.
+    /// </summary>
+    private const int GridBits = 40;
 
-    /// <summary>A triangle of the unfinished solid, its corners counter-clockwise from outside.</summary>
-    private sealed class Triangle(int a, int b, int c, Double3 normal, double offset, double area)
+    /// <summary>A place on the grid, or the way from one to another.</summary>
+    private readonly record struct Cell(Int128 X, Int128 Y, Int128 Z)
+    {
+        public static Cell operator -(Cell a, Cell b) => new(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
+
+        public static Int128 Dot(Cell a, Cell b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
+
+        public static Cell Cross(Cell a, Cell b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+
+        public Double3 Times(double size) => new((double)X * size, (double)Y * size, (double)Z * size);
+    }
+
+    /// <summary>A triangle of the unfinished solid, its corners counter-clockwise from outside, and the direction square to it on the grid.</summary>
+    private sealed class Triangle(int a, int b, int c, Cell square, Double3 normal, double offset, double area)
     {
         public readonly int[] Corners = [a, b, c];
+        public readonly Cell Square = square;
         public readonly Double3 Normal = normal;
         public readonly double Area = area;
         public bool IsRemoved, IsSeen;
@@ -52,17 +72,28 @@ internal static class HullBuilder
 
         var local = new Vector3[points.Length];
         for (int index = 0; index < local.Length; index++) local[index] = points[index] - centre;
-        var solid = new Solid(local, Slack * reach);
+        var solid = new Solid(local, CellSize(local), Slack * reach);
         if (!solid.Start()) return null;
         return solid.Grow() && solid.Finish(centre, extents) is { } hull
             ? hull
             : throw new InvalidOperationException($"No convex solid was found around the {points.Length} points of a hull centred on {centre}.");
     }
 
-    /// <summary>The unfinished solid. Every pair of neighbouring corners belongs to two triangles, one for each direction around it.</summary>
-    private sealed class Solid(Vector3[] corners, double slack)
+    /// <summary>The size of the grid's cells: a power of two, so a place on the grid has an exact point.</summary>
+    private static double CellSize(Vector3[] corners)
     {
-        private readonly Double3[] _points = [.. corners.Select(Double3.Of)];
+        float farthest = corners.Max(corner => MathF.Max(MathF.Abs(corner.X), MathF.Max(MathF.Abs(corner.Y), MathF.Abs(corner.Z))));
+        return farthest > 0 ? Math.ScaleB(1, Math.ILogB(farthest) + 1 - GridBits) : 1;
+    }
+
+    private static Cell OnGrid(Vector3 corner, double cellSize) =>
+        new((Int128)Math.Round(corner.X / cellSize), (Int128)Math.Round(corner.Y / cellSize), (Int128)Math.Round(corner.Z / cellSize));
+
+    /// <summary>The unfinished solid. Every pair of neighbouring corners belongs to two triangles, one for each direction around it.</summary>
+    private sealed class Solid(Vector3[] corners, double cellSize, double slack)
+    {
+        private readonly Cell[] _cells = [.. corners.Select(corner => OnGrid(corner, cellSize))];
+        private readonly Double3[] _points = [.. corners.Select(corner => OnGrid(corner, cellSize).Times(cellSize))];
         private readonly List<Triangle> _triangles = [];
 
         /// <summary>The triangle whose boundary runs from one corner to another, at index <c>from * 64 + to</c>.</summary>
@@ -88,7 +119,10 @@ internal static class HullBuilder
             return Add(a, b, c) && Add(a, c, d) && Add(c, b, d) && Add(b, a, d);
         }
 
-        /// <summary>Adds the farthest point outside until every point is inside; false when the surface does not close.</summary>
+        /// <summary>
+        /// Adds the farthest point outside until every point is inside; false when the surface does not close. Beyond a sharp end, where no triangle faces outward,
+        /// a point can be far from the solid and yet hardly above any triangle, so when none is higher than the slack, its true distance counts.
+        /// </summary>
         public bool Grow()
         {
             for (int round = 0; round < 4 * _points.Length; round++)
@@ -102,11 +136,59 @@ internal static class HullBuilder
                         if (triangle.Height(_points[point]) is var above && above > height) (facing, farthest, height) = (triangle, point, above);
                 }
 
+                if (facing is null) (facing, farthest) = FindBeyondAnEnd();
                 if (facing is null) return true;
                 if (!Raise(facing, farthest)) return false;
             }
 
             return false;
+        }
+
+        /// <summary>The point farthest from the solid, if that is more than the slack, and the triangle it lies highest above. No point is higher than the slack.</summary>
+        private (Triangle? Facing, int Point) FindBeyondAnEnd()
+        {
+            (Triangle? facing, int farthest, double most) = (null, 0, slack);
+            for (int point = 0; point < _points.Length; point++)
+            {
+                (Triangle? highest, double height, double nearest) = (null, 0, double.PositiveInfinity);
+                foreach (Triangle triangle in _triangles)
+                {
+                    double above = triangle.Height(_points[point]);
+                    if (above <= 0 || !Sees(point, triangle)) continue;
+                    nearest = Math.Min(nearest, Distance(_points[point], triangle));
+                    if (above > height) (highest, height) = (triangle, above);
+                }
+
+                if (highest is not null && nearest > most) (facing, farthest, most) = (highest, point, nearest);
+            }
+
+            return (facing, farthest);
+        }
+
+        /// <summary>Whether a point lies above a triangle, exactly: not when it is level with it.</summary>
+        private bool Sees(int point, Triangle triangle) => Cell.Dot(triangle.Square, _cells[point] - _cells[triangle.Corners[0]]) > 0;
+
+        /// <summary>The distance from a point above a triangle to it.</summary>
+        private double Distance(Double3 point, Triangle triangle)
+        {
+            double nearest = double.PositiveInfinity;
+            bool isOver = true;
+            for (int side = 0; side < 3; side++)
+            {
+                Double3 from = _points[triangle.Corners[side]], to = _points[triangle.Corners[(side + 1) % 3]];
+                isOver &= Double3.Dot(Double3.Cross(triangle.Normal, to - from), point - from) >= 0;
+                nearest = Math.Min(nearest, Distance(point, from, to));
+            }
+
+            return isOver ? triangle.Height(point) : nearest;
+        }
+
+        /// <summary>The distance from a point to a segment.</summary>
+        private static double Distance(Double3 point, Double3 from, Double3 to)
+        {
+            Double3 along = to - from;
+            double lengthSquared = Double3.Dot(along, along), at = lengthSquared > 0 ? Math.Clamp(Double3.Dot(point - from, along) / lengthSquared, 0, 1) : 0;
+            return Length(point - from - along * at);
         }
 
         /// <summary>
@@ -126,7 +208,7 @@ internal static class HullBuilder
                     int from = loop[side], to = loop[(side + 1) % 3];
                     Triangle beyond = _besideEdge[to * HullData.MaxPoints + from]!;
                     if (beyond.IsSeen) continue;
-                    if (beyond.Height(_points[point]) <= Level * slack)
+                    if (!Sees(point, beyond))
                     {
                         rim.Add((from, to));
                         continue;
@@ -158,7 +240,7 @@ internal static class HullBuilder
                 merged.Add(face);
             }
 
-            DropCornersOfTwoFaces([.. merged.Select(face => face.Loop)]);
+            DropCornersInLine([.. merged.Select(face => face.Loop)]);
             int[] used = [.. merged.SelectMany(face => face.Loop).Distinct().Order()];
             var faces = new List<(Vector3, float, int[])>();
             var sides = new HashSet<(int From, int To)>();
@@ -196,7 +278,10 @@ internal static class HullBuilder
             return 2 * seed.Area <= 2 * FaceSlacks * slack * longest ? (alone, seed.Normal, Support(seed.Normal)) : null;
         }
 
-        /// <summary>Gives a face to the seed and every triangle joined to it whose corners lie within <paramref name="limit"/> of the seed's plane.</summary>
+        /// <summary>
+        /// Gives a face to the seed and every triangle joined to it whose corners lie within <paramref name="limit"/> of the seed's plane. Near a sharp end the
+        /// triangles of the far side lie as close to that plane, but face away from it: taking them in would cut the end off.
+        /// </summary>
         private List<Triangle> Spread(Triangle seed, int face, double limit)
         {
             seed.Face = face;
@@ -206,7 +291,7 @@ internal static class HullBuilder
                 for (int side = 0; side < 3; side++)
                 {
                     Triangle beyond = Beyond(joined[index], side);
-                    if (beyond.Face >= 0 || !beyond.Corners.All(corner => Math.Abs(seed.Height(_points[corner])) <= limit)) continue;
+                    if (beyond.Face >= 0 || Double3.Dot(beyond.Normal, seed.Normal) <= 0 || !beyond.Corners.All(corner => Math.Abs(seed.Height(_points[corner])) <= limit)) continue;
                     beyond.Face = face;
                     joined.Add(beyond);
                 }
@@ -243,13 +328,24 @@ internal static class HullBuilder
 
         private Triangle Beyond(Triangle triangle, int side) => _besideEdge[triangle.Corners[(side + 1) % 3] * HullData.MaxPoints + triangle.Corners[side]]!;
 
-        /// <summary>A corner between only two faces lies along their common edge, off it by rounding, and is no corner of the solid.</summary>
-        private static void DropCornersOfTwoFaces(List<int>[] loops)
+        /// <summary>
+        /// Drops the corners between only two faces that lie on the line between their neighbours but for rounding: they are points of an edge, and no corners of the
+        /// solid. One that lies off that line is where two faces run out to a sharp end, and stays.
+        /// </summary>
+        private void DropCornersInLine(List<int>[] loops)
         {
+            // The corners dropped from between two others, which must stay near the line when one of those is dropped in turn.
+            var dropped = new Dictionary<(int, int), List<int>>();
+            List<int> Between(int one, int other) => dropped.GetValueOrDefault((Math.Min(one, other), Math.Max(one, other))) ?? [];
             foreach (int corner in loops.SelectMany(loop => loop).GroupBy(corner => corner).Where(group => group.Count() == 2).Select(group => group.Key).ToArray())
             {
                 List<int>[] around = [.. loops.Where(loop => loop.Contains(corner))];
-                if (around.All(loop => loop.Count > 3)) Array.ForEach(around, loop => loop.Remove(corner));
+                if (around.Any(loop => loop.Count <= 3)) continue;
+                int at = around[0].IndexOf(corner), before = around[0][(at + around[0].Count - 1) % around[0].Count], after = around[0][(at + 1) % around[0].Count];
+                List<int> inside = [corner, .. Between(before, corner), .. Between(corner, after)];
+                if (inside.Any(point => Distance(_points[point], _points[before], _points[after]) > FaceSlacks * slack)) continue;
+                dropped[(Math.Min(before, after), Math.Max(before, after))] = inside;
+                Array.ForEach(around, loop => loop.Remove(corner));
             }
         }
 
@@ -284,14 +380,15 @@ internal static class HullBuilder
         /// <summary>Adds a triangle; false when its corners lie on one line, so it has no plane, or when another triangle already lies on the same side of an edge.</summary>
         private bool Add(int a, int b, int c)
         {
-            Double3 cross = Double3.Cross(_points[b] - _points[a], _points[c] - _points[a]);
+            Cell square = Cell.Cross(_cells[b] - _cells[a], _cells[c] - _cells[a]);
+            Double3 cross = square.Times(cellSize * cellSize);
             double length = Length(cross);
             if (!(length > 0)) return false;
             Double3 normal = cross * (1 / length);
             ref Triangle? besideAb = ref _besideEdge[a * HullData.MaxPoints + b], besideBc = ref _besideEdge[b * HullData.MaxPoints + c];
             ref Triangle? besideCa = ref _besideEdge[c * HullData.MaxPoints + a];
             if (besideAb is not null || besideBc is not null || besideCa is not null) return false;
-            var triangle = new Triangle(a, b, c, normal, Double3.Dot(normal, _points[a]), length / 2);
+            var triangle = new Triangle(a, b, c, square, normal, Double3.Dot(normal, _points[a]), length / 2);
             _triangles.Add(triangle);
             besideAb = besideBc = besideCa = triangle;
             return true;
