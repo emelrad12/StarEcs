@@ -60,7 +60,7 @@ internal static partial class StepQueries
             body.StartRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
         }
 
-        Move(mask, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+        RigidMotion.StepPiece(mask, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
 
         ShapeTable table = space.Table;
         entry = first;
@@ -85,26 +85,14 @@ internal static partial class StepQueries
     private static void MoveRigidWithoutCollider(QueryBatch batch, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
         AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
         DragComponent.ReadOnlyColumns drags, PhysicsSpace space) =>
-        Move(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+        RigidMotion.StepPiece(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
 
     /// <summary>As <see cref="MoveRigidWithoutCollider"/>, for a schema in which no archetype has a collider, so it moves every rigid body.</summary>
     [VectorizedQuery(VectorSize = 64)]
     private static void MoveEveryRigid(QueryBatch batch, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
         AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
         DragComponent.ReadOnlyColumns drags, PhysicsSpace space) =>
-        Move(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
-
-    /// <summary>Moves the bodies of a piece whose bits <paramref name="mask"/> has, eight lanes at a time.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Move(ulong mask, float seconds, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
-        AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
-        DragComponent.ReadOnlyColumns drags)
-    {
-        for (int index = 0; index < 64; index += 8)
-        {
-            if (((mask >> index) & 0xFF) != 0) RigidMotion.StepLanes(index, seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
-        }
-    }
+        RigidMotion.StepPiece(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
 
     /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass.</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(LinearVelocityComponent))]
