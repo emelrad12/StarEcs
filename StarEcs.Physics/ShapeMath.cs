@@ -12,6 +12,9 @@ internal static class ShapeMath
     /// </summary>
     internal const int MaxPiecesWithoutTree = 8;
 
+    /// <summary>How much wider a search of a tree is per metre of the smaller primitive's radius: a little more than the part of the touching tolerance that grows with it.</summary>
+    private const float SizeSlack = 0.0011f;
+
     /// <summary>
     /// Whether shape B, whose body origin starts at <paramref name="offsetB"/> from A's and moves by <paramref name="motion"/> over the tick while A rests,
     /// touches shape A, and where, in the frame of A's origin. Shapes that overlap at the start give their deepest overlap at time zero; otherwise the
@@ -72,7 +75,9 @@ internal static class ShapeMath
             Vector3 half = (high - low) * 0.5f, centre = search.InnerFrame.Origin + search.InnerFrame.FromLocal((low + high) * 0.5f);
             Vector3 extents = new(Reach(search.InnerFrame, half, outer.X), Reach(search.InnerFrame, half, outer.Y), Reach(search.InnerFrame, half, outer.Z));
             var visitor = new OuterVisitor(ref search);
-            Query(outerTree, outer.ToLocal(centre - outer.Origin), extents + new Vector3(search.Slack * 2), outer.ToLocal(isOuterA ? motion : -motion), ref visitor);
+            // No piece is larger than its shape, so what the smaller shape's size allows holds for every pair.
+            float slack = 2 * search.Slack + SizeSlack * MathF.Min(shapeA.BoundRadius, shapeB.BoundRadius);
+            Query(outerTree, outer.ToLocal(centre - outer.Origin), extents + new Vector3(slack), outer.ToLocal(isOuterA ? motion : -motion), ref visitor);
         }
 
         hit = search.Hit;
@@ -129,7 +134,7 @@ internal static class ShapeMath
         public void FindFor(int outerPiece)
         {
             WorldPrimitive outer = IsOuterA ? WorldPrimitive.Place(Pieces[FirstA + outerPiece], Vector3.Zero, RotationA) : WorldPrimitive.Place(Pieces[FirstB + outerPiece], OffsetB, RotationB);
-            Vector3 extents = outer.Extents(InnerFrame.X, InnerFrame.Y, InnerFrame.Z) + new Vector3(Slack + 0.0011f * outer.BoundRadius);
+            Vector3 extents = outer.Extents(InnerFrame.X, InnerFrame.Y, InnerFrame.Z) + new Vector3(Slack + SizeSlack * outer.BoundRadius);
             var visitor = new InnerVisitor(ref this, ref outer, outerPiece);
             Query(InnerTree, InnerFrame.ToLocal(outer.Centre - InnerFrame.Origin), extents, InnerFrame.ToLocal(IsOuterA ? -Motion : Motion) * Latest, ref visitor);
         }
@@ -175,7 +180,7 @@ internal static class ShapeMath
             // In the body's frame, where the pieces rest and the ball moves the other way.
             BodyFrame frame = BodyFrame.Of(rotation, offset);
             Vector3 start = frame.ToLocal(-offset), path = frame.ToLocal(-motion);
-            float slack = 0.011f + 0.0011f * radius + 1e-6f * (offset.Length() + shape.BoundRadius + motion.Length());
+            float slack = 0.011f + SizeSlack * radius + 1e-6f * (offset.Length() + shape.BoundRadius + motion.Length());
             var visitor = new BallVisitor(table.PrimitivesOf(shape), WorldPrimitive.Ball(Vector3.Zero, radius), rotation, offset, motion, latest);
             tree.QueryRay(start.X, start.Y, start.Z, path.X, path.Y, path.Z, radius + slack, latest, ref visitor);
             hit = visitor.Hit;

@@ -76,6 +76,33 @@ public partial class ShapeMathTest
         }
 
         [TestMethod]
+        public void SweepShapes_LargePiecesNearlyTouching_GivesTheHitOfASearchOfEveryPair()
+        {
+            // Surfaces count as touching within a thousandth of the smaller piece's size, which for pieces of hundreds of metres is far more than for small ones.
+            foreach (float half in new[] { 5f, 50f, 200f, 2000f })
+            {
+                Primitive[] Pieces(int side) =>
+                [
+                    TestHulls.BoxHull(new Vector3(0, side * half / 4, 0), new Vector3(half, half / 4, half)),
+                    .. Enumerable.Range(0, 11).Select(index => Primitive.Sphere(new Vector3((index - 5) * half / 6, side * half * 0.45f, 0), half / 50)),
+                ];
+                ShapeData below = Shape(Pieces(-1)), above = Shape([.. Pieces(1), .. Pieces(1)]);
+                float tolerance = MathF.Max(0.01f, 0.001f * half * MathF.Sqrt(2 + 1 / 16f));
+                foreach (float gap in new[] { 0.2f, 0.6f, 0.95f })
+                foreach (bool isBelowFirst in new[] { true, false })
+                {
+                    string what = $"pieces of {half} m, {gap * tolerance} m apart, the lower one {(isBelowFirst ? "first" : "second")}";
+                    (ShapeData a, ShapeData b) = isBelowFirst ? (below, above) : (above, below);
+                    Vector3 offset = new(0, isBelowFirst ? gap * tolerance : -gap * tolerance, 0), motion = offset * -0.01f;
+
+                    Assert.IsTrue(SweepEveryPair(a, Quaternion.Identity, b, Quaternion.Identity, offset, motion, out SweepHit wanted), $"{what}: every pair");
+                    Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, a, Quaternion.Identity, b, Quaternion.Identity, offset, motion, out SweepHit hit), what);
+                    Assert.AreEqual(wanted, hit, what);
+                }
+            }
+        }
+
+        [TestMethod]
         public void SweepShapes_ShapeInsideAConcaveOne_PassesThroughItsMiddle()
         {
             ShapeData tube = Tube(), craft = Shape(Primitive.Hull(TestHulls.Prism(6, 8, 6)));
