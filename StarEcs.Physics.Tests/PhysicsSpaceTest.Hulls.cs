@@ -78,6 +78,27 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void Step_CraftLandingOnADeckOfNearlyLevelFaces_ComesToRestWithoutSpinning()
+        {
+            foreach (float crown in new[] { 0f, 0.02f, 0.05f, 0.08f })
+            foreach (float x in new[] { -60f, 60f })
+            {
+                string what = $"a crown of {crown} m, landing at {x}";
+                using WorldLifetime<CrownedWorld> world = Ecs.CreateWorld<CrownedWorld>();
+                var space = new PhysicsSpace();
+                TestBodies.Rock<CrownedWorld>(space.Shapes.Hull(TestHulls.CrownedDeck(crown)));
+                int box = space.Shapes.Hull(TestHulls.BoxCorners(new Vector3(2, 1, 3)));
+                Entity<CrownedWorld> craft = TestBodies.Ship<CrownedWorld>(box, new Vector3D(x, 3, 10), new Vector3(0, -5, 0), mass: 1e4, inertia: 3e4f);
+
+                for (int tick = 0; tick < 20; tick++) RunTick<CrownedWorld>(space, 0.05);
+
+                Assert.IsLessThan(1e-3f, craft.Angular().Length(), $"{what}: spin");
+                Assert.IsLessThan(0.01f, craft.Linear().Length(), $"{what}: velocity");
+                Assert.AreEqual(1 + crown * 0.4, craft.Position().Y, 0.02, $"{what}: it stands on the deck");
+            }
+        }
+
+        [TestMethod]
         public void Step_CraftPressedOntoAJointOfTheHangarFloor_RocksButNeverFallsThroughOrTipsOver()
         {
             // One contact a tick lies in the middle of one of the two patches, so the craft tips to and fro between them, as a body of several boxes does. A sweep
@@ -173,6 +194,8 @@ public partial class PhysicsSpaceTest
         private readonly struct ThroughWorld : IWorld;
 
         private readonly struct LandingWorld : IWorld;
+
+        private readonly struct CrownedWorld : IWorld;
 
         private readonly struct JointWorld : IWorld;
 

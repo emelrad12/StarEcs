@@ -17,6 +17,14 @@ internal static class TestHulls
     /// <summary>A hull with the corners of a box.</summary>
     internal static Primitive BoxHull(Vector3 centre, Vector3 half) => Primitive.Hull(BoxCorners(centre, Quaternion.Identity, half));
 
+    /// <summary>A deck 200 m wide along X and 80 m long along Z, whose top rises from Y = 0 at its sides to <paramref name="crown"/> along its middle line.</summary>
+    internal static Vector3[] CrownedDeck(float crown) =>
+    [
+        .. from z in new[] { -40, 40 }
+           from corner in new[] { new Vector2(-100, 0), new(0, crown), new(100, 0), new(-100, -2), new(100, -2) }
+           select new Vector3(corner.X, corner.Y, z),
+    ];
+
     /// <summary>A prism along Y with a regular face of <paramref name="sides"/> corners at each end.</summary>
     internal static Vector3[] Prism(int sides, float radius, float halfLength) =>
     [
