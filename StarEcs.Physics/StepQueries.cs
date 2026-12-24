@@ -16,11 +16,13 @@ namespace StarEcs.Physics;
 internal static partial class StepQueries
 {
     /// <summary>
-    /// Adds the number of rigid and immovable bodies, everything with a shape, to <see cref="PhysicsSpace.Counter"/>, and records the first body found whose
-    /// shape id the table does not hold, so <see cref="PhysicsSpace.StepBodies{TWorld}"/> throws before it moves anything.
+    /// Adds the number of rigid and immovable bodies, everything with a position and a shape, to <see cref="PhysicsSpace.Counter"/>, and records the first body
+    /// found whose shape id the table does not hold, so <see cref="PhysicsSpace.StepBodies{TWorld}"/> throws before it moves anything. It names the positions only
+    /// to pass over a shape on what is no body.
     /// </summary>
     [VectorizedQuery(VectorSize = 64)]
-    private static void CountShaped<TWorld>(QueryBatch<TWorld> batch, ShapeComponent.ReadOnlyColumns shapes, PhysicsSpace space) where TWorld : struct, IWorld
+    private static void CountShaped<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, ShapeComponent.ReadOnlyColumns shapes, PhysicsSpace space)
+        where TWorld : struct, IWorld
     {
         ulong mask = batch.Mask[0];
         ShapeTable table = space.Table;

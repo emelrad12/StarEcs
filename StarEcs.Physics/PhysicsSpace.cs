@@ -97,7 +97,7 @@ public sealed class PhysicsSpace
 
     private enum Phase
     {
-        /// <summary>No body step has completed, or the last one failed.</summary>
+        /// <summary>No body step has completed.</summary>
         None,
         Bodies,
         Interceptors,
@@ -106,6 +106,8 @@ public sealed class PhysicsSpace
 
     private Phase _phase;
     private Type? _world;
+
+    /// <summary>1 from when a step call begins until it completes. It stays 1 after a call that threw, whose space, like its world, is in no state to go on.</summary>
     private int _stepping;
     private int _call;
 
@@ -150,7 +152,7 @@ public sealed class PhysicsSpace
     /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among the bodies that have a collider.
     /// Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
     /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, when a body's shape id
-    /// is not registered, or when an archetype of bodies in the schema has only a part of a collider.
+    /// is not registered, or when an archetype in the schema has only a part of a body or of a collider.
     /// </summary>
     public void StepBodies<TWorld>(double seconds) where TWorld : struct, IWorld
     {
@@ -158,33 +160,25 @@ public sealed class PhysicsSpace
             throw new ArgumentOutOfRangeException(nameof(seconds), seconds, $"A physics tick must be from {MinStepSeconds} to {MaxStepSeconds} seconds.");
 
         BeginCall<TWorld>(nameof(StepBodies), _phase is Phase.None or Phase.Particles, "the first call of a tick, after StepParticles");
-        try
-        {
-            _phase = Phase.None;
-            Seconds = seconds;
-            Table = Shapes.Table;
+        Seconds = seconds;
+        Table = Shapes.Table;
 
-            Counter = 0;
-            InvalidShapeFound = 0;
-            StepQueries.CountShapedQuery<TWorld>(this).Complete();
-            if (InvalidShapeFound != 0)
-                throw new InvalidOperationException($"{InvalidShapeEntity} has shape id {InvalidShapeId}, which is not registered in this space's ShapeRegistry.");
+        Counter = 0;
+        InvalidShapeFound = 0;
+        StepQueries.CountShapedQuery<TWorld>(this).Complete();
+        if (InvalidShapeFound != 0)
+            throw new InvalidOperationException($"{InvalidShapeEntity} has shape id {InvalidShapeId}, which is not registered in this space's ShapeRegistry.");
 
-            ReserveBodies(Counter);
-            BodyCount = 0;
-            StepQueries.MoveRigidQuery<TWorld>(this).Complete();
-            StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
-            StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
+        ReserveBodies(Counter);
+        BodyCount = 0;
+        StepQueries.MoveRigidQuery<TWorld>(this).Complete();
+        StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
+        StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
 
-            BodyTree.Build(BodyCount, BodyMinX, BodyMinY, BodyMinZ, BodyMaxX, BodyMaxY, BodyMaxZ);
-            if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
-            ResolveBodyContacts();
-            _phase = Phase.Bodies;
-        }
-        finally
-        {
-            EndCall();
-        }
+        BodyTree.Build(BodyCount, BodyMinX, BodyMinY, BodyMinZ, BodyMaxX, BodyMaxY, BodyMaxZ);
+        if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
+        ResolveBodyContacts();
+        EndCall(Phase.Bodies);
     }
 
     /// <summary>
@@ -194,29 +188,22 @@ public sealed class PhysicsSpace
     public void StepInterceptors<TWorld>() where TWorld : struct, IWorld
     {
         BeginCall<TWorld>(nameof(StepInterceptors), _phase == Phase.Bodies, "after StepBodies");
-        try
+        InterceptorCount = 0;
+        InterceptorMask = 0;
+        TargetCount = 0;
+        StepQueries.SurveyInterceptorsQuery<TWorld>(this).Complete();
+        if (InterceptorCount > 0)
         {
-            InterceptorCount = 0;
-            InterceptorMask = 0;
-            TargetCount = 0;
-            StepQueries.SurveyInterceptorsQuery<TWorld>(this).Complete();
-            if (InterceptorCount > 0)
-            {
-                Counter = 0;
-                StepQueries.CountTargetsQuery<TWorld>(this, InterceptorMask).Complete();
-                ReserveTargets(Counter);
-                StepQueries.GatherTargetsQuery<TWorld>(this, InterceptorMask).Complete();
-            }
+            Counter = 0;
+            StepQueries.CountTargetsQuery<TWorld>(this, InterceptorMask).Complete();
+            ReserveTargets(Counter);
+            StepQueries.GatherTargetsQuery<TWorld>(this, InterceptorMask).Complete();
+        }
 
-            TargetTree.Build(TargetCount, TargetMinX, TargetMinY, TargetMinZ, TargetMaxX, TargetMaxY, TargetMaxZ);
-            if (InterceptorCount > 0) StepQueries.CastInterceptorsQuery<TWorld>(this).Complete();
-            FinishParticleContacts();
-            _phase = Phase.Interceptors;
-        }
-        finally
-        {
-            EndCall();
-        }
+        TargetTree.Build(TargetCount, TargetMinX, TargetMinY, TargetMinZ, TargetMaxX, TargetMaxY, TargetMaxZ);
+        if (InterceptorCount > 0) StepQueries.CastInterceptorsQuery<TWorld>(this).Complete();
+        FinishParticleContacts();
+        EndCall(Phase.Interceptors);
     }
 
     /// <summary>
@@ -226,17 +213,10 @@ public sealed class PhysicsSpace
     public void StepParticles<TWorld>() where TWorld : struct, IWorld
     {
         BeginCall<TWorld>(nameof(StepParticles), _phase == Phase.Interceptors, "after StepInterceptors");
-        try
-        {
-            StepQueries.CastParticlesQuery<TWorld>(this).Complete();
-            StepQueries.MoveParticlesWithoutColliderQuery<TWorld>(this).Complete();
-            FinishParticleContacts();
-            _phase = Phase.Particles;
-        }
-        finally
-        {
-            EndCall();
-        }
+        StepQueries.CastParticlesQuery<TWorld>(this).Complete();
+        StepQueries.MoveParticlesWithoutColliderQuery<TWorld>(this).Complete();
+        FinishParticleContacts();
+        EndCall(Phase.Particles);
     }
 
     /// <summary>
@@ -347,35 +327,32 @@ public sealed class PhysicsSpace
     private void EnsureQueryable(string call)
     {
         if (_phase == Phase.None) throw new InvalidOperationException($"{call} needs a completed StepBodies: bodies are seen where the most recent one left them.");
-        if (Volatile.Read(ref _stepping) != 0) throw new InvalidOperationException($"{call} may not be called while a step call is running.");
+        if (Volatile.Read(ref _stepping) != 0) throw new InvalidOperationException($"{call} may not be called before the step call that began has completed.");
     }
 
     private void BeginCall<TWorld>(string call, bool inOrder, string place) where TWorld : struct, IWorld
     {
-        if (Interlocked.CompareExchange(ref _stepping, 1, 0) != 0) throw new InvalidOperationException($"{call} was called while another step call of this space is running.");
-        try
+        if (!inOrder) throw new InvalidOperationException($"{call} was called out of order: its place is {place}.");
+        if (_world is null)
         {
-            if (!inOrder) throw new InvalidOperationException($"{call} was called out of order: its place is {place}.");
-            if (_world is null)
-            {
-                ColliderValidation.ThrowIfSchemaHasPartial();
-                _world = typeof(TWorld);
-            }
+            BodyValidation.ThrowIfSchemaHasPartial();
+            _world = typeof(TWorld);
+        }
 
-            if (_world != typeof(TWorld)) throw new InvalidOperationException($"This space steps world {_world}; it cannot also step {typeof(TWorld)}.");
-        }
-        catch
-        {
-            Volatile.Write(ref _stepping, 0);
-            throw;
-        }
+        if (_world != typeof(TWorld)) throw new InvalidOperationException($"This space steps world {_world}; it cannot also step {typeof(TWorld)}.");
+        // The last check, because it marks the call as begun: one refused above leaves the space as it was.
+        if (Interlocked.CompareExchange(ref _stepping, 1, 0) != 0) throw new InvalidOperationException($"{call} was called before another step call of this space had completed.");
 
         _call++;
         Contacts.Clear();
         ThreadContacts.Reset();
     }
 
-    private void EndCall() => Volatile.Write(ref _stepping, 0);
+    private void EndCall(Phase completed)
+    {
+        _phase = completed;
+        Volatile.Write(ref _stepping, 0);
+    }
 
     private void ReserveBodies(int count)
     {
