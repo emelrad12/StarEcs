@@ -516,17 +516,22 @@ internal static class HullMath
 
     /// <summary>
     /// The points of a hull's surface that reach farthest along <paramref name="direction"/>: the corners of a face lying square to it, in order around the face,
-    /// the ends of such an edge, or one corner. Returns how many of <paramref name="points"/> it wrote.
+    /// the ends of such an edge, or one corner. Several faces so nearly level that each lies square to it are one patch, and give the corners around all of them:
+    /// any one of them may be the one that is not touched. Returns how many of <paramref name="points"/> it wrote.
     /// </summary>
     internal static int Feature(in WorldPrimitive placed, Vector3 direction, Span<Vector3> points)
     {
         HullData hull = placed.Hull!;
         Vector3 local = placed.ToLocal(direction);
+        int level = 0, last = 0;
         for (int face = 0; face < hull.FaceCount; face++)
+            if (IsSquare(hull, face, local))
+                (level, last) = (level + 1, face);
+
+        if (level > 1) return Outline(placed, local, points);
+        if (level == 1)
         {
-            Vector3 normal = hull.Face(face).Normal;
-            if (Vector3.Dot(normal, local) <= 0 || Vector3.Cross(normal, local).Length() > PrimitiveMath.FeatureSlack) continue;
-            ReadOnlySpan<byte> loop = hull.FaceCorners(face);
+            ReadOnlySpan<byte> loop = hull.FaceCorners(last);
             for (int corner = 0; corner < loop.Length; corner++) points[corner] = placed.Centre + placed.FromLocal(hull.Corner(loop[corner]));
             return loop.Length;
         }
@@ -547,4 +552,59 @@ internal static class HullMath
 
         return count;
     }
+
+    /// <summary>Whether a face lies square to unit <paramref name="local"/>, a direction in the hull's frame, and on that side of the hull.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsSquare(HullData hull, int face, Vector3 local)
+    {
+        Vector3 normal = hull.Face(face).Normal;
+        return Vector3.Dot(normal, local) > 0 && Vector3.Cross(normal, local).Length() <= PrimitiveMath.FeatureSlack;
+    }
+
+    /// <summary>
+    /// The corners around all the faces of a hull that lie square to unit <paramref name="local"/>, a direction in the hull's frame, in order as seen along it.
+    /// Corners inside that outline, where the faces meet, are left out.
+    /// </summary>
+    [SkipLocalsInit]
+    private static int Outline(in WorldPrimitive placed, Vector3 local, Span<Vector3> points)
+    {
+        HullData hull = placed.Hull!;
+        Vector3 across = Vector3.Normalize(Vector3.Cross(local, MathF.Abs(local.X) < 0.7f ? Vector3.UnitX : Vector3.UnitY)), up = Vector3.Cross(local, across);
+        Span<(float Across, float Up, int Corner)> sorted = stackalloc (float, float, int)[HullData.MaxPoints];
+        ulong taken = 0;
+        int count = 0;
+        for (int face = 0; face < hull.FaceCount; face++)
+        {
+            if (!IsSquare(hull, face, local)) continue;
+            foreach (byte corner in hull.FaceCorners(face))
+            {
+                if ((taken & 1UL << corner) != 0) continue;
+                taken |= 1UL << corner;
+                Vector3 at = hull.Corner(corner);
+                (float Across, float Up, int Corner) seen = (Vector3.Dot(at, across), Vector3.Dot(at, up), corner);
+                int place = count++;
+                for (; place > 0 && (sorted[place - 1].Across, sorted[place - 1].Up).CompareTo((seen.Across, seen.Up)) > 0; place--) sorted[place] = sorted[place - 1];
+                sorted[place] = seen;
+            }
+        }
+
+        // Once from side to side along the lower half of the outline and once back along the upper, leaving out every corner that does not turn the outline left.
+        Span<int> outline = stackalloc int[2 * HullData.MaxPoints];
+        int length = 0;
+        for (int step = 0, start = 0; step < 2 * count - 1; step++)
+        {
+            int next = step < count ? step : 2 * count - 2 - step;
+            if (step == count) start = length - 1;
+            while (length - start >= 2 && !TurnsLeft(sorted[outline[length - 2]], sorted[outline[length - 1]], sorted[next])) length--;
+            outline[length++] = next;
+        }
+
+        // The walk ends on the corner it began with.
+        length--;
+        for (int index = 0; index < length; index++) points[index] = placed.Centre + placed.FromLocal(hull.Corner(sorted[outline[index]].Corner));
+        return length;
+    }
+
+    private static bool TurnsLeft((float Across, float Up, int) from, (float Across, float Up, int) at, (float Across, float Up, int) to) =>
+        ((double)at.Across - from.Across) * ((double)to.Up - from.Up) - ((double)at.Up - from.Up) * ((double)to.Across - from.Across) > 0;
 }

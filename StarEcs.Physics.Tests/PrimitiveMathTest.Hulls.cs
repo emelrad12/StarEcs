@@ -469,6 +469,56 @@ public partial class PrimitiveMathTest
         }
 
         [TestMethod]
+        [DataRow(0.01f)]
+        [DataRow(0.05f)]
+        [DataRow(0.09f)]
+        [DataRow(0.11f)]
+        [DataRow(0.2f)]
+        public void Sweep_BodyOntoADeckOfNearlyLevelFaces_HitsUnderTheBody(float crown)
+        {
+            WorldPrimitive deck = Hull(TestHulls.CrownedDeck(crown));
+            var half = new Vector3(2, 1, 3);
+            foreach (WorldPrimitive craft in new[] { Hull(TestHulls.BoxCorners(half)), Box(Vector3.Zero, half) })
+            foreach (float x in new[] { -97f, -60f, -1f, 0f, 1f, 60f, 97f })
+            {
+                string what = $"a {craft.Kind} at {x}";
+                WorldPrimitive above = craft.Moved(new Vector3(x, 4, 10));
+
+                Assert.IsTrue(PrimitiveMath.Sweep(deck, above, new Vector3(0, -5, 0), 1, out SweepHit falling), what);
+                Assert.IsTrue(PrimitiveMath.Sweep(above, deck, new Vector3(0, 5, 0), 1, out SweepHit rising), what);
+
+                foreach (Vector3 point in new[] { falling.Point, rising.Point - new Vector3(0, 5 * rising.Time, 0) })
+                {
+                    Assert.IsLessThanOrEqualTo(half.X + 0.01f, MathF.Abs(point.X - x), $"{what}: {point}");
+                    Assert.IsLessThanOrEqualTo(half.Z + 0.01f, MathF.Abs(point.Z - 10), $"{what}: {point}");
+                    Assert.AreEqual(crown * (1 - MathF.Abs(x) / 100), point.Y, 0.12f, $"{what}: {point}");
+                }
+            }
+        }
+
+        [TestMethod]
+        public void ContactPoint_DomeOfNearlyLevelFacesOnAFloor_IsTheMiddleOfThePatchTheyShare()
+        {
+            // Twelve faces meet in the middle of the dome's underside, half a millimetre lower than its rim, so that corner lies inside the patch and not around it.
+            WorldPrimitive floor = Box(new Vector3(2, -1, 0), new Vector3(2, 1, 50));
+            Vector3[] dome = [new(0, -5e-4f, 0), .. TestHulls.Prism(12, 3, 1).Select(point => point + Vector3.UnitY)];
+            WorldPrimitive placed = Hull(dome);
+            Assert.AreEqual(12, Enumerable.Range(0, placed.Hull!.FaceCount).Count(face => placed.Hull.Face(face).Normal.Y < -0.99f), "its underside is not one face");
+
+            // Half of a regular twelve-sided patch, cut along the floor's edge through two of its corners.
+            float middle = 0, area = 0;
+            for (int side = 0; side < 6; side++)
+            {
+                (float x0, float x1) = (3 * MathF.Sin(MathF.PI * side / 6), 3 * MathF.Sin(MathF.PI * (side + 1) / 6));
+                (float z0, float z1) = (3 * MathF.Cos(MathF.PI * side / 6), 3 * MathF.Cos(MathF.PI * (side + 1) / 6));
+                float part = (z0 * x1 - z1 * x0) / 2;
+                (middle, area) = (middle + part * (x0 + x1) / 3, area + part);
+            }
+
+            AreNear(new Vector3(middle / area, 0, 0), PrimitiveMath.ContactPoint(floor, placed, Vector3.UnitY), 2e-3f, "the half of the dome over the floor");
+        }
+
+        [TestMethod]
         public void ContactPoint_DrumOnItsSide_IsTheMiddleOfItsLowestEdgeOrFace()
         {
             WorldPrimitive floor = Box(new Vector3(0, -1, 0), new Vector3(50, 1, 50));
