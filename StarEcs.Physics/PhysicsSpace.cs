@@ -106,7 +106,6 @@ public sealed class PhysicsSpace
 
     private Phase _phase;
     private Type? _world;
-    private SchemaSupport _support;
     private int _stepping;
     private int _call;
 
@@ -174,10 +173,8 @@ public sealed class PhysicsSpace
             ReserveBodies(Counter);
             BodyCount = 0;
             StepQueries.MoveRigidQuery<TWorld>(this).Complete();
-            if (_support.AnyCollisionFilter) StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
-            else StepQueries.MoveEveryRigidQuery<TWorld>(this).Complete();
-            if (_support.AnyLinearVelocity) StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
-            else StepQueries.GatherShapedQuery<TWorld>(this).Complete();
+            StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
+            StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
 
             BodyTree.Build(BodyCount, BodyMinX, BodyMinY, BodyMinZ, BodyMaxX, BodyMaxY, BodyMaxZ);
             if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
@@ -202,7 +199,7 @@ public sealed class PhysicsSpace
             InterceptorCount = 0;
             InterceptorMask = 0;
             TargetCount = 0;
-            if (_support.AnyInterceptor) StepQueries.SurveyInterceptorsQuery<TWorld>(this).Complete();
+            StepQueries.SurveyInterceptorsQuery<TWorld>(this).Complete();
             if (InterceptorCount > 0)
             {
                 Counter = 0;
@@ -231,10 +228,8 @@ public sealed class PhysicsSpace
         BeginCall<TWorld>(nameof(StepParticles), _phase == Phase.Interceptors, "after StepInterceptors");
         try
         {
-            if (_support.AnyInterceptor) StepQueries.CastParticlesQuery<TWorld>(this).Complete();
-            else StepQueries.CastEveryParticleQuery<TWorld>(this).Complete();
-            if (_support.AnyCollisionFilter) StepQueries.MoveParticlesWithoutColliderQuery<TWorld>(this).Complete();
-            else StepQueries.MoveEveryParticleQuery<TWorld>(this).Complete();
+            StepQueries.CastParticlesQuery<TWorld>(this).Complete();
+            StepQueries.MoveParticlesWithoutColliderQuery<TWorld>(this).Complete();
             FinishParticleContacts();
             _phase = Phase.Particles;
         }
@@ -363,7 +358,7 @@ public sealed class PhysicsSpace
             if (!inOrder) throw new InvalidOperationException($"{call} was called out of order: its place is {place}.");
             if (_world is null)
             {
-                _support = SchemaSupport.OfSchema();
+                ColliderValidation.ThrowIfSchemaHasPartial();
                 _world = typeof(TWorld);
             }
 

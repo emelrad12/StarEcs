@@ -1,23 +1,20 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using StarEcs.Physics.SchemaFixtures;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>An archetype includes exactly one body group. <see cref="PhysicsTestHost"/> tries the schema fixtures.</summary>
+/// <summary>
+/// What an archetype gets from its body group, and that it can include only one: any two share a component, and StarEcs rejects an archetype that reaches a
+/// component twice.
+/// </summary>
 [TestClass]
 public class BodyGroupsTest
 {
     [TestMethod]
-    [DataRow(typeof(RigidParticle))]
-    [DataRow(typeof(RigidImmovable))]
-    [DataRow(typeof(ParticleImmovable))]
-    public void Initialize_ArchetypeWithTwoBodyGroups_ThrowsNamingIt(Type archetype)
-    {
-        Exception? failure = PhysicsTestHost.TwoBodyGroupsFailure;
-
-        Assert.IsNotNull(failure, "StarEcs accepted archetypes that include two body groups.");
-        StringAssert.Contains(failure.ToString(), archetype.FullName!);
-    }
+    [DataRow(typeof(RigidBody), typeof(Particle))]
+    [DataRow(typeof(RigidBody), typeof(ImmovableBody))]
+    [DataRow(typeof(Particle), typeof(ImmovableBody))]
+    public void BodyGroups_AnyTwo_ShareAComponent(Type first, Type second) =>
+        Assert.IsNotEmpty(ComponentsOf(first).Intersect(ComponentsOf(second)), $"An archetype could include both {first.Name} and {second.Name}.");
 
     [TestMethod]
     [DataRow(typeof(TestShip), typeof(WrenchComponent))]
@@ -42,4 +39,7 @@ public class BodyGroupsTest
         CollectionAssert.DoesNotContain(components, typeof(CollisionFilterComponent));
         Assert.IsEmpty(Ecs.GetTags(archetype));
     }
+
+    private static IEnumerable<Type> ComponentsOf(Type group) =>
+        group.GetCustomAttributes(typeof(WithComponentAttribute), false).Cast<WithComponentAttribute>().SelectMany(attribute => attribute.Components);
 }

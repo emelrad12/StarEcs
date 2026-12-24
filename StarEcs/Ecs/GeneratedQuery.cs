@@ -254,15 +254,15 @@ public static class GeneratedQuery
     /// <summary>
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
     /// as one job. Matching archetypes are resolved once per world type and query, then cached. An archetype that lacks an <paramref name="ifTags"/> tag cannot
-    /// match and is skipped; one that lacks an <paramref name="ifNotTags"/> tag matches with every entity untagged. A filter tag no archetype in the schema
-    /// has throws.
+    /// match and is skipped; one that lacks an <paramref name="ifNotTags"/> tag matches with every entity untagged. So a component or tag that no
+    /// archetype has excludes nothing.
     /// </summary>
-    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, int slotsPerIndex, JobWeightHint weight)
+    public static JobHandle ScheduleMatching<TWorld, TJob>(TJob job, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags, int slotsPerIndex, JobWeightHint weight)
         where TWorld : struct, IWorld
         where TJob : struct, IArchetypeRangeJob
     {
         WorldState<TWorld>.ThrowIfInactive();
-        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(query, components, without, ifTags, ifNotTags), slotsPerIndex, weight);
+        return ScheduleArchetypes<TWorld, TJob>(job, QueryArchetypes<TJob>.Match(components, without, ifTags), slotsPerIndex, weight);
     }
 
     /// <summary>Schedules a query over exactly the named archetypes, as one job. A named archetype outside the schema throws.</summary>
@@ -395,8 +395,7 @@ internal static class QueryArchetypes<TJob>
     private static SchemaCache<int[]>? _cache;
 
     // The cached ids return before the resolvers' lambdas, which capture the arguments, so a cached call allocates no closure.
-    internal static int[] Match(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) =>
-        Cached() ?? ResolveMatch(query, components, without, ifTags, ifNotTags);
+    internal static int[] Match(Type[] components, Type[] without, Type[] ifTags) => Cached() ?? ResolveMatch(components, without, ifTags);
 
     internal static int[] Name(string query, Type[] archetypes) => Cached() ?? ResolveName(query, archetypes);
 
@@ -406,19 +405,9 @@ internal static class QueryArchetypes<TJob>
         return cache is not null && ReferenceEquals(cache.Schema, ProgramState.Schema) ? cache.Value : null;
     }
 
-    private static int[] ResolveMatch(string query, Type[] components, Type[] without, Type[] ifTags, Type[] ifNotTags) => Resolve(schema =>
-    {
-        foreach (Type excluded in without)
-            if (!schema.Archetypes.Any(archetype => archetype.Components.Contains(excluded)))
-                throw new InvalidOperationException($"Query {query} has a [Without] naming {excluded}, which no archetype in the schema has.");
-
-        foreach (Type tag in ifTags.Concat(ifNotTags))
-            if (!schema.Archetypes.Any(archetype => archetype.GetTagIndex(tag) >= 0))
-                throw new InvalidOperationException($"Query {query} has a tag filter naming {tag}, which no archetype in the schema has.");
-
-        return [.. schema.Archetypes.Where(archetype => components.All(archetype.Components.Contains) && !without.Any(archetype.Components.Contains) &&
-            ifTags.All(tag => archetype.GetTagIndex(tag) >= 0)).Select(archetype => archetype.Id)];
-    });
+    private static int[] ResolveMatch(Type[] components, Type[] without, Type[] ifTags) => Resolve(schema => [.. schema.Archetypes
+        .Where(archetype => components.All(archetype.Components.Contains) && !without.Any(archetype.Components.Contains) && ifTags.All(tag => archetype.GetTagIndex(tag) >= 0))
+        .Select(archetype => archetype.Id)]);
 
     private static int[] ResolveName(string query, Type[] archetypes) => Resolve(schema => [.. archetypes.Select(archetype => schema.GetId(archetype) is var id and >= 0
         ? id

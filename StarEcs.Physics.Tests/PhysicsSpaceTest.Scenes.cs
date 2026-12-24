@@ -15,16 +15,12 @@ public partial class PhysicsSpaceTest
     internal const double SceneSeconds = 0.05;
 
     /// <summary>Runs <paramref name="body"/> on the owner thread with StarEcs reinitialized single-threaded, and puts StarEcs back as it was in all cases.</summary>
-    private static void SingleThreaded(Action body) =>
-        Reinitialized(() => Ecs.Initialize(PhysicsTestHost.Settings, SchedulerThreadingMode.SingleThreaded), body);
-
-    /// <summary>Runs <paramref name="body"/> on the owner thread with StarEcs started by <paramref name="initialize"/>, and puts StarEcs back as it was in all cases.</summary>
-    private static void Reinitialized(Action initialize, Action body) => PhysicsTestHost.RunOnOwner(() =>
+    private static void SingleThreaded(Action body) => PhysicsTestHost.RunOnOwner(() =>
     {
         Ecs.Dispose();
         try
         {
-            initialize();
+            Ecs.Initialize(PhysicsTestHost.Settings, SchedulerThreadingMode.SingleThreaded);
             try
             {
                 body();

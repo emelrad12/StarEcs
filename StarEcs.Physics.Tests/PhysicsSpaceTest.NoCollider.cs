@@ -1,6 +1,5 @@
 using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using StarEcs.Physics.MotionFixtures;
 
 namespace StarEcs.Physics.Tests;
 
@@ -157,50 +156,6 @@ public partial class PhysicsSpaceTest
         private readonly struct SwitchedWorld : IWorld;
     }
 
-    /// <summary>A schema in which no archetype has a collider, as a game has that only wants motion.</summary>
-    [TestClass]
-    [DoNotParallelize]
-    public class NoColliderInTheSchema
-    {
-        [TestMethod]
-        public void Step_ShipAndBulletCrossing_MovesBothAndFindsNothing()
-        {
-            var space = new PhysicsSpace();
-            var settings = new EcsSettings { Assemblies = [typeof(PhysicsSpace).Assembly, typeof(MotionOnlyWorld).Assembly] };
-            TickContacts contacts = default;
-            Vector3D ship = default, bullet = default;
-            bool seen = true;
-
-            Reinitialized(() => Ecs.Initialize(settings), () =>
-            {
-                using WorldLifetime<MotionOnlyWorld> world = Ecs.CreateWorld<MotionOnlyWorld>();
-                SpawnReservation<MotionOnlyWorld, MotionOnlyShip> shipReservation = Ecs.Spawn<MotionOnlyWorld, MotionOnlyShip>();
-                shipReservation.Set(new RotationComponent { W = 1 });
-                shipReservation.Set(new LinearVelocityComponent { X = 10 });
-                shipReservation.Set(new MassComponent { Kilograms = 1 });
-                shipReservation.Set(new InertiaComponent { X = 1, Y = 1, Z = 1 });
-                Entity<MotionOnlyWorld, MotionOnlyShip> spawnedShip = shipReservation.Commit();
-                SpawnReservation<MotionOnlyWorld, MotionOnlyBullet> bulletReservation = Ecs.Spawn<MotionOnlyWorld, MotionOnlyBullet>();
-                bulletReservation.Set(new LinearVelocityComponent { Y = 100 });
-                bulletReservation.Set(new MassComponent { Kilograms = 1 });
-                Entity<MotionOnlyWorld, MotionOnlyBullet> spawnedBullet = bulletReservation.Commit();
-
-                contacts = RunPhases<MotionOnlyWorld>(space, 0.1);
-                contacts = RunPhases<MotionOnlyWorld>(space, 0.1);
-
-                (ship, bullet) = (spawnedShip.Position(), spawnedBullet.Position());
-                seen = space.RayCast(new Ray(-10, 0, 0, Vector3.UnitX, 100, 0, TestBodies.AllLayers, 0), out _)
-                    || space.QueryRange(new RangeQuery(0, 0, 0, 100, TestBodies.AllLayers, 0), new RangeHit[4]) != 0;
-            });
-
-            Assert.AreEqual(2, ship.X, 1e-6);
-            Assert.AreEqual(20, bullet.Y, 1e-6);
-            Assert.IsEmpty(contacts.Bodies);
-            Assert.IsEmpty(contacts.Interceptors);
-            Assert.IsEmpty(contacts.Particles);
-            Assert.IsFalse(seen);
-        }
-    }
 }
 
 /// <summary>Writes and checks sentinel positions in the destroyed slots of test sparks, to show the step writes only live slots.</summary>

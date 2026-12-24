@@ -65,12 +65,15 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void ScheduleMatching_WithoutNamingAComponentNoArchetypeHas_ThrowsNamingIt()
+        public void ScheduleMatching_WithoutNamingAComponentNoArchetypeHas_ExcludesNothing()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<UnusedWithoutWorld>();
+            SpawnArena<UnusedWithoutWorld>();
 
-            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => UnusedWithoutQuery<UnusedWithoutWorld>(new int[1]));
-            StringAssert.Contains(failure.Message, nameof(UnusedComponent));
+            var totals = new int[1];
+            UnusedWithoutQuery<UnusedWithoutWorld>(totals).Complete();
+
+            Assert.AreEqual(1 + 2 + 10, totals[0]);
         }
 
         [TestMethod]

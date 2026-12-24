@@ -66,7 +66,7 @@ public partial class EcsGeneratorTest
             var result = GeneratorTestHost.Run(Snippet("[Query, IfTag(typeof(Dead))]"));
 
             StringAssert.Contains(result.GeneratedSource,
-                "ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, \"Game.QuerySystem.Move\", __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
+                "ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
                 "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, 1, global::StarEcs.Scheduling.JobWeightHint.Huge);");
         }
 

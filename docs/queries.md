@@ -95,7 +95,8 @@ The analyzer proves that a component or tag belongs to an archetype by counting 
 The generated code passes each filter tag's word array to the walk. Required tags are combined with the alive words by AND, and excluded tags by AND NOT. An excluded tag that an archetype lacks reads that archetype's all-zero words, so every archetype runs the same loop shape.
 
 - **Named archetypes.** Each named archetype must provably declare every filter tag (SECS015).
-- **Argument-free queries.** An archetype that lacks an `[IfTag]` tag cannot match and is skipped. An archetype that lacks an `[IfNotTag]` tag matches, with every entity untagged. A filter tag that no archetype in the schema declares throws `InvalidOperationException` when the query is first scheduled, because it is a typo rather than an empty match.
+- **Argument-free queries.** An archetype that lacks an `[IfTag]` tag cannot match and is skipped. An archetype that lacks an `[IfNotTag]` tag matches, with every entity untagged.
+- **Components and tags nobody has.** A `[Without]` component or a filter tag that no archetype in the schema has is not an error. No entity has it, so `[Without]` and `[IfNotTag]` exclude nothing, and `[IfTag]` matches nothing. A library's queries name the library's own components and tags, and a game need not use them all; the library needs no second form of a query for a game that leaves one out. A name that is not a component or a tag at all fails the build (SECS014, SECS016).
 - **Empty filters** are SECS016.
 
 ## Vectorized queries

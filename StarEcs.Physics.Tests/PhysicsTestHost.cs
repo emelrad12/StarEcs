@@ -1,14 +1,9 @@
 using System.Collections.Concurrent;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using StarEcs.Physics.SchemaFixtures;
 
 namespace StarEcs.Physics.Tests;
 
-/// <summary>
-/// Initializes StarEcs once for the assembly, on an owner thread that also disposes it. Before that, it initializes StarEcs once with the schema fixtures,
-/// whose archetypes include two body groups each, and keeps the failure for <see cref="BodyGroupsTest"/>: StarEcs is initialized once per process, so a
-/// schema that must fail can only be tried before the real one.
-/// </summary>
+/// <summary>Initializes StarEcs once for the assembly, on an owner thread that also disposes it.</summary>
 [TestClass]
 public sealed class PhysicsTestHost
 {
@@ -18,9 +13,6 @@ public sealed class PhysicsTestHost
     private static Exception? _startupFailure;
     private static Exception? _shutdownFailure;
     private static int _cleanupStarted;
-
-    /// <summary>What initializing StarEcs with the schema fixtures threw, or null if it did not throw.</summary>
-    internal static Exception? TwoBodyGroupsFailure { get; private set; }
 
     /// <summary>The settings StarEcs is initialized with for the tests.</summary>
     internal static EcsSettings Settings => new() { Assemblies = [typeof(PhysicsSpace).Assembly, typeof(PhysicsTestHost).Assembly] };
@@ -71,7 +63,6 @@ public sealed class PhysicsTestHost
     {
         try
         {
-            TwoBodyGroupsFailure = TryInitialize(typeof(PhysicsSpace).Assembly, typeof(RigidParticle).Assembly);
             Ecs.Initialize(Settings);
         }
         catch (Exception exception)
@@ -93,20 +84,5 @@ public sealed class PhysicsTestHost
         {
             _shutdownFailure = exception;
         }
-    }
-
-    private static Exception? TryInitialize(params System.Reflection.Assembly[] assemblies)
-    {
-        try
-        {
-            Ecs.Initialize(new EcsSettings { Assemblies = assemblies });
-        }
-        catch (Exception exception)
-        {
-            return exception;
-        }
-
-        Ecs.Dispose();
-        return null;
     }
 }
