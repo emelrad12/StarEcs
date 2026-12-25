@@ -106,6 +106,34 @@ public partial class PhysicsSpaceTest
             foreach (List<Entity<CrowdWorld>> crowd in crowds) AssertParted(space, crowd);
         }
 
+        /// <summary>
+        /// Looking for the ways out of so many overlaps of such hulls would hold up the tick, so some have to wait for a later one. Until then they only keep each
+        /// other from getting deeper, which gives nothing a speed worth mentioning.
+        /// </summary>
+        [TestMethod]
+        public void StepBodies_ManyHullsOfManyPiecesAtOnePlace_DriftApartAndAreNotThrown()
+        {
+            using WorldLifetime<BigCrowdWorld> world = Ecs.CreateWorld<BigCrowdWorld>();
+            var space = new PhysicsSpace();
+            var random = new Random(12);
+            Primitive[] pieces = [.. Enumerable.Range(0, 30).Select(piece => Primitive.Box(new Vector3(piece * 2 - 30, random.NextSingle() * 8 - 4, random.NextSingle() * 8 - 4),
+                Quaternion.Identity, new Vector3(1 + random.NextSingle() * 3, 1 + random.NextSingle() * 3, 1 + random.NextSingle() * 3)))];
+            int shape = space.Shapes.Register(new ShapeDefinition(pieces, 0, 0.4f));
+            Entity<BigCrowdWorld>[] hulls = [.. Enumerable.Range(0, 12).Select(_ => Turned<BigCrowdWorld>(shape, default(Vector3D) + TestBodies.Direction(random) * 3, random))];
+
+            float fastest = 0;
+            for (int tick = 0; tick < 200; tick++)
+            {
+                RunTick<BigCrowdWorld>(space, 0.1);
+                fastest = MathF.Max(fastest, hulls.Max(hull => hull.Linear().Length()));
+            }
+
+            Assert.IsLessThan(2f, fastest);
+            for (int index = 0; index < hulls.Length; index++)
+            for (int other = index + 1; other < hulls.Length; other++)
+                Assert.IsLessThan(0.05f, space.Overlap(hulls[index], hulls[other]), $"hulls {index} and {other}");
+        }
+
         /// <summary>Hulls deep in each other that also fly at each other are stopped, or they would go through each other while they drift apart.</summary>
         [TestMethod]
         public void StepBodies_HullsInsideEachOtherThatFlyAtEachOther_AreStoppedAndGainNoEnergy()
@@ -482,6 +510,8 @@ public partial class PhysicsSpaceTest
         private readonly struct PairsWorld : IWorld;
 
         private readonly struct CrowdWorld : IWorld;
+
+        private readonly struct BigCrowdWorld : IWorld;
 
         private readonly struct ClosingWorld : IWorld;
 
