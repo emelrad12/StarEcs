@@ -144,12 +144,12 @@ public sealed class PhysicsSpace
     internal ShapeTable Table = ShapeTable.Empty;
 
     internal BodyEntry[] Bodies = [];
-    internal double[] BodyMinX = [], BodyMinY = [], BodyMinZ = [], BodyMaxX = [], BodyMaxY = [], BodyMaxZ = [];
+    internal Bounds[] BodyBounds = [];
     internal int BodyCount;
     internal readonly BoxTree BodyTree = new();
 
     internal TargetEntry[] Targets = [];
-    internal double[] TargetMinX = [], TargetMinY = [], TargetMinZ = [], TargetMaxX = [], TargetMaxY = [], TargetMaxZ = [];
+    internal Bounds[] TargetBounds = [];
     internal int TargetCount;
     internal readonly BoxTree TargetTree = new();
 
@@ -218,7 +218,7 @@ public sealed class PhysicsSpace
         StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
         StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
 
-        BodyTree.Build(BodyCount, BodyMinX, BodyMinY, BodyMinZ, BodyMaxX, BodyMaxY, BodyMaxZ);
+        BodyTree.Build(BodyBounds.AsSpan(0, BodyCount));
         if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
         ResolveBodyContacts<TWorld>();
         EndCall(Phase.Bodies);
@@ -243,7 +243,7 @@ public sealed class PhysicsSpace
             StepQueries.GatherTargetsQuery<TWorld>(this, InterceptorMask).Complete();
         }
 
-        TargetTree.Build(TargetCount, TargetMinX, TargetMinY, TargetMinZ, TargetMaxX, TargetMaxY, TargetMaxZ);
+        TargetTree.Build(TargetBounds.AsSpan(0, TargetCount));
         if (InterceptorCount > 0) StepQueries.CastInterceptorsQuery<TWorld>(this).Complete();
         FinishParticleContacts();
         EndCall(Phase.Interceptors);
@@ -333,8 +333,7 @@ public sealed class PhysicsSpace
         ValidateRange(query);
         EnsureQueryable(nameof(QueryRange));
         var visitor = new BodyRange(this, query, hits);
-        BodyTree.QueryBox(query.CentreX - query.Radius, query.CentreY - query.Radius, query.CentreZ - query.Radius, query.CentreX + query.Radius, query.CentreY + query.Radius,
-            query.CentreZ + query.Radius, ref visitor);
+        BodyTree.QueryBox(Bounds.OfSphere(new Double3(query.CentreX, query.CentreY, query.CentreZ), query.Radius), ref visitor);
         return visitor.Count;
     }
 
@@ -355,8 +354,7 @@ public sealed class PhysicsSpace
             throw new InvalidOperationException("QueryParticleRange may be called only between StepInterceptors and StepParticles.");
 
         var visitor = new TargetRange(this, query, hits);
-        TargetTree.QueryBox(query.CentreX - query.Radius, query.CentreY - query.Radius, query.CentreZ - query.Radius, query.CentreX + query.Radius, query.CentreY + query.Radius,
-            query.CentreZ + query.Radius, ref visitor);
+        TargetTree.QueryBox(Bounds.OfSphere(new Double3(query.CentreX, query.CentreY, query.CentreZ), query.Radius), ref visitor);
         return visitor.Count;
     }
 
@@ -403,8 +401,7 @@ public sealed class PhysicsSpace
         if (Bodies.Length >= count) return;
         int capacity = Math.Max(count, Bodies.Length * 2);
         Bodies = new BodyEntry[capacity];
-        (BodyMinX, BodyMinY, BodyMinZ) = (new double[capacity], new double[capacity], new double[capacity]);
-        (BodyMaxX, BodyMaxY, BodyMaxZ) = (new double[capacity], new double[capacity], new double[capacity]);
+        BodyBounds = new Bounds[capacity];
     }
 
     private void ReserveTargets(int count)
@@ -412,8 +409,7 @@ public sealed class PhysicsSpace
         if (Targets.Length >= count) return;
         int capacity = Math.Max(count, Targets.Length * 2);
         Targets = new TargetEntry[capacity];
-        (TargetMinX, TargetMinY, TargetMinZ) = (new double[capacity], new double[capacity], new double[capacity]);
-        (TargetMaxX, TargetMaxY, TargetMaxZ) = (new double[capacity], new double[capacity], new double[capacity]);
+        TargetBounds = new Bounds[capacity];
     }
 
     /// <summary>How far apart the surfaces of two bodies may be for the bodies to be near.</summary>
@@ -426,25 +422,12 @@ public sealed class PhysicsSpace
     internal void SetBodyBounds(int index, in BodyEntry body, float boundRadius)
     {
         boundRadius *= 1 + 0.5f * NearShare;
-        double endX = body.StartX + body.Path.X, endY = body.StartY + body.Path.Y, endZ = body.StartZ + body.Path.Z;
-        BodyMinX[index] = Math.Min(body.StartX, endX) - boundRadius;
-        BodyMinY[index] = Math.Min(body.StartY, endY) - boundRadius;
-        BodyMinZ[index] = Math.Min(body.StartZ, endZ) - boundRadius;
-        BodyMaxX[index] = Math.Max(body.StartX, endX) + boundRadius;
-        BodyMaxY[index] = Math.Max(body.StartY, endY) + boundRadius;
-        BodyMaxZ[index] = Math.Max(body.StartZ, endZ) + boundRadius;
+        var start = new Double3(body.StartX, body.StartY, body.StartZ);
+        BodyBounds[index] = Bounds.OfPath(start, start + body.Path, boundRadius);
     }
 
     /// <summary>Records the bounds of target entry <paramref name="index"/>: its sphere where it stands.</summary>
-    internal void SetTargetBounds(int index, in TargetEntry target)
-    {
-        TargetMinX[index] = target.X - target.Radius;
-        TargetMinY[index] = target.Y - target.Radius;
-        TargetMinZ[index] = target.Z - target.Radius;
-        TargetMaxX[index] = target.X + target.Radius;
-        TargetMaxY[index] = target.Y + target.Radius;
-        TargetMaxZ[index] = target.Z + target.Radius;
-    }
+    internal void SetTargetBounds(int index, in TargetEntry target) => TargetBounds[index] = Bounds.OfSphere(new Double3(target.X, target.Y, target.Z), target.Radius);
 
     /// <summary>The pair search of one range of body entries: one job range.</summary>
     private readonly struct PairJob(PhysicsSpace space) : IRangeJob
@@ -462,7 +445,7 @@ public sealed class PhysicsSpace
         {
             if (!Bodies[index].IsRigid) continue;
             var visitor = new PairVisitor(this, index);
-            BodyTree.QueryBox(BodyMinX[index], BodyMinY[index], BodyMinZ[index], BodyMaxX[index], BodyMaxY[index], BodyMaxZ[index], ref visitor);
+            BodyTree.QueryBox(BodyBounds[index], ref visitor);
         }
     }
 
@@ -609,10 +592,8 @@ public sealed class PhysicsSpace
     /// <summary>Grows a body's box in the index to hold its second leg: its bounding sphere where the leg begins and where it ends.</summary>
     private void ExtendBounds(int entry, in BodyEntry body, Vector3 from, float boundRadius)
     {
-        double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
-        double toX = body.StartX + body.Path.X, toY = body.StartY + body.Path.Y, toZ = body.StartZ + body.Path.Z;
-        BodyTree.Extend(entry, Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
-            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius);
+        var start = new Double3(body.StartX, body.StartY, body.StartZ);
+        BodyTree.Extend(entry, Bounds.OfPath(start + from, start + body.Path, boundRadius));
     }
 
     /// <summary>
@@ -643,13 +624,11 @@ public sealed class PhysicsSpace
         if (to == from || body.StopTime <= body.ContactTime) return;
 
         float boundRadius = table.Shapes[body.Shape].BoundRadius;
-        double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
-        double toX = body.StartX + to.X, toY = body.StartY + to.Y, toZ = body.StartZ + to.Z;
+        var origin = new Double3(body.StartX, body.StartY, body.StartZ);
         _light.Clear();
         _heavy.Clear();
         var met = new LegVisitor(this, table, entry, from, to - from);
-        BodyTree.QueryBox(Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
-            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref met);
+        BodyTree.QueryBox(Bounds.OfPath(origin + from, origin + to, boundRadius), ref met);
 
         float start = body.ContactTime, duration = body.StopTime - start, stop = body.StopTime;
         if (met.Found)

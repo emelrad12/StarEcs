@@ -8,20 +8,21 @@ public class BoxTreeTest
     /// <summary>Item counts around the padding and level boundaries of a four-wide tree.</summary>
     private static readonly int[] Counts = [1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 63, 64, 65, 255, 256, 257, 1000, 4097];
 
+    private static readonly Bounds Everything = Cube(0, 0, 0, 1e9);
+
     private readonly BoxTree _tree = new();
+
+    private static Bounds Cube(double x, double y, double z, double half) => new(new Double3(x - half, y - half, z - half), new Double3(x + half, y + half, z + half));
 
     /// <summary>A scene of boxes; <see cref="Build"/> puts it in the tree.</summary>
     private sealed class Scene(int count)
     {
-        public readonly double[] MinX = new double[count], MinY = new double[count], MinZ = new double[count];
-        public readonly double[] MaxX = new double[count], MaxY = new double[count], MaxZ = new double[count];
-        public int Count => MinX.Length;
+        public readonly Bounds[] Boxes = new Bounds[count];
+        public int Count => Boxes.Length;
 
-        public void Set(int item, double x, double y, double z, double half)
-        {
-            (MinX[item], MinY[item], MinZ[item]) = (x - half, y - half, z - half);
-            (MaxX[item], MaxY[item], MaxZ[item]) = (x + half, y + half, z + half);
-        }
+        public void Set(int item, double x, double y, double z, double half) => Boxes[item] = Cube(x, y, z, half);
+
+        public Double3 Centre(int item) => (Boxes[item].Min + Boxes[item].Max) * 0.5;
 
         /// <summary>
         /// Boxes with centres spread over <paramref name="spread"/> around <paramref name="centre"/> and sizes from <paramref name="smallest"/> to
@@ -41,18 +42,19 @@ public class BoxTreeTest
         }
     }
 
-    private void Build(Scene scene) => _tree.Build(scene.Count, scene.MinX, scene.MinY, scene.MinZ, scene.MaxX, scene.MaxY, scene.MaxZ);
+    private void Build(Scene scene) => _tree.Build(scene.Boxes);
 
-    private int[] QueryBox(double minX, double minY, double minZ, double maxX, double maxY, double maxZ)
+    private int[] QueryBox(Bounds query)
     {
         var visitor = new CollectBoxes([]);
-        _tree.QueryBox(minX, minY, minZ, maxX, maxY, maxZ, ref visitor);
+        _tree.QueryBox(query, ref visitor);
         return [.. visitor.Items.Order()];
     }
 
-    private static int[] BruteBox(Scene scene, double minX, double minY, double minZ, double maxX, double maxY, double maxZ) =>
-        [.. Enumerable.Range(0, scene.Count).Where(item => scene.MinX[item] <= maxX && scene.MaxX[item] >= minX && scene.MinY[item] <= maxY && scene.MaxY[item] >= minY
-            && scene.MinZ[item] <= maxZ && scene.MaxZ[item] >= minZ)];
+    private static int[] BruteBox(Scene scene, Bounds query) => [.. Enumerable.Range(0, scene.Count).Where(item => Overlap(scene.Boxes[item], query))];
+
+    private static bool Overlap(Bounds a, Bounds b) =>
+        a.Min.X <= b.Max.X && a.Max.X >= b.Min.X && a.Min.Y <= b.Max.Y && a.Max.Y >= b.Min.Y && a.Min.Z <= b.Max.Z && a.Max.Z >= b.Min.Z;
 
     private int[] QueryRay(double ox, double oy, double oz, double dx, double dy, double dz, double radius, double latest = 1)
     {
@@ -65,8 +67,9 @@ public class BoxTreeTest
     private static bool Reaches(Scene scene, int item, double ox, double oy, double oz, double dx, double dy, double dz, double radius, double latest)
     {
         double enter = 0, leave = latest;
-        return Slab(scene.MinX[item] - radius, scene.MaxX[item] + radius, ox, dx, ref enter, ref leave) && Slab(scene.MinY[item] - radius, scene.MaxY[item] + radius, oy, dy, ref enter, ref leave)
-            && Slab(scene.MinZ[item] - radius, scene.MaxZ[item] + radius, oz, dz, ref enter, ref leave);
+        (Double3 min, Double3 max) = scene.Boxes[item];
+        return Slab(min.X - radius, max.X + radius, ox, dx, ref enter, ref leave) && Slab(min.Y - radius, max.Y + radius, oy, dy, ref enter, ref leave)
+            && Slab(min.Z - radius, max.Z + radius, oz, dz, ref enter, ref leave);
     }
 
     private static bool Slab(double min, double max, double origin, double direction, ref double enter, ref double leave)
@@ -105,9 +108,9 @@ public class BoxTreeTest
         [TestMethod]
         public void QueryBox_EmptyTree_VisitsNothing()
         {
-            _tree.Build(0, [], [], [], [], [], []);
+            _tree.Build([]);
 
-            Assert.IsEmpty(QueryBox(-1e9, -1e9, -1e9, 1e9, 1e9, 1e9));
+            Assert.IsEmpty(QueryBox(Everything));
         }
 
         [TestMethod]
@@ -121,8 +124,7 @@ public class BoxTreeTest
                 for (int query = 0; query < 50; query++)
                 {
                     double x = (random.NextDouble() - 0.5) * 120, y = (random.NextDouble() - 0.5) * 120, z = (random.NextDouble() - 0.5) * 120, half = random.NextDouble() * 20;
-                    Assert.AreSequenceEqual(BruteBox(scene, x - half, y - half, z - half, x + half, y + half, z + half), QueryBox(x - half, y - half, z - half, x + half, y + half, z + half),
-                        $"{count} items, query {query}");
+                    Assert.AreSequenceEqual(BruteBox(scene, Cube(x, y, z, half)), QueryBox(Cube(x, y, z, half)), $"{count} items, query {query}");
                 }
             }
         }
@@ -134,7 +136,7 @@ public class BoxTreeTest
             {
                 Build(Scene.Random(count, count, 100));
 
-                Assert.AreSequenceEqual(Enumerable.Range(0, count).ToArray(), QueryBox(-1e9, -1e9, -1e9, 1e9, 1e9, 1e9), $"{count} items");
+                Assert.AreSequenceEqual(Enumerable.Range(0, count).ToArray(), QueryBox(Everything), $"{count} items");
             }
         }
 
@@ -146,11 +148,9 @@ public class BoxTreeTest
             var random = new Random(8);
             for (int query = 0; query < 200; query++)
             {
-                int around = random.Next(scene.Count);
-                double x = (scene.MinX[around] + scene.MaxX[around]) / 2, y = (scene.MinY[around] + scene.MaxY[around]) / 2, z = (scene.MinZ[around] + scene.MaxZ[around]) / 2;
+                (double x, double y, double z) = scene.Centre(random.Next(scene.Count));
                 double half = Math.Pow(10, random.NextDouble() * 6 - 1);
-                Assert.AreSequenceEqual(BruteBox(scene, x - half, y - half, z - half, x + half, y + half, z + half), QueryBox(x - half, y - half, z - half, x + half, y + half, z + half),
-                    $"query {query}");
+                Assert.AreSequenceEqual(BruteBox(scene, Cube(x, y, z, half)), QueryBox(Cube(x, y, z, half)), $"query {query}");
             }
         }
 
@@ -161,8 +161,8 @@ public class BoxTreeTest
             for (int item = 0; item < scene.Count; item++) scene.Set(item, 5, 5, 5, 1);
             Build(scene);
 
-            Assert.HasCount(300, QueryBox(5, 5, 5, 5, 5, 5));
-            Assert.IsEmpty(QueryBox(7, 7, 7, 8, 8, 8));
+            Assert.HasCount(300, QueryBox(Cube(5, 5, 5, 0)));
+            Assert.IsEmpty(QueryBox(Cube(7.5, 7.5, 7.5, 0.5)));
         }
 
         [TestMethod]
@@ -172,7 +172,7 @@ public class BoxTreeTest
             scene.Set(0, 0, 0, 0, 1);
             Build(scene);
 
-            Assert.HasCount(1, QueryBox(1, -5, -5, 2, 5, 5));
+            Assert.HasCount(1, QueryBox(new Bounds(new Double3(1, -5, -5), new Double3(2, 5, 5))));
         }
 
         [TestMethod]
@@ -182,7 +182,7 @@ public class BoxTreeTest
             Scene small = Scene.Random(5, 2, 100);
             Build(small);
 
-            Assert.AreSequenceEqual(Enumerable.Range(0, 5).ToArray(), QueryBox(-1e9, -1e9, -1e9, 1e9, 1e9, 1e9));
+            Assert.AreSequenceEqual(Enumerable.Range(0, 5).ToArray(), QueryBox(Everything));
         }
 
         [TestMethod]
@@ -194,10 +194,10 @@ public class BoxTreeTest
                 Build(scene);
                 int item = count / 2;
 
-                _tree.Extend(item, 500, 500, 500, 501, 501, 501);
+                _tree.Extend(item, Cube(500.5, 500.5, 500.5, 0.5));
 
-                Assert.AreSequenceEqual(new[] { item }, QueryBox(499, 499, 499, 502, 502, 502), $"{count} items");
-                Assert.Contains(item, QueryBox(scene.MinX[item], scene.MinY[item], scene.MinZ[item], scene.MaxX[item], scene.MaxY[item], scene.MaxZ[item]));
+                Assert.AreSequenceEqual(new[] { item }, QueryBox(Cube(500.5, 500.5, 500.5, 1.5)), $"{count} items");
+                Assert.Contains(item, QueryBox(scene.Boxes[item]));
             }
         }
     }
@@ -305,8 +305,7 @@ public class BoxTreeTest
             var random = new Random(10);
             for (int query = 0; query < 100; query++)
             {
-                int target = random.Next(scene.Count);
-                double tx = (scene.MinX[target] + scene.MaxX[target]) / 2, ty = (scene.MinY[target] + scene.MaxY[target]) / 2, tz = (scene.MinZ[target] + scene.MaxZ[target]) / 2;
+                (double tx, double ty, double tz) = scene.Centre(random.Next(scene.Count));
                 double ox = tx - 50_000, oy = ty + (random.NextDouble() - 0.5) * 100, oz = tz + (random.NextDouble() - 0.5) * 100;
                 Assert.AreSequenceEqual(BruteRay(scene, ox, oy, oz, 100_000, 0, 0, 0.1), QueryRay(ox, oy, oz, 100_000, 0, 0, 0.1), $"ray {query}");
             }
@@ -349,8 +348,10 @@ public class BoxTreeTest
             public readonly double Entry(int item)
             {
                 double enter = 0, leave = 1;
-                return Slab(scene.MinX[item], scene.MaxX[item], ox, dx, ref enter, ref leave) && Slab(scene.MinY[item], scene.MaxY[item], oy, dy, ref enter, ref leave)
-                    && Slab(scene.MinZ[item], scene.MaxZ[item], oz, dz, ref enter, ref leave) ? enter : double.PositiveInfinity;
+                (Double3 min, Double3 max) = scene.Boxes[item];
+                return Slab(min.X, max.X, ox, dx, ref enter, ref leave) && Slab(min.Y, max.Y, oy, dy, ref enter, ref leave) && Slab(min.Z, max.Z, oz, dz, ref enter, ref leave)
+                    ? enter
+                    : double.PositiveInfinity;
             }
 
             public double Visit(int item, double latest)
