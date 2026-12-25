@@ -654,10 +654,19 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         entry.Linear = body.Linear;
 
         // The angular velocity goes with the momentum the body has where its turn ends, or a body that is not round would gain or lose some by turning.
-        Vector3 momentum = Vector3.Transform(Vector3.Transform(body.Angular, Quaternion.Conjugate(entry.EndRotation)) / entry.InverseInertia, entry.EndRotation);
+        Vector3 spin = Vector3.Transform(body.Angular, Quaternion.Conjugate(entry.EndRotation));
+        Vector3 momentum = Vector3.Transform(spin / entry.InverseInertia, entry.EndRotation);
         entry.EndRotation = body.TurnedFrom(entry.StartRotation);
         entry.Angular = Vector3.Transform(momentum, Quaternion.Conjugate(entry.EndRotation)) * entry.InverseInertia;
+
+        // The solver turns a body at a steady spin, but a long one that tumbles far in a tick would change its spin on the way. It so ends turned otherwise than
+        // its momentum would have it, and the same momentum may mean many times the energy there. Turning adds none, so the spin is held to what it had.
+        float had = SpinEnergy(spin, entry.InverseInertia), has = SpinEnergy(entry.Angular, entry.InverseInertia);
+        if (has > had) entry.Angular *= MathF.Sqrt(had / has);
     }
+
+    /// <summary>Twice the energy of a spin in the body's own frame.</summary>
+    private static float SpinEnergy(Vector3 angular, Vector3 inverseInertia) => Vector3.Dot(angular * angular, Vector3.One / inverseInertia);
 
     /// <summary>
     /// The contact of a pair, which stands where the bodies pressed hardest or, if they did not press, where they overlapped most. False when they did neither.
