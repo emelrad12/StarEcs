@@ -285,11 +285,12 @@ public partial class PhysicsSpaceTest
         {
             _mass = mass;
             const float middle = Inside + Wall, whole = Inside + 2 * Wall;
+            Vector3 acrossX = new(Wall, whole, whole), acrossY = new(whole, Wall, whole);
             int hull = _space.Shapes.Register(new ShapeDefinition(new[]
             {
                 Primitive.Box(new Vector3(0, 0, -middle), Quaternion.Identity, new Vector3(whole, whole, Wall)),
-                Primitive.Box(new Vector3(-middle, 0, 0), Quaternion.Identity, new Vector3(Wall, whole, whole)), Primitive.Box(new Vector3(middle, 0, 0), Quaternion.Identity, new Vector3(Wall, whole, whole)),
-                Primitive.Box(new Vector3(0, -middle, 0), Quaternion.Identity, new Vector3(whole, Wall, whole)), Primitive.Box(new Vector3(0, middle, 0), Quaternion.Identity, new Vector3(whole, Wall, whole)),
+                Primitive.Box(new Vector3(-middle, 0, 0), Quaternion.Identity, acrossX), Primitive.Box(new Vector3(middle, 0, 0), Quaternion.Identity, acrossX),
+                Primitive.Box(new Vector3(0, -middle, 0), Quaternion.Identity, acrossY), Primitive.Box(new Vector3(0, middle, 0), Quaternion.Identity, acrossY),
             }, 0.2f, 0.4f));
             int cube = _space.Shapes.Box(new Vector3(Half), restitution: 0.2f, friction: 0.4f);
             Hull = TestBodies.Ship<TWorld>(hull, velocity: velocity, mass: mass, inertia: 30 * mass);
