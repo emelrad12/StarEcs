@@ -1,0 +1,134 @@
+# Physics
+
+`StarEcs.Physics` is a collision and motion library for space games built on StarEcs. Bodies are ordinary entities: an archetype opts in with one component
+group, and the library's queries step every archetype that has it. It is designed for a million bodies or more in a world, most of them particles.
+
+## Body kinds
+
+An archetype includes exactly one of three groups. Including two fails `Ecs.Initialize`.
+
+| Group | What it is | Its components |
+|---|---|---|
+| `RigidBody` | A ship or a crate: forces and torques move and turn it | position, rotation, linear and angular velocity, mass, inertia, drag, wrench |
+| `ImmovableBody` | An asteroid or a station: it collides as an infinite mass and is never written | position, rotation, and the `Collider` group |
+| `Particle` | A projectile: a point with a sphere around it, moved along its velocity | position, linear velocity, mass, particle (radius, restitution, friction) |
+
+A body collides when its archetype also includes a collider group:
+
+| Group | For | Its components |
+|---|---|---|
+| `Collider` | A `RigidBody`. An `ImmovableBody` already has it | shape, collision filter |
+| `ParticleCollider` | A `Particle`, which collides as its own sphere | collision filter, and the `Interceptor` tag |
+
+```csharp
+[WithGroup(typeof(RigidBody), typeof(Collider))] public partial struct Ship : IArchetype;
+[WithGroup(typeof(ImmovableBody))] public partial struct Asteroid : IArchetype;
+[WithGroup(typeof(Particle), typeof(ParticleCollider))] public partial struct Shell : IArchetype;
+[WithGroup(typeof(RigidBody))] public partial struct Wreck : IArchetype;  // moves, and passes through everything
+```
+
+A body without a collider passes through everything, and no ray cast or range query finds it. The step moves it and does nothing else with it: finding
+contacts is most of a tick's cost, and the queries that do it visit only archetypes with a collider. So leave the group out of whatever never collides. The
+first step call throws if an archetype with a position has only a part of a collider, such as a shape and no filter. An archetype without a position is no
+body, so it may keep either one for a use of its own.
+
+A particle with the `Interceptor` tag is an interceptor, such as a point-defence round: it moves before the other particles and can hit them.
+
+Positions are doubles, so a body can be a billion kilometres from the origin. Masses are doubles too, and everything else is a float. The units are metres, kilograms, seconds and
+radians. Velocities are in world space, and angular velocity, inertia, drag and torque are in the body's frame.
+
+A rigid body tumbles by Euler's equations. However fast a hit makes it spin, the step stays finite: angular drag only slows a spin and never reverses it, and
+a body without drag or torque keeps its angular momentum.
+
+## Shapes
+
+A shape is a set of spheres, capsules and boxes placed in the body's frame, registered once with the space's registry. A body names its shape by id in
+`ShapeComponent`. Restitution and friction belong to the shape. When two bodies touch, the larger restitution counts, and the friction is the square root of the product of both. Registration checks the definition and lists every problem in one exception.
+
+```csharp
+var space = new PhysicsSpace();
+int hull = space.Shapes.Register(new ShapeDefinition(
+    new[] { Primitive.Capsule(new Vector3(0, 0, -40), new Vector3(0, 0, 40), 12), Primitive.Box(new Vector3(0, 15, 0), Quaternion.Identity, new Vector3(10, 4, 20)) },
+    Restitution: 0.2f, Friction: 0.5f));
+```
+
+## A tick
+
+A tick is three calls in this order. A call out of order throws, and so does one for another world type than the first: a space serves one world. Each call runs its work on the StarEcs workers and returns when it is done.
+
+```csharp
+space.StepBodies<MainWorld>(1 / 20.0);  // move rigid bodies, find and resolve their contacts
+// Read space.Contacts here: collision damage, effects.
+
+space.StepInterceptors<MainWorld>();     // interceptors hit the particles where they stand
+for (int buffer = 0; buffer < space.Contacts.BufferCount; buffer++)
+{
+    foreach (Contact hit in space.Contacts.GetBuffer(buffer))
+    {
+        if (hit.A.IsAlive) Ecs.Destroy(hit.A);  // the interceptor
+        if (hit.B.IsAlive) Ecs.Destroy(hit.B);  // what it hit, which then takes no part in the particle phase
+    }
+}
+
+space.StepParticles<MainWorld>();        // the other particles hit the bodies
+// Read space.Contacts again: projectile hits.
+```
+
+`Contacts` holds the latest call's contacts, in one or more buffers: walk `GetBuffer(0)` to `GetBuffer(BufferCount - 1)`. A contact names both entities, and
+gives the world point, the normal, the time within the tick, the overlap depth, the closing speed and the impulse. The step has already applied the response.
+Game code reads contacts to apply damage or play effects. A buffer is valid until the next step call.
+
+A tick may be 20 to 200 ms; `StepBodies` throws for any other length.
+
+## Filters
+
+`CollisionFilterComponent` holds the layers a body is on, the layers it collides with, and an optional group. Two bodies collide when each one's mask
+covers the other's layers and they do not share a nonzero group. A ship and its own shells share a group so they never hit each other.
+
+An entity never changes archetype, so to switch off the collisions of one that has a collider, set its `Layers` to zero: it then collides with nothing and no
+query finds it. It still costs as much as a body that collides.
+
+## Ray casts and range queries
+
+`RayCast` finds the closest rigid or immovable body along a ray, optionally with a radius. `QueryRange` finds every body whose shape comes within a
+radius of a point, and writes the hits into a buffer you supply. It returns how many it found, which can be more than fit in the buffer. Both see bodies where the latest `StepBodies` left them: their answers hold from the end
+of one `StepBodies` until the next starts. A body the game moves in between is seen where the step left it. Both may be called from any number of threads,
+allocate nothing, and must not run while a step call is running. A ray's precision does not depend on its length, which may be up to `PhysicsSpace.MaxRayLength`, 10¹² metres.
+
+`QueryParticleRange` does the same for particles, but only between `StepInterceptors` and `StepParticles`. It sees only the particles that some
+interceptor's mask covered this tick, and with no interceptors it finds nothing.
+
+## Determinism
+
+With the scheduler single-threaded (`Ecs.Initialize(settings, SchedulerThreadingMode.SingleThreaded)`), two runs from the same state give the same
+results bit for bit, contact lists included. Multi-threaded, contacts are found in an order that depends on timing, so results may differ slightly between
+runs while each is valid.
+
+## Limits
+
+- **Spin is ignored in sweeps.** A body sweeps along its path turned as it was when the tick began; its new rotation takes effect next tick.
+- **A contact ends a body's first path.** After its first contact a body goes on with its new velocity for the rest of the tick. If that second leg meets
+  another body, both stop there with no contact and keep their velocities; the next tick reports the contact. A body at least ten times as heavy as the
+  other does not stop: it goes on and takes the lighter one along, so a ship can move with loose things inside it. A third body can still run into one that
+  stopped or was taken along, by at most one tick's travel, and is pushed out the next tick.
+- **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with
+  little restitution stops at the contact for the rest of the tick. It never sinks in.
+- **One contact point per pair a tick**, at the middle of the touching patch.
+- **No joints, no sleeping, no continuous rotation.** Every body is stepped every tick.
+- **Touching tolerance.** Surfaces count as touching within 1 cm, or 0.1% of the smaller shape for large ones.
+
+## Code map
+
+- `StarEcs.Physics/PhysicsSpace.cs`: `PhysicsSpace`: the three step calls, ray casts and range queries.
+- `StarEcs.Physics/Components.cs`: the components, the `Interceptor` tag and the body and collider groups.
+- `StarEcs.Physics/Contacts.cs`: `Contact`, `ContactList`, `Ray`, `RayHit`, `RangeQuery`, `RangeHit`.
+- `StarEcs.Physics/Shapes.cs`: `Primitive`, `ShapeRegistry` and the tables of registered shapes.
+- `StarEcs.Physics/StepQueries.cs`: the StarEcs queries the step runs over the bodies.
+- `StarEcs.Physics/RigidMotion.cs`: `RigidMotion`, `Wrench`, `BodyProperties`, `MotionState`: how forces and torques move and turn a body.
+- `StarEcs.Physics/BoxTree.cs`: the tree of bounding boxes that finds which bodies are near each other.
+- `StarEcs.Physics/Primitives.cs`, `ShapeMath.cs`, `Reach.cs`: swept tests, distances and the impulse response.
+- `StarEcs.Physics/BodyValidation.cs`, `Validation.cs`: the checks of archetypes and component values.
+
+## Testing
+
+`StarEcs.Physics.Tests` covers shape and contact math, motion, ray casts and range queries, and runs whole scenes for repeatability, invariants and allocation. `PhysicsBenchmarks` measures six scenes; see [benchmarks.md](benchmarks.md).
