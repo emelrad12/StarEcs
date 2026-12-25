@@ -484,20 +484,22 @@ file static class SteadyScene
     /// Warms StarEcs.Scheduling, not the physics. On a multi-threaded scheduler every scheduled job rents a slot from a pool of 4,096 for its job type, and a
     /// record from one more such pool. A pool hands its free slots out first in, first out, and creates each block of 256 the first time it reaches one, so
     /// until all 4,096 have been rented once, every 256 rents of a job type allocate a block. The physics job types are generic over the world, so only
-    /// ticks in this world type rent from their pools; a world with one body of each kind runs every job the dense scene runs, at a fraction of the cost.
+    /// ticks in this world type rent from their pools; a world with one body of each kind, and one that leans on another so there is a pile to solve, runs
+    /// every job the dense scene runs, at a fraction of the cost.
     /// Every tick rents each of those job types at least once, so a round of 256 ticks that allocates nothing means every pool the tick uses has all its
-    /// blocks. At most 4,096 / 256 rounds can allocate.
+    /// blocks. At most 4,096 / 256 rounds can allocate a block; as many again leave room for what each worker allocates once in its life.
     /// </summary>
     private static void WarmSchedulerSlotPools<TWorld>(bool countThisThreadOnly) where TWorld : struct, IWorld
     {
         const uint bodies = DenseScene<TWorld>.BodyLayer, targets = DenseScene<TWorld>.TargetLayer, interceptors = DenseScene<TWorld>.InterceptorLayer;
         const uint particles = DenseScene<TWorld>.ParticleLayer;
-        const int maxRounds = SchedulerSlotsPerPool / SchedulerSlotBlock + 2;
+        const int maxRounds = 2 * SchedulerSlotsPerPool / SchedulerSlotBlock;
         using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
         var space = new PhysicsSpace();
         int shape = space.Shapes.Sphere(1);
         TestBodies.Ship<TWorld>(shape, new Vector3D(0, 0, 0), layers: bodies, mask: bodies | particles);
         TestBodies.Rock<TWorld>(shape, new Vector3D(100, 0, 0), bodies, bodies | particles);
+        Entity<TWorld> leaning = TestBodies.Ship<TWorld>(shape, new Vector3D(98, 0, 0), layers: bodies, mask: bodies | particles);
         TestBodies.Bullet<TWorld>(new Vector3D(0, 200, 0), radius: 0.3f, layers: targets, mask: interceptors);
         TestBodies.Bullet<TWorld>(new Vector3D(0, -200, 0), radius: 0.1f, layers: interceptors, mask: targets, interceptor: true);
         TestBodies.Bullet<TWorld>(new Vector3D(-300, 0, 0), radius: 0.05f, layers: particles, mask: bodies);
@@ -507,7 +509,9 @@ file static class SteadyScene
             long before = Allocated(countThisThreadOnly);
             for (int tick = 0; tick < SchedulerSlotBlock; tick++)
             {
+                leaning.Set(new WrenchComponent { ForceX = 1 });
                 space.StepBodies<TWorld>(PhysicsSpaceTest.SceneSeconds);
+                if (space.Contacts.Count == 0) Assert.Fail("The body that leans on the rock left it, so there was no pile to solve.");
                 space.StepInterceptors<TWorld>();
                 space.StepParticles<TWorld>();
             }

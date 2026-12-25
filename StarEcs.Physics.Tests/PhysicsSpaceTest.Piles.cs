@@ -201,7 +201,7 @@ public partial class PhysicsSpaceTest
             {
                 using WorldLifetime<CloudWorld> world = Ecs.CreateWorld<CloudWorld>();
                 var space = new PhysicsSpace();
-                int ball = space.Shapes.Sphere(1, restitution), box = space.Shapes.Box(new Vector3(0.8f), restitution);
+                int ball = space.Shapes.Sphere(1, restitution, friction: 0.5f), box = space.Shapes.Box(new Vector3(0.8f), restitution, friction: 0.5f);
                 var random = new Random(3);
                 var bodies = new List<Entity<CloudWorld>>();
                 for (int index = 0; index < 150; index++)

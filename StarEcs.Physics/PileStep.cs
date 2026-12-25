@@ -456,6 +456,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             turning += point.Press.Impulse * point.FromMiddle;
         }
 
+        patch.HasPushed |= pressed > 0;
         float slideU = patch.SlideU.Impulse - patch.SlideU.Speed(a, b) * patch.SlideU.Mass, slideV = patch.SlideV.Impulse - patch.SlideV.Speed(a, b) * patch.SlideV.Mass;
         float slide = MathF.Sqrt(slideU * slideU + slideV * slideV), limit = patch.Friction * pressed;
         if (slide > limit) (slideU, slideV) = (slideU * limit / slide, slideV * limit / slide);
@@ -476,7 +477,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
                 {
                     if (point.Press.Impulse == 0) continue;
                     point.Total += point.Press.Impulse;
-                    point.Struck = patch.HasPushed = true;
+                    point.Struck = true;
                 }
             }
         }
