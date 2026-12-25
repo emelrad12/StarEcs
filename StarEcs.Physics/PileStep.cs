@@ -24,9 +24,33 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
 
     /// <summary>
     /// The share of an overlap, per second, that a contact may turn into speed, for the part beyond the touching tolerance. The rest of a spring's push only
-    /// ever stops bodies, so a pile does not fly apart when what presses it together ends.
+    /// ever stops bodies, so a pile does not fly apart when what presses it together ends. That speed is never more than <see cref="MaxDrift"/>.
     /// </summary>
     private const float Recovery = 2;
+
+    /// <summary>
+    /// How many times deeper than the touching tolerance an overlap must be to count as one that bodies are stuck in, and for how many seconds it must not get
+    /// less. One that a hard push holds up for some ticks, while a hull speeds up or turns, does not count.
+    /// </summary>
+    private const float Deep = 10, StuckTime = 3;
+
+    /// <summary>
+    /// How fast bodies that got inside each other may be moved apart, in m/s. It only shifts them and is no speed of theirs. Slowly enough, the walls of a hull
+    /// take along what lies in it, and nothing jumps.
+    /// </summary>
+    private const float MaxDrift = 10;
+
+    /// <summary>
+    /// How many pairs of pieces the pile may look at in a tick to find ways out of overlaps, before the last search begins. That is a few milliseconds. The
+    /// bodies that are left hold each other where they are until a later tick, so a crowd of big hulls does not hold up the tick.
+    /// </summary>
+    private const int MaxLooked = 200_000;
+
+    /// <summary>The friction of a small body that is stuck in a big one: so great that it never slides.</summary>
+    private const float Stuck = 1e6f;
+
+    /// <summary>How nearly the same direction, as a cosine, a patch must push in to be the one that it was in the last tick, after its bodies were moved apart.</summary>
+    private const float SameNormal = 0.99f;
 
     /// <summary>How often the pile's pairs are gone through to push new overlaps apart, and to settle its velocities.</summary>
     private const int PushPasses = 8, SettlePasses = 4;
@@ -73,6 +97,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         int substeps = (int)MathF.Ceiling(_seconds / MaxSubstep - 1e-3f);
         float substep = _seconds / substeps;
         BeginSubsteps(substeps);
+        if (overlap) RefindInside();
         Settle();
         Recall(drive);
 
@@ -134,6 +159,9 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         };
         return index;
     }
+
+    /// <summary>The body of an index entry that some pair of the pile has named.</summary>
+    private ref PileBody BodyAt(int entry) => ref _bodies[_solver.BodyOf[entry]];
 
     /// <summary>
     /// Finds where the primitives of a pair touch or nearly do. Ones that come together only in the course of the tick are taken as they stand at that moment,
@@ -300,59 +328,244 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         patch.MovedA = a.Moved + a.Linear * (hit.Time * left);
         patch.Parted = parted + until;
         Fill(ref patch, manifold, approach.Offset + until, -Vector3.Dot(until, manifold.Normal), new Speeds(speed, a.Angular, b.Angular));
-        // A gap counts from the beginning of the tick.
-        foreach (ref PatchPoint point in patch.Used) point.Gap -= point.Press.Parted(a, b);
+        // A gap counts from the beginning of the tick. An overlap found here is one that the bodies have not been moved out of yet. It is not for the contact to
+        // part, which would give them a speed: the contact only keeps it from getting deeper.
+        patch.Gap = float.PositiveInfinity;
+        foreach (ref PatchPoint point in patch.Used)
+        {
+            point.Gap = MathF.Max(point.Gap, -MathF.Max(patch.Tolerance, pair.Pressed)) - point.Press.Parted(a, b);
+            patch.Gap = MathF.Min(patch.Gap, point.Gap);
+        }
     }
 
     /// <summary>
-    /// Compares the patches with those of the last tick. It says which overlaps are new, so that they are pushed apart: those that were not there when the last
-    /// tick ended, or not as deep, such as that of a body that was spawned inside another or has turned into it. The overlap that a contact had at the end of the
-    /// last tick is its own to part. It also gives how hard the pile is driven together: the greatest speed at which points that were near before would close
-    /// beyond the gap they have left. A new hit does not count, however fast it is, because it is over within the tick. So one that was near but did not press
-    /// counts for at most twice what drove the pile in the last tick: it may have lost touch for a moment, or it may be about to hit.
+    /// Compares the pile with how the last tick left it. It says which bodies are in each other, so that they are moved apart. It also gives how hard the pile is
+    /// driven together: the greatest speed at which points that were near before would close beyond the gap they have left.
     /// </summary>
     private float Compare(out bool overlap)
     {
         overlap = false;
         float drive = 0;
-        foreach (ref PilePair pair in _pairs)
+        int looked = 0;
+        for (int index = 0; index < _pairs.Length; index++)
         {
-            ReadOnlySpan<PatchMemory> memories = Recall(pair, out bool flipped);
-            foreach (ref Patch patch in PatchesOf(pair))
+            ref PilePair pair = ref _pairs[index];
+            PairMemory memory = Recall(pair, out bool flipped);
+            ReadOnlySpan<PatchMemory> memories = _solver.PatchesOf(memory);
+            drive = MathF.Max(drive, DriveOf(pair, memories, flipped));
+            if (!IsInside(ref pair, memory, memories, flipped, ref looked))
             {
-                int found = Find(memories, patch, flipped);
-                float own = found >= 0 ? MathF.Min(memories[found].Gap, 0) : 0;
-                bool isNew = patch.Gap < own - patch.Tolerance;
-                patch.LeastGap = isNew ? own : MathF.Min(patch.Gap, 0);
-                overlap |= isNew;
-
-                if (found < 0) continue;
-                float most = memories[found].HasPressed ? float.PositiveInfinity : 2 * memories[found].Drive;
-                foreach (ref PatchPoint point in patch.Used) drive = MathF.Max(drive, MathF.Min(point.Closing - MathF.Max(point.Gap, 0) / _seconds, most));
+                if (Overlaps(pair, Deep)) MarkWedged(pair);
+                continue;
             }
+
+            overlap = pair.IsInside = true;
+            Describe(pair, ref ContactOf(index));
+            pair.Distance = MathF.Min(pair.Left, MaxDrift * _seconds);
+            if (!pair.GetsOut) continue;
+            // Where B will stand it also touches other pieces of A, such as the floor beside a wall it was in. They must hold it if a third body pushes it another way.
+            PileBody parted = BodyAt(pair.B);
+            parted.Moved = pair.WayOut * pair.Distance;
+            Refind(pair, BodyAt(pair.A), parted);
         }
 
         return drive;
     }
 
-    /// <summary>Pushes overlapping bodies apart as far as their patches allow no overlap.</summary>
+    /// <summary>Marks the lighter body of a pair as wedged in the other.</summary>
+    private void MarkWedged(in PilePair pair)
+    {
+        ref PileBody a = ref BodyAt(pair.A);
+        ref PileBody b = ref BodyAt(pair.B);
+        if (a.InverseMass > b.InverseMass) a.IsWedged = true;
+        else if (b.InverseMass > a.InverseMass) b.IsWedged = true;
+    }
+
+    /// <summary>
+    /// How hard a pair is driven together. A new hit does not count, however fast it is, because it is over within the tick. So one that was near but did not press
+    /// counts for at most twice what drove the pile in the last tick: it may have lost touch for a moment, or it may be about to hit.
+    /// </summary>
+    private float DriveOf(in PilePair pair, ReadOnlySpan<PatchMemory> memories, bool flipped)
+    {
+        float drive = 0;
+        foreach (ref Patch patch in PatchesOf(pair))
+        {
+            int found = Find(memories, patch, flipped);
+            if (found < 0) continue;
+            float most = memories[found].HasPressed ? float.PositiveInfinity : 2 * memories[found].Drive;
+            foreach (ref PatchPoint point in patch.Used) drive = MathF.Max(drive, MathF.Min(point.Closing - MathF.Max(point.Gap, 0) / _seconds, most));
+        }
+
+        return drive;
+    }
+
+    /// <summary>
+    /// Whether the bodies of a pair are in each other and have to be moved apart, and by which way. They are if that is what the last tick did and they still
+    /// overlap, if they got into an overlap since then, or if they are stuck. The slight overlap of a contact that presses is its own to part.
+    /// </summary>
+    private bool IsInside(ref PilePair pair, in PairMemory memory, ReadOnlySpan<PatchMemory> memories, bool flipped, ref int looked)
+    {
+        bool isStuck = IsStuck(ref pair, memory);
+        if (memory.WayOut != Vector3.Zero && Overlaps(pair, 1))
+        {
+            ref readonly BodyEntry a = ref _solver.Space.Bodies[pair.A];
+            ref readonly BodyEntry b = ref _solver.Space.Bodies[pair.B];
+            pair.WayOut = Vector3.Transform(flipped ? -memory.WayOut : memory.WayOut, a.Entity == memory.Frame ? a.StartRotation : b.StartRotation);
+            pair.Left = memory.End - Vector3.Dot(Between(a, b), pair.WayOut);
+            if (pair.Left > 0) return true;
+        }
+
+        (pair.WayOut, pair.Left) = (Vector3.Zero, 0);
+        if (!isStuck && !IsOverlapNew(pair, memories, flipped)) return false;
+        if (looked > MaxLooked) return true;
+        if (!FindWayOut(ref pair, isStuck, ref looked)) return false;
+        pair.Pressed = MathF.Min(PressedOverlap(pair, memories, flipped), 0.5f * pair.Left);
+        pair.Left -= pair.Pressed;
+        return true;
+    }
+
+    /// <summary>How deep the bodies of a pair lay in each other at the end of the last tick, as far as that comes from pressing.</summary>
+    private float PressedOverlap(in PilePair pair, ReadOnlySpan<PatchMemory> memories, bool flipped)
+    {
+        float least = float.PositiveInfinity;
+        foreach (ref Patch patch in PatchesOf(pair))
+        {
+            if (patch.Gap >= -patch.Tolerance) continue;
+            int found = Find(memories, patch, flipped);
+            float pressed = found >= 0 && memories[found].HasPressed ? MathF.Max(-memories[found].Gap, 0) : 0;
+            // Deeper than this, it is no longer pressing that keeps them in each other.
+            least = MathF.Min(least, pressed <= Deep * patch.Tolerance ? pressed : 0);
+        }
+
+        return float.IsFinite(least) ? least : 0;
+    }
+
+    /// <summary>Whether any pieces of a pair overlap by more than some times what pieces that only touch may.</summary>
+    private bool Overlaps(in PilePair pair, float times)
+    {
+        foreach (ref Patch patch in PatchesOf(pair))
+            if (patch.Gap < -times * patch.Tolerance)
+                return true;
+        return false;
+    }
+
+    /// <summary>Whether the bodies of a pair got into an overlap since the last tick ended.</summary>
+    private bool IsOverlapNew(in PilePair pair, ReadOnlySpan<PatchMemory> memories, bool flipped)
+    {
+        foreach (ref Patch patch in PatchesOf(pair))
+        {
+            int found = Find(memories, patch, flipped);
+            if (patch.Gap < (found >= 0 ? MathF.Min(memories[found].Gap, 0) : 0) - patch.Tolerance) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the bodies of a pair are stuck in each other: far deeper than what pressing leaves, for a while, and without getting less so, because their
+    /// contacts push against each other.
+    /// </summary>
+    private bool IsStuck(ref PilePair pair, in PairMemory memory)
+    {
+        (float overlap, float tolerance) = (0, 0);
+        foreach (ref Patch patch in PatchesOf(pair))
+            if (-patch.Gap > overlap)
+                (overlap, tolerance) = (-patch.Gap, patch.Tolerance);
+
+        if (overlap <= Deep * tolerance) return false;
+        bool isLess = memory.LeastOverlap == 0 || overlap < 0.99f * memory.LeastOverlap;
+        (pair.Memory.LeastOverlap, pair.Memory.StuckFor) = isLess ? (overlap, 0) : (memory.LeastOverlap, memory.StuckFor + _seconds);
+        return pair.Memory.StuckFor > StuckTime;
+    }
+
+    /// <summary>
+    /// Finds the one way by which the bodies of a pair get out of each other. The patches cannot tell it: each knows only the way out of its own two pieces, and
+    /// where a body lies across two pieces of a hull, those ways may point against each other. False if they only touch, or if one is squeezed in a room of the
+    /// other and should not leave it: then their patches part them, which also turns it. Bodies that are stuck take any way.
+    /// </summary>
+    private bool FindWayOut(ref PilePair pair, bool isStuck, ref int looked)
+    {
+        PhysicsSpace space = _solver.Space;
+        ref readonly BodyEntry a = ref space.Bodies[pair.A];
+        ref readonly BodyEntry b = ref space.Bodies[pair.B];
+        var search = new WayOut(space.Table, space.Table.Shapes[a.Shape], a.StartRotation, space.Table.Shapes[b.Shape], b.StartRotation, Between(a, b));
+        Vector3 way = search.Find(out int lookedNow);
+        looked += lookedNow;
+        if (way == Vector3.Zero) return false;
+        // Only a much heavier hull has rooms for the other body to turn in.
+        bool mayTurn = !isStuck && (PhysicsSpace.IsMuchLighter(a, b) || PhysicsSpace.IsMuchLighter(b, a));
+        if (mayTurn && search.LeadsThrough(way)) return false;
+        pair.Left = way.Length();
+        pair.WayOut = way / pair.Left;
+        return true;
+    }
+
+    /// <summary>
+    /// Moves bodies that are in each other apart, each pair along its one way, and those that this would push others into along with them. The slight overlap of a
+    /// contact that presses is its own to part.
+    /// </summary>
     private void PushApart()
     {
         for (int pass = 0; pass < PushPasses; pass++)
         {
             foreach (ref PilePair pair in _pairs)
             {
+                ref PileBody a = ref BodyAt(pair.A);
+                ref PileBody b = ref BodyAt(pair.B);
+                if (pair.Distance > 0) PushApart(ref a, ref b, pair.WayOut, pair.Distance, ref pair.Push);
                 foreach (ref Patch patch in PatchesOf(pair))
                 {
-                    ref PileBody a = ref _bodies[patch.BodyA];
-                    ref PileBody b = ref _bodies[patch.BodyB];
-                    float missing = patch.LeastGap - patch.Gap - Vector3.Dot(b.Push - a.Push, patch.Normal);
-                    float push = MathF.Max(patch.Push + missing / (a.InverseMass + b.InverseMass), 0), change = push - patch.Push;
-                    patch.Push = push;
-                    a.Push -= patch.Normal * (change * a.InverseMass);
-                    b.Push += patch.Normal * (change * b.InverseMass);
+                    // What B still has to go through on its way out must not stop it.
+                    float along = Vector3.Dot(patch.Normal, pair.WayOut);
+                    if (patch.Count == 0 || (!pair.GetsOut && along < 0)) continue;
+                    // Where B gets out it may overlap as much as its way out leaves it.
+                    PushApart(ref a, ref b, patch.Normal, pair.GetsOut ? MathF.Min(-patch.Gap, along * pair.Distance) : -MathF.Max(patch.Gap, 0), ref patch.Push);
                 }
             }
+        }
+
+        // A body that several others push goes no faster for it. What it does not get out of now is left for the next tick.
+        float most = MaxDrift * _seconds;
+        foreach (ref PileBody body in _bodies)
+            if (body.Push.LengthSquared() > most * most)
+                body.Push *= most / body.Push.Length();
+    }
+
+    /// <summary>Pushes B from A until it has gone at least <paramref name="least"/> along a direction. Later passes take back what turned out too much.</summary>
+    private static void PushApart(ref PileBody a, ref PileBody b, Vector3 direction, float least, ref float push)
+    {
+        float missing = least - Vector3.Dot(b.Push - a.Push, direction), before = push;
+        push = MathF.Max(before + missing / (a.InverseMass + b.InverseMass), 0);
+        a.Push -= direction * ((push - before) * a.InverseMass);
+        b.Push += direction * ((push - before) * b.InverseMass);
+    }
+
+    /// <summary>
+    /// Finds the patches again of bodies that are in each other, where the pushes of the whole pile have taken them. A small body that does not get out of a big
+    /// one yet is held like a part of it. Otherwise it would slide and turn in it, mostly deeper, while a hull that was hit is thrown about.
+    /// </summary>
+    private void RefindInside()
+    {
+        BodyEntry[] entries = _solver.Space.Bodies;
+        foreach (ref PilePair pair in _pairs)
+        {
+            if (!pair.IsInside) continue;
+            Refind(pair, BodyAt(pair.A), BodyAt(pair.B));
+            if (!pair.StaysInside || !(PhysicsSpace.IsMuchLighter(entries[pair.A], entries[pair.B]) || PhysicsSpace.IsMuchLighter(entries[pair.B], entries[pair.A]))) continue;
+            foreach (ref Patch patch in PatchesOf(pair)) patch.Friction = Stuck;
+            MarkWedged(pair);
+        }
+    }
+
+    /// <summary>
+    /// Finds all patches of a pair again as its bodies have been pushed. Their old ones pushed where the pieces overlapped, and would go on doing so.
+    /// </summary>
+    private void Refind(in PilePair pair, in PileBody a, in PileBody b)
+    {
+        foreach (ref Patch patch in PatchesOf(pair))
+        {
+            patch.Depth = 0;
+            Refind(ref patch, pair, a, b, 0);
         }
     }
 
@@ -423,7 +636,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         }
     }
 
-    private ReadOnlySpan<PatchMemory> Recall(in PilePair pair, out bool flipped)
+    private PairMemory Recall(in PilePair pair, out bool flipped)
     {
         BodyEntry[] entries = _solver.Space.Bodies;
         return _solver.Recall(entries[pair.A].Entity, entries[pair.B].Entity, out flipped);
@@ -450,13 +663,18 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         BodyEntry[] entries = _solver.Space.Bodies;
         foreach (ref PilePair pair in _pairs)
         {
-            ReadOnlySpan<PatchMemory> memories = Recall(pair, out bool flipped);
-            if (memories.IsEmpty) continue;
+            PairMemory memory = Recall(pair, out bool flipped);
+            // What keeps two bodies from going deeper into each other is not what holds them once they are out.
+            if (memory.WayOut != Vector3.Zero || (pair.IsInside && !pair.GetsOut)) continue;
+            ReadOnlySpan<PatchMemory> memories = _solver.PatchesOf(memory);
             Quaternion frame = entries[flipped ? pair.B : pair.A].StartRotation;
             foreach (ref Patch patch in PatchesOf(pair))
             {
                 int found = Find(memories, patch, flipped);
-                if (found >= 0) Recall(ref patch, memories[found], flipped, frame, memories[found].Drive > drive ? drive / memories[found].Drive : 1);
+                if (found < 0) continue;
+                // A patch of bodies that were just moved may be in another place, where it pushes in another direction.
+                if (pair.IsInside && Vector3.Dot(Vector3.Transform(memories[found].Normal, frame), flipped ? -patch.Normal : patch.Normal) < SameNormal) continue;
+                Recall(ref patch, memories[found], flipped, frame, memories[found].Drive > drive ? drive / memories[found].Drive : 1);
             }
         }
     }
@@ -502,7 +720,10 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         patch.Twist.Impulse = share * memory.Twist;
     }
 
-    /// <summary>Begins a substep with the pushes of the one before.</summary>
+    /// <summary>
+    /// Begins a substep with the pushes of the one before. Those on a body that is wedged are limited: it cannot give way to everything that pushes it, so they
+    /// would grow from substep to substep, until they fling it away.
+    /// </summary>
     private void Resume()
     {
         foreach (ref PilePair pair in _pairs)
@@ -511,6 +732,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             {
                 ref PileBody a = ref _bodies[patch.BodyA];
                 ref PileBody b = ref _bodies[patch.BodyB];
+                if (a.IsWedged || b.IsWedged) Limit(ref patch);
                 foreach (ref PatchPoint point in patch.Used) point.Press.Push(ref a, ref b, point.Press.Impulse);
                 patch.SlideU.Push(ref a, ref b, patch.SlideU.Impulse);
                 patch.SlideV.Push(ref a, ref b, patch.SlideV.Impulse);
@@ -518,6 +740,17 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             }
         }
     }
+
+    /// <summary>Limits each push of a patch to what changes the speed there by <see cref="MaxDrift"/>.</summary>
+    private static void Limit(ref Patch patch)
+    {
+        foreach (ref PatchPoint point in patch.Used) Limit(ref point.Press, MaxDrift);
+        Limit(ref patch.SlideU, MaxDrift);
+        Limit(ref patch.SlideV, MaxDrift);
+        Limit(ref patch.Twist, MaxDrift / patch.Size);
+    }
+
+    private static void Limit(ref ContactRow row, float speed) => row.Impulse = Math.Clamp(row.Impulse, -speed * row.Mass, speed * row.Mass);
 
     private void Press(in Stiffness spring, float substep)
     {
@@ -553,7 +786,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             // Across a gap the bodies may close just fast enough to meet at the end of the substep.
             float allowed = gap > 0 ? gap / substep : gap * stiffness.Rate;
             float wanted = before * (1 - stiffness.Forgotten) - point.Press.Mass * stiffness.Share * (speed + allowed);
-            float most = before + point.Press.Mass * (Recovery * MathF.Max(-gap - patch.Tolerance, 0) - speed);
+            float most = before + point.Press.Mass * (MathF.Min(Recovery * MathF.Max(-gap - patch.Tolerance, 0), MaxDrift) - speed);
             point.Press.PushTo(ref a, ref b, MathF.Max(MathF.Min(wanted, most), 0));
         }
     }
@@ -606,6 +839,8 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         {
             Quaternion toFrame = Quaternion.Conjugate(entries[pair.A].StartRotation);
             Span<Patch> patches = PatchesOf(pair);
+            (pair.Memory.First, pair.Memory.Count) = (pair.FirstPatch, pair.PatchCount);
+            if (pair.IsInside && !pair.GetsOut) RememberWayOut(ref pair);
             for (int index = 0; index < patches.Length; index++)
             {
                 ref Patch patch = ref patches[index];
@@ -614,6 +849,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
                 memory.PrimitiveB = patch.PrimitiveB;
                 memory.Count = patch.Count;
                 memory.Drive = drive;
+                memory.Normal = Vector3.Transform(patch.Normal, toFrame);
                 memory.Gap = float.PositiveInfinity;
                 float last = 0, usual = 0;
                 foreach (ref PatchPoint point in patch.Used) (last, usual) = (last + point.Press.Impulse, usual + point.Total / substeps);
@@ -626,10 +862,23 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
                     memory.Gap = MathF.Min(memory.Gap, point.Gap + point.Press.Parted(_bodies[patch.BodyA], _bodies[patch.BodyB]));
                 }
 
+                // Bodies that are in each other are kept from going deeper as if they only touched, so how deep they are must not count as the contact's own.
+                if (pair.IsInside && memory.Gap <= -MathF.Max(patch.Tolerance, pair.Pressed)) memory.Gap = 0;
                 memory.Slide = Vector3.Transform(patch.SlideU.Direction * patch.SlideU.Impulse + patch.SlideV.Direction * patch.SlideV.Impulse, toFrame) * share;
                 memory.Twist = patch.Twist.Impulse * share;
             }
         }
+    }
+
+    /// <summary>Keeps the way out of bodies that need more ticks for it.</summary>
+    private void RememberWayOut(ref PilePair pair)
+    {
+        ref readonly BodyEntry a = ref _solver.Space.Bodies[pair.A];
+        ref readonly BodyEntry b = ref _solver.Space.Bodies[pair.B];
+        ref readonly BodyEntry heavier = ref a.InverseMass <= b.InverseMass ? ref a : ref b;
+        pair.Memory.Frame = heavier.Entity;
+        pair.Memory.WayOut = Vector3.Transform(pair.WayOut, Quaternion.Conjugate(heavier.StartRotation));
+        pair.Memory.End = pair.Left + Vector3.Dot(Between(a, b), pair.WayOut);
     }
 
     /// <summary>Gives every pair its contact, and the bodies that something pushed their new paths and velocities. The others keep what the motion step gave them.</summary>
@@ -638,7 +887,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         for (int index = 0; index < _pairs.Length; index++)
         {
             ref PilePair pair = ref _pairs[index];
-            pair.HasContact = Report(pair, out _solver.Contacts[_pile.FirstPair + index]);
+            pair.HasContact = Report(pair, ref ContactOf(index));
             if (!pair.HasContact) continue;
             foreach (ref Patch patch in PatchesOf(pair)) _bodies[patch.BodyA].IsPushed = _bodies[patch.BodyB].IsPushed = true;
         }
@@ -673,16 +922,39 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
     /// <summary>Twice the energy of a spin in the body's own frame.</summary>
     private static float SpinEnergy(Vector3 angular, Vector3 inverseInertia) => Vector3.Dot(angular * angular, Vector3.One / inverseInertia);
 
-    /// <summary>
-    /// The contact of a pair, which stands where the bodies pressed hardest or, if they did not press, where they overlapped most. False when they did neither.
-    /// </summary>
-    private bool Report(in PilePair pair, out Contact contact)
+    /// <summary>The contact of a pair, by its place in the pile.</summary>
+    private ref Contact ContactOf(int pair) => ref _solver.Contacts[_pile.FirstPair + pair];
+
+    /// <summary>The contact of bodies that are in each other, before they are moved: where and how they overlap most.</summary>
+    private void Describe(in PilePair pair, ref Contact contact)
     {
         ref readonly BodyEntry a = ref _solver.Space.Bodies[pair.A];
-        contact = new Contact { A = a.Entity, B = _solver.Space.Bodies[pair.B].Entity, Time = 1 };
-        float hardest = 0, smallestGap = float.PositiveInfinity;
-        Vector3 normal = Vector3.Zero;
-        bool touched = false;
+        contact = new Contact { A = a.Entity, B = _solver.Space.Bodies[pair.B].Entity };
+        float smallestGap = 0;
+        foreach (ref Patch patch in PatchesOf(pair))
+        {
+            contact.Depth = MathF.Max(contact.Depth, patch.Depth);
+            foreach (ref PatchPoint point in patch.Used)
+            {
+                if (point.Gap >= smallestGap) continue;
+                smallestGap = point.Gap;
+                Place(ref contact, a, point.LeverA, point.Closing);
+                (contact.NormalX, contact.NormalY, contact.NormalZ) = (patch.Normal.X, patch.Normal.Y, patch.Normal.Z);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The contact of a pair, which stands where the bodies pressed hardest or, if they did not press, where they overlapped most. False when they did neither.
+    /// That of bodies which are in each other already says where they overlap.
+    /// </summary>
+    private bool Report(in PilePair pair, ref Contact contact)
+    {
+        ref readonly BodyEntry a = ref _solver.Space.Bodies[pair.A];
+        bool touched = pair.IsInside;
+        if (!touched) contact = new Contact { A = a.Entity, B = _solver.Space.Bodies[pair.B].Entity, Time = 1 };
+        float hardest = 0, smallestGap = touched ? float.NegativeInfinity : float.PositiveInfinity;
+        var normal = new Vector3(contact.NormalX, contact.NormalY, contact.NormalZ);
         foreach (ref Patch patch in PatchesOf(pair))
         {
             if (!patch.HasPushed && patch.Depth == 0) continue;
@@ -692,9 +964,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             {
                 if (point.Total > hardest || (hardest == 0 && point.Gap < smallestGap))
                 {
-                    Vector3 at = patch.MovedA + point.LeverA;
-                    (contact.PointX, contact.PointY, contact.PointZ) = (a.StartX + at.X, a.StartY + at.Y, a.StartZ + at.Z);
-                    contact.ClosingSpeed = point.Closing;
+                    Place(ref contact, a, patch.MovedA + point.LeverA, point.Closing);
                     normal = patch.Normal;
                 }
 
@@ -711,5 +981,12 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         }
 
         return touched;
+    }
+
+    /// <summary>Puts a contact at a point of body A, given from where A's origin is when the tick begins.</summary>
+    private static void Place(ref Contact contact, in BodyEntry a, Vector3 at, float closing)
+    {
+        (contact.PointX, contact.PointY, contact.PointZ) = (a.StartX + at.X, a.StartY + at.Y, a.StartZ + at.Z);
+        contact.ClosingSpeed = closing;
     }
 }

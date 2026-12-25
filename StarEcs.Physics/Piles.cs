@@ -32,6 +32,34 @@ internal struct PilePair : IComparable<PilePair>
     /// <summary>The first patch, how many there is room for, and how many there are.</summary>
     public int FirstPatch, PatchRoom, PatchCount;
 
+    /// <summary>Whether the bodies are in each other. Then their patches do not part them, but only keep them from going deeper.</summary>
+    public bool IsInside;
+
+    /// <summary>
+    /// The direction in which B gets out of A, how far it is still to go, and how far of that it goes in this tick. All are zero for bodies that are not in each
+    /// other, and for ones whose way out is still to be found.
+    /// </summary>
+    public Vector3 WayOut;
+    public float Left, Distance;
+
+    /// <summary>How hard B has been pushed along its way out so far.</summary>
+    public float Push;
+
+    /// <summary>
+    /// How deep the bodies lay in each other before they got deeper, because they press on each other. They go back to that and not farther, or a body that
+    /// carries a stack would be lifted off what it lies on.
+    /// </summary>
+    public float Pressed;
+
+    /// <summary>What the pair keeps for the next tick.</summary>
+    public PairMemory Memory;
+
+    /// <summary>Whether B gets clear of A in this tick, and does not just come nearer to that.</summary>
+    public readonly bool GetsOut => Distance > 0 && Distance >= Left;
+
+    /// <summary>Whether the bodies are still in each other when the tick ends.</summary>
+    public readonly bool StaysInside => IsInside && !GetsOut;
+
     /// <summary>Whether the bodies pressed on each other or overlapped.</summary>
     public bool HasContact;
 
@@ -42,6 +70,27 @@ internal struct PilePair : IComparable<PilePair>
         int byA = A.CompareTo(other.A);
         return byA != 0 ? byA : B.CompareTo(other.B);
     }
+}
+
+/// <summary>What a pair keeps for the next tick, besides its patches, which begin at <see cref="First"/>.</summary>
+internal struct PairMemory
+{
+    public int First, Count;
+
+    /// <summary>
+    /// The direction in which B gets out of A, or zero, in the frame of <see cref="Frame"/>, and how far B's origin is from A's along it once B is out. So a way
+    /// that takes many ticks is found only once, and turns with the bodies.
+    /// </summary>
+    public Vector3 WayOut;
+    public float End;
+
+    /// <summary>The heavier of the two bodies, which the other one can hardly turn.</summary>
+    public Entity Frame;
+
+    /// <summary>
+    /// For how many seconds the bodies have been deep in each other without getting less so, and the least their deepest overlap has been in that time.
+    /// </summary>
+    public float StuckFor, LeastOverlap;
 }
 
 /// <summary>
@@ -75,8 +124,8 @@ internal sealed class PileSolver(PhysicsSpace space)
     private PilePair[] _pairs = [];
     private int _pileCount, _pairCount, _bodyCount, _patchCount;
 
-    /// <summary>Where the patches of each pair solved in the previous tick lie in <see cref="_previous"/>.</summary>
-    private readonly Dictionary<PairKey, (int First, int Count)> _remembered = [];
+    /// <summary>What each pair solved in the previous tick kept. Its patches lie in <see cref="_previous"/>.</summary>
+    private readonly Dictionary<PairKey, PairMemory> _remembered = [];
     private PatchMemory[] _previous = [];
 
     /// <summary>The body of each index entry in its pile. Every rigid entry is in one pile at most, so piles solved at the same time do not share one.</summary>
@@ -101,7 +150,7 @@ internal sealed class PileSolver(PhysicsSpace space)
         for (int index = 0; index < _pairCount; index++)
         {
             ref readonly PilePair pair = ref _pairs[index];
-            if (pair.PatchCount > 0) _remembered.Add(new PairKey(entries[pair.A].Entity, entries[pair.B].Entity), (pair.FirstPatch, pair.PatchCount));
+            if (pair.PatchCount > 0) _remembered.Add(new PairKey(entries[pair.A].Entity, entries[pair.B].Entity), pair.Memory);
             if (pair.HasContact) resolved.Add(Contacts[index], default);
         }
 
@@ -110,11 +159,12 @@ internal sealed class PileSolver(PhysicsSpace space)
 
     /// <summary>
     /// Whether the pair was solved in a pile. The paths of its bodies then already take each other into account where <paramref name="patches"/> says, whose A is
-    /// the lower of two rigid entries. <paramref name="first"/> is a rigid entry.
+    /// the lower of two rigid entries. <paramref name="first"/> is a rigid entry. If <paramref name="staysInside"/>, they are still in each other at the end.
     /// </summary>
-    internal bool IsSolved(int first, int second, out ReadOnlySpan<Patch> patches)
+    internal bool IsSolved(int first, int second, out ReadOnlySpan<Patch> patches, out bool staysInside)
     {
         patches = default;
+        staysInside = false;
         ref readonly BodyEntry a = ref space.Bodies[first];
         ref readonly BodyEntry b = ref space.Bodies[second];
         if (a.Pile < 0 || (b.IsRigid && b.Pile != a.Pile)) return false;
@@ -122,6 +172,7 @@ internal sealed class PileSolver(PhysicsSpace space)
         ReadOnlySpan<PilePair> pairs = PairsOf(a.Pile);
         int found = pairs.BinarySearch(new PilePair { Root = pairs[0].Root, A = b.IsRigid ? Math.Min(first, second) : first, B = b.IsRigid ? Math.Max(first, second) : second });
         if (found < 0) return false;
+        staysInside = pairs[found].StaysInside;
         patches = Patches.AsSpan(pairs[found].FirstPatch, pairs[found].PatchCount);
         return true;
     }
@@ -132,18 +183,17 @@ internal sealed class PileSolver(PhysicsSpace space)
     /// <summary>The inverse mass of the lightest body of a pile.</summary>
     internal float LightestIn(int pile) => _piles[pile].LightestInverseMass;
 
-    /// <summary>The patches the pair had in the previous tick, if it was solved then, and whether its bodies were the other way round.</summary>
-    internal ReadOnlySpan<PatchMemory> Recall(Entity a, Entity b, out bool flipped)
+    /// <summary>What the pair kept from the previous tick, if it was solved then, and whether its bodies were the other way round.</summary>
+    internal PairMemory Recall(Entity a, Entity b, out bool flipped)
     {
         flipped = false;
-        if (!_remembered.TryGetValue(new PairKey(a, b), out (int First, int Count) range))
-        {
-            flipped = true;
-            if (!_remembered.TryGetValue(new PairKey(b, a), out range)) return default;
-        }
-
-        return _previous.AsSpan(range.First, range.Count);
+        if (_remembered.TryGetValue(new PairKey(a, b), out PairMemory memory)) return memory;
+        flipped = _remembered.TryGetValue(new PairKey(b, a), out memory);
+        return memory;
     }
+
+    /// <summary>The patches that a pair had in the previous tick.</summary>
+    internal ReadOnlySpan<PatchMemory> PatchesOf(in PairMemory memory) => _previous.AsSpan(memory.First, memory.Count);
 
     private readonly struct PileJob(PileSolver solver) : IRangeJob
     {
