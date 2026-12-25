@@ -130,9 +130,17 @@ internal struct ImpulseBody
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly Vector3 VelocityAt(Vector3 lever) => Linear + Vector3.Cross(Vector3.Transform(Angular, Rotation), lever);
 
-    /// <summary>What a world-frame torque impulse adds to the world-frame angular velocity.</summary>
+    /// <summary>
+    /// How much a unit impulse changes the speed of its own point, along itself, by turning the body, if its world-frame torque is <paramref name="torque"/>.
+    /// Never negative. The angular velocity that the impulse adds must not be turned into the world frame for this: turning a vector leaves an error that does
+    /// not shrink with it, about 2e-8, and a unit impulse turns a heavy ship by less than that.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public readonly Vector3 TurnFrom(Vector3 torqueImpulse) => Vector3.Transform(Vector3.Transform(torqueImpulse, Quaternion.Conjugate(Rotation)) * InverseInertia, Rotation);
+    public readonly float TurnResistance(Vector3 torque)
+    {
+        Vector3 local = Vector3.Transform(torque, Quaternion.Conjugate(Rotation));
+        return Vector3.Dot(local * local, InverseInertia);
+    }
 
     /// <summary>Applies a world-frame impulse at <paramref name="lever"/> from the centre of mass.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -193,7 +201,5 @@ internal static class Response
 
     /// <summary>How much the two bodies' relative speed along <paramref name="direction"/> at the contact changes per unit of impulse along it.</summary>
     private static float Resistance(in ImpulseBody a, in ImpulseBody b, Vector3 leverA, Vector3 leverB, Vector3 direction) =>
-        a.InverseMass + b.InverseMass
-        + Vector3.Dot(direction, Vector3.Cross(a.TurnFrom(Vector3.Cross(leverA, direction)), leverA))
-        + Vector3.Dot(direction, Vector3.Cross(b.TurnFrom(Vector3.Cross(leverB, direction)), leverB));
+        a.InverseMass + b.InverseMass + a.TurnResistance(Vector3.Cross(leverA, direction)) + b.TurnResistance(Vector3.Cross(leverB, direction));
 }

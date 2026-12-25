@@ -77,6 +77,13 @@ internal static class TestBodies
         return Ship<TWorld>(shape, position, mass: 1e6, inertia: 3e7f);
     }
 
+    /// <summary>A unit vector that points anywhere.</summary>
+    internal static Vector3 Direction(Random random) => Vector3.Transform(Vector3.UnitX, Turn(random));
+
+    /// <summary>A rotation by any angle about any axis.</summary>
+    internal static Quaternion Turn(Random random) =>
+        Quaternion.CreateFromYawPitchRoll(random.NextSingle() * MathF.Tau, random.NextSingle() * MathF.Tau, random.NextSingle() * MathF.Tau);
+
     /// <summary>Where <paramref name="body"/> is in the frame of <paramref name="hull"/>.</summary>
     internal static Vector3 PlaceOf<TWorld>(this Entity<TWorld> hull, Entity<TWorld> body) where TWorld : struct, IWorld =>
         Vector3.Transform(body.Position() - hull.Position(), Quaternion.Conjugate(hull.Rotation()));

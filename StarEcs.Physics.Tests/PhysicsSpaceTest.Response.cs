@@ -58,6 +58,48 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_HeavyShipsTurnedAnyWayMeeting_KeepTheirMomentumAndGainNoEnergy()
+        {
+            const float mass = 1.8e7f, inertia = 1.5e10f;
+            using WorldLifetime<HeavyWorld> world = Ecs.CreateWorld<HeavyWorld>();
+            var space = new PhysicsSpace();
+            int hull = space.Shapes.Box(new Vector3(30, 70, 10), restitution: 0.1f, friction: 0.4f);
+            var random = new Random(1);
+            var pairs = new List<(Entity<HeavyWorld> A, Entity<HeavyWorld> B)>();
+            for (int pair = 0; pair < 200; pair++)
+            {
+                Vector3 toOther = TestBodies.Direction(random), aside = TestBodies.Direction(random) * 30;
+                pairs.Add((Heavy(new Vector3D(pair * 1000, 0, 0), toOther * 100), Heavy(new Vector3D(pair * 1000, 0, 0) + toOther * 170 + aside, toOther * -100)));
+            }
+
+            int hits = 0;
+            for (int tick = 0; tick < 10; tick++)
+            {
+                (Vector3 Momentum, float Energy)[] before = [.. pairs.Select(Measure)];
+                hits += RunTick<HeavyWorld>(space, 0.1).Count;
+                for (int pair = 0; pair < pairs.Count; pair++)
+                {
+                    (Vector3 momentum, float energy) = Measure(pairs[pair]);
+                    TestPrimitives.AreNear(before[pair].Momentum, momentum, mass * 0.01f, $"tick {tick}, pair {pair}: momentum");
+                    Assert.IsLessThanOrEqualTo(before[pair].Energy * 1.02f, energy, $"tick {tick}, pair {pair}: kinetic energy");
+                }
+            }
+
+            Assert.IsGreaterThan(100, hits, "most pairs meet");
+
+            Entity<HeavyWorld> Heavy(Vector3D at, Vector3 velocity)
+            {
+                Entity<HeavyWorld> ship = TestBodies.Ship<HeavyWorld>(hull, at, velocity, mass, inertia: inertia);
+                Quaternion turned = TestBodies.Turn(random);
+                ship.Set(new RotationComponent { X = turned.X, Y = turned.Y, Z = turned.Z, W = turned.W });
+                return ship;
+            }
+
+            static (Vector3 Momentum, float Energy) Measure((Entity<HeavyWorld> A, Entity<HeavyWorld> B) pair) =>
+                (mass * (pair.A.Linear() + pair.B.Linear()), Energy(pair.A, mass, inertia) + Energy(pair.B, mass, inertia));
+        }
+
+        [TestMethod]
         public void StepBodies_GlancingHit_TurnsTheBodiesOnlyWithFriction()
         {
             foreach (float friction in new[] { 0f, 0.5f })
@@ -97,6 +139,8 @@ public partial class PhysicsSpaceTest
         private readonly struct SpinWorld : IWorld;
 
         private readonly struct GlanceWorld : IWorld;
+
+        private readonly struct HeavyWorld : IWorld;
     }
 
     [TestClass]
