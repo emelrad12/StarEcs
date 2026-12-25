@@ -252,6 +252,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
                 Press = press,
                 LeverA = leverA,
                 LeverB = leverB,
+                At = patch.MovedA + leverA,
                 Gap = gap,
                 Closing = closing,
                 Bounce = patch.Restitution * MathF.Max(before, 0),
@@ -272,6 +273,10 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
     /// Finds the patches again whose bodies are about to touch elsewhere than where the patch was found, because another push turned one of them away. A patch
     /// has no edges, so without this a body would be stopped by what it flies past. One that no longer touches anything keeps no points and is looked for again
     /// in every substep, because the next push may turn the body back.
+    /// <para>
+    /// It also finds those again whose bodies have turned against each other since. A craft that hits a deck with its nose falls over at once: its other end comes
+    /// down where the patch has no point, and would go through the deck.
+    /// </para>
     /// </summary>
     private void Refind(float elapsed, float substep)
     {
@@ -279,12 +284,58 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         {
             foreach (ref Patch patch in PatchesOf(pair))
             {
-                if (patch.HasPushed || patch.Depth > 0) continue;
                 ref readonly PileBody a = ref _bodies[patch.BodyA];
                 ref readonly PileBody b = ref _bodies[patch.BodyB];
-                if (patch.Count == 0 || (!IsWhereFound(patch, a, b) && IsReached(ref patch, a, b, substep))) Refind(ref patch, pair, a, b, elapsed);
+                if (patch.Count == 0) Refind(ref patch, pair, a, b, elapsed);
+                else if (HasTurned(patch, a, b)) RefindTurned(ref patch, pair, a, b, elapsed);
+                else if (!patch.HasPushed && patch.Depth == 0 && !IsWhereFound(patch, a, b) && IsReached(ref patch, a, b, substep)) Refind(ref patch, pair, a, b, elapsed);
             }
         }
+    }
+
+    /// <summary>Whether the bodies have turned so far against each other that a corner at the end of the smaller one is no longer where it was.</summary>
+    private static bool HasTurned(in Patch patch, in PileBody a, in PileBody b) =>
+        (b.Turned - patch.TurnedB - (a.Turned - patch.TurnedA)).LengthSquared() > SamePoint * SamePoint;
+
+    /// <summary>
+    /// Finds a patch again whose bodies have turned. The points that it still has go on pushing as they did. A point is the same if it has stayed in its place on
+    /// the lighter body: a corner of a craft that slides over a deck does.
+    /// </summary>
+    private void RefindTurned(ref Patch patch, in PilePair pair, in PileBody a, in PileBody b, float elapsed)
+    {
+        Patch before = patch;
+        Refind(ref patch, pair, a, b, elapsed);
+
+        bool isOnA = a.InverseMass > b.InverseMass;
+        Quaternion turn = isOnA ? PileBody.TurnBetween(before.TurnedA, a.Turned) : PileBody.TurnBetween(before.TurnedB, b.Turned);
+        int known = 0;
+        foreach (ref PatchPoint old in before.Used)
+        {
+            Vector3 at = Vector3.Transform(isOnA ? old.LeverA : old.LeverB, turn);
+            int same = -1;
+            float nearest = SamePoint * SamePoint * patch.Size * patch.Size;
+            for (int index = 0; index < patch.Count; index++)
+            {
+                float distance = Vector3.DistanceSquared(at, isOnA ? patch.Points[index].LeverA : patch.Points[index].LeverB);
+                if ((known & (1 << index)) == 0 && distance < nearest) (nearest, same) = (distance, index);
+            }
+
+            if (same < 0)
+            {
+                patch.Earlier.Add(old, before.Normal);
+                continue;
+            }
+
+            known |= 1 << same;
+            ref PatchPoint now = ref patch.Points[same];
+            now.Press.Impulse = old.Press.Impulse;
+            (now.At, now.Closing, now.Bounce, now.Struck, now.Total) = (old.At, old.Closing, old.Bounce, old.Struck, old.Total);
+        }
+
+        Vector3 slide = patch.Count > 0 ? before.SlideU.Direction * before.SlideU.Impulse + before.SlideV.Direction * before.SlideV.Impulse : Vector3.Zero;
+        patch.SlideU.Impulse = Vector3.Dot(slide, patch.SlideU.Direction);
+        patch.SlideV.Impulse = Vector3.Dot(slide, patch.SlideV.Direction);
+        patch.Twist.Impulse = patch.Count > 0 ? before.Twist.Impulse : 0;
     }
 
     private static bool IsWhereFound(in Patch patch, in PileBody a, in PileBody b)
@@ -324,8 +375,9 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         }
 
         Vector3 until = approach.Motion * hit.Time;
-        patch.Time = (elapsed + hit.Time * left) / _seconds;
+        if (!patch.HasPushed && patch.Depth == 0) patch.Time = (elapsed + hit.Time * left) / _seconds;
         patch.MovedA = a.Moved + a.Linear * (hit.Time * left);
+        (patch.TurnedA, patch.TurnedB) = (a.Turned, b.Turned);
         patch.Parted = parted + until;
         Fill(ref patch, manifold, approach.Offset + until, -Vector3.Dot(until, manifold.Normal), new Speeds(speed, a.Angular, b.Angular));
         // A gap counts from the beginning of the tick. An overlap found here is one that the bodies have not been moved out of yet. It is not for the contact to
@@ -960,11 +1012,17 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             if (!patch.HasPushed && patch.Depth == 0) continue;
             touched = true;
             (contact.Time, contact.Depth) = (MathF.Min(contact.Time, patch.Time), MathF.Max(contact.Depth, patch.Depth));
+            if (patch.Earlier.Hardest > hardest)
+            {
+                Place(ref contact, a, patch.Earlier.At, patch.Earlier.Closing);
+                (hardest, normal) = (patch.Earlier.Hardest, patch.Earlier.Normal);
+            }
+
             foreach (ref PatchPoint point in patch.Used)
             {
                 if (point.Total > hardest || (hardest == 0 && point.Gap < smallestGap))
                 {
-                    Place(ref contact, a, patch.MovedA + point.LeverA, point.Closing);
+                    Place(ref contact, a, point.At, point.Closing);
                     normal = patch.Normal;
                 }
 
@@ -976,6 +1034,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         (contact.NormalX, contact.NormalY, contact.NormalZ) = (normal.X, normal.Y, normal.Z);
         foreach (ref Patch patch in PatchesOf(pair))
         {
+            contact.NormalImpulse += MathF.Max(Vector3.Dot(patch.Earlier.Impulse, normal), 0);
             float along = MathF.Max(Vector3.Dot(patch.Normal, normal), 0);
             foreach (ref PatchPoint point in patch.Used) contact.NormalImpulse += point.Total * along;
         }
