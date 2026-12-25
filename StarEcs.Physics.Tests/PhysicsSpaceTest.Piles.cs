@@ -209,6 +209,145 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_BodyKnockedAsideInAHull_StopsAtAWallItWasNotFlyingToward()
+        {
+            using WorldLifetime<AsideWorld> world = Ecs.CreateWorld<AsideWorld>();
+            var space = new PhysicsSpace();
+            Entity<AsideWorld> hull = TestBodies.OpenHull<AsideWorld>(space);
+            int cube = space.Shapes.Box(new Vector3(0.5f), restitution: 1);
+            Entity<AsideWorld> lying = TestBodies.Ship<AsideWorld>(cube, new Vector3D(0, 1.5, -4.49), inertia: 1f / 6);
+            // It goes 4 m, so it does not reach the wall itself. The cube that it hits leaves it twice as fast and has 3 m to the wall.
+            TestBodies.Ship<AsideWorld>(cube, new Vector3D(0, -0.5, -4.49), new Vector3(0, 40, 0), mass: 100, inertia: 100f / 6);
+
+            RunTick<AsideWorld>(space, 0.1);
+
+            Assert.IsGreaterThan(60f, lying.Linear().Y);
+            Assert.AreEqual(4.5f, hull.PlaceOf(lying).Y, 0.02f, "it ends the tick at the wall, not in it or beyond it");
+        }
+
+        [TestMethod]
+        public void StepBodies_BodyTurnedAwayByAnother_PassesWhatWasOnItsOldPath()
+        {
+            using WorldLifetime<TurnedWorld> world = Ecs.CreateWorld<TurnedWorld>();
+            var space = new PhysicsSpace();
+            int ball = space.Shapes.Sphere(0.5f);
+            // The rock is 3 cm away. When the ball touches it, it lies in the direction (0.454, 0.891), so the ball flies on along (0.891, -0.454) at 89 m/s.
+            Entity<TurnedWorld> flying = TestBodies.Ship<TurnedWorld>(ball, velocity: new Vector3(100, 0, 0));
+            TestBodies.Rock<TurnedWorld>(ball, new Vector3D(1.03 * 0.5, 1.03 * 0.866, 0));
+            Entity<TurnedWorld> ahead = TestBodies.Ship<TurnedWorld>(space.Shapes.Box(new Vector3(0.5f)), new Vector3D(5, 0, 0));
+
+            List<Contact> contacts = RunTick<TurnedWorld>(space, 0.1);
+
+            Assert.HasCount(1, contacts, "only the one with the rock");
+            AreNear(new Vector3(79.4f, -40.4f, 0), flying.Linear(), 0.2f, "it flies on past the other");
+            Assert.AreEqual(8, flying.Position().X, 0.1);
+            Assert.AreEqual(new Vector3D(5, 0, 0), ahead.Position());
+            Assert.AreEqual(Vector3.Zero, ahead.Linear());
+        }
+
+        [TestMethod]
+        public void StepBodies_BodyTurnedAsideByAnother_HitsAWallWhereItGetsTo()
+        {
+            using WorldLifetime<ElsewhereWorld> world = Ecs.CreateWorld<ElsewhereWorld>();
+            var space = new PhysicsSpace();
+            int ball = space.Shapes.Sphere(0.5f);
+            Entity<ElsewhereWorld> flying = TestBodies.Ship<ElsewhereWorld>(ball, velocity: new Vector3(100, 0, 0));
+            TestBodies.Rock<ElsewhereWorld>(ball, new Vector3D(1.03 * 0.5, 1.03 * 0.866, 0));
+            Entity<ElsewhereWorld> wall = TestBodies.Ship<ElsewhereWorld>(space.Shapes.Box(new Vector3(0.5f, 5, 5)), new Vector3D(5, 0, 0), mass: 1e6, inertia: 1e7f);
+
+            Contact contact = RunTick<ElsewhereWorld>(space, 0.1).Single(contact => contact.A == (Entity)wall || contact.B == (Entity)wall);
+
+            Assert.AreEqual(4.5, contact.PointX, 0.02);
+            Assert.AreEqual(-3.94 * 40.4 / 79.4, contact.PointY, 0.05, "4 m ahead of the ball's start it is as much lower as the rock turned it");
+            Assert.AreEqual(0.5, contact.Time, 0.01);
+            Assert.AreEqual(79.4f, contact.ClosingSpeed, 0.2f);
+            Assert.AreEqual(79.4f, contact.NormalImpulse, 0.2f);
+            Assert.AreEqual(4.0, flying.Position().X, 0.02);
+            AreNear(new Vector3(0, -40.4f, 0), flying.Linear(), 0.2f, "it slides along the smooth wall");
+        }
+
+        [TestMethod]
+        public void StepBodies_HardHitElsewhereInAPile_LeavesAColumnAsItIs()
+        {
+            float[] without = ShiftsAfterAHit<CalmWorld>(settling: 10, height: 0), with = ShiftsAfterAHit<JoltWorld>(settling: 10, height: 2);
+
+            for (int tick = 0; tick < without.Length; tick++) Assert.AreEqual(without[tick], with[tick], 5e-5f, $"tick {tick}: how far a cube of the column moves in it");
+        }
+
+        [TestMethod]
+        public void StepBodies_HardHitByABodyThatWasNearThePile_HardlyMovesAColumn()
+        {
+            // By then the column moves by at most 0.2 mm a tick on its own. If the hit made the pile forget its pushes, it would move by 1.1 mm.
+            float[] shifts = ShiftsAfterAHit<NearJoltWorld>(settling: 20, height: 0.04f);
+
+            Assert.IsLessThan(0.8e-3f, shifts.Max());
+        }
+
+        [TestMethod]
+        public void StepBodies_BodySpawnedInsideOneOfTwoNearEachOther_PushesAllThreeApart()
+        {
+            using WorldLifetime<SqueezeWorld> world = Ecs.CreateWorld<SqueezeWorld>();
+            var space = new PhysicsSpace();
+            int box = space.Shapes.Box(Vector3.One);
+            Entity<SqueezeWorld> middle = TestBodies.Ship<SqueezeWorld>(box), beside = TestBodies.Ship<SqueezeWorld>(box, new Vector3D(2.05, 0, 0));
+            Entity<SqueezeWorld> spawned = TestBodies.Ship<SqueezeWorld>(box, new Vector3D(-1.6, 0, 0));
+
+            RunTick<SqueezeWorld>(space, 0.1);
+
+            Assert.IsGreaterThan(-0.05f, space.Gap(spawned, middle));
+            Assert.IsGreaterThan(-0.05f, space.Gap(middle, beside), "the one in the middle was pushed 20 cm toward it");
+        }
+
+        [TestMethod]
+        public void StepBodies_NearBodyTurnedIntoAnother_IsPushedOutAtOnce() => AssertIsPushedOutAtOnce<SwingWorld>(haveTouched: false);
+
+        [TestMethod]
+        public void StepBodies_TouchingBodyTurnedIntoAnother_IsPushedOutAtOnce() => AssertIsPushedOutAtOnce<TouchingSwingWorld>(haveTouched: true);
+
+        private static void AssertIsPushedOutAtOnce<TWorld>(bool haveTouched) where TWorld : struct, IWorld
+        {
+            using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
+            var space = new PhysicsSpace();
+            int cube = space.Shapes.Box(new Vector3(0.5f));
+            Entity<TWorld> beam = TestBodies.Ship<TWorld>(space.Shapes.Box(new Vector3(4, 0.5f, 0.5f))), box = TestBodies.Ship<TWorld>(cube, new Vector3D(0, haveTouched ? 1 : 1.04, 0));
+            // This one presses on the beam from the other side, so the three are a pile.
+            Entity<TWorld> presser = TestBodies.Ship<TWorld>(cube, new Vector3D(3, -1, 0));
+            for (int tick = 0; tick < 3; tick++)
+            {
+                presser.Set(new WrenchComponent { ForceY = 0.01f });
+                if (haveTouched) box.Set(new WrenchComponent { ForceY = -0.01f });
+                RunTick<TWorld>(space, 0.1);
+            }
+
+            beam.Set(new RotationComponent { Z = MathF.Sin(MathF.PI / 4), W = MathF.Cos(MathF.PI / 4) });
+            Assert.IsLessThan(-0.9f, space.Gap(beam, box), "the beam now goes through the box");
+            RunTick<TWorld>(space, 0.1);
+
+            Assert.IsGreaterThan(-0.05f, space.Gap(beam, box));
+        }
+
+        [TestMethod]
+        public void StepBodies_ThrustIntoACorner_ReportsTheImpulseAlongTheNormalOnly()
+        {
+            using WorldLifetime<CornerPushWorld> world = Ecs.CreateWorld<CornerPushWorld>();
+            var space = new PhysicsSpace();
+            TestBodies.Rock<CornerPushWorld>(space.Shapes.Register(new ShapeDefinition(new[]
+            {
+                Primitive.Box(new Vector3(-1, 0, 0), Quaternion.Identity, new Vector3(1, 10, 10)), Primitive.Box(new Vector3(0, 0, -1), Quaternion.Identity, new Vector3(10, 10, 1)),
+            }, 0, 0)));
+            Entity<CornerPushWorld> ship = TestBodies.Ship<CornerPushWorld>(space.Shapes.Box(Vector3.One), new Vector3D(1.005, 0, 1.005));
+
+            for (int tick = 0; tick < 50; tick++)
+            {
+                ship.Set(new WrenchComponent { ForceX = -40, ForceZ = -30 });
+                Contact contact = RunTick<CornerPushWorld>(space, 0.1).Single();
+                if (tick < 10) continue;
+                Assert.AreEqual(-1f, contact.NormalX, 1e-3f, "the wall pushes harder than the floor");
+                Assert.AreEqual(4f, contact.NormalImpulse, 0.02f, "40 N for 0.1 s");
+            }
+        }
+
+        [TestMethod]
         public void StepBodies_CloudFallingInOnItself_KeepsItsMomentumAndGainsNoEnergy()
         {
             foreach (float restitution in new[] { 0, 0.5f, 1 })
@@ -246,6 +385,21 @@ public partial class PhysicsSpaceTest
 
         private static void AreNear(Vector3 expected, Vector3 actual, float tolerance, string what) => TestPrimitives.AreNear(expected, actual, tolerance, what);
 
+        /// <summary>
+        /// How far a cube of a column of nine moves in a bucket under thrust, in each of five ticks. As they begin, another cube is thrown at the floor 4 m beside
+        /// the column. It starts <paramref name="height"/> above the floor; there is none if that is zero. The bucket is much too heavy to feel it.
+        /// </summary>
+        private static float[] ShiftsAfterAHit<TWorld>(double settling, float height) where TWorld : struct, IWorld
+        {
+            using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
+            var bucket = new Bucket<TWorld>(Vector3.Zero, cubesPerSide: 1, layers: 9, spacing: 1.02f);
+            bucket.Run(0.1, duration: settling, acceleration: 2);
+            if (height > 0) bucket.Add(new Vector3(4, 4, height - 4.5f), bucket.Hull.Linear());
+            bucket.Run(0.1, duration: 0.1, acceleration: 2);
+            if (height > 0) bucket.Cubes[^1].Set(new LinearVelocityComponent { Z = bucket.Hull.Linear().Z - 50 });
+            return [.. Enumerable.Range(0, 5).Select(_ => bucket.Run(0.1, duration: 0.1, acceleration: 2, cubes: 9).Farthest)];
+        }
+
         private readonly struct BucketWorld : IWorld;
 
         private readonly struct ColumnWorld : IWorld;
@@ -268,6 +422,26 @@ public partial class PhysicsSpaceTest
 
         private readonly struct DestroyWorld : IWorld;
 
+        private readonly struct AsideWorld : IWorld;
+
+        private readonly struct TurnedWorld : IWorld;
+
+        private readonly struct ElsewhereWorld : IWorld;
+
+        private readonly struct CalmWorld : IWorld;
+
+        private readonly struct JoltWorld : IWorld;
+
+        private readonly struct NearJoltWorld : IWorld;
+
+        private readonly struct SqueezeWorld : IWorld;
+
+        private readonly struct SwingWorld : IWorld;
+
+        private readonly struct TouchingSwingWorld : IWorld;
+
+        private readonly struct CornerPushWorld : IWorld;
+
         private readonly struct CloudWorld : IWorld;
     }
 
@@ -280,6 +454,7 @@ public partial class PhysicsSpaceTest
 
         private readonly PhysicsSpace _space = new();
         private readonly float _mass;
+        private readonly int _cube;
 
         internal Bucket(Vector3 velocity, int cubesPerSide, int layers, float spacing, float mass = 1e6f)
         {
@@ -292,7 +467,7 @@ public partial class PhysicsSpaceTest
                 Primitive.Box(new Vector3(-middle, 0, 0), Quaternion.Identity, acrossX), Primitive.Box(new Vector3(middle, 0, 0), Quaternion.Identity, acrossX),
                 Primitive.Box(new Vector3(0, -middle, 0), Quaternion.Identity, acrossY), Primitive.Box(new Vector3(0, middle, 0), Quaternion.Identity, acrossY),
             }, 0.2f, 0.4f));
-            int cube = _space.Shapes.Box(new Vector3(Half), restitution: 0.2f, friction: 0.4f);
+            _cube = _space.Shapes.Box(new Vector3(Half), restitution: 0.2f, friction: 0.4f);
             Hull = TestBodies.Ship<TWorld>(hull, velocity: velocity, mass: mass, inertia: 30 * mass);
 
             var random = new Random(5);
@@ -303,7 +478,7 @@ public partial class PhysicsSpaceTest
                 var at = new Vector3D((index % cubesPerSide - middleCube) * spacing, (index / cubesPerSide - middleCube) * spacing, -Inside + Half + 0.02 + layer * spacing);
                 // Cubes with room around them drift about before they lie down.
                 Vector3 drift = spacing > 1.1f ? new Vector3(random.NextSingle() - 0.5f, random.NextSingle() - 0.5f, random.NextSingle() - 0.5f) * 0.2f : Vector3.Zero;
-                Cubes.Add(TestBodies.Ship<TWorld>(cube, at, velocity + drift, inertia: 1f / 6));
+                Cubes.Add(TestBodies.Ship<TWorld>(_cube, at, velocity + drift, inertia: 1f / 6));
             }
         }
 
@@ -315,9 +490,10 @@ public partial class PhysicsSpaceTest
         /// Runs ticks with the bucket thrusting toward its open side, and gives the farthest any cube then is from where it was in the bucket, and how far a cube
         /// moved in it per tick on average.
         /// </summary>
-        internal (float Farthest, float PerTick) Run(double seconds, double duration, float acceleration)
+        /// <param name="cubes">How many cubes to look at, from the first on; all if left out.</param>
+        internal (float Farthest, float PerTick) Run(double seconds, double duration, float acceleration, int cubes = int.MaxValue)
         {
-            Vector3[] first = [.. Cubes.Select(At)], last = [.. first];
+            Vector3[] first = [.. Cubes.Take(cubes).Select(At)], last = [.. first];
             int ticks = (int)Math.Round(duration / seconds);
             float moved = 0;
             for (int tick = 0; tick < ticks; tick++)
@@ -335,8 +511,11 @@ public partial class PhysicsSpaceTest
             return (first.Zip(last, Vector3.Distance).Max(), moved / (ticks * last.Length));
         }
 
+        /// <summary>Spawns one more cube at a place in the frame of the bucket.</summary>
+        internal void Add(Vector3 at, Vector3 velocity) => Cubes.Add(TestBodies.Ship<TWorld>(_cube, Hull.Position() + at, velocity, inertia: 1f / 6));
+
         /// <summary>Where a cube is in the frame of the bucket.</summary>
-        internal Vector3 At(Entity<TWorld> cube) => Vector3.Transform(cube.Position() - Hull.Position(), Quaternion.Conjugate(Hull.Rotation()));
+        internal Vector3 At(Entity<TWorld> cube) => Hull.PlaceOf(cube);
 
         /// <summary>Asserts that every cube is in the bucket, and that no two of them overlap by more than contacts may.</summary>
         internal void AssertHoldsItsCubes(string what)

@@ -44,8 +44,11 @@ internal struct PilePair : IComparable<PilePair>
     }
 }
 
-/// <summary>Rigid bodies joined by near pairs, with their pairs, and room for their bodies and patches. The first body stands for everything immovable.</summary>
-internal readonly record struct Pile(int FirstPair, int PairCount, int FirstBody, int BodyRoom, int FirstPatch, int PatchRoom);
+/// <summary>
+/// Rigid bodies joined by near pairs, with their pairs, and room for their bodies and patches. The first body stands for everything immovable.
+/// <paramref name="LightestInverseMass"/> is the inverse mass of the lightest one.
+/// </summary>
+internal readonly record struct Pile(int FirstPair, int PairCount, int FirstBody, int BodyRoom, int FirstPatch, int PatchRoom, float LightestInverseMass);
 
 /// <summary>
 /// Finds the piles of a tick and solves each one. A pile is a set of rigid bodies that are near one another when the tick begins, directly or through others,
@@ -106,18 +109,28 @@ internal sealed class PileSolver(PhysicsSpace space)
     }
 
     /// <summary>
-    /// Whether the pair was solved in a pile, so that the paths of its bodies already take each other into account. <paramref name="first"/> is a rigid entry.
+    /// Whether the pair was solved in a pile. The paths of its bodies then already take each other into account where <paramref name="patches"/> says, whose A is
+    /// the lower of two rigid entries. <paramref name="first"/> is a rigid entry.
     /// </summary>
-    internal bool IsSolved(int first, int second)
+    internal bool IsSolved(int first, int second, out ReadOnlySpan<Patch> patches)
     {
+        patches = default;
         ref readonly BodyEntry a = ref space.Bodies[first];
         ref readonly BodyEntry b = ref space.Bodies[second];
         if (a.Pile < 0 || (b.IsRigid && b.Pile != a.Pile)) return false;
 
-        ref readonly Pile pile = ref _piles[a.Pile];
-        ReadOnlySpan<PilePair> pairs = _pairs.AsSpan(pile.FirstPair, pile.PairCount);
-        return pairs.BinarySearch(new PilePair { Root = pairs[0].Root, A = b.IsRigid ? Math.Min(first, second) : first, B = b.IsRigid ? Math.Max(first, second) : second }) >= 0;
+        ReadOnlySpan<PilePair> pairs = PairsOf(a.Pile);
+        int found = pairs.BinarySearch(new PilePair { Root = pairs[0].Root, A = b.IsRigid ? Math.Min(first, second) : first, B = b.IsRigid ? Math.Max(first, second) : second });
+        if (found < 0) return false;
+        patches = Patches.AsSpan(pairs[found].FirstPatch, pairs[found].PatchCount);
+        return true;
     }
+
+    /// <summary>The pairs of a pile.</summary>
+    internal ReadOnlySpan<PilePair> PairsOf(int pile) => _pairs.AsSpan(_piles[pile].FirstPair, _piles[pile].PairCount);
+
+    /// <summary>The inverse mass of the lightest body of a pile.</summary>
+    internal float LightestIn(int pile) => _piles[pile].LightestInverseMass;
 
     /// <summary>The patches the pair had in the previous tick, if it was solved then, and whether its bodies were the other way round.</summary>
     internal ReadOnlySpan<PatchMemory> Recall(Entity a, Entity b, out bool flipped)
@@ -202,6 +215,7 @@ internal sealed class PileSolver(PhysicsSpace space)
         for (int first = 0; first < _pairCount;)
         {
             int root = _pairs[first].Root, end = first, firstPatch = _patchCount;
+            float lightest = 0;
             for (; end < _pairCount && _pairs[end].Root == root; end++)
             {
                 ref PilePair pair = ref _pairs[end];
@@ -210,11 +224,12 @@ internal sealed class PileSolver(PhysicsSpace space)
                 entries[pair.A].Pile = _pileCount;
                 if (entries[pair.B].IsRigid) entries[pair.B].Pile = _pileCount;
                 BodyOf[pair.A] = BodyOf[pair.B] = 0;
+                lightest = MathF.Max(lightest, MathF.Max(entries[pair.A].InverseMass, entries[pair.B].InverseMass));
             }
 
             int bodies = _members[root].Count + 1;
             if (_pileCount == _piles.Length) Array.Resize(ref _piles, Math.Max(16, _pileCount * 2));
-            _piles[_pileCount++] = new Pile(first, end - first, _bodyCount, bodies, firstPatch, _patchCount - firstPatch);
+            _piles[_pileCount++] = new Pile(first, end - first, _bodyCount, bodies, firstPatch, _patchCount - firstPatch, lightest);
             _bodyCount += bodies;
             first = end;
         }

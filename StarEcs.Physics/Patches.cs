@@ -32,6 +32,14 @@ internal struct PileBody
     /// <summary>What a torque impulse adds to the angular velocity.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly Vector3 TurnFrom(Vector3 torque) => new(Vector3.Dot(TurnX, torque), Vector3.Dot(TurnY, torque), Vector3.Dot(TurnZ, torque));
+
+    /// <summary>The body's rotation now, if it began the tick with <paramref name="start"/>.</summary>
+    public readonly Quaternion TurnedFrom(Quaternion start)
+    {
+        float angle = Turned.Length();
+        Quaternion turn = angle > 1e-9f ? new Quaternion(Turned * (MathF.Sin(angle * 0.5f) / angle), MathF.Cos(angle * 0.5f)) : Quaternion.Identity;
+        return Quaternion.Normalize(turn * start);
+    }
 }
 
 /// <summary>
@@ -115,6 +123,9 @@ internal struct PatchPoint
     /// <summary>Whether the point was struck and has still to be given its bounce.</summary>
     public bool Struck;
 
+    /// <summary>Whether the bodies are so far apart at the point that something else must have parted them. Ones that only tremble against each other are not.</summary>
+    public bool HasParted;
+
     /// <summary>All the impulse along the normal in this tick.</summary>
     public float Total;
 }
@@ -142,7 +153,7 @@ internal struct Patch
     /// </summary>
     public ContactRow SlideU, SlideV, Twist;
 
-    public float Friction;
+    public float Friction, Restitution;
 
     /// <summary>How far the two may overlap and still count as only touching.</summary>
     public float Tolerance;
@@ -150,11 +161,14 @@ internal struct Patch
     /// <summary>The length by which a point is recognised from one tick to the next.</summary>
     public float Size;
 
-    /// <summary>The smallest gap of the points.</summary>
+    /// <summary>The smallest gap of the points when the tick begins.</summary>
     public float Gap;
 
     /// <summary>When the primitives touch if nothing changes their paths, or 0, and how far they overlap when the tick begins.</summary>
     public float Time, Depth;
+
+    /// <summary>How far A has moved, and how far B has moved against A, when they stand as they do where the points were found.</summary>
+    public Vector3 MovedA, Parted;
 
     /// <summary>Whether the patch pushed on its bodies at any moment of the tick, even if it took that back again.</summary>
     public bool HasPushed;
@@ -166,7 +180,7 @@ internal struct Patch
     public Span<PatchPoint> Used => ((Span<PatchPoint>)Points)[..Count];
 }
 
-/// <summary>What a patch keeps for the next tick: how hard each point pressed in the last substep, and how hard friction held.</summary>
+/// <summary>What a patch keeps for the next tick: how hard each point kept pressing, and how hard friction held.</summary>
 internal struct PatchMemory
 {
     public int PrimitiveA, PrimitiveB, Count;
@@ -176,8 +190,14 @@ internal struct PatchMemory
     public Vector3 Slide;
     public float Twist;
 
-    /// <summary>How hard the pile was driven together, as the greatest speed at which points in it would have closed.</summary>
+    /// <summary>How hard the pile was driven together, as the greatest speed at which points that were near before would have closed.</summary>
     public float Drive;
+
+    /// <summary>Whether some point pressed at the end of the tick.</summary>
+    public bool HasPressed;
+
+    /// <summary>The smallest gap of the points as the tick left them. An overlap that is deeper when the next tick begins has another cause.</summary>
+    public float Gap;
 }
 
 /// <summary>Where one point was, in A's frame, and how hard it pressed.</summary>

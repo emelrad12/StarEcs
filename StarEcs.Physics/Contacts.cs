@@ -25,7 +25,8 @@ public struct Contact
 
     /// <summary>
     /// The impulse applied along the normal over the whole tick, in newton seconds. For bodies that lie against each other it is what presses them together, such
-    /// as a thrust times the tick. Zero when nothing pressed them.
+    /// as a thrust times the tick. Of pieces that push in another direction, as the floor does beside a wall, it counts only the part along the normal. Zero when
+    /// nothing pressed them.
     /// </summary>
     public float NormalImpulse;
 }

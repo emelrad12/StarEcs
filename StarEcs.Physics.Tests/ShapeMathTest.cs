@@ -114,7 +114,7 @@ public class ShapeMathTest
             {
                 ShapeData shape = Shape(primitive);
 
-                bool found = ShapeMath.SweepShapes(_shapes.Table, shape, Quaternion.Identity, shape, Quaternion.Identity, new Vector3(at, 0, 0), new Vector3(motion, 0, 0), 0.1f, out _,
+                bool found = ShapeMath.SweepShapes(_shapes.Table, shape, Quaternion.Identity, shape, Quaternion.Identity, new Vector3(at, 0, 0), new Vector3(motion, 0, 0), 0.1f, default, false, out _,
                     out bool isNear, out int patches);
 
                 Assert.AreEqual(hits, found, $"{primitive.Kind}: hits");
@@ -132,8 +132,8 @@ public class ShapeMathTest
                 Primitive.Box(new Vector3(0, 11, 5), Quaternion.Identity, new Vector3(10, 1, 5)));
             ShapeData box = Shape(Primitive.Box(Vector3.Zero, Quaternion.Identity, Vector3.One));
 
-            Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, corner, Quaternion.Identity, box, Quaternion.Identity, new Vector3(-3.95f, 0, 1), new Vector3(20, 0, 0), 0.1f, out SweepHit hit,
-                out bool near, out int patches));
+            Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, corner, Quaternion.Identity, box, Quaternion.Identity, new Vector3(-3.95f, 0, 1), new Vector3(20, 0, 0), 0.1f, default, false,
+                out SweepHit hit, out bool near, out int patches));
 
             Assert.IsTrue(near);
             Assert.AreEqual(3, patches, "the floor, the wall behind it and the wall ahead");

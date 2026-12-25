@@ -175,6 +175,9 @@ public sealed class PhysicsSpace
     /// <summary>The much heavier bodies near one second leg, which may reach a body whose way changes there.</summary>
     private readonly List<int> _heavy = [];
 
+    /// <summary>The body that a second-leg hit put on another path, and those of its pile that go with it.</summary>
+    private readonly HashSet<int> _shoved = [];
+
     private int[] _touched = new int[16];
     private int _touchedCount;
     private int[] _touchedTargets = new int[16];
@@ -478,8 +481,8 @@ public sealed class PhysicsSpace
             Vector3 motion = b.Path - a.Path;
             ref readonly ShapeData shapeA = ref table.Shapes[a.Shape];
             ref readonly ShapeData shapeB = ref table.Shapes[b.Shape];
-            bool hits = ShapeMath.SweepShapes(table, shapeA, a.StartRotation, shapeB, b.StartRotation, offset, motion, NearReach(shapeA, shapeB), out SweepHit hit, out bool near,
-                out int patches);
+            bool hits = ShapeMath.SweepShapes(table, shapeA, a.StartRotation, shapeB, b.StartRotation, offset, motion, NearReach(shapeA, shapeB), default, false, out SweepHit hit,
+                out bool near, out int patches);
             if (hits || near) space._threadNear.Current.Add(new NearPair(first, second, patches, near, hits));
             if (!hits || hit.Time == 0) return;
 
@@ -621,7 +624,10 @@ public sealed class PhysicsSpace
     /// <para>
     /// A body that meets a much heavier one does not change its path: the heavy body goes on as if it had met nothing and takes the light one along.
     /// </para>
-    /// <para>Pairs that were solved in a pile are left out, because their paths already take each other into account.</para>
+    /// <para>
+    /// Of a pair that was solved in a pile only those pieces are swept that have no patch, because the paths already take the others into account. If a body of a
+    /// pile is put on another path, the much lighter ones that lie against it go with it.
+    /// </para>
     /// </summary>
     /// <remarks>
     /// This is one pass in entry order, and it does not follow all that a hit sets off. Each sweep sees the paths of the bodies before it as they were changed,
@@ -689,8 +695,10 @@ public sealed class PhysicsSpace
     /// </summary>
     private void GoOn(int entry, ref BodyEntry body, float time, Vector3 at, Vector3 leg, ShapeTable table)
     {
+        Vector3 change = at + leg - body.Path;
         (body.StopTime, body.AtStop, body.Path) = (time, at, at + leg);
         Touch(entry, ref body);
+        Shove(entry, body, time, change, table);
 
         int first = -1;
         float earliest = 1;
@@ -707,9 +715,45 @@ public sealed class PhysicsSpace
     /// <summary>Makes a light body that is at <paramref name="at"/> at <paramref name="time"/> move as <paramref name="heavy"/> does from then on.</summary>
     private void TakeAlong(int entry, ref BodyEntry light, float time, Vector3 at, in BodyEntry heavy, ShapeTable table)
     {
-        (light.StopTime, light.AtStop, light.Path) = (time, at, at + heavy.Path - heavy.OffsetAt(time));
+        Vector3 path = at + heavy.Path - heavy.OffsetAt(time), change = path - light.Path;
+        (light.StopTime, light.AtStop, light.Path) = (time, at, path);
         ExtendBounds(entry, light, at, table.Shapes[light.Shape].BoundRadius);
         Touch(entry, ref light);
+        Shove(entry, light, time, change, table);
+    }
+
+    /// <summary>
+    /// Changes the paths of the much lighter bodies that lie against a body of a pile, directly or through one another, as that body's path was changed from
+    /// <paramref name="time"/> on. So they stay where the pile's solution put them against it. Without that a hull that is shoved would leave its cargo behind,
+    /// beyond its walls.
+    /// </summary>
+    private void Shove(int entry, in BodyEntry body, float time, Vector3 change, ShapeTable table)
+    {
+        if (body.Pile < 0 || _piles.LightestIn(body.Pile) < 10 * body.InverseMass) return;
+
+        _shoved.Clear();
+        _shoved.Add(entry);
+        ReadOnlySpan<PilePair> pairs = _piles.PairsOf(body.Pile);
+        int before;
+        do
+        {
+            before = _shoved.Count;
+            foreach (ref readonly PilePair pair in pairs)
+            {
+                bool hasA = _shoved.Contains(pair.A);
+                if (hasA == _shoved.Contains(pair.B)) continue;
+                int next = hasA ? pair.B : pair.A;
+                ref BodyEntry light = ref Bodies[next];
+                if (!light.IsRigid || !IsMuchLighter(light, body)) continue;
+
+                _shoved.Add(next);
+                Vector3 at = light.OffsetAt(time);
+                (light.StopTime, light.AtStop, light.Path) = (time, at, light.Path + change);
+                ExtendBounds(next, light, at, table.Shapes[light.Shape].BoundRadius);
+                Touch(next, ref light);
+            }
+        }
+        while (_shoved.Count > before);
     }
 
     /// <summary>
@@ -717,7 +761,12 @@ public sealed class PhysicsSpace
     /// taken as the straight line from where it is at the first moment to where it is at the second. That is exact for a body that does not turn in between;
     /// for one that does, its turn is smoothed into one line, and the test is an approximation.
     /// </summary>
-    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, out SweepHit hit)
+    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, out SweepHit hit) =>
+        Meets(a, b, from, leg, startTime, endTime, table, default, false, out hit);
+
+    /// <summary>As above, but leaves out the pieces that have a patch in <paramref name="solved"/>, whose A is body b if <paramref name="flipped"/>.</summary>
+    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, ReadOnlySpan<Patch> solved, bool flipped,
+        out SweepHit hit)
     {
         hit = default;
         if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return false;
@@ -725,7 +774,18 @@ public sealed class PhysicsSpace
         Vector3 atStart = b.OffsetAt(startTime);
         Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
         Vector3 motion = b.OffsetAt(endTime) - atStart - leg;
-        return ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out hit);
+        return ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, 0, solved, flipped, out hit, out _, out _);
+    }
+
+    /// <summary>
+    /// Whether two bodies stay, over a leg of the first, so near to where they were against each other when the tick began that only pieces which were near then
+    /// can touch.
+    /// </summary>
+    private static bool StayTogether(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, ShapeTable table)
+    {
+        float reach = NearReach(table.Shapes[a.Shape], table.Shapes[b.Shape]);
+        Vector3 first = b.OffsetAt(a.ContactTime) - from, last = b.OffsetAt(a.StopTime) - from - leg;
+        return MathF.Max(first.LengthSquared(), last.LengthSquared()) <= reach * reach;
     }
 
     /// <summary>
@@ -746,8 +806,8 @@ public sealed class PhysicsSpace
             ref readonly BodyEntry a = ref bodies[first];
             ref readonly BodyEntry b = ref bodies[second];
             if (b.IsRigid && IsMuchLighter(a, b)) space._heavy.Add(second);
-            if (space._piles.IsSolved(first, second)) return;
-            if (!Meets(a, b, from, leg, a.ContactTime, a.StopTime, table, out SweepHit hit)) return;
+            if (space._piles.IsSolved(first, second, out ReadOnlySpan<Patch> solved) && StayTogether(a, b, from, leg, table)) return;
+            if (!Meets(a, b, from, leg, a.ContactTime, a.StopTime, table, solved, flipped: b.IsRigid && second < first, out SweepHit hit)) return;
             if (b.IsRigid && IsMuchLighter(b, a)) space._light.Add((second, hit.Time));
             else if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);
         }

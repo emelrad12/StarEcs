@@ -79,7 +79,8 @@ gives the world point, the normal, the time within the tick, the overlap depth, 
 Game code reads contacts to apply damage or play effects. A buffer is valid until the next step call.
 
 Bodies that lie against each other have a contact in every tick, with the time 0 and the impulse that presses them together over the tick. Code that reacts to
-hits should therefore look at the closing speed, which is about zero for them.
+hits should therefore look at the closing speed, which is about zero for them. A body that lies in a corner is pushed by the floor and by the wall; its one contact
+names the direction of the harder push, and its impulse is only what acted along that direction.
 
 A tick may be 20 to 200 ms; `StepBodies` throws for any other length.
 
@@ -94,9 +95,13 @@ a ship that speeds up, and a stack stand.
 - **How it is solved.** The tick is cut into substeps of at most 1/240 s. In each, every contact is a stiff, damped spring that forgets a little of its push, so
   an error dies away in place of being handed on. A contact starts from the push it ended the last tick with, so a pile at rest has almost nothing left to work
   out. The push that holds a pile grows and shrinks with what drives it: when a thrust ends, the pushes it caused end too, and the pile does not spring apart.
+  A push that changed during the tick, because a hit went through it, is trusted less, so a hard hit on one side of a hull does not disturb what lies on the
+  other.
 - **Contact points.** Two boxes touch in up to four points, which carry the push, and friction acts once for each pair of pieces, in the middle of those points.
-  A body so rests on its face and does not rock.
-- **Overlaps.** Bodies that begin a tick inside each other are pushed apart, and it adds no more speed than it takes to part them.
+  A body so rests on its face and does not rock. The points are found as the tick begins, for the whole way that the bodies would go. If a push turns one of
+  them away, they are found again before the two would touch, so a body is not held up by what it now flies past.
+- **Overlaps.** Bodies that got inside each other since the last tick ended, because one was spawned there or has turned into the other, are pushed apart at once,
+  and others in their way with them. The slight overlap of bodies that press on each other parts slowly, so it adds no speed.
 - **Speed does not matter.** What happens between bodies depends only on how they move against each other, never on how fast all of them move together.
 
 Piles are independent of each other and are solved in parallel, but one pile is solved by one thread. The method is that of
@@ -131,8 +136,9 @@ runs while each is valid.
 - **Spin is ignored in sweeps.** A body sweeps along its path turned as it was when the tick began; its new rotation takes effect next tick.
 - **A contact ends a body's first path.** After its first contact a body goes on with its new velocity for the rest of the tick. If that second leg meets
   another body, the two go on together from there with the velocity of their shared momentum. There is no contact and they keep their own velocities; the next
-  tick reports the contact. A body at least ten times as heavy as the other goes on unchanged and takes the lighter one along. A third body can still run into
-  one that was turned aside or taken along, by at most one tick's travel, and is pushed out the next tick.
+  tick reports the contact. A body at least ten times as heavy as the other goes on unchanged and takes the lighter one along. If one of the two is a hull, the
+  much lighter bodies of its pile go with it and stay where they lie in it. Any other body can still run into one that was turned aside or taken along, by at
+  most one tick's travel, and is pushed out the next tick.
 - **A very long row settles slowly.** A push gets one body further in each substep. Rows of thirty bodies come to rest within seconds; longer ones ripple for
   longer, and so does any row that loose bodies keep hitting.
 - **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with

@@ -178,6 +178,38 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_SecondLegMeetingAHull_MovesWhatLiesInItWithItButNotWhatLiesInTheNext()
+        {
+            using WorldLifetime<ShovedWorld> world = Ecs.CreateWorld<ShovedWorld>();
+            var space = new PhysicsSpace();
+            Entity<ShovedWorld> hull = TestBodies.OpenHull<ShovedWorld>(space), next = TestBodies.OpenHull<ShovedWorld>(space, new Vector3D(12.3, 0, 0));
+            int cube = space.Shapes.Box(new Vector3(0.5f));
+            // Two lie side by side in the first hull, 1 m from its wall, and one in the other hull, which is near enough for all of them to be one pile.
+            Entity<ShovedWorld> first = TestBodies.Ship<ShovedWorld>(cube, new Vector3D(0, 3.5, -4.495)), second = TestBodies.Ship<ShovedWorld>(cube, new Vector3D(0, 2.49, -4.495));
+            Entity<ShovedWorld> inNext = TestBodies.Ship<ShovedWorld>(cube, new Vector3D(12.3, 3.5, -4.495));
+            for (int tick = 0; tick < 10; tick++) Thrust();
+            Vector3 firstAt = hull.PlaceOf(first), secondAt = hull.PlaceOf(second), nextAt = next.PlaceOf(inNext);
+            Vector3D before = hull.Position();
+
+            // A ball as heavy as the hull flies away from it, bounces off a rock and meets the hull on its way back.
+            TestBodies.Rock<ShovedWorld>(space.Shapes.Box(new Vector3(5, 1, 5)), before + new Vector3(0, 12.5f, 0));
+            TestBodies.Ship<ShovedWorld>(space.Shapes.Sphere(2, restitution: 1), before + new Vector3(0, 9, 0), new Vector3(0, 100, 0), mass: 1e6, inertia: 1e6f);
+            Thrust();
+
+            Assert.IsLessThan(-3f, (hull.Position() - before).Y, "the ball shoves the hull");
+            TestPrimitives.AreNear(firstAt, hull.PlaceOf(first), 0.01f, "the cube by the wall");
+            TestPrimitives.AreNear(secondAt, hull.PlaceOf(second), 0.01f, "the cube beside it");
+            TestPrimitives.AreNear(nextAt, next.PlaceOf(inNext), 0.01f, "the cube in the other hull");
+
+            void Thrust()
+            {
+                hull.Set(new WrenchComponent { ForceZ = 2e6f });
+                next.Set(new WrenchComponent { ForceZ = 2e6f });
+                RunTick<ShovedWorld>(space, 0.1);
+            }
+        }
+
+        [TestMethod]
         public void StepBodies_SecondLegMeetingTwoBodiesAtOnce_AlwaysMeetsTheLowerEntry()
         {
             using WorldLifetime<TieSecondLegWorld> world = Ecs.CreateWorld<TieSecondLegWorld>();
@@ -217,6 +249,8 @@ public partial class PhysicsSpaceTest
         private readonly struct MeetWorld : IWorld;
 
         private readonly struct DriftWorld : IWorld;
+
+        private readonly struct ShovedWorld : IWorld;
 
         private readonly struct PushedSecondLegWorld : IWorld;
 
