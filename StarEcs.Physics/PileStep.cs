@@ -350,7 +350,12 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             PairMemory memory = Recall(pair, out bool flipped);
             ReadOnlySpan<PatchMemory> memories = _solver.PatchesOf(memory);
             drive = MathF.Max(drive, DriveOf(pair, memories, flipped));
-            if (!IsInside(ref pair, memory, memories, flipped, ref looked)) continue;
+            if (!IsInside(ref pair, memory, memories, flipped, ref looked))
+            {
+                // Left to its contacts, although it is deep in the other: it is the lighter one that is wedged.
+                if (Overlaps(pair, Deep)) (BodyAt(pair.A).InverseMass >= BodyAt(pair.B).InverseMass ? ref BodyAt(pair.A) : ref BodyAt(pair.B)).IsWedged = true;
+                continue;
+            }
 
             overlap = pair.IsInside = true;
             Describe(pair, ref ContactOf(index));
@@ -390,7 +395,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
     private bool IsInside(ref PilePair pair, in PairMemory memory, ReadOnlySpan<PatchMemory> memories, bool flipped, ref int looked)
     {
         bool isStuck = IsStuck(ref pair, memory);
-        if (memory.WayOut != Vector3.Zero && Overlaps(pair))
+        if (memory.WayOut != Vector3.Zero && Overlaps(pair, 1))
         {
             ref readonly BodyEntry a = ref _solver.Space.Bodies[pair.A];
             ref readonly BodyEntry b = ref _solver.Space.Bodies[pair.B];
@@ -424,11 +429,11 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         return float.IsFinite(least) ? least : 0;
     }
 
-    /// <summary>Whether any pieces of a pair overlap by more than pieces that only touch may.</summary>
-    private bool Overlaps(in PilePair pair)
+    /// <summary>Whether any pieces of a pair overlap by more than some times what pieces that only touch may.</summary>
+    private bool Overlaps(in PilePair pair, float times)
     {
         foreach (ref Patch patch in PatchesOf(pair))
-            if (patch.Gap < -patch.Tolerance)
+            if (patch.Gap < -times * patch.Tolerance)
                 return true;
         return false;
     }
@@ -696,8 +701,8 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
     }
 
     /// <summary>
-    /// Begins a substep with the pushes of the one before. Bodies that their contacts part from deep in each other begin without: one that is wedged between two
-    /// others cannot give way to both, so their pushes would grow from substep to substep, until it is flung away.
+    /// Begins a substep with the pushes of the one before. A body that is wedged begins without: it cannot give way to everything that pushes it, so the pushes
+    /// would grow from substep to substep, until they fling it away.
     /// </summary>
     private void Resume()
     {
@@ -705,15 +710,15 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         {
             foreach (ref Patch patch in PatchesOf(pair))
             {
-                if (!pair.IsInside && patch.Gap < -Deep * patch.Tolerance)
+                ref PileBody a = ref _bodies[patch.BodyA];
+                ref PileBody b = ref _bodies[patch.BodyB];
+                if (a.IsWedged || b.IsWedged)
                 {
                     foreach (ref PatchPoint point in patch.Used) point.Press.Impulse = 0;
                     (patch.SlideU.Impulse, patch.SlideV.Impulse, patch.Twist.Impulse) = (0, 0, 0);
                     continue;
                 }
 
-                ref PileBody a = ref _bodies[patch.BodyA];
-                ref PileBody b = ref _bodies[patch.BodyB];
                 foreach (ref PatchPoint point in patch.Used) point.Press.Push(ref a, ref b, point.Press.Impulse);
                 patch.SlideU.Push(ref a, ref b, patch.SlideU.Impulse);
                 patch.SlideV.Push(ref a, ref b, patch.SlideV.Impulse);

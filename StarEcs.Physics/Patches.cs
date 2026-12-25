@@ -32,6 +32,9 @@ internal struct PileBody
     /// <summary>Whether some contact changed the body's path or velocity.</summary>
     public bool IsPushed;
 
+    /// <summary>Whether the body is deep in a heavier one that does not let it out, but leaves it to their contacts.</summary>
+    public bool IsWedged;
+
     /// <summary>What a torque impulse adds to the angular velocity.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public readonly Vector3 TurnFrom(Vector3 torque) => new(Vector3.Dot(TurnX, torque), Vector3.Dot(TurnY, torque), Vector3.Dot(TurnZ, torque));
