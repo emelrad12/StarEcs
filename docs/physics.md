@@ -162,7 +162,7 @@ runs while each is valid.
 - `StarEcs.Physics/Piles.cs`: `PileSolver`: finds the piles of a tick, solves them in parallel and remembers their pushes.
 - `StarEcs.Physics/PileStep.cs`, `Patches.cs`: one tick of one pile, and the bodies, patches and points it works on.
 - `StarEcs.Physics/Manifolds.cs`: the points in which two primitives touch.
-- `StarEcs.Physics/BoxTree.cs`: the tree of bounding boxes that finds which bodies are near each other.
+- `StarEcs.Physics/BoxTree.cs`, `Bounds.cs`: the tree of bounding boxes that finds which bodies are near each other, and one such box.
 - `StarEcs.Physics/Primitives.cs`, `ShapeMath.cs`, `Reach.cs`: swept tests, distances and the impulse response.
 - `StarEcs.Physics/BodyValidation.cs`, `Validation.cs`: the checks of archetypes and component values.
 

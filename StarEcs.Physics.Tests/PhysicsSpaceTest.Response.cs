@@ -530,7 +530,7 @@ public partial class PhysicsSpaceTest
 
             Assert.AreEqual(-0.9, ball.Position().X, 1e-4);
             var found = new Collect([]);
-            space.BodyTree.QueryBox(-1.8, -0.1, -0.1, -1.5, 0.1, 0.1, ref found);
+            space.BodyTree.QueryBox(new Bounds(new Double3(-1.8, -0.1, -0.1), new Double3(-1.5, 0.1, 0.1)), ref found);
             Assert.Contains(EntryOf(space, ball), found.Items, "the pushed ball reaches past the bounds it was swept with, [-1, 1]");
         }
 

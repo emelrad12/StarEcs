@@ -26,7 +26,7 @@ internal sealed class BoxTree
 {
     private const int MaxLevels = 16;
 
-    // Every level's boxes, one array per bound, each level padded to a multiple of four with boxes nothing reaches.
+    // Every level's boxes, each level padded to a multiple of four with boxes nothing reaches. One array per bound lets a query load a bound of four children at once.
     private double[] _minX = [], _minY = [], _minZ = [], _maxX = [], _maxY = [], _maxZ = [];
     private readonly int[] _levelStart = new int[MaxLevels];
     private readonly int[] _levelCount = new int[MaxLevels];
@@ -42,17 +42,17 @@ internal sealed class BoxTree
     internal int Count { get; private set; }
 
     /// <summary>
-    /// Builds the tree over <paramref name="count"/> boxes, item <c>i</c> having bounds <c>minX[i]</c> to <c>maxX[i]</c> and so on. Every bound must be finite.
+    /// Builds the tree over <paramref name="boxes"/>, whose indices are the items. Every bound must be finite.
     /// </summary>
-    internal void Build(int count, ReadOnlySpan<double> minX, ReadOnlySpan<double> minY, ReadOnlySpan<double> minZ, ReadOnlySpan<double> maxX, ReadOnlySpan<double> maxY,
-        ReadOnlySpan<double> maxZ)
+    internal void Build(ReadOnlySpan<Bounds> boxes)
     {
+        int count = boxes.Length;
         Count = count;
         _levels = 0;
         if (count == 0) return;
 
         Reserve(count);
-        SortAlongCurve(count, minX, minY, minZ, maxX, maxY, maxZ);
+        SortAlongCurve(boxes);
 
         int start = 0, levelCount = count;
         _levelStart[0] = 0;
@@ -61,8 +61,9 @@ internal sealed class BoxTree
         {
             int item = _itemAt[position];
             _positionOf[item] = position;
-            (_minX[position], _minY[position], _minZ[position]) = (minX[item], minY[item], minZ[item]);
-            (_maxX[position], _maxY[position], _maxZ[position]) = (maxX[item], maxY[item], maxZ[item]);
+            ref readonly Bounds box = ref boxes[item];
+            (_minX[position], _minY[position], _minZ[position]) = box.Min;
+            (_maxX[position], _maxY[position], _maxZ[position]) = box.Max;
         }
 
         Pad(start + levelCount, start + Padded(levelCount));
@@ -80,30 +81,30 @@ internal sealed class BoxTree
         }
     }
 
-    /// <summary>Grows the box of <paramref name="item"/>, and of every node above it, to hold the given bounds too.</summary>
-    internal void Extend(int item, double minX, double minY, double minZ, double maxX, double maxY, double maxZ)
+    /// <summary>Grows the box of <paramref name="item"/>, and of every node above it, to hold <paramref name="box"/> too.</summary>
+    internal void Extend(int item, in Bounds box)
     {
         int index = _positionOf[item];
         for (int level = 0; level < _levels; level++)
         {
             int at = _levelStart[level] + index;
-            _minX[at] = Math.Min(_minX[at], minX);
-            _minY[at] = Math.Min(_minY[at], minY);
-            _minZ[at] = Math.Min(_minZ[at], minZ);
-            _maxX[at] = Math.Max(_maxX[at], maxX);
-            _maxY[at] = Math.Max(_maxY[at], maxY);
-            _maxZ[at] = Math.Max(_maxZ[at], maxZ);
+            _minX[at] = Math.Min(_minX[at], box.Min.X);
+            _minY[at] = Math.Min(_minY[at], box.Min.Y);
+            _minZ[at] = Math.Min(_minZ[at], box.Min.Z);
+            _maxX[at] = Math.Max(_maxX[at], box.Max.X);
+            _maxY[at] = Math.Max(_maxY[at], box.Max.Y);
+            _maxZ[at] = Math.Max(_maxZ[at], box.Max.Z);
             index >>= 2;
         }
     }
 
-    /// <summary>Visits every item whose box overlaps the given box.</summary>
+    /// <summary>Visits every item whose box overlaps <paramref name="box"/>.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal void QueryBox<TVisitor>(double minX, double minY, double minZ, double maxX, double maxY, double maxZ, ref TVisitor visitor) where TVisitor : struct, IBoxVisitor, allows ref struct
+    internal void QueryBox<TVisitor>(in Bounds box, ref TVisitor visitor) where TVisitor : struct, IBoxVisitor, allows ref struct
     {
         if (_levels == 0) return;
-        Vector256<double> queryMinX = Vector256.Create(minX), queryMinY = Vector256.Create(minY), queryMinZ = Vector256.Create(minZ);
-        Vector256<double> queryMaxX = Vector256.Create(maxX), queryMaxY = Vector256.Create(maxY), queryMaxZ = Vector256.Create(maxZ);
+        Vector256<double> queryMinX = Vector256.Create(box.Min.X), queryMinY = Vector256.Create(box.Min.Y), queryMinZ = Vector256.Create(box.Min.Z);
+        Vector256<double> queryMaxX = Vector256.Create(box.Max.X), queryMaxY = Vector256.Create(box.Max.Y), queryMaxZ = Vector256.Create(box.Max.Z);
         ref double nodeMinX = ref MemoryMarshal.GetArrayDataReference(_minX), nodeMinY = ref MemoryMarshal.GetArrayDataReference(_minY), nodeMinZ = ref MemoryMarshal.GetArrayDataReference(_minZ);
         ref double nodeMaxX = ref MemoryMarshal.GetArrayDataReference(_maxX), nodeMaxY = ref MemoryMarshal.GetArrayDataReference(_maxY), nodeMaxZ = ref MemoryMarshal.GetArrayDataReference(_maxZ);
 
@@ -289,14 +290,14 @@ internal sealed class BoxTree
     /// each other in the order whatever the scale of the scene. The 96-bit code is two 48-bit keys, sorted by a stable radix sort that skips a digit all
     /// items share.
     /// </summary>
-    private void SortAlongCurve(int count, ReadOnlySpan<double> minX, ReadOnlySpan<double> minY, ReadOnlySpan<double> minZ, ReadOnlySpan<double> maxX, ReadOnlySpan<double> maxY,
-        ReadOnlySpan<double> maxZ)
+    private void SortAlongCurve(ReadOnlySpan<Bounds> boxes)
     {
+        int count = boxes.Length;
         double lowX = double.PositiveInfinity, lowY = double.PositiveInfinity, lowZ = double.PositiveInfinity;
         double highX = double.NegativeInfinity, highY = double.NegativeInfinity, highZ = double.NegativeInfinity;
-        for (int item = 0; item < count; item++)
+        foreach (ref readonly Bounds box in boxes)
         {
-            double x = minX[item] + maxX[item], y = minY[item] + maxY[item], z = minZ[item] + maxZ[item];
+            (double x, double y, double z) = box.Min + box.Max;
             lowX = Math.Min(lowX, x);
             lowY = Math.Min(lowY, y);
             lowZ = Math.Min(lowZ, z);
@@ -308,7 +309,8 @@ internal sealed class BoxTree
         double scaleX = Scale(lowX, highX), scaleY = Scale(lowY, highY), scaleZ = Scale(lowZ, highZ);
         for (int item = 0; item < count; item++)
         {
-            uint x = (uint)((minX[item] + maxX[item] - lowX) * scaleX), y = (uint)((minY[item] + maxY[item] - lowY) * scaleY), z = (uint)((minZ[item] + maxZ[item] - lowZ) * scaleZ);
+            Double3 centre = boxes[item].Min + boxes[item].Max;
+            uint x = (uint)((centre.X - lowX) * scaleX), y = (uint)((centre.Y - lowY) * scaleY), z = (uint)((centre.Z - lowZ) * scaleZ);
             _keyHigh[item] = Interleave(x >> 16, y >> 16, z >> 16);
             _keyLow[item] = Interleave(x & 0xFFFF, y & 0xFFFF, z & 0xFFFF);
             _itemAt[item] = item;
