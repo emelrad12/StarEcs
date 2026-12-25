@@ -362,8 +362,9 @@ runs while each is valid.
 
 - **Spin is ignored in sweeps.** A body sweeps along its path turned as it was when the tick began; its new rotation takes effect next tick.
 - **A contact ends a body's first path.** After its first contact a body goes on with its new velocity for the rest of the tick. If that second leg meets
-  another body, both stop there with no contact and keep their velocities; the next tick reports the contact. A third body can still run into a stopped
-  one, by at most one tick's travel, and is pushed out the next tick.
+  another body, both stop there with no contact and keep their velocities; the next tick reports the contact. A body at least ten times as heavy as the
+  other does not stop: it goes on and takes the lighter one along, so a ship can move with loose things inside it. A third body can still run into one that
+  stopped or was taken along, by at most one tick's travel, and is pushed out the next tick.
 - **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with
   little restitution stops at the contact for the rest of the tick. It never sinks in.
 - **One contact point per pair a tick**, at the middle of the touching patch.

@@ -30,8 +30,11 @@ internal struct BodyEntry
     /// <summary>When the body's first contact of the tick happened, or infinity. Later contacts found along its old path are dropped.</summary>
     public float ContactTime;
 
-    /// <summary>When a second-leg hit stopped the body for the rest of the tick, or 1.</summary>
+    /// <summary>When a second-leg hit stopped the body, or a much heavier one took it along, for the rest of the tick, or 1.</summary>
     public float StopTime;
+
+    /// <summary>Where the body is at <see cref="StopTime"/>, if that is before the end of the tick. From there it goes straight to the end of its path.</summary>
+    public Vector3 AtStop;
 
     /// <summary>How far overlaps at the start of the tick push the body.</summary>
     public Vector3 Push;
@@ -44,17 +47,21 @@ internal struct BodyEntry
     /// <summary>Where a body with a contact stands when its second leg begins: at its first contact, pushed out of any overlap.</summary>
     public readonly Vector3 AtContact => FirstPath * ContactTime + Push;
 
+    /// <summary>Where the body goes to by itself: to where it stops, or else to the end of its path.</summary>
+    public readonly Vector3 AloneTo => StopTime < 1 ? AtStop : Path;
+
     /// <summary>
     /// Where the body's origin is, relative to its start, at <paramref name="time"/> in the tick. A body without a contact follows its path; one with a
-    /// contact follows its first path until then and goes straight on afterwards. Either stands still from the moment a second-leg hit stopped it.
+    /// contact follows its first path until then and goes straight on afterwards. From the moment a second-leg hit stopped it, either stands still or moves
+    /// with the heavier body that took it along.
     /// </summary>
     public readonly Vector3 OffsetAt(float time)
     {
-        if (float.IsPositiveInfinity(ContactTime)) return StopTime > 0 ? Path * (MathF.Min(time, StopTime) / StopTime) : Path;
+        if (StopTime < 1 && time >= StopTime) return AtStop + (Path - AtStop) * ((time - StopTime) / (1 - StopTime));
+        if (StopTime <= ContactTime) return AloneTo * (time / StopTime);
         if (time < ContactTime) return FirstPath * time;
-        if (StopTime <= ContactTime) return Path;
         Vector3 atContact = AtContact;
-        return atContact + (Path - atContact) * (MathF.Min(time - ContactTime, StopTime - ContactTime) / (StopTime - ContactTime));
+        return atContact + (AloneTo - atContact) * ((time - ContactTime) / (StopTime - ContactTime));
     }
 
     /// <summary>
@@ -137,6 +144,13 @@ public sealed class PhysicsSpace
     internal readonly ContactChunks ThreadContacts = new();
     private readonly ContactBuffer _pending = new(), _resolved = new();
     private ContactOrder[] _order = [];
+
+    /// <summary>The much lighter bodies one second leg meets, each with when it meets them, as the fraction of the leg.</summary>
+    private readonly List<(int Entry, float Time)> _light = [];
+
+    /// <summary>The much heavier bodies near one second leg, which may reach a body that stops there.</summary>
+    private readonly List<int> _heavy = [];
+
     private int[] _touched = new int[16];
     private int _touchedCount;
     private int[] _touchedTargets = new int[16];
@@ -525,7 +539,7 @@ public sealed class PhysicsSpace
 
         foreach (int entry in touched) SweepSecondLeg(entry, table);
 
-        // A second-leg hit may have stopped bodies without a contact, which join the bodies written back.
+        // A second-leg hit may have changed the paths of bodies without a contact, which join the bodies written back.
         for (int index = 0; index < _touchedCount; index++)
         {
             ref readonly BodyEntry body = ref Bodies[_touched[index]];
@@ -538,9 +552,9 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>Grows a body's box in the index to hold its second leg: its bounding sphere where the leg begins and where it ends.</summary>
-    private void ExtendBounds(int entry, in BodyEntry body, Vector3 atContact, float boundRadius)
+    private void ExtendBounds(int entry, in BodyEntry body, Vector3 from, float boundRadius)
     {
-        double fromX = body.StartX + atContact.X, fromY = body.StartY + atContact.Y, fromZ = body.StartZ + atContact.Z;
+        double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
         double toX = body.StartX + body.Path.X, toY = body.StartY + body.Path.Y, toZ = body.StartZ + body.Path.Z;
         BodyTree.Extend(entry, Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
             Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius);
@@ -551,43 +565,113 @@ public sealed class PhysicsSpace
     /// hit both bodies stop for the rest of the tick, with no impulse and no contact, so the next tick finds the pair touching at time 0. The other body stops
     /// where it is at that moment: one without a contact on its path, one with a contact no later on its second leg. One whose contact comes later was
     /// already resolved, and that cannot be undone: only the swept body stops.
+    /// <para>
+    /// A body that meets a much heavier one does not stop it: the heavy body goes on as if it had met nothing and takes the light one along, so the pair still
+    /// ends the tick touching. Were it to stop, a ship full of loose things would hardly move.
+    /// </para>
     /// </summary>
     /// <remarks>
-    /// This is one pass in entry order, and it does not follow what a stop sets off. Each sweep sees the paths of the bodies before it as they were cut
-    /// short, but a stop also changes a path that other bodies were already swept against: a third body can still run into a body that stopped, which the
-    /// next tick finds as an overlap, or which goes unnoticed when the third body clears it within the tick. The other body's motion is the line from where
-    /// it is when the leg begins to where it is when the leg ends, exact except for a body whose contact comes later than the leg's start.
+    /// This is one pass in entry order, and it does not follow all that a stop sets off. Each sweep sees the paths of the bodies before it as they were
+    /// changed, but a change also alters a path that other bodies were already swept against: a third body that is not much heavier can still run into a body
+    /// that stopped, and one that is taken along into a third, which the next tick finds as an overlap, or which goes unnoticed when the two are clear of
+    /// each other again within the tick. The other body's motion is the line from where it is when the leg begins to where it is when the leg ends, exact
+    /// except for a body that turns in between.
     /// </remarks>
     private void SweepSecondLeg(int entry, ShapeTable table)
     {
         ref BodyEntry body = ref Bodies[entry];
-        Vector3 from = body.AtContact, leg = body.Path - from;
-        if (leg == Vector3.Zero || body.StopTime <= body.ContactTime) return;
+        Vector3 from = body.AtContact, to = body.AloneTo;
+        if (to == from || body.StopTime <= body.ContactTime) return;
 
         float boundRadius = table.Shapes[body.Shape].BoundRadius;
         double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
-        double toX = body.StartX + body.Path.X, toY = body.StartY + body.Path.Y, toZ = body.StartZ + body.Path.Z;
-        var visitor = new LegVisitor(this, table, entry, from, leg);
+        double toX = body.StartX + to.X, toY = body.StartY + to.Y, toZ = body.StartZ + to.Z;
+        _light.Clear();
+        _heavy.Clear();
+        var met = new LegVisitor(this, table, entry, from, to - from);
         BodyTree.QueryBox(Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
-            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref visitor);
-        if (!visitor.Found) return;
+            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref met);
 
-        float stop = body.ContactTime + visitor.Time * (body.StopTime - body.ContactTime);
-        body.Path = from + leg * visitor.Time;
-        body.StopTime = stop;
+        float start = body.ContactTime, duration = body.StopTime - start, stop = body.StopTime;
+        if (met.Found)
+        {
+            stop = start + met.Time * duration;
+            Vector3 at = from + (to - from) * met.Time;
+            ref BodyEntry other = ref Bodies[met.Other];
+            if (IsMuchLighter(body, other))
+            {
+                TakeAlong(entry, ref body, stop, at, other, table);
+            }
+            else
+            {
+                Stop(entry, ref body, stop, at, table);
+                bool contactLater = !float.IsPositiveInfinity(other.ContactTime) && other.ContactTime > stop;
+                if (!contactLater && other.StopTime > stop) Stop(met.Other, ref other, stop, other.OffsetAt(stop), table);
+            }
+        }
 
-        ref BodyEntry other = ref Bodies[visitor.Other];
-        bool contactLater = !float.IsPositiveInfinity(other.ContactTime) && other.ContactTime > stop;
-        if (!other.IsRigid || contactLater || other.StopTime <= stop) return;
-        other.Path = other.OffsetAt(stop);
-        other.StopTime = stop;
-        Touch(visitor.Other, ref other);
+        foreach ((int lightEntry, float legTime) in _light)
+        {
+            float time = start + legTime * duration;
+            if (time > stop) continue;
+            ref BodyEntry light = ref Bodies[lightEntry];
+            TakeAlong(lightEntry, ref light, time, light.OffsetAt(time), body, table);
+        }
     }
 
     /// <summary>
-    /// Tests one second leg against a body the index found. The other body's motion is taken as the straight line from where it is when the leg begins to
-    /// where it is when the leg ends. That is exact for a body without a contact, and for one whose contact came no later than the leg's; for a body whose
-    /// contact comes later, its turn is smoothed into one line, and the test is an approximation.
+    /// Whether <paramref name="other"/> goes on when <paramref name="body"/> meets it on a second leg: it is at least ten times as heavy, or immovable, whose
+    /// going on is to stand still.
+    /// </summary>
+    private static bool IsMuchLighter(in BodyEntry body, in BodyEntry other) => body.InverseMass >= 10 * other.InverseMass;
+
+    /// <summary>
+    /// Stops a body at <paramref name="at"/> from <paramref name="time"/> on, unless one of the much heavier ones near the second leg reaches it there before
+    /// the tick ends and takes it along. Without that a ship that moves would run over whatever stops inside it.
+    /// </summary>
+    private void Stop(int entry, ref BodyEntry body, float time, Vector3 at, ShapeTable table)
+    {
+        (body.StopTime, body.AtStop, body.Path) = (time, at, at);
+        Touch(entry, ref body);
+
+        int first = -1;
+        float earliest = 1;
+        foreach (int heavy in _heavy)
+        {
+            if (!IsMuchLighter(body, Bodies[heavy]) || !Meets(body, Bodies[heavy], at, Vector3.Zero, time, 1, table, out SweepHit hit)) continue;
+            if (first < 0 || hit.Time < earliest) (first, earliest) = (heavy, hit.Time);
+        }
+
+        if (first >= 0) TakeAlong(entry, ref body, time + earliest * (1 - time), at, Bodies[first], table);
+    }
+
+    /// <summary>Makes a light body that is at <paramref name="at"/> at <paramref name="time"/> move as <paramref name="heavy"/> does from then on.</summary>
+    private void TakeAlong(int entry, ref BodyEntry light, float time, Vector3 at, in BodyEntry heavy, ShapeTable table)
+    {
+        (light.StopTime, light.AtStop, light.Path) = (time, at, at + heavy.Path - heavy.OffsetAt(time));
+        ExtendBounds(entry, light, at, table.Shapes[light.Shape].BoundRadius);
+        Touch(entry, ref light);
+    }
+
+    /// <summary>
+    /// Whether a body that goes by <paramref name="leg"/> from <paramref name="from"/> between two moments of the tick meets another one. The other's motion is
+    /// taken as the straight line from where it is at the first moment to where it is at the second. That is exact for a body that does not turn in between;
+    /// for one that does, its turn is smoothed into one line, and the test is an approximation.
+    /// </summary>
+    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, out SweepHit hit)
+    {
+        hit = default;
+        if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return false;
+
+        Vector3 atStart = b.OffsetAt(startTime);
+        Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
+        Vector3 motion = b.OffsetAt(endTime) - atStart - leg;
+        return ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out hit);
+    }
+
+    /// <summary>
+    /// Tests one second leg against a body the index found. A much lighter body does not end the leg, so it is only listed, and a much heavier one is listed
+    /// whether the leg meets it or not.
     /// </summary>
     private struct LegVisitor(PhysicsSpace space, ShapeTable table, int first, Vector3 from, Vector3 leg) : IBoxVisitor
     {
@@ -602,13 +686,10 @@ public sealed class PhysicsSpace
             BodyEntry[] bodies = space.Bodies;
             ref readonly BodyEntry a = ref bodies[first];
             ref readonly BodyEntry b = ref bodies[second];
-            if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return;
-
-            Vector3 atStart = b.OffsetAt(a.ContactTime);
-            Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
-            Vector3 motion = b.OffsetAt(a.StopTime) - atStart - leg;
-            if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
-            if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);
+            if (b.IsRigid && IsMuchLighter(a, b)) space._heavy.Add(second);
+            if (!Meets(a, b, from, leg, a.ContactTime, a.StopTime, table, out SweepHit hit)) return;
+            if (b.IsRigid && IsMuchLighter(b, a)) space._light.Add((second, hit.Time));
+            else if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);
         }
     }
 
@@ -725,7 +806,7 @@ internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float 
 
     /// <summary>
     /// Sweeps the leg against a body in the pieces of the tick in which the body moves in a straight line: its first path, its second leg after a contact,
-    /// and standing still once a second-leg hit stopped it. The first piece with a hit has the earliest.
+    /// and the rest of the tick once a second-leg hit stopped it or a heavier body took it along. The first piece with a hit has the earliest.
     /// </summary>
     private readonly bool SweepPieces(in BodyEntry body, double latest, out SweepHit hit, out double time)
     {
