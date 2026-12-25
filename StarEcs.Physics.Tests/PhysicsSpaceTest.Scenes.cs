@@ -279,7 +279,7 @@ file sealed class DenseScene<TWorld> where TWorld : struct, IWorld
         _space.StepParticles<TWorld>();
         ParticleWriters = 0;
         for (int buffer = 0; buffer < _space.Contacts.BufferCount; buffer++)
-            if (_space.Contacts.GetBuffer(buffer).Length < ContactChunks.ChunkSize)
+            if (_space.Contacts.GetBuffer(buffer).Length < ThreadChunks<ContactBuffer>.ChunkSize)
                 ParticleWriters++;
         Record(record, "particles", _space.Contacts.All(), checkKinds, _ordinary, _bodies);
     }

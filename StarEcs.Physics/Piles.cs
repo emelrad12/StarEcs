@@ -1,0 +1,245 @@
+using System.Numerics;
+using StarEcs.Scheduling;
+
+namespace StarEcs.Physics;
+
+/// <summary>
+/// Two bodies, by their index entries, that the pair search found near each other when the tick begins, or that hit each other in the course of it. A is rigid;
+/// an immovable body is B. <paramref name="Patches"/> counts the primitive pairs that are near or hit.
+/// </summary>
+internal readonly record struct NearPair(int A, int B, int Patches, bool IsNear, bool Hits);
+
+/// <summary>The near pairs one thread found.</summary>
+internal sealed class NearBuffer(int capacity) : IThreadChunk<NearBuffer>
+{
+    public readonly NearPair[] Items = new NearPair[capacity];
+
+    public int Count { get; set; }
+
+    public static NearBuffer Create(int capacity) => new(capacity);
+
+    public void Add(in NearPair pair) => Items[Count++] = pair;
+}
+
+/// <summary>A pair of a pile, and where its patches are. Pairs are ordered by pile and then by entry, whichever thread found them.</summary>
+internal struct PilePair : IComparable<PilePair>
+{
+    /// <summary>The lowest entry of the pile.</summary>
+    public int Root;
+
+    public int A, B;
+
+    /// <summary>The first patch, how many there is room for, and how many there are.</summary>
+    public int FirstPatch, PatchRoom, PatchCount;
+
+    /// <summary>Whether the bodies pressed on each other or overlapped.</summary>
+    public bool HasContact;
+
+    public readonly int CompareTo(PilePair other)
+    {
+        int byRoot = Root.CompareTo(other.Root);
+        if (byRoot != 0) return byRoot;
+        int byA = A.CompareTo(other.A);
+        return byA != 0 ? byA : B.CompareTo(other.B);
+    }
+}
+
+/// <summary>Rigid bodies joined by near pairs, with their pairs, and room for their bodies and patches. The first body stands for everything immovable.</summary>
+internal readonly record struct Pile(int FirstPair, int PairCount, int FirstBody, int BodyRoom, int FirstPatch, int PatchRoom);
+
+/// <summary>
+/// Finds the piles of a tick and solves each one. A pile is a set of rigid bodies that are near one another when the tick begins, directly or through others,
+/// and of which some touch in the course of it. Its contacts are solved together, because a push on one body has to go through it to the next: only then does
+/// what lies in a hull move with the hull. Bodies that hit with nothing near them are no pile, and neither are near ones that do not touch.
+/// </summary>
+internal sealed class PileSolver(PhysicsSpace space)
+{
+    /// <summary>What finding the piles knows of a body entry. Only entries that some near pair names are valid.</summary>
+    private struct Member
+    {
+        public int Parent;
+
+        /// <summary>In the member that stands for its pile: the number of rigid bodies, and whether some pair is near and some pair hits.</summary>
+        public int Count;
+        public bool IsNear, Hits;
+    }
+
+    /// <summary>The bodies of a pair, in the order the pair had when it was remembered.</summary>
+    private readonly record struct PairKey(Entity A, Entity B);
+
+    private Member[] _members = [];
+    private Pile[] _piles = [];
+    private PilePair[] _pairs = [];
+    private int _pileCount, _pairCount, _bodyCount, _patchCount;
+
+    /// <summary>Where the patches of each pair solved in the previous tick lie in <see cref="_previous"/>.</summary>
+    private readonly Dictionary<PairKey, (int First, int Count)> _remembered = [];
+    private PatchMemory[] _previous = [];
+
+    /// <summary>The body of each index entry in its pile. Every rigid entry is in one pile at most, so piles solved at the same time do not share one.</summary>
+    internal int[] BodyOf = [];
+    internal PileBody[] Bodies = [];
+    internal Patch[] Patches = [];
+    internal PatchMemory[] Memory = [];
+
+    /// <summary>The contact of each pair that has one.</summary>
+    internal Contact[] Contacts = [];
+
+    internal PhysicsSpace Space => space;
+
+    /// <summary>Finds and solves the piles among <paramref name="near"/>, and adds their contacts to <paramref name="resolved"/>.</summary>
+    internal void Solve<TWorld>(ReadOnlySpan<NearBuffer> near, ContactBuffer resolved) where TWorld : struct, IWorld
+    {
+        FindPiles(near);
+        if (_pileCount > 0) GeneratedQuery.Schedule<TWorld, PileJob>(new PileJob(this), _pileCount, JobWeightHint.Huge).Complete();
+
+        _remembered.Clear();
+        BodyEntry[] entries = space.Bodies;
+        for (int index = 0; index < _pairCount; index++)
+        {
+            ref readonly PilePair pair = ref _pairs[index];
+            if (pair.PatchCount > 0) _remembered.Add(new PairKey(entries[pair.A].Entity, entries[pair.B].Entity), (pair.FirstPatch, pair.PatchCount));
+            if (pair.HasContact) resolved.Add(Contacts[index], default);
+        }
+
+        (_previous, Memory) = (Memory, _previous);
+    }
+
+    /// <summary>
+    /// Whether the pair was solved in a pile, so that the paths of its bodies already take each other into account. <paramref name="first"/> is a rigid entry.
+    /// </summary>
+    internal bool IsSolved(int first, int second)
+    {
+        ref readonly BodyEntry a = ref space.Bodies[first];
+        ref readonly BodyEntry b = ref space.Bodies[second];
+        if (a.Pile < 0 || (b.IsRigid && b.Pile != a.Pile)) return false;
+
+        ref readonly Pile pile = ref _piles[a.Pile];
+        ReadOnlySpan<PilePair> pairs = _pairs.AsSpan(pile.FirstPair, pile.PairCount);
+        return pairs.BinarySearch(new PilePair { Root = pairs[0].Root, A = b.IsRigid ? Math.Min(first, second) : first, B = b.IsRigid ? Math.Max(first, second) : second }) >= 0;
+    }
+
+    /// <summary>The patches the pair had in the previous tick, if it was solved then, and whether its bodies were the other way round.</summary>
+    internal ReadOnlySpan<PatchMemory> Recall(Entity a, Entity b, out bool flipped)
+    {
+        flipped = false;
+        if (!_remembered.TryGetValue(new PairKey(a, b), out (int First, int Count) range))
+        {
+            flipped = true;
+            if (!_remembered.TryGetValue(new PairKey(b, a), out range)) return default;
+        }
+
+        return _previous.AsSpan(range.First, range.Count);
+    }
+
+    private readonly struct PileJob(PileSolver solver) : IRangeJob
+    {
+        public void ExecuteRange(int start, int end)
+        {
+            for (int index = start; index < end; index++) new PileStep(solver, solver._piles[index], solver._pairs).Run();
+        }
+    }
+
+    private void FindPiles(ReadOnlySpan<NearBuffer> near)
+    {
+        _pileCount = _pairCount = _bodyCount = _patchCount = 0;
+        if (_members.Length < space.Bodies.Length)
+        {
+            _members = new Member[space.Bodies.Length];
+            BodyOf = new int[space.Bodies.Length];
+        }
+
+        int found = 0;
+        bool anyHits = false;
+        foreach (NearBuffer buffer in near)
+        {
+            foreach (ref readonly NearPair pair in buffer.Items.AsSpan(0, buffer.Count))
+            {
+                _members[pair.A] = new Member { Parent = pair.A, Count = 1 };
+                _members[pair.B] = new Member { Parent = pair.B, Count = 1 };
+                anyHits |= pair.Hits;
+            }
+
+            found += buffer.Count;
+        }
+
+        if (!anyHits) return;
+        foreach (NearBuffer buffer in near)
+        {
+            foreach (ref readonly NearPair pair in buffer.Items.AsSpan(0, buffer.Count))
+                if (space.Bodies[pair.B].IsRigid)
+                    Join(pair.A, pair.B);
+        }
+
+        foreach (NearBuffer buffer in near)
+        {
+            foreach (ref readonly NearPair pair in buffer.Items.AsSpan(0, buffer.Count))
+            {
+                ref Member root = ref _members[Root(pair.A)];
+                root.IsNear |= pair.IsNear;
+                root.Hits |= pair.Hits;
+            }
+        }
+
+        if (_pairs.Length < found) (_pairs, Contacts) = (new PilePair[Math.Max(found, _pairs.Length * 2)], new Contact[Math.Max(found, _pairs.Length * 2)]);
+        foreach (NearBuffer buffer in near)
+        {
+            foreach (ref readonly NearPair pair in buffer.Items.AsSpan(0, buffer.Count))
+            {
+                int root = Root(pair.A);
+                if (_members[root].IsNear && _members[root].Hits) _pairs[_pairCount++] = new PilePair { Root = root, A = pair.A, B = pair.B, PatchRoom = pair.Patches };
+            }
+        }
+
+        _pairs.AsSpan(0, _pairCount).Sort();
+        LayOutPiles();
+    }
+
+    /// <summary>Gives every pile its share of the arrays, so that solving one neither allocates nor touches what belongs to another.</summary>
+    private void LayOutPiles()
+    {
+        BodyEntry[] entries = space.Bodies;
+        for (int first = 0; first < _pairCount;)
+        {
+            int root = _pairs[first].Root, end = first, firstPatch = _patchCount;
+            for (; end < _pairCount && _pairs[end].Root == root; end++)
+            {
+                ref PilePair pair = ref _pairs[end];
+                pair.FirstPatch = _patchCount;
+                _patchCount += pair.PatchRoom;
+                entries[pair.A].Pile = _pileCount;
+                if (entries[pair.B].IsRigid) entries[pair.B].Pile = _pileCount;
+                BodyOf[pair.A] = BodyOf[pair.B] = 0;
+            }
+
+            int bodies = _members[root].Count + 1;
+            if (_pileCount == _piles.Length) Array.Resize(ref _piles, Math.Max(16, _pileCount * 2));
+            _piles[_pileCount++] = new Pile(first, end - first, _bodyCount, bodies, firstPatch, _patchCount - firstPatch);
+            _bodyCount += bodies;
+            first = end;
+        }
+
+        if (Bodies.Length < _bodyCount) Bodies = new PileBody[Math.Max(_bodyCount, Bodies.Length * 2)];
+        if (Patches.Length < _patchCount) Patches = new Patch[Math.Max(_patchCount, Patches.Length * 2)];
+        if (Memory.Length < _patchCount) Memory = new PatchMemory[Math.Max(_patchCount, Memory.Length * 2)];
+    }
+
+    private int Root(int entry)
+    {
+        while (_members[entry].Parent != entry) entry = _members[entry].Parent = _members[_members[entry].Parent].Parent;
+        return entry;
+    }
+
+    /// <summary>Makes two bodies members of one pile. The lowest entry stands for it, so the order in which pairs were found does not matter.</summary>
+    private void Join(int a, int b)
+    {
+        (int low, int high) = (Root(a), Root(b));
+        if (low == high) return;
+        if (low > high) (low, high) = (high, low);
+        _members[high].Parent = low;
+        _members[low].Count += _members[high].Count;
+    }
+
+    /// <summary>The bodies of all piles. Those with an entry are the ones whose paths and velocities the piles changed.</summary>
+    internal ReadOnlySpan<PileBody> SolvedBodies => Bodies.AsSpan(0, _bodyCount);
+}

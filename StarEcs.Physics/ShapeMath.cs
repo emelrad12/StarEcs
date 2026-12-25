@@ -12,11 +12,19 @@ internal static class ShapeMath
     /// primitive pair that touches first gives the hit.
     /// </summary>
     internal static bool SweepShapes(ShapeTable table, in ShapeData shapeA, Quaternion rotationA, in ShapeData shapeB, Quaternion rotationB, Vector3 offsetB, Vector3 motion,
-        out SweepHit hit)
+        out SweepHit hit) => SweepShapes(table, shapeA, rotationA, shapeB, rotationB, offsetB, motion, 0, out hit, out _, out _);
+
+    /// <summary>
+    /// As the sweep above. It also says whether the shapes are near: some primitives of theirs are within the touching tolerance, or <paramref name="reach"/>
+    /// if that is more, when the tick begins. <paramref name="patches"/> counts the primitive pairs that are near or touch.
+    /// </summary>
+    internal static bool SweepShapes(ShapeTable table, in ShapeData shapeA, Quaternion rotationA, in ShapeData shapeB, Quaternion rotationB, Vector3 offsetB, Vector3 motion,
+        float reach, out SweepHit hit, out bool near, out int patches)
     {
         hit = default;
         bool found = false;
-        float latest = 1;
+        near = false;
+        patches = 0;
         ReadOnlySpan<PrimitiveData> primitivesA = table.PrimitivesOf(shapeA), primitivesB = table.PrimitivesOf(shapeB);
         for (int indexA = 0; indexA < primitivesA.Length; indexA++)
         {
@@ -25,12 +33,15 @@ internal static class ShapeMath
             {
                 ref readonly PrimitiveData dataB = ref primitivesB[indexB];
                 Vector3 centreB = offsetB + Vector3.Transform(dataB.Centre, rotationB);
-                if (!MayTouch(centreB - a.Centre, motion, latest, a.BoundRadius + dataB.BoundRadius)) continue;
+                if (!MayTouch(centreB - a.Centre, motion, 1, a.BoundRadius + dataB.BoundRadius + reach)) continue;
 
                 WorldPrimitive b = WorldPrimitive.Place(dataB, offsetB, rotationB);
-                if (!PrimitiveMath.Sweep(a, b, motion, latest, out SweepHit candidate)) continue;
+                bool hits = PrimitiveMath.Sweep(a, b, motion, 1, reach, out SweepHit candidate, out bool pairNear);
+                near |= pairNear;
+                if (hits || pairNear) patches++;
+                if (!hits) continue;
                 if (found && !(candidate.Time < hit.Time || (candidate.Time == 0 && hit.Time == 0 && candidate.Depth > hit.Depth))) continue;
-                (found, hit, latest) = (true, candidate, candidate.Time);
+                (found, hit) = (true, candidate);
             }
         }
 
@@ -79,7 +90,7 @@ internal static class ShapeMath
     /// <paramref name="motion"/> until <paramref name="latest"/>. A cheap test before the exact one; it errs toward yes.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool MayTouch(Vector3 between, Vector3 motion, float latest, float reach)
+    internal static bool MayTouch(Vector3 between, Vector3 motion, float latest, float reach)
     {
         double bx = between.X, by = between.Y, bz = between.Z;
         double mx = motion.X, my = motion.Y, mz = motion.Z;

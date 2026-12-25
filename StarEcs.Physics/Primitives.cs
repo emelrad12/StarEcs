@@ -168,12 +168,17 @@ internal static class PrimitiveMath
     /// <paramref name="latest"/>, and where. Primitives that overlap at the start by more than the tolerance always hit, at time zero with their depth. Ones
     /// that merely touch at the start hit only if they are closing, so a pair that has just bounced apart is not hit again.
     /// </summary>
-    internal static bool Sweep(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, out SweepHit hit)
+    internal static bool Sweep(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, out SweepHit hit) => Sweep(a, b, motion, latest, 0, out hit, out _);
+
+    /// <summary>As the sweep above, and says whether the two are within the touching tolerance, or <paramref name="reach"/> if that is more, at the start.</summary>
+    internal static bool Sweep(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, float reach, out SweepHit hit, out bool near)
     {
         float tolerance = Tolerance(a, b);
-        if (a.Kind == PrimitiveKind.Box && b.Kind == PrimitiveKind.Box) return SweepBoxes(a, b, motion, latest, tolerance, out hit);
+        reach = MathF.Max(reach, tolerance);
+        if (a.Kind == PrimitiveKind.Box && b.Kind == PrimitiveKind.Box) return SweepBoxes(a, b, motion, latest, tolerance, reach, out hit, out near);
 
         Separation separation = Measure(a, b);
+        near = separation.Distance <= reach;
         float closing = -Vector3.Dot(motion, separation.Normal);
         if (separation.Distance <= tolerance)
         {
@@ -506,10 +511,16 @@ internal static class PrimitiveMath
     /// The swept test of two boxes. Their projections on each of the fifteen separating axes move at a constant rate, so the moment the last axis stops
     /// separating them is the exact time of impact, and that axis is the contact normal.
     /// </summary>
+    internal static bool SweepBoxes(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, float tolerance, out SweepHit hit) =>
+        SweepBoxes(a, b, motion, latest, tolerance, tolerance, out hit, out _);
+
+    /// <summary>As the sweep above, and says whether no separating axis keeps the two farther apart than <paramref name="reach"/> at the start.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static bool SweepBoxes(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, float tolerance, out SweepHit hit)
+    internal static bool SweepBoxes(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, float tolerance, float reach, out SweepHit hit, out bool near)
     {
         hit = default;
+        near = true;
+        bool apart = false;
         Vector3 between = b.Centre - a.Centre;
         Span<Vector3> axesA = [a.AxisX, a.AxisY, a.AxisZ];
         Span<Vector3> axesB = [b.AxisX, b.AxisY, b.AxisZ];
@@ -532,11 +543,17 @@ internal static class PrimitiveMath
                 axis /= length;
             }
 
-            float reach = ProjectedRadius(a, axis) + ProjectedRadius(b, axis);
+            float extent = ProjectedRadius(a, axis) + ProjectedRadius(b, axis);
             float offset = Vector3.Dot(between, axis);
             float speed = Vector3.Dot(motion, axis);
-            float depth = reach - MathF.Abs(offset);
+            float depth = extent - MathF.Abs(offset);
             Vector3 toward = offset < 0 ? -axis : axis;
+            near &= depth >= -reach;
+            if (apart)
+            {
+                if (near) continue;
+                return false;
+            }
 
             if (index < 6)
             {
@@ -549,16 +566,21 @@ internal static class PrimitiveMath
 
             if (MathF.Abs(speed) <= Epsilon)
             {
-                if (depth < 0) return false;
-                continue;
+                apart = depth < 0;
+            }
+            else
+            {
+                float first = (-extent - offset) / speed, second = (extent - offset) / speed;
+                if (first > second) (first, second) = (second, first);
+                if (first > enter) (enter, enterAxis) = (first, toward);
+                leave = MathF.Min(leave, second);
+                apart = enter > leave;
             }
 
-            float first = (-reach - offset) / speed, second = (reach - offset) / speed;
-            if (first > second) (first, second) = (second, first);
-            if (first > enter) (enter, enterAxis) = (first, toward);
-            leave = MathF.Min(leave, second);
-            if (enter > leave) return false;
+            if (apart && !near) return false;
         }
+
+        if (apart) return false;
 
         if (shallowest >= 0 && shallowestEdge >= 0)
         {
@@ -578,7 +600,7 @@ internal static class PrimitiveMath
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float ProjectedRadius(in WorldPrimitive box, Vector3 axis) =>
+    internal static float ProjectedRadius(in WorldPrimitive box, Vector3 axis) =>
         MathF.Abs(Vector3.Dot(box.AxisX, axis)) * box.HalfExtents.X + MathF.Abs(Vector3.Dot(box.AxisY, axis)) * box.HalfExtents.Y + MathF.Abs(Vector3.Dot(box.AxisZ, axis)) * box.HalfExtents.Z;
 
     /// <summary>
