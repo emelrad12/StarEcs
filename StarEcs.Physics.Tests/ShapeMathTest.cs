@@ -127,8 +127,9 @@ public class ShapeMathTest
         public void SweepShapes_SeveralPrimitivesNearOrHit_CountsThemAll()
         {
             // A box in a corner lies on the floor and is near one wall, and flies toward the far wall.
-            ShapeData corner = Shape(Primitive.Box(new Vector3(0, 0, -1), Quaternion.Identity, new Vector3(10, 10, 1)), Primitive.Box(new Vector3(-6, 0, 5), Quaternion.Identity, new Vector3(1, 10, 5)),
-                Primitive.Box(new Vector3(11, 0, 5), Quaternion.Identity, new Vector3(1, 10, 5)), Primitive.Box(new Vector3(0, 11, 5), Quaternion.Identity, new Vector3(10, 1, 5)));
+            ShapeData corner = Shape(Primitive.Box(new Vector3(0, 0, -1), Quaternion.Identity, new Vector3(10, 10, 1)),
+                Primitive.Box(new Vector3(-6, 0, 5), Quaternion.Identity, new Vector3(1, 10, 5)), Primitive.Box(new Vector3(11, 0, 5), Quaternion.Identity, new Vector3(1, 10, 5)),
+                Primitive.Box(new Vector3(0, 11, 5), Quaternion.Identity, new Vector3(10, 1, 5)));
             ShapeData box = Shape(Primitive.Box(Vector3.Zero, Quaternion.Identity, Vector3.One));
 
             Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, corner, Quaternion.Identity, box, Quaternion.Identity, new Vector3(-3.95f, 0, 1), new Vector3(20, 0, 0), 0.1f, out SweepHit hit,
