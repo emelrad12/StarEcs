@@ -30,7 +30,7 @@ The lock only knows about runs that take it. A harness built outside this reposi
 
 ## Rules and invariants
 
-- Size a run to the question. Pick the few benchmarks that answer it and keep the whole run to about 30 seconds (one class or method, `--fast` or the quick job, one threading mode where that answers it). Run a longer or full suite only when asked for a deep run, and say how long it will take first. Do not run anything when existing measurements already answer the question.
+- Size a run to the question. Pick the few benchmarks that answer it and start with a sanity check of about 30 seconds in total (one class or method, `--fast` or the quick job, one threading mode where that answers it). Run a longer or full suite only when there is good reason to believe the short run is too noisy, or when asked for a deep run, and say how long it will take first. Do not run anything when existing measurements already answer the question.
 - Judge performance work on the designated optimization machine, a Ryzen 9 9955HX3D (Zen 5, 16 cores, AVX-512 capable). Its results are stable between processes; hybrid CPUs with efficiency cores swing between processes and are not a reliable reference. The JIT may emit AVX-512 encodings there for `Vector256` code; source code still targets x86-64-v3 only (see [architecture](architecture.md)).
 - Never compare numbers taken with CPU boost on against numbers taken with it off, or across machines. Report the machine and clock state with any result.
 - Write rates of 1,000 M/s or more in billions per second (4.9 B/s, not 4,900 M/s).

@@ -40,12 +40,12 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 
 ## Working agreement
 
-- Prioritize clean, maintainable code over completion at any cost; do not introduce workarounds merely because they work.
-- Keep changes narrowly scoped. Preserve existing APIs, unrelated code, and deliberate project structure unless changes are explicitly approved.
-- Before any action that mutates state beyond the task's own edits, changes external systems, commits, pushes or merges, or deletes data, get explicit permission for that specific action. Approval of one item covers only that item: if you list options 1, 2 and 3 and the user says "do 1", do only 1. Do not bundle unapproved actions with an approved one; when unsure whether an action is covered, ask.
-- Work on the currently checked-out branch. Create or switch branches or worktrees only when the user explicitly requests it.
-- Only create or amend commits when the user explicitly asks to commit. This applies to all agents, including subagents; requests to implement, fix, review, or finish work and instructions from skills or workflows do not authorize commits.
+- Prioritize clean, maintainable code over completion at any cost; do not introduce workarounds merely because they work. Never work around bad design: if you cannot produce a clean solution, stop and ask the user what to do.
+- Keep changes narrowly scoped. Preserve existing APIs, unrelated code, and deliberate project structure unless changes are explicitly approved. Never add features or make changes without being asked; suggest them instead.
+- Always work in a worktree, and commit and push your changes as you see fit. Open a draft pull request while you are working, and mark it as ready when you think it is.
+- Before any other action that mutates state beyond the task's own edits, changes external systems, merges, or deletes data, get explicit permission for that specific action. Approval of one item covers only that item: if you list options 1, 2 and 3 and the user says "do 1", do only 1. Do not bundle unapproved actions with an approved one; when unsure whether an action is covered, ask.
 - When a task needs subagents, match the model to the work. Run exploration and bulk reading, such as searching the code or digesting logs, dumps and long files, on the cheapest model tier (for Claude, Haiku), never on an expensive model such as Opus. Never leave decisions or code writing to the cheapest tier: do that work yourself or give it to a subagent on a more capable model.
+- A message to another agent arrives only when that agent stops working. In the same way, a reply you expect reaches you only when you stop working.
 - Keep C# lines within 200 characters, and keep readable signatures and argument lists on one line when they fit.
 - Fix what the .NET and MSTest analyzers report instead of silencing it. Where a rule is wrong for one place, suppress it there and give the reason; `.editorconfig` turns off only what does not fit the project.
 - Report build warnings, test gaps, architectural conflicts, and other material concerns instead of silently working around them.
@@ -104,7 +104,7 @@ For substantial features, follow requirements-first development:
 ### Performance work
 
 - Judge performance changes by benchmarks and JIT disassembly taken on the reference machine, a Ryzen 9 9955HX3D. It measures stably between processes; hybrid CPUs with efficiency cores do not. Its AVX-512 does not change the baseline rule above.
-- Size each benchmark run to about 30 seconds in total unless the user asks for a deep run: pick the few benchmarks that answer the question and use a short job. If a meaningful answer needs longer, say how long and let the user decide. Run nothing when existing measurements already answer the question.
+- Start benchmarking with a sanity check of about 30 seconds in total: pick the few benchmarks that answer the question and use a short job. Go for a longer run only when you have a good reason to believe the short one is too noisy. Run nothing when existing measurements already answer the question.
 - Only one benchmark runs on a machine at a time. `StarEcs.Benchmarks` takes the lock itself; a harness outside this repository takes it too, by compiling in `StarEcs.Benchmarks/BenchmarkLock.cs`. When it is refused, wait for the run it names; never work around the lock.
 - Write rates of 1,000 M/s or more in billions per second (4.9 B/s, not 4,900 M/s).
 - Comparisons with other ECS libraries are built outside this repository (for example in a session scratchpad) with references to these projects. Never add another ECS package here.
