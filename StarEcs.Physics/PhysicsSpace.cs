@@ -172,7 +172,7 @@ public sealed class PhysicsSpace
     /// <summary>The much lighter bodies one second leg meets, each with when it meets them, as the fraction of the leg.</summary>
     private readonly List<(int Entry, float Time)> _light = [];
 
-    /// <summary>The much heavier bodies near one second leg, which may reach a body that stops there.</summary>
+    /// <summary>The much heavier bodies near one second leg, which may reach a body whose way changes there.</summary>
     private readonly List<int> _heavy = [];
 
     private int[] _touched = new int[16];
@@ -503,9 +503,9 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Resolves the contacts the pair search found, in order of time. A contact later than the first contact of either of its rigid bodies
-    /// was found along a path that body no longer takes, so it is dropped. A body with a contact follows its old path until then and its new velocity
-    /// afterwards.
+    /// Solves the piles of bodies that lie against each other, and then resolves the other contacts the pair search found, in order of time. A contact later than
+    /// the first contact of either of its rigid bodies was found along a path that body no longer takes, so it is dropped. A body with a contact follows its old
+    /// path until then and its new velocity afterwards.
     /// </summary>
     private void ResolveBodyContacts<TWorld>() where TWorld : struct, IWorld
     {
@@ -866,7 +866,7 @@ internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float 
 
     /// <summary>
     /// Sweeps the leg against a body in the pieces of the tick in which the body moves in a straight line: its first path, its second leg after a contact,
-    /// and the rest of the tick once a second-leg hit stopped it or a heavier body took it along. The first piece with a hit has the earliest.
+    /// and the rest of the tick once a second-leg hit changed its way. The first piece with a hit has the earliest.
     /// </summary>
     private readonly bool SweepPieces(in BodyEntry body, double latest, out SweepHit hit, out double time)
     {

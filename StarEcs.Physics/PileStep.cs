@@ -10,8 +10,11 @@ namespace StarEcs.Physics;
 /// </summary>
 internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] pairs)
 {
-    /// <summary>The longest substep, in seconds. Shorter ones carry taller stacks, at a cost that grows with their number.</summary>
-    private const float MaxSubstep = 1f / 120;
+    /// <summary>
+    /// The longest substep, in seconds. A push gets one body further in each, so shorter ones carry taller stacks, at a cost that grows with their number. At
+    /// this length rows of thirty bodies stand still; at twice this length they ripple.
+    /// </summary>
+    private const float MaxSubstep = 1f / 240;
 
     /// <summary>
     /// How stiff the contacts are, as the frequency of a spring in hertz, and how much more than enough they are damped. A spring much faster than four

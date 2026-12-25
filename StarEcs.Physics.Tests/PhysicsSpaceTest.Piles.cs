@@ -54,6 +54,20 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_ColumnOfThirtyUnderThrust_ComesToRest()
+        {
+            using WorldLifetime<TallColumnWorld> world = Ecs.CreateWorld<TallColumnWorld>();
+            var bucket = new Bucket<TallColumnWorld>(Vector3.Zero, cubesPerSide: 1, layers: 30, spacing: 1.02f);
+
+            bucket.Run(0.1, duration: 15, acceleration: 2);
+            (float shifted, float perTick) = bucket.Run(0.1, duration: 5, acceleration: 2);
+
+            Assert.IsLessThan(0.4f, shifted, "how far a cube shifts in 5 s");
+            Assert.IsLessThan(0.005f, perTick, "how far the cubes shift in a tick, on average");
+            bucket.AssertHoldsItsCubes("a column of thirty");
+        }
+
+        [TestMethod]
         public void StepBodies_LightBucketOfCubes_GoesAsFastAsTheThrustMovesThemAll()
         {
             using WorldLifetime<LightBucketWorld> world = Ecs.CreateWorld<LightBucketWorld>();
@@ -235,6 +249,8 @@ public partial class PhysicsSpaceTest
         private readonly struct BucketWorld : IWorld;
 
         private readonly struct ColumnWorld : IWorld;
+
+        private readonly struct TallColumnWorld : IWorld;
 
         private readonly struct LightBucketWorld : IWorld;
 

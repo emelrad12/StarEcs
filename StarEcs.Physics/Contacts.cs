@@ -14,7 +14,7 @@ public struct Contact
     /// <summary>The unit vector from <see cref="A"/> toward <see cref="B"/> at the contact.</summary>
     public float NormalX, NormalY, NormalZ;
 
-    /// <summary>When in the tick they touched, from 0 at its start to 1 at its end.</summary>
+    /// <summary>When in the tick they touched, from 0 at its start to 1 at its end. Bodies that lie against each other touch at 0 in every tick.</summary>
     public float Time;
 
     /// <summary>How far they overlapped when the tick began, in metres; zero for a hit in motion.</summary>
@@ -23,7 +23,10 @@ public struct Contact
     /// <summary>How fast the contact points closed along the normal before the response, in metres per second. Zero or less when they were not closing.</summary>
     public float ClosingSpeed;
 
-    /// <summary>The impulse applied along the normal, in newton seconds. Zero when the contact points were not closing.</summary>
+    /// <summary>
+    /// The impulse applied along the normal over the whole tick, in newton seconds. For bodies that lie against each other it is what presses them together, such
+    /// as a thrust times the tick. Zero when nothing pressed them.
+    /// </summary>
     public float NormalImpulse;
 }
 

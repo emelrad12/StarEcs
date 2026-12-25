@@ -185,9 +185,9 @@ public partial class PhysicsSpaceTest
                 previousY = ship.Position().Y;
             }
 
-            // 50 m/s² along the wall for 5 s. A body that touches another goes on at the velocity each of the tick's six substeps ends with, so the ship runs a
-            // sixth of a percent ahead of ½at².
-            Assert.AreEqual(625 * (1 + 0.01 / 6), previousY, 0.1);
+            // 50 m/s² along the wall for 5 s. A body that touches another goes on at the velocity each of the tick's twelve substeps ends with, so the ship runs
+            // a twelfth of a percent ahead of ½at².
+            Assert.AreEqual(625 * (1 + 0.01 / 12), previousY, 0.1);
             Assert.AreEqual(250f, ship.Linear().Y, 0.05f);
         }
 
