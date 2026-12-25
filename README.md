@@ -293,6 +293,9 @@ A particle with the `Interceptor` tag is an interceptor, such as a point-defence
 Positions are doubles, so a body can be a billion kilometres from the origin. Everything else is a float. The units are metres, kilograms, seconds and
 radians. Velocities are in world space, and angular velocity, inertia, drag and torque are in the body's frame.
 
+A rigid body tumbles by Euler's equations. However fast a hit makes it spin, the step stays finite: angular drag only slows a spin and never reverses it, and
+a body without drag or torque keeps its angular momentum.
+
 ### Shapes
 
 A shape is a set of spheres, capsules and boxes placed in the body's frame, registered once with the space's registry. A body names its shape by id in
