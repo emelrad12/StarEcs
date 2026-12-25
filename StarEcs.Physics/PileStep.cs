@@ -356,15 +356,20 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         }
     }
 
-    /// <summary>Takes every body back to the velocities it began the tick with, and spreads what the tick's forces added over the substeps.</summary>
+    /// <summary>
+    /// Takes every body back to the momentum it began the tick with, and spreads what the tick's forces added over the substeps. The spin is the one that this
+    /// momentum means at the rotation the pile is solved at, where the tick's free motion ends. The spin the body began with belongs to the rotation it had then,
+    /// and the difference between the two is no force: added as one, it would give energy to a long body that tumbles.
+    /// </summary>
     private void BeginSubsteps(int substeps)
     {
         foreach (ref PileBody body in _bodies)
         {
             if (body.Entry < 0) continue;
             ref readonly BodyEntry entry = ref _solver.Space.Bodies[body.Entry];
-            Vector3 angular = Vector3.Transform(entry.StartAngular, entry.StartRotation);
+            Vector3 angular = body.TurnFrom(Vector3.Transform(entry.StartAngular / entry.InverseInertia, entry.StartRotation));
             (body.LinearGain, body.AngularGain) = ((body.Linear - entry.StartLinear) / substeps, (body.Angular - angular) / substeps);
+            body.FreeTurn = (angular + body.AngularGain * ((substeps + 1) * 0.5f)) * _seconds;
             (body.Linear, body.Angular, body.Moved) = (entry.StartLinear, angular, body.Push);
         }
     }
@@ -653,11 +658,20 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         entry.Push = body.Push;
         entry.Linear = body.Linear;
 
-        // The angular velocity goes with the momentum the body has where its turn ends, or a body that is not round would gain or lose some by turning.
-        Vector3 momentum = Vector3.Transform(Vector3.Transform(body.Angular, Quaternion.Conjugate(entry.EndRotation)) / entry.InverseInertia, entry.EndRotation);
-        entry.EndRotation = body.TurnedFrom(entry.StartRotation);
+        // The solver turns a body at a steady spin, but a long one that tumbles changes its spin on the way. So only what the contacts turned it is added to where
+        // its free motion ends. The angular velocity goes with the momentum it has there, or a body that is not round would gain or lose some by turning.
+        Vector3 spin = Vector3.Transform(body.Angular, Quaternion.Conjugate(entry.EndRotation));
+        Vector3 momentum = Vector3.Transform(spin / entry.InverseInertia, entry.EndRotation);
+        entry.EndRotation = body.TurnedByContacts(entry.EndRotation);
         entry.Angular = Vector3.Transform(momentum, Quaternion.Conjugate(entry.EndRotation)) * entry.InverseInertia;
+
+        // A hard hit on a long body can still turn it so far that the same momentum means more energy. Turning adds none, so the spin is held to what it had.
+        float had = SpinEnergy(spin, entry.InverseInertia), has = SpinEnergy(entry.Angular, entry.InverseInertia);
+        if (has > had) entry.Angular *= MathF.Sqrt(had / has);
     }
+
+    /// <summary>Twice the energy of a spin in the body's own frame.</summary>
+    private static float SpinEnergy(Vector3 angular, Vector3 inverseInertia) => Vector3.Dot(angular * angular, Vector3.One / inverseInertia);
 
     /// <summary>
     /// The contact of a pair, which stands where the bodies pressed hardest or, if they did not press, where they overlapped most. False when they did neither.

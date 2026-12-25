@@ -141,6 +141,28 @@ public class ResponseTest
         }
 
         [TestMethod]
+        [DataRow(1f, 0.4f, 1f)]
+        [DataRow(2e6f, 3e8f, 40f)]
+        [DataRow(1.8e7f, 1.5e10f, 70f)]
+        [DataRow(6e8f, 2e13f, 350f)]
+        public void Resolve_BodiesOfAnyMassTurnedAnyWay_PushesAsHardAsTheirMassAndInertiaAsk(float mass, float inertia, float size)
+        {
+            // A unit push turns a heavy body by less than rounding leaves of a unit vector, so nothing may turn that small a vector on the way.
+            var random = new Random(1);
+            Vector3 Any(float most) => (new Vector3(random.NextSingle(), random.NextSingle(), random.NextSingle()) * 2 - Vector3.One) * most;
+            for (int hit = 0; hit < 1000; hit++)
+            {
+                Vector3 normal = Vector3.Normalize(Any(1)), leverA = Any(size), leverB = Any(size);
+                ImpulseBody a = Body(normal * 10, mass, inertia, Quaternion.Normalize(new Quaternion(Any(1), 0.5f))), b = Body(Vector3.Zero, mass, inertia, Quaternion.Normalize(new Quaternion(Any(1), 0.5f)));
+
+                Response.Resolve(ref a, ref b, leverA, leverB, normal, 0.1f, 0, out _, out float impulse, out _);
+
+                float resistance = 2 / mass + (Vector3.Cross(leverA, normal).LengthSquared() + Vector3.Cross(leverB, normal).LengthSquared()) / inertia;
+                Assert.AreEqual(1f, impulse * resistance / 11, 1e-3f, $"hit {hit}: the impulse as a share of what parts them at a tenth of 10 m/s");
+            }
+        }
+
+        [TestMethod]
         public void Resolve_OffCentreHit_ConservesLinearAndAngularMomentum()
         {
             ImpulseBody a = Body(new Vector3(2, 0, 0), 3, 1.5f), b = Body(new Vector3(-1, 0.5f, 0), 2, 0.8f, About(Vector3.UnitY, 30));

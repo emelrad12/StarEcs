@@ -23,6 +23,9 @@ internal struct PileBody
     /// <summary>How far the body has moved and turned since the tick began, the turn as a rotation vector.</summary>
     public Vector3 Moved, Turned;
 
+    /// <summary>How far the body would turn in the whole tick if no contact changed its spin.</summary>
+    public Vector3 FreeTurn;
+
     /// <summary>How far overlaps at the start of the tick push the body.</summary>
     public Vector3 Push;
 
@@ -34,11 +37,16 @@ internal struct PileBody
     public readonly Vector3 TurnFrom(Vector3 torque) => new(Vector3.Dot(TurnX, torque), Vector3.Dot(TurnY, torque), Vector3.Dot(TurnZ, torque));
 
     /// <summary>The body's rotation now, if it began the tick with <paramref name="start"/>.</summary>
-    public readonly Quaternion TurnedFrom(Quaternion start)
+    public readonly Quaternion TurnedFrom(Quaternion start) => Turn(start, Turned);
+
+    /// <summary>The body's rotation at the end of the tick, if it would have been <paramref name="free"/> without contacts.</summary>
+    public readonly Quaternion TurnedByContacts(Quaternion free) => Turn(free, Turned - FreeTurn);
+
+    private static Quaternion Turn(Quaternion rotation, Vector3 by)
     {
-        float angle = Turned.Length();
-        Quaternion turn = angle > 1e-9f ? new Quaternion(Turned * (MathF.Sin(angle * 0.5f) / angle), MathF.Cos(angle * 0.5f)) : Quaternion.Identity;
-        return Quaternion.Normalize(turn * start);
+        float angle = by.Length();
+        Quaternion turn = angle > 1e-9f ? new Quaternion(by * (MathF.Sin(angle * 0.5f) / angle), MathF.Cos(angle * 0.5f)) : Quaternion.Identity;
+        return Quaternion.Normalize(turn * rotation);
     }
 }
 
