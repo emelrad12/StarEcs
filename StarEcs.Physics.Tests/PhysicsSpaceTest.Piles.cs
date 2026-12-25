@@ -12,6 +12,9 @@ public partial class PhysicsSpaceTest
     [TestClass]
     public class Piles
     {
+        /// <summary>The inertia of a box of 1 kg that is 2 m by 2 m by 10 m.</summary>
+        private static readonly Vector3 _longBoxInertia = new Vector3(26, 26, 2) / 3;
+
         [TestMethod]
         public void StepBodies_BucketOfCubesUnderThrustThenCoasting_HoldsThemStill()
         {
@@ -380,16 +383,65 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_LongBoxesTumblingAgainstEachOther_NeverHaveMoreEnergyThanTheyBeganWith()
+        public void StepBodies_LongBoxesTumblingAgainstEachOther_GainNoEnergyInAnyTick()
         {
-            // At 10 rad/s a box turns by a radian in a tick, and it is much harder to turn across its length than about it. So the momentum it has where the
-            // tick began would mean many times the energy where the tick ends, and from tick to tick they would spin ever faster.
+            // At 10 rad/s a box turns by a radian in a tick, and it is much harder to turn across its length than about it. So the same momentum can mean many
+            // times the energy once the box has turned, and a step that mixes up the two rotations makes it spin faster from tick to tick.
             using WorldLifetime<TumbleWorld> world = Ecs.CreateWorld<TumbleWorld>();
             var space = new PhysicsSpace();
+            List<Entity<TumbleWorld>> bodies = TumblingPairs<TumbleWorld>(space, spin: 10);
+
+            double energy = Energy();
+            for (int tick = 0; tick < 20; tick++)
+            {
+                RunTick<TumbleWorld>(space, 0.1);
+                double after = Energy();
+                Assert.IsLessThanOrEqualTo(energy * 1.001, after, $"tick {tick}");
+                energy = after;
+            }
+
+            double Energy() => bodies.Sum(body => 0.5 * body.Linear().LengthSquared() + 0.5 * Vector3.Dot(body.Angular() * body.Angular(), _longBoxInertia));
+        }
+
+        [TestMethod]
+        public void StepBodies_LongBoxesTumblingAgainstEachOther_KeepTheirAngularMomentum()
+        {
+            foreach (float spin in new[] { 5f, 10f, 20f })
+            {
+                using WorldLifetime<TumbleMomentumWorld> world = Ecs.CreateWorld<TumbleMomentumWorld>();
+                var space = new PhysicsSpace();
+                List<Entity<TumbleMomentumWorld>> bodies = TumblingPairs<TumbleMomentumWorld>(space, spin);
+
+                var errors = new List<float>();
+                for (int tick = 0; tick < 10; tick++)
+                {
+                    (Vector3 Angular, Vector3 Linear)[] before = [.. bodies.Chunk(2).Select(pair => (AngularMomentum(pair), pair[0].Linear()))];
+                    RunTick<TumbleMomentumWorld>(space, 0.1);
+                    foreach ((Entity<TumbleMomentumWorld>[] pair, (Vector3 angular, Vector3 linear)) in bodies.Chunk(2).Zip(before))
+                    {
+                        if (pair[0].Linear() != linear) errors.Add((AngularMomentum(pair) - angular).Length() / angular.Length());
+                    }
+                }
+
+                // Pushing an overlap apart moves the bodies without a speed, which shifts the momentum of a few pairs by more.
+                errors.Sort();
+                Assert.IsGreaterThan(200, errors.Count, $"{spin} rad/s: hits");
+                Assert.IsLessThan(0.02f, errors[errors.Count / 2], $"{spin} rad/s: the median share of its angular momentum that a hit changed");
+            }
+
+            // Of the pair about the first body, whose own path adds nothing because the two have no momentum together.
+            static Vector3 AngularMomentum(Entity<TumbleMomentumWorld>[] pair) =>
+                Vector3.Cross(pair[1].Position() - pair[0].Position(), pair[1].Linear()) + Spin(pair[0]) + Spin(pair[1]);
+
+            static Vector3 Spin(Entity<TumbleMomentumWorld> body) => Vector3.Transform(body.Angular() * _longBoxInertia, body.Rotation());
+        }
+
+        /// <summary>Pairs of boxes five times as long as they are wide, all of 1 kg, which tumble every way and meet at 6 m/s.</summary>
+        private static List<Entity<TWorld>> TumblingPairs<TWorld>(PhysicsSpace space, float spin) where TWorld : struct, IWorld
+        {
             int box = space.Shapes.Box(new Vector3(1, 1, 5), restitution: 0.1f, friction: 0.4f);
-            var inertia = new Vector3(26, 26, 2) / 3;
             var random = new Random(1);
-            var bodies = new List<Entity<TumbleWorld>>();
+            var bodies = new List<Entity<TWorld>>();
             for (int pair = 0; pair < 200; pair++)
             {
                 Vector3 toOther = TestBodies.Direction(random);
@@ -397,25 +449,18 @@ public partial class PhysicsSpaceTest
                 bodies.Add(Tumbling(new Vector3D(pair * 100, 0, 0) + toOther * 7, toOther * -3));
             }
 
-            double energy = Energy();
-            for (int tick = 0; tick < 10; tick++)
-            {
-                RunTick<TumbleWorld>(space, 0.1);
-                Assert.IsLessThan(energy, Energy(), $"tick {tick}");
-            }
+            return bodies;
 
-            Entity<TumbleWorld> Tumbling(Vector3D at, Vector3 velocity)
+            Entity<TWorld> Tumbling(Vector3D at, Vector3 velocity)
             {
-                Entity<TumbleWorld> body = TestBodies.Ship<TumbleWorld>(box, at, velocity);
+                Entity<TWorld> body = TestBodies.Ship<TWorld>(box, at, velocity);
                 Quaternion turned = TestBodies.Turn(random);
-                Vector3 spin = TestBodies.Direction(random) * 10;
+                Vector3 angular = TestBodies.Direction(random) * spin;
                 body.Set(new RotationComponent { X = turned.X, Y = turned.Y, Z = turned.Z, W = turned.W });
-                body.Set(new AngularVelocityComponent { X = spin.X, Y = spin.Y, Z = spin.Z });
-                body.Set(new InertiaComponent { X = inertia.X, Y = inertia.Y, Z = inertia.Z });
+                body.Set(new AngularVelocityComponent { X = angular.X, Y = angular.Y, Z = angular.Z });
+                body.Set(new InertiaComponent { X = _longBoxInertia.X, Y = _longBoxInertia.Y, Z = _longBoxInertia.Z });
                 return body;
             }
-
-            double Energy() => bodies.Sum(body => 0.5 * body.Linear().LengthSquared() + 0.5 * Vector3.Dot(body.Angular() * body.Angular(), inertia));
         }
 
         private static Vector3 Momentum(List<Entity<CloudWorld>> bodies) => bodies.Aggregate(Vector3.Zero, (sum, body) => sum + body.Linear());
@@ -484,6 +529,8 @@ public partial class PhysicsSpaceTest
         private readonly struct CloudWorld : IWorld;
 
         private readonly struct TumbleWorld : IWorld;
+
+        private readonly struct TumbleMomentumWorld : IWorld;
     }
 
     /// <summary>

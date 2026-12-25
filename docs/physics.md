@@ -143,9 +143,10 @@ runs while each is valid.
   longer, and so does any row that loose bodies keep hitting.
 - **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with
   little restitution stops at the contact for the rest of the tick. It never sinks in.
-- **A fast tumble in a pile is only roughly right.** A pile turns each body at a steady spin through the tick. A long body that turns by a radian or more in
-  a tick, at 10 rad/s and above in a tick of 100 ms, would change its spin on the way. Its spin is held to the energy it had, so it does not spin ever faster,
-  but it may lose some of its angular momentum, or gain a little energy while it keeps touching.
+- **A fast tumble in a pile is only roughly right.** While a pile is solved, each body turns at a steady spin through the tick, but a long body that
+  tumbles by a radian or more in a tick, at 10 rad/s and above in a tick of 100 ms, changes its spin on the way. Its contacts are then found where it would be
+  at the steady spin. What they add to its turn goes on top of its free tumble, so it keeps its angular momentum. Its spin never comes out with more energy than
+  the contacts left it, so after a hard hit it may lose a little momentum.
 - **One contact per pair a tick**, at the point that is pushed hardest, also when they touch in several places.
 - **No joints, no sleeping, no continuous rotation.** Every body is stepped every tick.
 - **Touching tolerance.** Surfaces count as touching within 1 cm, or 0.1% of the smaller shape for large ones.
