@@ -148,6 +148,9 @@ public sealed class PhysicsSpace
     /// <summary>The much lighter bodies one second leg meets, each with when it meets them, as the fraction of the leg.</summary>
     private readonly List<(int Entry, float Time)> _light = [];
 
+    /// <summary>The much heavier bodies near one second leg, which may reach a body that stops there.</summary>
+    private readonly List<int> _heavy = [];
+
     private int[] _touched = new int[16];
     private int _touchedCount;
     private int[] _touchedTargets = new int[16];
@@ -580,9 +583,16 @@ public sealed class PhysicsSpace
         Vector3 from = body.AtContact, to = body.AloneTo;
         if (to == from || body.StopTime <= body.ContactTime) return;
 
-        float start = body.ContactTime, duration = body.StopTime - start, stop = body.StopTime;
+        float boundRadius = table.Shapes[body.Shape].BoundRadius;
+        double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
+        double toX = body.StartX + to.X, toY = body.StartY + to.Y, toZ = body.StartZ + to.Z;
         _light.Clear();
-        LegVisitor met = SweepLeg(entry, body, from, to, start, stop, standing: false, table);
+        _heavy.Clear();
+        var met = new LegVisitor(this, table, entry, from, to - from);
+        BodyTree.QueryBox(Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
+            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref met);
+
+        float start = body.ContactTime, duration = body.StopTime - start, stop = body.StopTime;
         if (met.Found)
         {
             stop = start + met.Time * duration;
@@ -616,15 +626,23 @@ public sealed class PhysicsSpace
     private static bool IsMuchLighter(in BodyEntry body, in BodyEntry other) => body.InverseMass >= 10 * other.InverseMass;
 
     /// <summary>
-    /// Stops a body at <paramref name="at"/> from <paramref name="time"/> on, unless a much heavier one reaches it there before the tick ends and takes it
-    /// along. Without that a ship that moves would run over whatever stops inside it.
+    /// Stops a body at <paramref name="at"/> from <paramref name="time"/> on, unless one of the much heavier ones near the second leg reaches it there before
+    /// the tick ends and takes it along. Without that a ship that moves would run over whatever stops inside it.
     /// </summary>
     private void Stop(int entry, ref BodyEntry body, float time, Vector3 at, ShapeTable table)
     {
         (body.StopTime, body.AtStop, body.Path) = (time, at, at);
         Touch(entry, ref body);
-        LegVisitor met = SweepLeg(entry, body, at, at, time, 1, standing: true, table);
-        if (met.Found) TakeAlong(entry, ref body, time + met.Time * (1 - time), at, Bodies[met.Other], table);
+
+        int first = -1;
+        float earliest = 1;
+        foreach (int heavy in _heavy)
+        {
+            if (!IsMuchLighter(body, Bodies[heavy]) || !Meets(body, Bodies[heavy], at, Vector3.Zero, time, 1, table, out SweepHit hit)) continue;
+            if (first < 0 || hit.Time < earliest) (first, earliest) = (heavy, hit.Time);
+        }
+
+        if (first >= 0) TakeAlong(entry, ref body, time + earliest * (1 - time), at, Bodies[first], table);
     }
 
     /// <summary>Makes a light body that is at <paramref name="at"/> at <paramref name="time"/> move as <paramref name="heavy"/> does from then on.</summary>
@@ -635,25 +653,27 @@ public sealed class PhysicsSpace
         Touch(entry, ref light);
     }
 
-    /// <summary>Finds what a body meets that goes straight from <paramref name="from"/> to <paramref name="to"/> between two moments of the tick.</summary>
-    private LegVisitor SweepLeg(int entry, in BodyEntry body, Vector3 from, Vector3 to, float startTime, float endTime, bool standing, ShapeTable table)
+    /// <summary>
+    /// Whether a body that goes by <paramref name="leg"/> from <paramref name="from"/> between two moments of the tick meets another one. The other's motion is
+    /// taken as the straight line from where it is at the first moment to where it is at the second. That is exact for a body that does not turn in between;
+    /// for one that does, its turn is smoothed into one line, and the test is an approximation.
+    /// </summary>
+    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, out SweepHit hit)
     {
-        float boundRadius = table.Shapes[body.Shape].BoundRadius;
-        double fromX = body.StartX + from.X, fromY = body.StartY + from.Y, fromZ = body.StartZ + from.Z;
-        double toX = body.StartX + to.X, toY = body.StartY + to.Y, toZ = body.StartZ + to.Z;
-        var visitor = new LegVisitor(this, table, entry, from, to - from, startTime, endTime, standing);
-        BodyTree.QueryBox(Math.Min(fromX, toX) - boundRadius, Math.Min(fromY, toY) - boundRadius, Math.Min(fromZ, toZ) - boundRadius, Math.Max(fromX, toX) + boundRadius,
-            Math.Max(fromY, toY) + boundRadius, Math.Max(fromZ, toZ) + boundRadius, ref visitor);
-        return visitor;
+        hit = default;
+        if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return false;
+
+        Vector3 atStart = b.OffsetAt(startTime);
+        Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
+        Vector3 motion = b.OffsetAt(endTime) - atStart - leg;
+        return ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out hit);
     }
 
     /// <summary>
-    /// Tests one second leg against a body the index found. The other body's motion is taken as the straight line from where it is when the leg begins to
-    /// where it is when the leg ends. That is exact for a body that does not turn in between; for one that does, its turn is smoothed into one line, and the
-    /// test is an approximation. A much lighter body does not end the leg, so it is only listed. A body that is <paramref name="standing"/> has stopped, and
-    /// only much heavier ones that move matter to it.
+    /// Tests one second leg against a body the index found. A much lighter body does not end the leg, so it is only listed, and a much heavier one is listed
+    /// whether the leg meets it or not.
     /// </summary>
-    private struct LegVisitor(PhysicsSpace space, ShapeTable table, int first, Vector3 from, Vector3 leg, float startTime, float endTime, bool standing) : IBoxVisitor
+    private struct LegVisitor(PhysicsSpace space, ShapeTable table, int first, Vector3 from, Vector3 leg) : IBoxVisitor
     {
         public bool Found;
         public float Time;
@@ -666,13 +686,8 @@ public sealed class PhysicsSpace
             BodyEntry[] bodies = space.Bodies;
             ref readonly BodyEntry a = ref bodies[first];
             ref readonly BodyEntry b = ref bodies[second];
-            if (standing && !(b.IsRigid && IsMuchLighter(a, b))) return;
-            if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return;
-
-            Vector3 atStart = b.OffsetAt(startTime);
-            Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
-            Vector3 motion = b.OffsetAt(endTime) - atStart - leg;
-            if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
+            if (b.IsRigid && IsMuchLighter(a, b)) space._heavy.Add(second);
+            if (!Meets(a, b, from, leg, a.ContactTime, a.StopTime, table, out SweepHit hit)) return;
             if (b.IsRigid && IsMuchLighter(b, a)) space._light.Add((second, hit.Time));
             else if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);
         }
