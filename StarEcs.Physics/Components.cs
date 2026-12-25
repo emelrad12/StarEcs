@@ -261,13 +261,22 @@ public partial struct ParticleComponent : IColumnarValidator<ParticleComponent.R
 public struct Interceptor;
 
 /// <summary>
+/// Takes a rigid body out of the physics for as long as it is set: the step does not move it, nothing hits it, and no ray cast or range query finds it. Every
+/// <see cref="RigidBody"/> can be held. Set and clear it between step calls. Whoever holds a body writes where it is, how it is turned and how it moves; once it is
+/// let go, physics goes on from those values. A wrench added to a held body is dropped by the step.
+/// </summary>
+[Tag]
+public struct Held;
+
+/// <summary>
 /// A body that forces and torques move and turn, and collisions too when the archetype also includes <see cref="Collider"/>. Without a collider it passes
 /// through everything and no ray or range query finds it. An archetype includes exactly one of <see cref="RigidBody"/>, <see cref="Particle"/> and
-/// <see cref="ImmovableBody"/>.
+/// <see cref="ImmovableBody"/>. Each of its entities can be taken out of the physics with the <see cref="Held"/> tag.
 /// </summary>
 [ComponentGroup]
 [WithComponent(typeof(PositionComponent), typeof(RotationComponent), typeof(LinearVelocityComponent), typeof(AngularVelocityComponent), typeof(MassComponent),
     typeof(InertiaComponent), typeof(DragComponent), typeof(WrenchComponent))]
+[WithTag(typeof(Held))]
 public struct RigidBody;
 
 /// <summary>
