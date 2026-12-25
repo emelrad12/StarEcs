@@ -100,15 +100,24 @@ a ship that speeds up, and a stack stand.
 - **Contact points.** Two boxes touch in up to four points, which carry the push, and friction acts once for each pair of pieces, in the middle of those points.
   A body so rests on its face and does not rock. The points are found as the tick begins, for the whole way that the bodies would go. If a push turns one of
   them away, they are found again before the two would touch, so a body is not held up by what it now flies past.
-- **Overlaps.** Bodies that got inside each other since the last tick ended, because one was spawned there or has turned into the other, are pushed apart at once,
-  and others in their way with them. This moves them and gives them no speed. Each pair takes one way out, the shortest that clears all their pieces together.
-  The pieces cannot each push their own way: a body that lies across a floor and a wall would be pushed up by one and down by the other, and be thrown or stay
-  stuck. For shapes of many pieces that are deep in each other the search stops early, so their way may be a little longer than the shortest. The slight overlap
-  of bodies that press on each other parts slowly, so it adds no speed.
+- **Overlaps.** Bodies can get inside each other between two ticks, because one is spawned there or turns into the other. They then drift apart, at no more than
+  10 m/s, until they are clear. An overlap of less than a metre is gone after one tick of 100 ms, while two big ships spawned on one spot take many seconds. The
+  drift only moves the bodies and gives them no speed. It is slow so that nothing jumps, and so that the walls of a hull take along what lies in it. While it
+  lasts, the contacts stop the two from getting deeper into each other.
+- **One way out.** Each pair drifts along one way, the shortest that clears all their pieces together. The pieces cannot each push their own way: a body that lies
+  across a floor and a wall would be pushed up by one and down by the other, and be thrown or stay stuck. The way is searched once and then turns with the
+  heavier body. For shapes of many pieces that are deep in each other the search stops early, so their way may be a little longer than the shortest. A pile
+  searches only for so long in a tick. The pairs that are left over hold each other where they are until a later tick, so a crowd of big hulls does not hold up
+  the tick.
+- **Pressed bodies.** The slight overlap of bodies that press on each other is not one to drift out of. Their contacts part it slowly, so it adds little speed.
+- **Bodies stuck in a hull.** Until it is out, a body that is inside one at least ten times as heavy is held like a part of it. If it could slide and turn in
+  there, a hull that is hit would leave it behind, and it would come out on the other side of a deck.
 - **Squeezed bodies.** A body that has turned upright in a low hangar is a little in the floor and a little in the ceiling, and the only place clear of both is
-  outside. It is not pushed out through the deck. Its contacts turn it instead until it fits. This holds for a body in one at least ten times as heavy, if it is
+  outside. It does not drift out through the deck. Its contacts turn it instead until it fits. This holds for a body in one at least ten times as heavy, if it is
   less than a third of the way through the piece that it is deepest in. If it is still as deep after three seconds, it does not fit, and it takes the way out
   after all.
+- **Pushes from two sides.** A body that is squeezed or stuck cannot give way to everything that pushes it. What each contact remembers of its push is limited
+  for it, because the pushes would otherwise grow from substep to substep and fling it away.
 - **Speed does not matter.** What happens between bodies depends only on how they move against each other, never on how fast all of them move together.
 
 Piles are independent of each other and are solved in parallel, but one pile is solved by one thread. The method is that of
@@ -145,7 +154,9 @@ runs while each is valid.
   another body, the two go on together from there with the velocity of their shared momentum. There is no contact and they keep their own velocities; the next
   tick reports the contact. A body at least ten times as heavy as the other goes on unchanged and takes the lighter one along. If one of the two is a hull, the
   much lighter bodies of its pile go with it and stay where they lie in it. Any other body can still run into one that was turned aside or taken along, by at
-  most one tick's travel, and is pushed out the next tick.
+  most one tick's travel, and drifts out of it from the next tick on.
+- **A deep overlap lasts.** Bodies that begin deep in each other are seen in each other until they have drifted apart: two battleships on one spot for about
+  twenty seconds, and a dozen for about a minute.
 - **A very long row settles slowly.** A push gets one body further in each substep. Rows of thirty bodies come to rest within seconds; longer ones ripple for
   longer, and so does any row that loose bodies keep hitting.
 - **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with
