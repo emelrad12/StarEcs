@@ -26,7 +26,7 @@ Widening is implicit: typed to world, world to plain, and typed to plain. Narrow
 - `Entity.As<TWorld, TArchetype>()` and `Entity.TryAs<TWorld, TArchetype>(out ...)`
 - `Entity<TWorld>.As<TArchetype>()` and `Entity<TWorld>.TryAs<TArchetype>(out ...)`
 
-The throwing form raises `InvalidOperationException` naming both types. The trying form returns false. A world or archetype outside the schema throws from either form. A none handle narrows to none, and `TryAs` returns true for it, so an optional handle needs no branch. The throws sit in separate methods so that `As` inlines, because a query narrows a stored handle once per entity.
+The throwing form raises `InvalidOperationException` naming both types. The trying form returns false. A world or archetype outside the schema throws from either form, except that `TryAs<TWorld, TArchetype>` on a handle of another world returns false before it looks at the archetype. A none handle narrows to none, and `TryAs` returns true for it, so an optional handle needs no branch. The throws sit in separate methods so that `As` inlines, because a query narrows a stored handle once per entity.
 
 ## Liveness and generations
 
@@ -279,7 +279,7 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 
 - `StarEcs/Ecs/IEntity.cs`: `IEntity`, `IEntity<TWorld>`, `EntityHandle`.
 - `StarEcs/Ecs/Entity.cs`: `Entity`, `Entity<TWorld>`, `Entity<TWorld, TArchetype>`.
-- `StarEcs/Ecs/Ecs.cs`: `Ecs` static API (spawn, destroy, buffered forms, `CreateBuffer`), world disposal failures.
+- `StarEcs/Ecs/Ecs.cs`: `Ecs` static API (spawn, destroy, buffered forms, `CreateBuffer`), `IWorld`, `WorldLifetime<TWorld>`, `InvalidEntityException`.
 - `StarEcs/Ecs/SpawnReservation.cs`: `SpawnReservation<TWorld, TArchetype>`, reserve and commit.
 - `StarEcs/Ecs/BufferedSpawn.cs`: `BufferedSpawn<TWorld, TArchetype>` and value staging.
 - `StarEcs/Ecs/SpawnHooks.cs`: the validator and spawned interfaces, `ReadOnlyEntity<TWorld>`, `ReadOnlyEntity<TWorld, TArchetype>`, `ValidationContext`, `SpawnValidationFailure`, `SpawnValidationException`, the hook invokers and `SpawnHookLayout`.

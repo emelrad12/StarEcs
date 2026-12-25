@@ -5,14 +5,17 @@ A query is a static or instance method marked `[Query]` (per entity) or `[Vector
 ## Declaring a query
 
 ```csharp
-public static partial class MovementSystem
+[Component] public struct Heat { public float Value; }
+[Component] public struct Cooling { public float Rate; }
+
+public static partial class ShipSystem
 {
     [Query(typeof(Ship), Weight = JobWeightHint.Small)]
     private static void Integrate<TWorld>(ref Position position, in Velocity velocity, float dt) where TWorld : struct, IWorld =>
         position.Value += velocity.Value * dt;
 
     [VectorizedQuery(typeof(Ship), VectorSize = 8)]
-    private static void Scale<TWorld>(QueryBatch batch, Span<float> x, ReadOnlySpan<float> dx) where TWorld : struct, IWorld { /* ... */ }
+    private static void Cool<TWorld>(QueryBatch batch, Span<Heat> heat, ReadOnlySpan<Cooling> cooling) where TWorld : struct, IWorld { /* ... */ }
 }
 ```
 
@@ -26,27 +29,27 @@ The class must be `partial`, and so must every containing type. A `[Query]` call
 
 | Parameter | Kind | Notes |
 |---|---|---|
-| `in T` | Read component | `T` must be a struct proven to belong to every named archetype |
+| `in T` | Read component | `T` must be a struct marked `[Component]` and proven to belong to every named archetype |
 | `ref T` | Write component | Same proof as `in T` |
 | `T` by value | Uniform | Not a component. It is an argument passed to every call, stored in the job |
 | `Entity<TWorld, TArchetype>` by value | Typed handle | Only with exactly one named archetype |
 | `Entity<TWorld>` by value | World handle | Otherwise. At most one entity parameter |
-| `Span<T>` / `ReadOnlySpan<T>` | Write or read span | `[VectorizedQuery]` only |
+| `Span<T>` / `ReadOnlySpan<T>` | Write or read span | `[VectorizedQuery]` only. `T` is the component, with the same proof as `in T` |
 | `QueryBatch`, `QueryBatch<TWorld>`, `QueryBatch<TWorld, TArchetype>` | Batch | `[VectorizedQuery]` only, exactly one |
 | `Body.Ref` / `Body.ReadOnlyRef` | Columnar view | Per entity; `Columns` / `ReadOnlyColumns` for vectorized |
 
 The by-value rule is the easy one to get wrong. A component taken by value is a uniform, so the query reads a copy and does not bind the component. Use `in` for reads and `ref` for writes. Uniforms must be storable independently of the world, so a uniform containing the world type parameter, a pointer, or a ref struct is rejected. A component may be bound once per query. A component excluded by `[Without]` cannot also be a queried component.
 
-**Argument-free queries** need at least one `in` or `ref` component. They match archetypes at runtime, which is why their components must be named `in` or `ref` for the generator to know them. `[Without]` is allowed only here.
+**Argument-free queries** need at least one component parameter: `in`, `ref`, a span or a columnar view. They match archetypes at runtime by those components, so a query without one would have nothing to match. `[Without]` is allowed only here.
 
 ## What the generator emits
 
 `EcsGenerator` is an `IIncrementalGenerator`. For each query it emits, in a file named after the declaring type:
 
-- A job state struct `__StarEcs<Method>State<TWorld>`, implementing `IRangeJob` for a single archetype or `IArchetypeRangeJob` for several. It holds the target, the uniforms and the arrays the walk needs.
+- A job state struct `__StarEcs<Method>State<TWorld>`, implementing `IRangeJob` for a single archetype or `IArchetypeRangeJob` for several. It holds the target and the uniforms. It fetches the archetype's arrays when a range starts and hands them to the visitor.
 - A visitor struct `__StarEcs<Method>Visitor<TWorld>`, implementing `ISlotVisitor` (per entity) or `IBatchVisitor` (vectorized). Its `VisitWord` or `Visit` method holds the callback's inlined body. The vector size is a constant of the visitor type, so the JIT compiles the loop for that size.
-- For a multi-archetype query, the type lists `__StarEcs<Method>StateComponents`, `__StarEcs<Method>StateWithout`, `__StarEcs<Method>StateArchetypes`, and `IfTags` and `IfNotTags` when the query has filters.
-- The public method `<Method>Query<TWorld>(uniforms...)`, which returns `JobHandle`. It is `static` when the callback is. If the active count of a single archetype is 0, it returns `default` without scheduling. Otherwise it validates the world, sizes the job, and calls `GeneratedQuery.Schedule`, `ScheduleNamed` or `ScheduleMatching`.
+- For a query over several archetypes, the type lists that say which. A query that names its archetypes gets `__StarEcs<Method>StateArchetypes`. An argument-free one gets `__StarEcs<Method>StateComponents` and `__StarEcs<Method>StateWithout`, and `IfTags` and `IfNotTags` lists when it has filters.
+- The public method `<Method>Query<TWorld>(uniforms...)`, which returns `JobHandle`. It is `static` when the callback is. It validates the world first. When no entity is alive in the queried archetypes it then returns `default` without scheduling. Otherwise it sizes the job and schedules it through `GeneratedQuery.Schedule`, `ScheduleNamed` or `ScheduleMatching`; the last two make both checks themselves.
 
 Generated names follow fixed patterns so that diagnostics and profiler labels stay stable. The job's profiler name is the declaring type's short name and the method, `Manager.Method`.
 
@@ -56,7 +59,7 @@ Generated names follow fixed patterns so that diagnostics and profiler labels st
 
 Calling the generated method is the only public surface. The generated code is a contract with the generator, not an API for consumers to call directly.
 
-**Walk.** The visitor reaches the walk through `GeneratedQuery.WalkSlots` (per entity) or `WalkBatches` (vectorized) (`StarEcs/Ecs/GeneratedQuery.cs`). The walk takes the archetype's alive words, the filter tags' words, and a slot range. It combines them in aligned 256-slot blocks with AVX2 (`Vector256`, `Avx2.ShiftLeftLogicalVariable`), clips the blocks at the range's edges, and skips empty blocks. Each non-empty word goes to the visitor whole. For a per-entity query the visitor loops over the set bits with `TrailingZeroCount`, and unrolls a full word. A generation is read only when the callback takes an entity handle, so queries that do not need handles never touch the generation array.
+**Walk.** The visitor reaches the walk through `GeneratedQuery.WalkSlots` (per entity) or `WalkBatches` (vectorized) (`StarEcs/Ecs/GeneratedQuery.cs`). The walk takes the archetype's alive words, the filter tags' words, and a slot range. It combines them in aligned 256-slot blocks with AVX2 (`Vector256`, `Avx2.ShiftLeftLogicalVariable`), clips the blocks at the range's edges, and skips empty blocks. `WalkSlots` gives each non-empty word to the visitor whole, and the visitor loops over the set bits with `TrailingZeroCount` and unrolls a full word. `WalkBatches` gives the visitor each piece of `VectorSize` slots that has a match, with the piece's match mask. A generation is read only when the callback takes an entity handle, so queries that do not need handles never touch the generation array.
 
 ## Analyzer diagnostics
 
@@ -64,23 +67,23 @@ All `SECS` diagnostics are reported by `EcsAnalyzer` (`StarEcs.Generators/EcsAna
 
 | ID | Title | Meaning |
 |---|---|---|
-| SECS005 | Component does not belong to entity archetype | A typed handle's `Get`, `Set` or `Read` names a component the archetype cannot be proven to have. Also reported for a method group or a conditional access. |
-| SECS006 | Invalid query callback | The method breaks a declaration rule: not void, async, generic beyond the world, non-partial container, shared name, both attributes, a vectorized query with no `QueryBatch` or no `VectorSize`, or a `VectorSize` that is not a power of two from 1 to 256. |
+| SECS005 | Component does not belong to entity archetype | A typed handle's `Get`, `Set` or `Read`, a columnar component's `Of`, or the same access through a spawn reservation, a buffered spawn or a read-only entity names a component the archetype cannot be proven to have. Also reported for a method group or a conditional access. |
+| SECS006 | Invalid query callback | The method breaks a declaration rule: not void, async, generic beyond the world, non-partial container, shared name, both attributes, an argument-free query without a component, a vectorized query with no `QueryBatch` or no `VectorSize`, or a `VectorSize` that is not a power of two from 1 to 256. |
 | SECS007 | Query target is not an archetype | A named target is null, not a struct, not an `IArchetype`, generic, a ref struct, or not accessible from generated code. The message says which. |
-| SECS008 | Invalid query parameter | A parameter breaks a parameter rule: a component that is not a struct or is not proven in an archetype, a `ref` or `in` uniform, a span in a per-entity query, a `QueryBatch` in a per-entity query, a columnar view passed by reference, an entity parameter that does not match the archetype count, or a uniform that cannot be stored. |
+| SECS008 | Invalid query parameter | A parameter breaks a parameter rule: a component that is not a struct, is not marked `[Component]` or is not proven in an archetype, a `ref` or `in` uniform, a span in a per-entity query, a `QueryBatch` in a per-entity query, a columnar view passed by reference, an entity parameter that does not match the archetype count, or a uniform that cannot be stored. |
 | SECS009 | Duplicate query component | The same component is bound by two parameters. |
 | SECS011 | Repeated attribute type | A type appears twice in one attribute list: an archetype in `[Query]`, a `[Without]` component, or a tag across `[IfTag]` and `[IfNotTag]`. |
 | SECS013 | Component group cycle | Membership cannot be proven because component groups form a cycle. The message lists the cycle. |
-| SECS014 | Invalid [Without] | `[Without]` on a query with archetypes, an empty `[Without]`, a non-struct or generic type, or a component that is also queried. |
+| SECS014 | Invalid [Without] | `[Without]` on a method that is not a query or on a query with archetypes, an empty `[Without]`, a non-struct or generic type, or a component that is also queried. |
 | SECS015 | Tag does not belong to entity archetype | A typed handle's `HasTag`, `SetTag` or `ClearTag` names a tag the archetype cannot be proven to declare, or a named query's `[IfTag]`/`[IfNotTag]` tag is not declared by one of its archetypes. |
 | SECS016 | Invalid tag filter | A filter has no tag, names a non-tag, or appears on a method without `[Query]` or `[VectorizedQuery]`. |
 | SECS017 | Columnar component is not partial | A columnar component, or one of its containing types, is not `partial`, so its generated views cannot be emitted. |
 | SECS018 | Columnar component used as a struct | A columnar component is taken as `in`, `ref`, a span, or by `Get`, which has no single element to return. The message names the view to use instead. |
 | SECS019 | Columnar view in the wrong query form | A `Ref` or `ReadOnlyRef` view in a vectorized query, or a `Columns` or `ReadOnlyColumns` view in a per-entity query. |
 
-`SECS010` and `SECS012` are not defined. Roslyn's release tracking lists diagnostics in `StarEcs.Generators/AnalyzerReleases.Unshipped.md`; it holds SECS005 to SECS014 only, so SECS015 to SECS019 still need entries there.
+`SECS010` and `SECS012` are not defined. Roslyn's release tracking lists every diagnostic in `StarEcs.Generators/AnalyzerReleases.Unshipped.md`.
 
-The analyzer also reports a stray `[IfTag]` or `[IfNotTag]` on a method that is not a query (SECS016). This is an error rather than a silent no-op.
+A stray `[IfTag]`, `[IfNotTag]` (SECS016) or `[Without]` (SECS014) on a method that is not a query is an error rather than a silent no-op.
 
 Analyzers must stay enabled. Running a consumer with analyzers disabled removes every SECS error. An invalid bare `Get<T>()` would then compile and read an unchecked array. This is unsupported.
 

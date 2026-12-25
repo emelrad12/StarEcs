@@ -29,7 +29,7 @@ Update methods are synchronous. A method that starts ECS jobs must complete them
 
 ## Profiles
 
-`UpdatesRules` is a profile: a set of base stages. It copies its list, rejects nulls and duplicates, and registers a profiler name made of the base stage names joined with `+`. A profile requests base stages only. `UpdateRuntime.Create` compiles each profile by activating every stage that has a relation to an active stage, repeatedly, until nothing changes. A selected stage that waits for a stage no profile selected is rejected at startup, so a profile can never run a stage whose prerequisite is missing.
+`UpdatesRules` is a profile: a set of base stages. It copies its list, rejects nulls and duplicates, and registers a profiler name made of the base stage names joined with `+`. A profile requests base stages only. `UpdateRuntime.Create` compiles each profile by activating every stage that has a relation to an active stage, repeatedly, until nothing changes. A profile that activates a stage without a stage it waits for is rejected at startup, even when another profile activates that one, so a profile can never run a stage whose prerequisite is missing.
 
 Profiles are compiled once, when the runtime is created. A tick uses the compiled graph and does not rebuild it.
 
@@ -63,7 +63,7 @@ Thread placement follows from this. A chain of stages with one method each never
 
 **Failures.** A method that throws records its exception on a lock-free stack and sets the tick's failed flag. Methods that have already started run to completion. Methods that have not started are skipped, and their events still complete so the tick can end. When the tick ends with failures, `RunTick` throws an `AggregateException` with the message "One or more update methods failed." that holds every failure, oldest first. The runtime does not mark itself failed, because the host stops on the exception; running another tick after one is unsupported. A method whose exception is caught inside `RunFrom` never reaches the scheduler, so a detached item does not throw.
 
-**Waiting inside methods.** A method may wait for an ECS job. The waiting thread runs queued work meanwhile, which may be another update method, so a method can be held up by one it picked up. This cannot deadlock, and the cost is the added delay.
+**Waiting inside methods.** A method may wait for an ECS job it started. The waiting thread runs queued work meanwhile, which may be another update method, so a method can be held up by one it picked up. This cannot deadlock, and the cost is the added delay. Waiting for a job another method started can deadlock, for the reason [scheduler.md](scheduler.md#public-api) gives.
 
 **Execution context.** The host's `ExecutionContext`, including `AsyncLocal` values, does not flow to scheduler workers. Methods must not rely on it.
 
@@ -92,7 +92,7 @@ for (var frame = 1; frame <= 4; frame++)
 
 A steady-state tick allocates nothing on the calling thread. `UpdateRuntimeTest.RunTick_SteadyState_AllocatesNothingOnCallingThread` checks this with `GC.GetAllocatedBytesForCurrentThread`. What the runtime does allocate:
 
-- At creation: the compiled graph, the method delegates, one `UpdateMethod` per update method with its `GCHandle`, and the per-tick arrays.
+- At creation: the compiled graph, the method delegates, one `UpdateMethod` with its `GCHandle` for each update method and each profile that runs its stage, and the per-tick arrays.
 - Per tick: nothing. The predecessor counts are copied into an array that already exists, and the per-tick counters are reset in place.
 - On failure: the `AggregateException`, and the `JobFailure` nodes for each failure.
 
@@ -100,7 +100,7 @@ The profiler's span and marker writes go to preallocated rings and do not alloca
 
 ## Scheduled invocation state
 
-Each update method is one `UpdateMethod`, created once per runtime. It is the context of a detached scheduler item: the item's function is `UpdateMethod.Run`, and its context is a `GCHandle` to the `UpdateMethod`, allocated when the method is created and freed when the runtime is disposed. Queuing a method therefore needs no allocation, and running it finds its stage's tick through the handle.
+Each update method has one `UpdateMethod` for every profile that runs its stage, created with the runtime. It is the context of a detached scheduler item: the item's function is `UpdateMethod.Run`, and its context is a `GCHandle` to the `UpdateMethod`, allocated when the method is created and freed when the runtime is disposed. Queuing a method therefore needs no allocation, and running it finds its stage's tick through the handle.
 
 An update method invocation is not a scheduler job. It has no `JobState` and no `JobHandle`, so the tick, not a handle, tracks its completion, through the event counters described above. Failures from an invocation are caught inside `UpdateTick.RunFrom` and pushed onto the tick's `JobFailure` stack. The tick's per-tick state is shared by all of its methods and is reset by the next tick. Only one tick runs at a time, which is why that state needs no allocation and no lock.
 
@@ -134,6 +134,7 @@ Each tick writes a `TickStart` marker with the profile's name and the tick numbe
 - `StarEcs.Tests/Updates/UpdateRuntimeTest.cs`: stage phase order, one-thread and worker placement, failure aggregation, the steady-state allocation check, startup rejections (cycles, missing and duplicate relations, invalid signatures, inherited methods, null stages), discovery across assemblies, and profiler capture of ticks.
 - `StarEcs.Tests/Updates/StageCatalogTest.cs`: stage validation and profile compilation.
 - `StarEcs.Tests/Updates/UpdateContextTest.cs` and `UpdatesRulesTest.cs`: context keying, null rejection and concurrent replacement; rule snapshots and duplicate base stages.
+- `StarEcs.Tests/Updates/ManagerBagTest.cs`: manager construction, lookup and disposal.
 - `StarEcs.Tests/Updates/UpdateDeclarationsTest.cs`: where the stage and update attributes may be used.
 - `StarEcs.Tests/Updates/ImplicitUseAnnotationTest.cs`: the attributes' implicit-use annotations.
 - `StarEcs.Tests/ThreadUseTest.cs`: the scan that keeps update work off the .NET thread pool.

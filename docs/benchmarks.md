@@ -1,6 +1,6 @@
 # Benchmarks
 
-`StarEcs.Benchmarks` is a BenchmarkDotNet suite for the ECS core and the scheduler. Each benchmark measures a workload twice, single-threaded and parallel, and the suite prints its own table with the single-threaded mean and the parallel speedup. Benchmarks exist to decide performance questions about StarEcs; they are not a test suite.
+`StarEcs.Benchmarks` is a BenchmarkDotNet suite for the ECS core, the scheduler and the physics library. Most benchmarks measure a workload twice, single-threaded and parallel, and the suite prints its own table with the single-threaded mean and the parallel speedup. Those with nothing to gain from a second mode, such as the entity handle and mutation benchmarks, measure one. Benchmarks exist to decide performance questions about StarEcs; they are not a test suite.
 
 ## Running
 
@@ -22,28 +22,27 @@ The lock only knows about runs that take it. A harness built outside this reposi
 
 - **Every class names its job** with `[Config(typeof(...))]`, and `Program` adds no global job. BenchmarkDotNet keeps a global job's settings even for a class that declares its own, so a global job would silently override the per-class choice. `--fast` is a mutator, not a job, for the same reason.
 - **The jobs** live in `BenchmarkJobs.cs`:
-  - `QuickJobConfig`: monitoring strategy, one warmup, two iterations of a single invocation. Used by most classes, whose workloads are long enough per invocation.
-  - `SteadyStateConfig`: throughput strategy, five warmups, fifteen iterations. Used where the quick job's two invocations cannot settle a comparison (`QueryWalkBenchmarks`, `SystemChainBenchmarks`, `ParallelLoopComparisonBenchmarks`, `SchedulerProfilerBenchmarks`).
-  - `MultiLaunchSteadyStateConfig`: the steady state in three processes. Used where the result depends on the process, such as where arrays happen to be allocated; one process can land on a slow layout and another on a fast one, and the mean covers both. `ColumnarBenchConfig` extends it with throughput and theoretical-bandwidth columns.
+  - `SteadyStateConfig`: throughput strategy in one process, two warmups, then 100 ms iterations until the relative error is within 2%, at least 6 and at most 30 of them. Every class but one uses it.
+  - `ColumnarBenchConfig`, beside `ColumnarBenchmarks`: the steady state in three processes, with throughput and theoretical-bandwidth columns. Its results depend on where the process happens to allocate its arrays; one process can land on a slow layout and another on a fast one, and the mean covers both.
 - **Fixed code generation.** Every job calls `WithFixedCodeGeneration()`, which sets `DOTNET_TieredPGO=0`, `DOTNET_TieredCompilation=0` and `DOTNET_ReadyToRun=0`, so a result does not depend on how far tiering or dynamic PGO got during the run. These are environment variables on the job because BenchmarkDotNet measures in a child process built from its own generated project, which does not inherit this project's runtimeconfig. The project file sets `TieredPGO` and `TieredCompilation` too, for the in-process modes (`--fast`, `--validate-workloads`). Consumers of StarEcs keep the runtime defaults; numbers from a tiered run (for example a third-party comparison harness) are not comparable with numbers from this suite.
 - **Results must be complete.** `Program` throws if BenchmarkDotNet reports critical validation errors or a case without statistics, and `BenchmarkTableEventProcessor.ValidateComplete` throws if a single-threaded or parallel half is missing from the table.
 
 ## Rules and invariants
 
-- Size a run to the question. Pick the few benchmarks that answer it and start with a sanity check of about 30 seconds in total (one class or method, `--fast` or the quick job, one threading mode where that answers it). Run a longer or full suite only when there is good reason to believe the short run is too noisy, or when asked for a deep run, and say how long it will take first. Do not run anything when existing measurements already answer the question.
+- Size a run to the question. Pick the few benchmarks that answer it and start with a sanity check of about 30 seconds in total (one class or method, `--fast`, one threading mode where that answers it). Run a longer or full suite only when there is good reason to believe the short run is too noisy, or when asked for a deep run, and say how long it will take first. Do not run anything when existing measurements already answer the question.
 - Judge performance work on the designated optimization machine, a Ryzen 9 9955HX3D (Zen 5, 16 cores, AVX-512 capable). Its results are stable between processes; hybrid CPUs with efficiency cores swing between processes and are not a reliable reference. The JIT may emit AVX-512 encodings there for `Vector256` code; source code still targets x86-64-v3 only (see [architecture](architecture.md)).
 - Never compare numbers taken with CPU boost on against numbers taken with it off, or across machines. Report the machine and clock state with any result.
 - Write rates of 1,000 M/s or more in billions per second (4.9 B/s, not 4,900 M/s).
 - Comparisons against other ECS libraries (Arch, Frent, Friflo, EasyEcs and the like) are built outside this repository, with absolute references to the StarEcs projects. Never add another ECS package to StarEcs.
 - Do not pin a tiered .NET process to one core from launch: the runtime then sees one processor and tiered compilation never finishes. Pin after warm-up, or run with tiering off.
-- A new workload gets a single-threaded and a parallel variant that do identical work, and a check in `BenchmarkValidator` that proves it.
+- A new workload that compares the two modes gets a single-threaded and a parallel variant that do identical work, and a check in `BenchmarkValidator` that proves it.
 
 ## Code map
 
 - `StarEcs.Benchmarks/Program.cs`: entry point; `--validate-workloads`, `--fast`, the custom table and completeness checks.
 - `StarEcs.Benchmarks/BenchmarkLock.cs`: the machine-wide lock; tested by `StarEcs.Tests/Benchmarks/BenchmarkLockTest.cs`.
-- `StarEcs.Benchmarks/BenchmarkJobs.cs`: `QuickJobConfig`, `SteadyStateConfig`, `MultiLaunchSteadyStateConfig`, `FastMutator`, `WithFixedCodeGeneration`.
+- `StarEcs.Benchmarks/BenchmarkJobs.cs`: `SteadyStateConfig`, `FastMutator`, `WithFixedCodeGeneration`.
 - `StarEcs.Benchmarks/BenchmarkHelper.cs`: `BenchmarkSchedulerMode` (single-threaded or parallel) and scheduler setup per mode.
 - `StarEcs.Benchmarks/BenchmarkTable.cs`, `BenchmarkTableEventProcessor.cs`: the output table (mean single thread, parallel speedup).
 - `StarEcs.Benchmarks/BenchmarkValidator.cs`: workload equivalence checks.
-- Suites: `EcsCoreBenchmarks.cs`, `EcsUsageBenchmarks.cs`, `EntityHandleBenchmarks.cs`, `QueryWalkBenchmarks.cs`, `ColumnarBenchmarks.cs`, `SystemChainBenchmarks.cs`, `SchedulerBenchmarks.cs`, `JobStartBenchmarks.cs`, `ParallelLoopComparisonBenchmarks.cs`, `SchedulerProfilerBenchmarks.cs`.
+- Suites: `EcsCoreBenchmarks.cs`, `EcsUsageBenchmarks.cs`, `EntityHandleBenchmarks.cs`, `QueryWalkBenchmarks.cs`, `ColumnarBenchmarks.cs`, `SystemChainBenchmarks.cs`, `SchedulerBenchmarks.cs`, `JobStartBenchmarks.cs`, `ParallelLoopComparisonBenchmarks.cs`, `SchedulerProfilerBenchmarks.cs`, `PhysicsBenchmarks.cs`. The physics scenes take their size from the environment variable `STARECS_PHYSICS_BENCHMARK_SCALE`, a factor on every body count that is 1 when unset.

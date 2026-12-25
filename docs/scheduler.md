@@ -15,13 +15,15 @@
 | `JobGroup.Complete()`, `CompleteAndClose()`, `ThrowPendingFailures()` | Wait for the group, close it, or report unreported failures. |
 | `JobHandle.Complete()`, `IsCompleted` | Wait for one job and report its failure. |
 
-`Ecs.Initialize` starts this scheduler in `MultiThreaded` mode and `Ecs.Dispose` stops it after every world is closed. Each ECS world owns one `JobGroup`.
+`Ecs.Initialize(settings)` starts this scheduler in `MultiThreaded` mode, `Ecs.Initialize(settings, mode)` in the mode it is given, and `Ecs.Dispose` stops it after every world is closed. Each ECS world owns one `JobGroup`.
 
 Array loops use indexed ranges. Other `IEnumerable<T>` sources use the framework's dynamic partitioner, with one ticket per thread, so the sequence is never materialized (see [Known exceptions](#no-heavy-synchronization)).
 
 Handles are not consumed. A `JobHandle` is eight bytes holding the job id. Every copy reports completion once the job finishes, and `Complete()` can be called repeatedly. A failure is reported once, by the first `Complete()` on any copy, by `JobGroup.ThrowPendingFailures()`, or by group completion; later observers see success. `ScheduleRange` calls `ThrowPendingFailures()` on its group first, and so does a world's checked operations, so a world reports an earlier failure at its next scheduling call or checked operation.
 
-Callbacks may call `Complete()` on another job. The waiter runs queued work meanwhile, so nested waits do not deadlock, but a waiting callback can run another job's slow range before it returns.
+A callback may start a job and call `Complete()` on it. The waiter runs shared-queue work meanwhile, so this does not deadlock, but a waiting callback can run another job's slow range before it returns.
+
+A callback must not wait for a job that another thread started. The initializing thread puts ranges into worker mailboxes. Only the worker that owns a mailbox takes them out, or the initializing thread while it waits for that very job, and a worker does not look into its mailbox while it waits. A callback can therefore wait forever for a range in its own worker's mailbox.
 
 ## Job model
 
@@ -47,7 +49,7 @@ Ranges go to direct mailboxes only when the publisher is the initializing thread
 
 ## Workers
 
-- `MultiThreaded` starts `Environment.ProcessorCount` workers, each a background thread named `Scheduler Worker N`. `SingleThreaded` starts none, so every range runs inline.
+- `MultiThreaded` starts one worker for each logical processor (`Environment.ProcessorCount`), each a background thread named `Scheduler Worker N`. With an affinity plan the plan sets the number instead: its direct workers plus its concurrent-only workers. `SingleThreaded` starts none, so every range runs inline.
 - `AvailableThreads` is the worker count, plus the calling thread unless it is a worker. Splitting uses it.
 - Each worker records its engine in a `[ThreadStatic]` field and attaches a profiler lane.
 
