@@ -26,8 +26,8 @@ public struct MotionState
 }
 
 /// <summary>
-/// The Newtonian step of one rigid body, one body at a time. <see cref="PhysicsSpace.StepBodies{TWorld}"/> does the same arithmetic eight
-/// bodies at a time; this form is for code that predicts a body's motion, and for checking the step.
+/// The Newtonian step of a rigid body. <see cref="PhysicsSpace.StepBodies{TWorld}"/> takes it for every body of a world, eight at a time; <see cref="Step"/>
+/// takes it for one body on its own, for code that predicts a body's motion.
 /// </summary>
 public static class RigidMotion
 {
@@ -37,7 +37,7 @@ public static class RigidMotion
     /// <summary>
     /// Advances <paramref name="state"/> by <paramref name="seconds"/> under the body-frame <paramref name="applied"/> wrench, held constant in the body frame,
     /// plus quadratic drag. Each substep's position change, v·h + ½·a·h², is computed in float and widened to double as it is added, so the position keeps full
-    /// double precision. The arithmetic is the step's own, one operation for one, with the same multiply-adds fused, so the result equals the step's to the bit.
+    /// double precision. It runs the substep that <see cref="PhysicsSpace.StepBodies{TWorld}"/> runs, so the result equals that step's to the bit.
     /// </summary>
     /// <remarks>
     /// Angular velocity follows Euler's equations with the diagonal inertia. A substep applies torque and drag for half its time, turns the body with the
@@ -65,63 +65,41 @@ public static class RigidMotion
         if (!(PhysicsValidation.IsFinite(applied.Force) && PhysicsValidation.IsFinite(applied.Torque)))
             throw new ArgumentException("Applied wrench must be finite.", nameof(applied));
 
-        float h = (float)(seconds / Substeps);
-        float halfH = 0.5f * h, halfHSq = 0.5f * h * h;
-        float invMass = (float)(1.0 / body.Mass);
-        float ix = body.Inertia.X, iy = body.Inertia.Y, iz = body.Inertia.Z;
-        float halfInvIx = 0.5f / ix, halfInvIy = 0.5f / iy, halfInvIz = 0.5f / iz;
-        float dlx = body.LinearDrag.X, dly = body.LinearDrag.Y, dlz = body.LinearDrag.Z;
-        float dax = h * halfInvIx * body.AngularDrag.X, day = h * halfInvIy * body.AngularDrag.Y, daz = h * halfInvIz * body.AngularDrag.Z;
-        float fx = applied.Force.X, fy = applied.Force.Y, fz = applied.Force.Z;
-        float gainX = h * halfInvIx * applied.Torque.X, gainY = h * halfInvIy * applied.Torque.Y, gainZ = h * halfInvIz * applied.Torque.Z;
+        // The substep moves eight bodies, so here it moves the same one eight times.
+        var block = new StepBlock();
+        ref StateLanes lanes = ref block.State;
+        lanes.PxLo = Vector256.Create(state.X);
+        lanes.PyLo = Vector256.Create(state.Y);
+        lanes.PzLo = Vector256.Create(state.Z);
+        lanes.Qx = Vector256.Create(state.Rotation.X);
+        lanes.Qy = Vector256.Create(state.Rotation.Y);
+        lanes.Qz = Vector256.Create(state.Rotation.Z);
+        lanes.Qw = Vector256.Create(state.Rotation.W);
+        lanes.Vx = Vector256.Create(state.Linear.X);
+        lanes.Vy = Vector256.Create(state.Linear.Y);
+        lanes.Vz = Vector256.Create(state.Linear.Z);
+        lanes.Wx = Vector256.Create(state.Angular.X);
+        lanes.Wy = Vector256.Create(state.Angular.Y);
+        lanes.Wz = Vector256.Create(state.Angular.Z);
 
-        double px = state.X, py = state.Y, pz = state.Z;
-        float qx = state.Rotation.X, qy = state.Rotation.Y, qz = state.Rotation.Z, qw = state.Rotation.W;
-        float vx = state.Linear.X, vy = state.Linear.Y, vz = state.Linear.Z;
-        float wx = state.Angular.X, wy = state.Angular.Y, wz = state.Angular.Z;
+        block.Time.Set((float)(seconds / Substeps));
+        block.Body.Fx = Vector256.Create(applied.Force.X);
+        block.Body.Fy = Vector256.Create(applied.Force.Y);
+        block.Body.Fz = Vector256.Create(applied.Force.Z);
+        block.Body.InvMass = Vector256.Create((float)(1.0 / body.Mass));
+        block.Body.Dlx = Vector256.Create(body.LinearDrag.X);
+        block.Body.Dly = Vector256.Create(body.LinearDrag.Y);
+        block.Body.Dlz = Vector256.Create(body.LinearDrag.Z);
+        block.Body.SetSpin(block.Time, Vector256.Create(body.Inertia.X), Vector256.Create(body.Inertia.Y), Vector256.Create(body.Inertia.Z),
+            Vector256.Create(applied.Torque.X), Vector256.Create(applied.Torque.Y), Vector256.Create(applied.Torque.Z),
+            Vector256.Create(body.AngularDrag.X), Vector256.Create(body.AngularDrag.Y), Vector256.Create(body.AngularDrag.Z));
 
-        for (int substep = 0; substep < Substeps; substep++)
-        {
-            Cross(qx, qy, qz, vx, vy, vz, out float tvx, out float tvy, out float tvz);
-            (tvx, tvy, tvz) = (tvx + tvx, tvy + tvy, tvz + tvz);
-            Cross(qx, qy, qz, tvx, tvy, tvz, out float uvx, out float uvy, out float uvz);
-            float vbx = NegMulAdd(qw, tvx, vx) + uvx, vby = NegMulAdd(qw, tvy, vy) + uvy, vbz = NegMulAdd(qw, tvz, vz) + uvz;
+        for (int substep = 0; substep < Substeps; substep++) StepLanes(ref lanes, in block.Body, in block.Time);
 
-            float fbx = NegMulAdd(dlx * vbx, MathF.Abs(vbx), fx), fby = NegMulAdd(dly * vby, MathF.Abs(vby), fy), fbz = NegMulAdd(dlz * vbz, MathF.Abs(vbz), fz);
-
-            Cross(qx, qy, qz, fbx, fby, fbz, out float tfx, out float tfy, out float tfz);
-            (tfx, tfy, tfz) = (tfx + tfx, tfy + tfy, tfz + tfz);
-            Cross(qx, qy, qz, tfx, tfy, tfz, out float ufx, out float ufy, out float ufz);
-            float ax = (MulAdd(qw, tfx, fbx) + ufx) * invMass, ay = (MulAdd(qw, tfy, fby) + ufy) * invMass, az = (MulAdd(qw, tfz, fbz) + ufz) * invMass;
-
-            px += MulAdd(vx, h, ax * halfHSq);
-            py += MulAdd(vy, h, ay * halfHSq);
-            pz += MulAdd(vz, h, az * halfHSq);
-            (vx, vy, vz) = (MulAdd(ax, h, vx), MulAdd(ay, h, vy), MulAdd(az, h, vz));
-
-            (wx, wy, wz) = (HalfSpin(wx, gainX, dax), HalfSpin(wy, gainY, day), HalfSpin(wz, gainZ, daz));
-
-            float lx = ix * wx, ly = iy * wy, lz = iz * wz;
-            Cross(lx, ly, lz, wx, wy, wz, out float dx, out float dy, out float dz);
-            float rx = MulAdd(dx * h, halfInvIx, wx) * halfH, ry = MulAdd(dy * h, halfInvIy, wy) * halfH, rz = MulAdd(dz * h, halfInvIz, wz) * halfH;
-            ChangeByTurn(lx, ly, lz, rx, ry, rz, out dx, out dy, out dz);
-            (rx, ry, rz) = (MulAdd(dx, halfInvIx, wx) * halfH, MulAdd(dy, halfInvIy, wy) * halfH, MulAdd(dz, halfInvIz, wz) * halfH);
-            ChangeByTurn(lx, ly, lz, rx, ry, rz, out dx, out dy, out dz);
-            (wx, wy, wz) = (MulAdd(dx + dx, halfInvIx, wx), MulAdd(dy + dy, halfInvIy, wy), MulAdd(dz + dz, halfInvIz, wz));
-
-            (wx, wy, wz) = (HalfSpin(wx, gainX, dax), HalfSpin(wy, gainY, day), HalfSpin(wz, gainZ, daz));
-            float nqx = NegMulAdd(qz, ry, MulAdd(qy, rz, MulAdd(qw, rx, qx)));
-            float nqy = NegMulAdd(qx, rz, MulAdd(qz, rx, MulAdd(qw, ry, qy)));
-            float nqz = NegMulAdd(qy, rx, MulAdd(qx, ry, MulAdd(qw, rz, qz)));
-            float nqw = NegMulAdd(qz, rz, NegMulAdd(qy, ry, NegMulAdd(qx, rx, qw)));
-            float invLength = 1f / MathF.Sqrt(MulAdd(nqx, nqx, MulAdd(nqy, nqy, MulAdd(nqz, nqz, nqw * nqw))));
-            (qx, qy, qz, qw) = (nqx * invLength, nqy * invLength, nqz * invLength, nqw * invLength);
-        }
-
-        (state.X, state.Y, state.Z) = (px, py, pz);
-        state.Rotation = new Quaternion(qx, qy, qz, qw);
-        state.Linear = new Vector3(vx, vy, vz);
-        state.Angular = new Vector3(wx, wy, wz);
+        (state.X, state.Y, state.Z) = (lanes.PxLo.ToScalar(), lanes.PyLo.ToScalar(), lanes.PzLo.ToScalar());
+        state.Rotation = new Quaternion(lanes.Qx.ToScalar(), lanes.Qy.ToScalar(), lanes.Qz.ToScalar(), lanes.Qw.ToScalar());
+        state.Linear = new Vector3(lanes.Vx.ToScalar(), lanes.Vy.ToScalar(), lanes.Vz.ToScalar());
+        state.Angular = new Vector3(lanes.Wx.ToScalar(), lanes.Wy.ToScalar(), lanes.Wz.ToScalar());
     }
 
     /// <summary>The quadratic drag on a body moving at <paramref name="bodyVelocity"/>: −c·v·|v| on each axis. Serves force and torque alike.</summary>
@@ -129,48 +107,6 @@ public static class RigidMotion
 
     /// <summary>The speed at which <paramref name="force"/> along one axis balances drag of <paramref name="coefficient"/> on it: √(F/c); infinite for c = 0.</summary>
     public static double TerminalSpeed(double force, double coefficient) => coefficient == 0 ? double.PositiveInfinity : Math.Sqrt(force / coefficient);
-
-    /// <summary>
-    /// The spin about one axis after half a substep of torque and drag: (ω + <paramref name="gain"/>) / (1 + <paramref name="damping"/>·|ω|), with gain ½·h·τ/I
-    /// and damping ½·h·c/I.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float HalfSpin(float w, float gain, float damping) => (w + gain) / MulAdd(damping, MathF.Abs(w), 1f);
-
-    /// <summary>
-    /// How much a vector that stands still in the world changes in the frame of a body that turns by the quaternion (r, 1), whose length need not be one. The changed
-    /// vector is as long as before for every r.
-    /// </summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void ChangeByTurn(float x, float y, float z, float rx, float ry, float rz, out float dx, out float dy, out float dz)
-    {
-        float scale = 2f / MulAdd(rx, rx, MulAdd(ry, ry, MulAdd(rz, rz, 1f)));
-        Cross(x, y, z, rx, ry, rz, out float tx, out float ty, out float tz);
-        (tx, ty, tz) = (tx * scale, ty * scale, tz * scale);
-        Cross(tx, ty, tz, rx, ry, rz, out float ux, out float uy, out float uz);
-        (dx, dy, dz) = (tx + ux, ty + uy, tz + uz);
-    }
-
-    /// <summary>The cross product a × b.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Cross(float ax, float ay, float az, float bx, float by, float bz, out float x, out float y, out float z)
-    {
-        x = MulSub(ay, bz, az * by);
-        y = MulSub(az, bx, ax * bz);
-        z = MulSub(ax, by, ay * bx);
-    }
-
-    /// <summary>a·b + c, rounded once.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float MulAdd(float a, float b, float c) => MathF.FusedMultiplyAdd(a, b, c);
-
-    /// <summary>a·b − c, rounded once.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float MulSub(float a, float b, float c) => MathF.FusedMultiplyAdd(a, b, -c);
-
-    /// <summary>c − a·b, rounded once.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static float NegMulAdd(float a, float b, float c) => MathF.FusedMultiplyAdd(-a, b, c);
 
     /// <summary>
     /// <see cref="Step"/> for the bodies of a piece whose bits <paramref name="mask"/> has, eight lanes at a time. It writes back position, rotation and
@@ -188,9 +124,8 @@ public static class RigidMotion
         ref BodyLanes body = ref block.Body;
         ref TimeLanes time = ref block.Time;
 
-        float h = seconds / Substeps;
-        (time.H, time.HalfH, time.HalfHSq) = (Vector256.Create(h), Vector256.Create(0.5f * h), Vector256.Create(0.5f * h * h));
-        Vector256<float> halfF = Vector256.Create(0.5f), zeroF = Vector256<float>.Zero;
+        time.Set(seconds / Substeps);
+        Vector256<float> zeroF = Vector256<float>.Zero;
         Vector256<double> oneD = Vector256.Create(1.0);
 
         for (int index = 0; index < 64; index += 8)
@@ -218,22 +153,11 @@ public static class RigidMotion
             body.Fy = wrenches.ForceY.Load(index);
             body.Fz = wrenches.ForceZ.Load(index);
             body.InvMass = Vector256.Narrow(oneD / masses.Kilograms.Load(index), oneD / masses.Kilograms.Load(index + 4));
-            body.Ix = inertias.X.Load(index);
-            body.Iy = inertias.Y.Load(index);
-            body.Iz = inertias.Z.Load(index);
-            body.HalfInvIx = halfF / body.Ix;
-            body.HalfInvIy = halfF / body.Iy;
-            body.HalfInvIz = halfF / body.Iz;
-            Vector256<float> perTorqueX = time.H * body.HalfInvIx, perTorqueY = time.H * body.HalfInvIy, perTorqueZ = time.H * body.HalfInvIz;
-            body.GainX = perTorqueX * wrenches.TorqueX.Load(index);
-            body.GainY = perTorqueY * wrenches.TorqueY.Load(index);
-            body.GainZ = perTorqueZ * wrenches.TorqueZ.Load(index);
-            body.Dax = perTorqueX * drags.AngularX.Load(index);
-            body.Day = perTorqueY * drags.AngularY.Load(index);
-            body.Daz = perTorqueZ * drags.AngularZ.Load(index);
             body.Dlx = drags.LinearX.Load(index);
             body.Dly = drags.LinearY.Load(index);
             body.Dlz = drags.LinearZ.Load(index);
+            body.SetSpin(in time, inertias.X.Load(index), inertias.Y.Load(index), inertias.Z.Load(index), wrenches.TorqueX.Load(index), wrenches.TorqueY.Load(index), wrenches.TorqueZ.Load(index),
+                drags.AngularX.Load(index), drags.AngularY.Load(index), drags.AngularZ.Load(index));
 
             for (int substep = 0; substep < Substeps; substep++) StepLanes(ref state, in body, in time);
 
@@ -350,9 +274,17 @@ public static class RigidMotion
         state.Qw = nqw * invLength;
     }
 
+    /// <summary>
+    /// The spin about one axis after half a substep of torque and drag: (ω + <paramref name="gain"/>) / (1 + <paramref name="damping"/>·|ω|), with gain ½·h·τ/I
+    /// and damping ½·h·c/I.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector256<float> HalfSpin(Vector256<float> w, Vector256<float> gain, Vector256<float> damping) => (w + gain) / MulAdd(damping, Vector256.Abs(w), Vector256.Create(1f));
 
+    /// <summary>
+    /// How much a vector that stands still in the world changes in the frame of a body that turns by the quaternion (r, 1), whose length need not be one. The changed
+    /// vector is as long as before for every r.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void ChangeByTurn(Vector256<float> x, Vector256<float> y, Vector256<float> z, Vector256<float> rx, Vector256<float> ry, Vector256<float> rz,
         out Vector256<float> dx, out Vector256<float> dy, out Vector256<float> dz)
@@ -404,12 +336,33 @@ public static class RigidMotion
     private struct BodyLanes
     {
         public Vector256<float> Fx, Fy, Fz, InvMass, Dlx, Dly, Dlz, Ix, Iy, Iz, HalfInvIx, HalfInvIy, HalfInvIz, GainX, GainY, GainZ, Dax, Day, Daz;
+
+        /// <summary>Sets the inertia and all that depends on it from the bodies' inertia, torque and angular drag.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void SetSpin(in TimeLanes time, Vector256<float> inertiaX, Vector256<float> inertiaY, Vector256<float> inertiaZ, Vector256<float> torqueX, Vector256<float> torqueY,
+            Vector256<float> torqueZ, Vector256<float> dragX, Vector256<float> dragY, Vector256<float> dragZ)
+        {
+            Vector256<float> half = Vector256.Create(0.5f);
+            (Ix, Iy, Iz) = (inertiaX, inertiaY, inertiaZ);
+            HalfInvIx = half / inertiaX;
+            HalfInvIy = half / inertiaY;
+            HalfInvIz = half / inertiaZ;
+            Vector256<float> perTorqueX = time.H * HalfInvIx, perTorqueY = time.H * HalfInvIy, perTorqueZ = time.H * HalfInvIz;
+            GainX = perTorqueX * torqueX;
+            GainY = perTorqueY * torqueY;
+            GainZ = perTorqueZ * torqueZ;
+            Dax = perTorqueX * dragX;
+            Day = perTorqueY * dragY;
+            Daz = perTorqueZ * dragZ;
+        }
     }
 
     /// <summary>The substep's length h, as ½·h and ½·h² too.</summary>
     private struct TimeLanes
     {
         public Vector256<float> H, HalfH, HalfHSq;
+
+        public void Set(float h) => (H, HalfH, HalfHSq) = (Vector256.Create(h), Vector256.Create(0.5f * h), Vector256.Create(0.5f * h * h));
     }
 
     private struct StepBlock
