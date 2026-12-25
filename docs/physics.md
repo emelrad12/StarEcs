@@ -99,7 +99,9 @@ a ship that speeds up, and a stack stand.
   other.
 - **Contact points.** Two boxes touch in up to four points, which carry the push, and friction acts once for each pair of pieces, in the middle of those points.
   A body so rests on its face and does not rock. The points are found as the tick begins, for the whole way that the bodies would go. If a push turns one of
-  them away, they are found again before the two would touch, so a body is not held up by what it now flies past.
+  them away, they are found again before the two would touch, so a body is not held up by what it now flies past. They are also found again each time the two
+  have turned by 0.2 rad against each other: a craft that hits a deck with its nose falls over within a tick, and its other end comes down where no point was
+  before. Points that have kept their place on the lighter body go on with the push they had.
 - **Overlaps.** Bodies can get inside each other between two ticks, because one is spawned there or turns into the other. They then drift apart, at no more than
   10 m/s, until they are clear. An overlap of less than a metre is gone after one tick of 100 ms, while two big ships spawned on one spot take many seconds. The
   drift only moves the bodies and gives them no speed. It is slow so that nothing jumps, and so that the walls of a hull take along what lies in it. While it
@@ -165,6 +167,8 @@ runs while each is valid.
   tumbles by a radian or more in a tick, at 10 rad/s and above in a tick of 100 ms, changes its spin on the way. Its contacts are then found where it would be
   at the steady spin. What they add to its turn goes on top of its free tumble, so it keeps its angular momentum. Its spin never comes out with more energy than
   the contacts left it, so after a hard hit it may lose a little momentum.
+- **A very fast spin can still take a body into a thin wall.** Contact points are found at most once in a substep. Above about 50 rad/s a long body turns so far
+  in one that its end can be in the wall before the next look.
 - **One contact per pair a tick**, at the point that is pushed hardest, also when they touch in several places.
 - **No joints, no sleeping, no continuous rotation.** Every body is stepped every tick.
 - **Touching tolerance.** Surfaces count as touching within 1 cm, or 0.1% of the smaller shape for large ones.

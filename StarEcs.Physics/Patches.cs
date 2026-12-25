@@ -45,6 +45,9 @@ internal struct PileBody
     /// <summary>The body's rotation at the end of the tick, if it would have been <paramref name="free"/> without contacts.</summary>
     public readonly Quaternion TurnedByContacts(Quaternion free) => Turn(free, Turned - FreeTurn);
 
+    /// <summary>What turned a body on from one rotation vector to another, both as in <see cref="Turned"/>.</summary>
+    public static Quaternion TurnBetween(Vector3 from, Vector3 to) => Turn(Quaternion.Identity, to) * Quaternion.Conjugate(Turn(Quaternion.Identity, from));
+
     private static Quaternion Turn(Quaternion rotation, Vector3 by)
     {
         float angle = by.Length();
@@ -119,6 +122,9 @@ internal struct PatchPoint
     /// <summary>From each body's centre of mass to the point.</summary>
     public Vector3 LeverA, LeverB;
 
+    /// <summary>Where the point was found, from where A's origin is when the tick begins.</summary>
+    public Vector3 At;
+
     /// <summary>How far the point is from the middle of the patch.</summary>
     public float FromMiddle;
 
@@ -145,6 +151,24 @@ internal struct PatchPoint
 internal struct PatchPoints
 {
     private PatchPoint _first;
+}
+
+/// <summary>The pushes of points that a patch lost in the course of a tick, because its bodies turned against each other.</summary>
+internal struct EarlierPushes
+{
+    /// <summary>All their impulse on B.</summary>
+    public Vector3 Impulse;
+
+    /// <summary>The impulse of the point that pushed hardest, along which normal, where it was found and how fast it closed, as in <see cref="PatchPoint"/>.</summary>
+    public float Hardest;
+    public Vector3 Normal, At;
+    public float Closing;
+
+    internal void Add(in PatchPoint point, Vector3 normal)
+    {
+        Impulse += normal * point.Total;
+        if (point.Total > Hardest) (Hardest, Normal, At, Closing) = (point.Total, normal, point.At, point.Closing);
+    }
 }
 
 /// <summary>Where two primitives of a pile touch or nearly do: up to four points that press, and the friction of them all together.</summary>
@@ -181,8 +205,14 @@ internal struct Patch
     /// <summary>How far A has moved, and how far B has moved against A, when they stand as they do where the points were found.</summary>
     public Vector3 MovedA, Parted;
 
+    /// <summary>How far each body has turned since the tick began, as they stand where the points were found.</summary>
+    public Vector3 TurnedA, TurnedB;
+
     /// <summary>Whether the patch pushed on its bodies at any moment of the tick, even if it took that back again.</summary>
     public bool HasPushed;
+
+    /// <summary>What points that the patch no longer has did in this tick.</summary>
+    public EarlierPushes Earlier;
 
     /// <summary>How hard the patch has pushed its bodies apart so far, so that others which are pushed out of an overlap do not push one into the other.</summary>
     public float Push;
