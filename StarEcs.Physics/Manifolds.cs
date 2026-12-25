@@ -34,6 +34,9 @@ internal struct Manifold
     /// <summary>How square to each other, as a cosine, the direction at a capsule's end must be to that at its nearest point for the end to touch the same surface.</summary>
     private const float SameSurface = 0.99f;
 
+    /// <summary>How near to an end of a capsule, as a share of the smaller primitive's size, its nearest point is that end again.</summary>
+    private const float SamePoint = 0.05f;
+
     /// <summary>The unit direction from the first primitive toward the second.</summary>
     public Vector3 Normal;
 
@@ -66,7 +69,9 @@ internal struct Manifold
         manifold.Normal = nearest.Normal;
         if (a.Kind == PrimitiveKind.Capsule) AddEnds(a, b, reach, flipped: false, ref manifold);
         else if (b.Kind == PrimitiveKind.Capsule) AddEnds(b, a, reach, flipped: true, ref manifold);
-        if (manifold.Count < 2) manifold.Add((nearest.PointA + nearest.PointB) * 0.5f, nearest.Distance);
+        Vector3 point = (nearest.PointA + nearest.PointB) * 0.5f;
+        float apart = SamePoint * MathF.Min(a.BoundRadius, b.BoundRadius);
+        if (manifold.Count == 0 || (manifold.Count == 1 && Vector3.DistanceSquared(point, manifold.Points[0].Position) > apart * apart)) manifold.Add(point, nearest.Distance);
     }
 
     private static void AddEnds(in WorldPrimitive capsule, in WorldPrimitive other, float reach, bool flipped, ref Manifold manifold)
@@ -125,6 +130,8 @@ internal struct Manifold
         manifold.Normal = faceNormal;
         if (face < 3) ClipFaces(a, face, faceNormal, b, reach, ref manifold);
         else ClipFaces(b, face - 3, -faceNormal, a, reach, ref manifold);
+        // Two boxes that meet at their corners may have no part of one face over the other.
+        if (manifold.Count == 0) manifold.Add(PrimitiveMath.ContactPoint(a, b, faceNormal), faceGap);
     }
 
     /// <summary>

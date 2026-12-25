@@ -100,6 +100,44 @@ public class ShapeMathTest
 
             Assert.AreEqual(0.5f, hit.Time, 1e-5f);
         }
+
+        [TestMethod]
+        [DataRow(2.05f, 0f, false, true)]
+        [DataRow(2.05f, -1f, true, true)]
+        [DataRow(2.05f, 1f, false, true)]
+        [DataRow(2.2f, 0f, false, false)]
+        [DataRow(2.2f, -1f, true, false)]
+        [DataRow(1.9f, 0f, true, true)]
+        public void SweepShapes_WithAReach_TellsWhatIsNearFromWhatHits(float at, float motion, bool hits, bool near)
+        {
+            foreach (Primitive primitive in new[] { Primitive.Box(Vector3.Zero, Quaternion.Identity, Vector3.One), Primitive.Sphere(Vector3.Zero, 1) })
+            {
+                ShapeData shape = Shape(primitive);
+
+                bool found = ShapeMath.SweepShapes(_shapes.Table, shape, Quaternion.Identity, shape, Quaternion.Identity, new Vector3(at, 0, 0), new Vector3(motion, 0, 0), 0.1f, out _,
+                    out bool isNear, out int patches);
+
+                Assert.AreEqual(hits, found, $"{primitive.Kind}: hits");
+                Assert.AreEqual(near, isNear, $"{primitive.Kind}: near");
+                Assert.AreEqual(hits || near ? 1 : 0, patches, $"{primitive.Kind}: patches");
+            }
+        }
+
+        [TestMethod]
+        public void SweepShapes_SeveralPrimitivesNearOrHit_CountsThemAll()
+        {
+            // A box in a corner lies on the floor and is near one wall, and flies toward the far wall.
+            ShapeData corner = Shape(Primitive.Box(new Vector3(0, 0, -1), Quaternion.Identity, new Vector3(10, 10, 1)), Primitive.Box(new Vector3(-6, 0, 5), Quaternion.Identity, new Vector3(1, 10, 5)),
+                Primitive.Box(new Vector3(11, 0, 5), Quaternion.Identity, new Vector3(1, 10, 5)), Primitive.Box(new Vector3(0, 11, 5), Quaternion.Identity, new Vector3(10, 1, 5)));
+            ShapeData box = Shape(Primitive.Box(Vector3.Zero, Quaternion.Identity, Vector3.One));
+
+            Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, corner, Quaternion.Identity, box, Quaternion.Identity, new Vector3(-3.95f, 0, 1), new Vector3(20, 0, 0), 0.1f, out SweepHit hit,
+                out bool near, out int patches));
+
+            Assert.IsTrue(near);
+            Assert.AreEqual(3, patches, "the floor, the wall behind it and the wall ahead");
+            Assert.AreEqual((9 + 3.95f) / 20, hit.Time, 1e-3f);
+        }
     }
 
     [TestClass]

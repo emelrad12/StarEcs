@@ -37,7 +37,7 @@ internal struct BodyEntry
     /// <summary>When the body's first contact of the tick happened, or infinity. Later contacts found along its old path are dropped.</summary>
     public float ContactTime;
 
-    /// <summary>When a second-leg hit stopped the body, or a much heavier one took it along, for the rest of the tick, or 1.</summary>
+    /// <summary>When a second-leg hit put the body on another path, with the body it met, for the rest of the tick, or 1.</summary>
     public float StopTime;
 
     /// <summary>Where the body is at <see cref="StopTime"/>, if that is before the end of the tick. From there it goes straight to the end of its path.</summary>
@@ -54,13 +54,12 @@ internal struct BodyEntry
     /// <summary>Where a body with a contact stands when its second leg begins: at its first contact, pushed out of any overlap.</summary>
     public readonly Vector3 AtContact => FirstPath * ContactTime + Push;
 
-    /// <summary>Where the body goes to by itself: to where it stops, or else to the end of its path.</summary>
+    /// <summary>Where the body goes to by itself: to where it meets another on its second leg, or else to the end of its path.</summary>
     public readonly Vector3 AloneTo => StopTime < 1 ? AtStop : Path;
 
     /// <summary>
     /// Where the body's origin is, relative to its start, at <paramref name="time"/> in the tick. A body without a contact follows its path; one with a
-    /// contact follows its first path until then and goes straight on afterwards. From the moment a second-leg hit stopped it, either stands still or moves
-    /// with the heavier body that took it along.
+    /// contact follows its first path until then and goes straight on afterwards. From a second-leg hit on, either moves with the body it met.
     /// </summary>
     public readonly Vector3 OffsetAt(float time)
     {
@@ -69,6 +68,16 @@ internal struct BodyEntry
         if (time < ContactTime) return FirstPath * time;
         Vector3 atContact = AtContact;
         return atContact + (AloneTo - atContact) * ((time - ContactTime) / (StopTime - ContactTime));
+    }
+
+    /// <summary>How far the body would go in the rest of the tick at the velocity it has at <paramref name="time"/>, if nothing changed it.</summary>
+    public readonly Vector3 LegAfter(float time)
+    {
+        float left = 1 - time;
+        if (StopTime < 1 && time >= StopTime) return (Path - AtStop) * (left / (1 - StopTime));
+        if (StopTime <= ContactTime) return AloneTo * (left / StopTime);
+        if (time < ContactTime) return FirstPath * left;
+        return (AloneTo - AtContact) * (left / (StopTime - ContactTime));
     }
 
     /// <summary>
@@ -604,21 +613,21 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. At the first
-    /// hit both bodies stop for the rest of the tick, with no impulse and no contact, so the next tick finds the pair touching at time 0. The other body stops
-    /// where it is at that moment: one without a contact on its path, one with a contact no later on its second leg. One whose contact comes later was
-    /// already resolved, and that cannot be undone: only the swept body stops.
+    /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. From the first
+    /// hit on both bodies go on together for the rest of the tick, at the velocity their shared momentum gives them, so the next tick finds the pair touching at
+    /// time 0. It changes only their paths: there is no impulse and no contact. Were they to stop instead, things in a fast ship would be left behind in the
+    /// world until its rear wall hit them; this way it does not matter how fast the ship is. The other body leaves its path where it is at that moment. One whose
+    /// contact comes later was already resolved, and that cannot be undone: the swept body goes with it.
     /// <para>
-    /// A body that meets a much heavier one does not stop it: the heavy body goes on as if it had met nothing and takes the light one along, so the pair still
-    /// ends the tick touching. Were it to stop, a ship full of loose things would hardly move.
+    /// A body that meets a much heavier one does not change its path: the heavy body goes on as if it had met nothing and takes the light one along.
     /// </para>
+    /// <para>Pairs that were solved in a pile are left out, because their paths already take each other into account.</para>
     /// </summary>
     /// <remarks>
-    /// This is one pass in entry order, and it does not follow all that a stop sets off. Each sweep sees the paths of the bodies before it as they were
-    /// changed, but a change also alters a path that other bodies were already swept against: a third body that is not much heavier can still run into a body
-    /// that stopped, and one that is taken along into a third, which the next tick finds as an overlap, or which goes unnoticed when the two are clear of
-    /// each other again within the tick. The other body's motion is the line from where it is when the leg begins to where it is when the leg ends, exact
-    /// except for a body that turns in between.
+    /// This is one pass in entry order, and it does not follow all that a hit sets off. Each sweep sees the paths of the bodies before it as they were changed,
+    /// but a change also alters a path that other bodies were already swept against: a body that a hit put on another path can still run into a third, or a
+    /// third into it, which the next tick finds as an overlap, or which goes unnoticed when the two are clear of each other again within the tick. The other
+    /// body's motion is the line from where it is when the leg begins to where it is when the leg ends, exact except for a body that turns in between.
     /// </remarks>
     private void SweepSecondLeg(int entry, ShapeTable table)
     {
@@ -641,7 +650,7 @@ public sealed class PhysicsSpace
             stop = start + met.Time * duration;
             Vector3 at = from + (to - from) * met.Time;
             ref BodyEntry other = ref Bodies[met.Other];
-            Vector3 otherAt = other.OffsetAt(stop), otherLeg = other.Path - otherAt;
+            Vector3 otherAt = other.OffsetAt(stop);
             bool otherIsSettled = other.StopTime <= stop || (!float.IsPositiveInfinity(other.ContactTime) && other.ContactTime > stop);
             if (IsMuchLighter(body, other))
             {
@@ -649,11 +658,11 @@ public sealed class PhysicsSpace
             }
             else if (otherIsSettled)
             {
-                GoOn(entry, ref body, stop, at, otherLeg, table);
+                GoOn(entry, ref body, stop, at, other.Path - otherAt, table);
             }
             else
             {
-                Vector3 shared = ((body.Path - at) * other.InverseMass + otherLeg * body.InverseMass) / (body.InverseMass + other.InverseMass);
+                Vector3 shared = (body.LegAfter(stop) * other.InverseMass + other.LegAfter(stop) * body.InverseMass) / (body.InverseMass + other.InverseMass);
                 GoOn(entry, ref body, stop, at, shared, table);
                 GoOn(met.Other, ref other, stop, otherAt, shared, table);
             }

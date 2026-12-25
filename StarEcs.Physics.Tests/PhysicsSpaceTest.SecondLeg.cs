@@ -134,6 +134,31 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        public void StepBodies_SecondLegsMeeting_GoOnTheSameHoweverFastEverythingMoves()
+        {
+            foreach (float drift in new[] { 0f, 300f, -2000f })
+            {
+                using WorldLifetime<DriftWorld> world = Ecs.CreateWorld<DriftWorld>();
+                var space = new PhysicsSpace();
+                int ball = space.Shapes.Sphere(0.5f, restitution: 1), wall = space.Shapes.Box(new Vector3(1, 10, 10));
+                var along = new Vector3(0, drift, 0);
+                TestBodies.Ship<DriftWorld>(wall, new Vector3D(-3, 0, 0), along, mass: 1e6, inertia: 1e7f);
+                TestBodies.Ship<DriftWorld>(wall, new Vector3D(3, 0, 0), along, mass: 1e6, inertia: 1e7f);
+                Entity<DriftWorld> left = TestBodies.Ship<DriftWorld>(ball, new Vector3D(-1, 0, 0), along + new Vector3(-40, 0, 0));
+                Entity<DriftWorld> right = TestBodies.Ship<DriftWorld>(ball, new Vector3D(1.25, 0, 0), along + new Vector3(20, 0, 0));
+
+                RunTick<DriftWorld>(space, 0.1);
+
+                // Both leave their walls after 0.0125 s with 2 m between them, the left one at 40 m/s and the right one at 20 m/s. They meet a thirtieth of a
+                // second later, with the left one at x = -1.5 + 1.333, and go on to the right together at 10 m/s for the 0.05417 s that are left.
+                Assert.AreEqual(-1.5 + 1.3333 + 0.5417, left.Position().X, 0.03, $"at {drift} m/s");
+                Assert.AreEqual(1, right.Position().X - left.Position().X, 0.012, $"at {drift} m/s the balls end the tick touching");
+                Assert.AreEqual(drift * 0.1, left.Position().Y, 1e-3 + 1e-6 * Math.Abs(drift), $"at {drift} m/s the left one keeps up");
+                Assert.AreEqual(drift * 0.1, right.Position().Y, 1e-3 + 1e-6 * Math.Abs(drift), $"at {drift} m/s the right one keeps up");
+            }
+        }
+
+        [TestMethod]
         public void StepBodies_OverlappingAtStartThenSecondLegCrosses_UsesPushedPosition()
         {
             using WorldLifetime<PushedSecondLegWorld> world = Ecs.CreateWorld<PushedSecondLegWorld>();
@@ -190,6 +215,8 @@ public partial class PhysicsSpaceTest
         private readonly struct StaleCrossWorld : IWorld;
 
         private readonly struct MeetWorld : IWorld;
+
+        private readonly struct DriftWorld : IWorld;
 
         private readonly struct PushedSecondLegWorld : IWorld;
 

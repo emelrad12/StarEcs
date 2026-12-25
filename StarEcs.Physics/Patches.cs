@@ -100,6 +100,9 @@ internal struct PatchPoint
     /// <summary>From each body's centre of mass to the point.</summary>
     public Vector3 LeverA, LeverB;
 
+    /// <summary>How far the point is from the middle of the patch.</summary>
+    public float FromMiddle;
+
     /// <summary>How far apart the surfaces are at the point when the tick begins, negative where they overlap.</summary>
     public float Gap;
 
@@ -139,9 +142,6 @@ internal struct Patch
     /// </summary>
     public ContactRow SlideU, SlideV, Twist;
 
-    /// <summary>The middle of the points, from A's centre of mass.</summary>
-    public Vector3 Middle;
-
     public float Friction;
 
     /// <summary>How far the two may overlap and still count as only touching.</summary>
@@ -153,8 +153,11 @@ internal struct Patch
     /// <summary>The smallest gap of the points.</summary>
     public float Gap;
 
-    /// <summary>When the primitives touch if nothing changes their paths, or 0.</summary>
-    public float Time;
+    /// <summary>When the primitives touch if nothing changes their paths, or 0, and how far they overlap when the tick begins.</summary>
+    public float Time, Depth;
+
+    /// <summary>Whether the patch pushed on its bodies at any moment of the tick, even if it took that back again.</summary>
+    public bool HasPushed;
 
     /// <summary>The gap that pushing overlaps apart must leave, and the push so far.</summary>
     public float LeastGap, Push;
