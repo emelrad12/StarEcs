@@ -286,6 +286,25 @@ public partial class PhysicsSpaceTest
             Assert.IsLessThan(0.8e-3f, shifts.Max());
         }
 
+        /// <summary>The lowest cube carries the column, and is what the thrust presses on. Pushing it out of the floor is no reason to forget what holds the others.</summary>
+        [TestMethod]
+        public void StepBodies_LowestOfAColumnKnockedIntoTheFloor_HardlyMovesTheOthers()
+        {
+            using WorldLifetime<SunkWorld> world = Ecs.CreateWorld<SunkWorld>();
+            var bucket = new Bucket<SunkWorld>(Vector3.Zero, cubesPerSide: 1, layers: 9, spacing: 1.02f);
+            bucket.Run(0.1, duration: 20, acceleration: 20);
+            PositionComponent lowest = bucket.Cubes[0].Read<PositionComponent>();
+            bucket.Cubes[0].Set(lowest with { Z = lowest.Z - 0.03 });
+            Vector3[] before = [.. bucket.Cubes.Skip(1).Select(bucket.At)];
+
+            for (int tick = 0; tick < 10; tick++)
+            {
+                bucket.Run(0.1, duration: 0.1, acceleration: 20);
+                float farthest = bucket.Cubes.Skip(1).Zip(before, (cube, at) => Vector3.Distance(bucket.At(cube), at)).Max();
+                Assert.IsLessThan(0.008f, farthest, $"tick {tick}: how far a cube of the column is from where it lay");
+            }
+        }
+
         [TestMethod]
         public void StepBodies_BodySpawnedInsideOneOfTwoNearEachOther_PushesAllThreeApart()
         {
@@ -517,6 +536,8 @@ public partial class PhysicsSpaceTest
         private readonly struct JoltWorld : IWorld;
 
         private readonly struct NearJoltWorld : IWorld;
+
+        private readonly struct SunkWorld : IWorld;
 
         private readonly struct SqueezeWorld : IWorld;
 

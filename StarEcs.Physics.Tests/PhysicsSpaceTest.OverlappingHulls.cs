@@ -5,7 +5,7 @@ namespace StarEcs.Physics.Tests;
 
 /// <summary>
 /// Bodies of several pieces that got inside each other. Each two pieces have their own shortest way apart, and those ways may point against each other, so the
-/// bodies need one way out that clears all their pieces. Being pushed out of an overlap never gives a body a speed.
+/// bodies need one way out that clears all their pieces. They drift along it slowly, which never gives a body a speed.
 /// </summary>
 public partial class PhysicsSpaceTest
 {
@@ -19,10 +19,13 @@ public partial class PhysicsSpaceTest
         private const float Touching = 0.02f;
 
         /// <summary>The fastest a body may be, in m/s, that only an overlap has moved.</summary>
-        private const float Still = 0.01f;
+        private const float Still = 0.03f;
+
+        /// <summary>How far an overlap may move a body in a tick of 0.1 s, in metres: 10 m/s, and a little for rounding.</summary>
+        private const float Drift = 1 + 5e-3f;
 
         [TestMethod]
-        public void StepBodies_BodyAcrossTheSeamOfAFloorAndAWall_LeavesByTheShortestWayOutOfBoth()
+        public void StepBodies_BodyAcrossTheSeamOfAFloorAndAWall_DriftsOutByTheShortestWayOutOfBoth()
         {
             using WorldLifetime<SeamWorld> world = Ecs.CreateWorld<SeamWorld>();
             var space = new PhysicsSpace();
@@ -35,7 +38,10 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual(0f, contact.Time);
             Assert.AreEqual(1.7f, contact.Depth, 1e-3f);
             TestPrimitives.AreNear(-Vector3.UnitZ, new Vector3(contact.NormalX, contact.NormalY, contact.NormalZ) * (contact.A == (Entity)hull ? 1 : -1), 1e-3f, "from the hull to the craft");
-            TestPrimitives.AreNear(new Vector3(0, 5, -7), hull.PlaceOf(craft), 1e-3f, "the craft");
+            TestPrimitives.AreNear(new Vector3(0, 5, -6.3f), hull.PlaceOf(craft), 1e-3f, "the craft after the first tick, at 10 m/s");
+            contact = RunTick<SeamWorld>(space, 0.1).Single();
+            TestPrimitives.AreNear(-Vector3.UnitZ, new Vector3(contact.NormalX, contact.NormalY, contact.NormalZ) * (contact.A == (Entity)hull ? 1 : -1), 1e-3f, "still the same way");
+            TestPrimitives.AreNear(new Vector3(0, 5, -7), hull.PlaceOf(craft), 1e-3f, "the craft after the second tick");
             for (int tick = 0; tick < 10; tick++) RunTick<SeamWorld>(space, 0.1);
             TestPrimitives.AreNear(new Vector3(0, 5, -7), hull.PlaceOf(craft), 1e-2f, "the craft a second later");
             Assert.IsLessThan(Still, craft.Linear().Length());
@@ -58,7 +64,7 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_TwoHullsSpawnedInsideEachOther_ArePartedInOneTickWithoutASpeed()
+        public void StepBodies_TwoHullsSpawnedInsideEachOther_DriftApartWithoutASpeed()
         {
             using WorldLifetime<PairsWorld> world = Ecs.CreateWorld<PairsWorld>();
             var space = new PhysicsSpace();
@@ -74,15 +80,14 @@ public partial class PhysicsSpaceTest
 
             Assert.IsGreaterThan(150, pairs.Count(pair => space.Overlap(pair.A, pair.B) > 1), "most pairs overlap by more than a metre");
 
-            RunTick<PairsWorld>(space, 0.1);
+            Entity<PairsWorld>[] bodies = [.. pairs.SelectMany(pair => new[] { pair.A, pair.B })];
+            for (int tick = 0; tick < 40; tick++) RunDriftingTick(space, bodies, tick);
 
-            foreach ((Entity<PairsWorld> a, Entity<PairsWorld> b) in pairs) AssertParted(space, [a, b]);
-            for (int tick = 0; tick < 20; tick++) RunTick<PairsWorld>(space, 0.1);
             foreach ((Entity<PairsWorld> a, Entity<PairsWorld> b) in pairs) AssertParted(space, [a, b]);
         }
 
         [TestMethod]
-        public void StepBodies_SeveralHullsSpawnedAtOnePlace_ArePartedWithinASecondWithoutASpeed()
+        public void StepBodies_SeveralHullsSpawnedAtOnePlace_DriftApartWithoutASpeed()
         {
             using WorldLifetime<CrowdWorld> world = Ecs.CreateWorld<CrowdWorld>();
             var space = new PhysicsSpace();
@@ -95,9 +100,83 @@ public partial class PhysicsSpaceTest
                 crowds.Add([.. Enumerable.Range(0, 5).Select(_ => (Entity<CrowdWorld>)Turned<CrowdWorld>(shape, at + TestBodies.Direction(random) * (random.NextSingle() * 5), random))]);
             }
 
-            for (int tick = 0; tick < 10; tick++) RunTick<CrowdWorld>(space, 0.1);
+            Entity<CrowdWorld>[] bodies = [.. crowds.SelectMany(crowd => crowd)];
+            for (int tick = 0; tick < 80; tick++) RunDriftingTick(space, bodies, tick);
 
             foreach (List<Entity<CrowdWorld>> crowd in crowds) AssertParted(space, crowd);
+        }
+
+        /// <summary>Hulls deep in each other that also fly at each other are stopped, or they would go through each other while they drift apart.</summary>
+        [TestMethod]
+        public void StepBodies_HullsInsideEachOtherThatFlyAtEachOther_AreStoppedAndGainNoEnergy()
+        {
+            using WorldLifetime<ClosingWorld> world = Ecs.CreateWorld<ClosingWorld>();
+            var space = new PhysicsSpace();
+            int shape = Hull(space);
+            var random = new Random(3);
+            var pairs = new List<(Entity<ClosingWorld> A, Entity<ClosingWorld> B, Vector3 Way)>();
+            for (int index = 0; index < 100; index++)
+            {
+                var at = new Vector3D(index * 500, 0, 0);
+                Entity<ClosingWorld> a = Turned<ClosingWorld>(shape, at, random), b = Turned<ClosingWorld>(shape, at + TestBodies.Direction(random) * (5 + random.NextSingle() * 10), random);
+                Vector3 way = new WayOut(space.Shapes.Table, space.Shapes.Table.Shapes[shape], a.Rotation(), space.Shapes.Table.Shapes[shape], b.Rotation(), b.Position() - a.Position()).Find(out _);
+                if (way.Length() < 3) continue;
+                way = Vector3.Normalize(way);
+                a.Set(new LinearVelocityComponent { X = way.X * 10, Y = way.Y * 10, Z = way.Z * 10 });
+                b.Set(new LinearVelocityComponent { X = -way.X * 10, Y = -way.Y * 10, Z = -way.Z * 10 });
+                pairs.Add((a, b, way));
+            }
+
+            Assert.IsGreaterThan(50, pairs.Count, "enough pairs lie deep in each other");
+            float[] energies = [.. pairs.Select(pair => EnergyOf(pair.A) + EnergyOf(pair.B))];
+            for (int tick = 0; tick < 60; tick++)
+            {
+                RunTick<ClosingWorld>(space, 0.1);
+                for (int index = 0; index < pairs.Count; index++)
+                {
+                    (Entity<ClosingWorld> a, Entity<ClosingWorld> b, Vector3 way) = pairs[index];
+                    float energy = EnergyOf(a) + EnergyOf(b);
+                    Assert.IsLessThan(energies[index] * 1.001f + 1, energy, $"pair {index}, tick {tick}: energy");
+                    energies[index] = energy;
+                    if (tick == 0) Assert.IsLessThan(12f, Vector3.Dot(a.Linear() - b.Linear(), way), $"pair {index}: most of the 20 m/s at which they closed is gone");
+                }
+            }
+
+            foreach ((Entity<ClosingWorld> a, Entity<ClosingWorld> b, _) in pairs) Assert.IsLessThan(0.1f, space.Overlap(a, b));
+        }
+
+        /// <summary>A hull that is moved without a speed must not run its walls over what lies in it: slowly enough, they take it along.</summary>
+        [TestMethod]
+        public void StepBodies_HullWithBodiesInsideDriftsOutOfAnother_TakesThemAlong()
+        {
+            AssertTakesItsCargoAlong(-1, 0);
+            AssertTakesItsCargoAlong(0, 1);
+        }
+
+        private static void AssertTakesItsCargoAlong(float x, float z)
+        {
+            using WorldLifetime<CargoWorld> world = Ecs.CreateWorld<CargoWorld>();
+            var space = new PhysicsSpace();
+            // The mast sticks 20 m out of the hull. A rock covers the outer 12 m of it, so the hull has to go 12 m, farther than there is room between its walls and the craft.
+            var side = new Vector3(x, 0, z);
+            Entity<CargoWorld> hull = ClosedHull<CargoWorld>(space, side);
+            TestBodies.Rock<CargoWorld>(space.Shapes.Box(new Vector3(30) - Vector3.Abs(side) * 20), new Vector3D(0, 0, 0) + side * ((x != 0 ? 11 : 4) + 8 + 10));
+            int shape = space.Shapes.Box(new Vector3(1, 1, 0.5f), friction: 0.4f);
+            var craft = new List<Entity<CargoWorld>>();
+            for (int index = 0; index < 9; index++) craft.Add(TestBodies.Ship<CargoWorld>(shape, new Vector3D(index % 3 * 8 - 8, index / 3 * 8 - 8, -2.495)));
+
+            for (int tick = 0; tick < 40; tick++)
+            {
+                RunTick<CargoWorld>(space, 0.1);
+                for (int index = 0; index < craft.Count; index++)
+                {
+                    Vector3 at = Vector3.Abs(hull.PlaceOf(craft[index]));
+                    Assert.IsTrue(at.X < 9.5f && at.Y < 9.5f && at.Z < 3, $"tick {tick}: craft {index} is at {hull.PlaceOf(craft[index])}, not in the hull");
+                }
+            }
+
+            Assert.AreEqual(12, (hull.Position() - default(Vector3D)).Length(), 0.05, "how far the hull went");
+            AssertParted(space, [hull, .. craft]);
         }
 
         [TestMethod]
@@ -163,6 +242,66 @@ public partial class PhysicsSpaceTest
             Assert.IsLessThan(1f, craft.Linear().Length());
         }
 
+        /// <summary>
+        /// Two hulls lie in each other, so a body in the room of one is also in the slabs of the other. Whatever pushes it cannot get it out of both, but it must
+        /// not fling it away.
+        /// </summary>
+        [TestMethod]
+        public void StepBodies_BodiesWedgedBetweenTwoHulls_AreNotFlungAway()
+        {
+            using WorldLifetime<WedgedWorld> world = Ecs.CreateWorld<WedgedWorld>();
+            var space = new PhysicsSpace();
+            int shape = space.Shapes.Box(new Vector3(6, 1, 0.5f), friction: 0.4f);
+            var random = new Random(6);
+            var bodies = new List<Entity<WedgedWorld>>();
+            for (int index = 0; index < 200; index++)
+            {
+                var at = new Vector3D(index * 200, 0, 0);
+                LowRoom<WedgedWorld>(space).Set(new PositionComponent { X = at.X });
+                Entity<WedgedWorld> other = LowRoom<WedgedWorld>(space);
+                Quaternion turned = TestBodies.Turn(random);
+                other.Set(new PositionComponent { X = at.X + random.NextSingle() * 6 - 3, Y = random.NextSingle() * 6 - 3, Z = 2 + random.NextSingle() * 3 });
+                other.Set(new RotationComponent { X = turned.X, Y = turned.Y, Z = turned.Z, W = turned.W });
+                bodies.Add(Turned<WedgedWorld>(shape, at + new Vector3(random.NextSingle() * 10 - 5, random.NextSingle() * 10 - 5, random.NextSingle() * 2 - 1), random));
+            }
+
+            float fastest = 0;
+            for (int tick = 0; tick < 50; tick++)
+            {
+                RunTick<WedgedWorld>(space, 0.1);
+                fastest = MathF.Max(fastest, bodies.Max(body => body.Linear().Length()));
+            }
+
+            Assert.IsLessThan(15f, fastest);
+        }
+
+        /// <summary>A body that is turned out of an overlap instead of moved gets a speed from it, but no greater one the deeper it is.</summary>
+        [TestMethod]
+        public void StepBodies_LongBodyFarInTheFloorAndTheCeiling_IsTurnedNoFasterThanOthersDrift()
+        {
+            using WorldLifetime<DeepRoomWorld> world = Ecs.CreateWorld<DeepRoomWorld>();
+            var space = new PhysicsSpace();
+            Vector3 slab = new(60, 60, 20);
+            int room = space.Shapes.Register(new ShapeDefinition(new[]
+            {
+                Primitive.Box(new Vector3(0, 0, -32), Quaternion.Identity, slab), Primitive.Box(new Vector3(0, 0, 32), Quaternion.Identity, slab),
+            }, 0, 0));
+            Entity<DeepRoomWorld> hull = TestBodies.Ship<DeepRoomWorld>(room, mass: 1e6, inertia: 1e9f);
+            Entity<DeepRoomWorld> craft = TestBodies.Ship<DeepRoomWorld>(space.Shapes.Box(new Vector3(20, 2, 2)), inertia: 135);
+            Quaternion upright = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 75 * MathF.PI / 180);
+            craft.Set(new RotationComponent { X = upright.X, Y = upright.Y, Z = upright.Z, W = upright.W });
+            Assert.IsGreaterThan(7f, space.Overlap(hull, craft));
+
+            for (int tick = 0; tick < 50; tick++)
+            {
+                RunTick<DeepRoomWorld>(space, 0.1);
+                Assert.IsLessThan(12f, MathF.Abs(hull.PlaceOf(craft).Z), $"tick {tick}: it stays in the room");
+                Assert.IsLessThan(0.5f, craft.Angular().Length(), $"tick {tick}: its ends are 20 m from its middle, so they go at less than 10 m/s");
+            }
+
+            Assert.IsLessThan(0.1f, space.Overlap(hull, craft));
+        }
+
         /// <summary>No turning frees this one, so it leaves after all once it has been stuck for three seconds.</summary>
         [TestMethod]
         public void StepBodies_BodyTooBigForTheRoomItIsIn_IsPushedOutWithoutASpeed()
@@ -173,7 +312,7 @@ public partial class PhysicsSpaceTest
 
             for (int tick = 0; tick < 25; tick++) RunTick<TightWorld>(space, 0.1);
             Assert.IsLessThan(3f, MathF.Abs(hull.PlaceOf(craft).Z), "it is still in the room");
-            for (int tick = 0; tick < 15; tick++) RunTick<TightWorld>(space, 0.1);
+            for (int tick = 0; tick < 35; tick++) RunDriftingTick(space, [hull, craft], tick);
 
             AssertParted(space, [hull, craft]);
         }
@@ -216,6 +355,36 @@ public partial class PhysicsSpaceTest
             return TestBodies.Ship<TWorld>(room, mass: 1e6, inertia: 3e7f);
         }
 
+        /// <summary>A closed hull, 20 m wide and 6 m high inside with walls 1 m thick, and a mast that sticks 20 m out of it to one side.</summary>
+        private static Entity<TWorld> ClosedHull<TWorld>(PhysicsSpace space, Vector3 side) where TWorld : struct, IWorld
+        {
+            var pieces = new List<Primitive> { Primitive.Box(side * ((side.X != 0 ? 11 : 4) + 10), Quaternion.Identity, new Vector3(2) + Vector3.Abs(side) * 8) };
+            for (int end = -1; end <= 1; end += 2)
+            {
+                pieces.Add(Primitive.Box(new Vector3(10.5f * end, 0, 0), Quaternion.Identity, new Vector3(0.5f, 11, 4)));
+                pieces.Add(Primitive.Box(new Vector3(0, 10.5f * end, 0), Quaternion.Identity, new Vector3(11, 0.5f, 4)));
+                pieces.Add(Primitive.Box(new Vector3(0, 0, 3.5f * end), Quaternion.Identity, new Vector3(11, 11, 0.5f)));
+            }
+
+            return TestBodies.Ship<TWorld>(space.Shapes.Register(new ShapeDefinition(pieces.ToArray(), 0, 0.4f)), mass: 1e6, inertia: 1e8f);
+        }
+
+        /// <summary>Runs a tick and asserts that it moved none of the bodies, which lay still, by more than an overlap may, and gave none of them a speed.</summary>
+        private static void RunDriftingTick<TWorld>(PhysicsSpace space, Entity<TWorld>[] bodies, int tick) where TWorld : struct, IWorld
+        {
+            Vector3D[] before = [.. bodies.Select(body => body.Position())];
+            RunTick<TWorld>(space, 0.1);
+            for (int index = 0; index < bodies.Length; index++)
+            {
+                Assert.IsLessThan(Drift, (bodies[index].Position() - before[index]).Length(), $"tick {tick}: how far {bodies[index]} went");
+                Assert.IsLessThan(Still, bodies[index].Linear().Length(), $"tick {tick}: the speed of {bodies[index]}");
+                Assert.IsLessThan(Still, bodies[index].Angular().Length(), $"tick {tick}: the spin of {bodies[index]}");
+            }
+        }
+
+        /// <summary>The energy of one of the hulls that are 1,000 kg.</summary>
+        private static float EnergyOf<TWorld>(Entity<TWorld> hull) where TWorld : struct, IWorld => 500 * hull.Linear().LengthSquared() + 5e4f * hull.Angular().LengthSquared();
+
         private static Entity<TWorld> Turned<TWorld>(int shape, Vector3D at, Random random) where TWorld : struct, IWorld
         {
             Entity<TWorld> hull = TestBodies.Ship<TWorld>(shape, at, mass: 1000, inertia: 1e5f);
@@ -241,6 +410,14 @@ public partial class PhysicsSpaceTest
         private readonly struct PairsWorld : IWorld;
 
         private readonly struct CrowdWorld : IWorld;
+
+        private readonly struct ClosingWorld : IWorld;
+
+        private readonly struct CargoWorld : IWorld;
+
+        private readonly struct WedgedWorld : IWorld;
+
+        private readonly struct DeepRoomWorld : IWorld;
 
         private readonly struct WedgeWorld : IWorld;
 

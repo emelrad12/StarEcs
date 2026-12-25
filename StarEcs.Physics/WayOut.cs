@@ -15,7 +15,7 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
 {
     /// <summary>
     /// How many ways the search goes on from, and how many it can hold. That finds the shortest way for all but shapes of many pieces that are stuck deep in each
-    /// other, and those must not hold up the tick: they take the best of the ways found by going straight on, which is seldom much longer.
+    /// other. They take the best of the ways found by going straight on, which is seldom much longer.
     /// </summary>
     private const int MaxOpened = 64, MaxWays = 1024;
 
@@ -42,9 +42,10 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
     /// <summary>A way that satisfies its own choice and those of all the ways it goes on from.</summary>
     private readonly record struct Candidate(Vector3 Way, float LengthSquared, Choice Choice, int From);
 
-    /// <summary>How far B must move from where it is. Zero if the two only touch.</summary>
-    internal Vector3 Find()
+    /// <summary>How far B must move from where it is. Zero if the two only touch. <paramref name="looked"/> counts the pairs of pieces it looked at.</summary>
+    internal Vector3 Find(out int looked)
     {
+        looked = 0;
         Span<Candidate> ways = stackalloc Candidate[MaxWays];
         ways[0] = new Candidate(Vector3.Zero, 0, default, -1);
         int count = 1;
@@ -54,11 +55,12 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
             int shortest = Shortest(ways[..count]);
             Vector3 way = ways[shortest].Way;
             if (ways[shortest].LengthSquared >= bestLength) return best;
+            looked += _primitivesA.Length * _primitivesB.Length;
             if (!FindDeepest(way, out WorldPrimitive a, out WorldPrimitive b, out _)) return way;
             if (opened == MaxOpened || count + 2 * MaxDirections > MaxWays) return best;
             if (opened > 0)
             {
-                Vector3 straight = Straight(way);
+                Vector3 straight = Straight(way, ref looked);
                 if (straight.LengthSquared() < bestLength) (best, bestLength) = (straight, straight.LengthSquared());
             }
 
@@ -162,13 +164,14 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
     }
 
     /// <summary>The way out straight on along a way that does not lead out yet, past one piece after another until none is in the way.</summary>
-    private Vector3 Straight(Vector3 way)
+    private Vector3 Straight(Vector3 way, ref int looked)
     {
         Vector3 forward = Vector3.Normalize(way);
         Span<Vector3> directions = stackalloc Vector3[MaxDirections];
         for (bool wentOn = true; wentOn;)
         {
             wentOn = false;
+            looked += _primitivesA.Length * _primitivesB.Length;
             foreach (ref readonly PrimitiveData dataA in _primitivesA)
             {
                 WorldPrimitive a = WorldPrimitive.Place(dataA, Vector3.Zero, rotationA);

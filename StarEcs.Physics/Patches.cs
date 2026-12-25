@@ -194,6 +194,9 @@ internal struct PatchMemory
     public int PrimitiveA, PrimitiveB, Count;
     public PointMemories Points;
 
+    /// <summary>The direction from A toward B, in A's frame.</summary>
+    public Vector3 Normal;
+
     /// <summary>The friction on B, in A's frame, and the twist about the normal.</summary>
     public Vector3 Slide;
     public float Twist;
@@ -206,9 +209,6 @@ internal struct PatchMemory
 
     /// <summary>The smallest gap of the points as the tick left them. An overlap that is deeper when the next tick begins has another cause.</summary>
     public float Gap;
-
-    /// <summary>What the pair knew of being stuck.</summary>
-    public float LeastOverlap, StuckFor;
 }
 
 /// <summary>Where one point was, in A's frame, and how hard it pressed.</summary>

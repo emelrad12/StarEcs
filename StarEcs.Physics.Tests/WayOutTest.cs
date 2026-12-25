@@ -93,7 +93,7 @@ public class WayOutTest
             Quaternion rotationA = TestBodies.Turn(_random), rotationB = TestBodies.Turn(_random);
             Vector3 offset = Point(3);
 
-            Vector3 way = new WayOut(_shapes.Table, a, rotationA, b, rotationB, offset).Find();
+            Vector3 way = new WayOut(_shapes.Table, a, rotationA, b, rotationB, offset).Find(out _);
 
             Assert.IsLessThanOrEqualTo(Touching, Depth(way), $"run {run}: {way} ends clear");
             if (round || way.Length() < 0.1f) continue;
@@ -118,7 +118,7 @@ public class WayOutTest
 
             Vector3 offset = Point(2);
 
-            Vector3 way = new WayOut(_shapes.Table, a, Quaternion.Identity, b, Quaternion.Identity, offset).Find();
+            Vector3 way = new WayOut(_shapes.Table, a, Quaternion.Identity, b, Quaternion.Identity, offset).Find(out _);
 
             bool overlaps = ShapeMath.SweepShapes(_shapes.Table, a, Quaternion.Identity, b, Quaternion.Identity, offset + way, Vector3.Zero, out SweepHit hit);
             Assert.IsLessThan(0.05f, overlaps ? hit.Depth : 0, $"run {run}: how deep they overlap at the end");
@@ -129,7 +129,7 @@ public class WayOutTest
     private Vector3 Find(Primitive[] a, Primitive[] b)
     {
         ShapeData shapeA = Shape(a), shapeB = Shape(b);
-        return new WayOut(_shapes.Table, shapeA, Quaternion.Identity, shapeB, Quaternion.Identity, Vector3.Zero).Find();
+        return new WayOut(_shapes.Table, shapeA, Quaternion.Identity, shapeB, Quaternion.Identity, Vector3.Zero).Find(out _);
     }
 
     private ShapeData Shape(Primitive[] primitives)
