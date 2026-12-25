@@ -69,6 +69,28 @@ You never write `MoveQuery`. StarEcs generates it from `Move` while your program
 
 The price is that StarEcs trusts you in places. Above all, it does not notice when two rules that run at the same time change the same data. The [guide](docs/guide.md#things-to-know) lists what to look out for.
 
+## How fast is it?
+
+A game that shows 60 pictures a second has about 17 milliseconds for each. This is how long StarEcs takes on a processor with 16 cores, each of which can work on two things at once:
+
+| What it does | On one core | On all cores | Faster by |
+| --- | --- | --- | --- |
+| Change a number on each of a million entities | 0.43 ms | 0.07 ms | 6 times |
+| Move 100,000 simple ships and check whether any collide | 52 ms | 9.3 ms | 6 times |
+| Find all ships around 100,000 places, among 10,000 ships | 301 ms | 13 ms | 24 times |
+| Follow a million lines of sight and find the first ship on each, among 10,000 ships | 1,194 ms | 48 ms | 25 times |
+
+.NET has parallel loops of its own. This is the same work done with them and with StarEcs, on a million items and all cores:
+
+| | .NET `Parallel.For` | .NET `Parallel.ForEach`, in blocks | StarEcs |
+| --- | --- | --- | --- |
+| Tiny work: add one to a number | 0.28 ms | 0.10 ms | 0.05 ms |
+| Heavier work: scramble a number 24 times | 4.1 ms | 4.6 ms | 3.8 ms |
+
+So StarEcs helps most when there are very many things with a little to do each. The heavier the work on each one, the less it matters who hands it out.
+
+The processor was an AMD Ryzen 9 9955HX3D held at 2.5 GHz, which is slower than it normally runs but gives steadier results. [Benchmarks](docs/benchmarks.md#the-numbers-in-the-readme) says which measurements these are and how to repeat them.
+
 ## What do I need?
 
 - .NET 11

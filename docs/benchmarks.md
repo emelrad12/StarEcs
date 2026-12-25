@@ -27,6 +27,30 @@ The lock only knows about runs that take it. A harness built outside this reposi
 - **Fixed code generation.** Every job calls `WithFixedCodeGeneration()`, which sets `DOTNET_TieredPGO=0`, `DOTNET_TieredCompilation=0` and `DOTNET_ReadyToRun=0`, so a result does not depend on how far tiering or dynamic PGO got during the run. These are environment variables on the job because BenchmarkDotNet measures in a child process built from its own generated project, which does not inherit this project's runtimeconfig. The project file sets `TieredPGO` and `TieredCompilation` too, for the in-process modes (`--fast`, `--validate-workloads`). Consumers of StarEcs keep the runtime defaults; numbers from a tiered run (for example a third-party comparison harness) are not comparable with numbers from this suite.
 - **Results must be complete.** `Program` throws if BenchmarkDotNet reports critical validation errors or a case without statistics, and `BenchmarkTableEventProcessor.ValidateComplete` throws if a single-threaded or parallel half is missing from the table.
 
+## The numbers in the README
+
+The README shows a few results for readers who have never used StarEcs. They are means of the steady-state job on the optimization machine named below, with CPU boost off, so at its base clock of 2.5 GHz.
+
+| In the README | Benchmark |
+| --- | --- |
+| Change a number on each of a million entities | `QueryWalkBenchmarks.Dense1M` |
+| Move 100,000 simple ships | `PhysicsBenchmarks.MotionOnly` |
+| Find all ships around 100,000 places | `PhysicsBenchmarks.RangeQueriesAbout10` |
+| Follow a million lines of sight | `PhysicsBenchmarks.RayCasts` |
+| .NET `Parallel.For` | `ParallelLoopComparisonBenchmarks.ParallelFor`, a delegate call for each element |
+| .NET `Parallel.ForEach`, in blocks | `ParallelLoopComparisonBenchmarks.ParallelForEachRanges`, one plain loop in each range |
+| StarEcs, beside .NET | `ParallelLoopComparisonBenchmarks.EcsQuery` |
+
+The comparison rows are the `Light` and `Heavy` work at a `Count` of 1,000,000. To repeat one of them, pass its name as the filter:
+
+```powershell
+dotnet run -c Release -- --filter '*PhysicsBenchmarks.RayCasts'
+```
+
+`ParticlesFewHits`, `ParticlesAndInterceptors` and `DenseClusters` are not among them. Every invocation of theirs is one more tick of the same scene, in which the particles fly away from the bodies and the clusters fall in on themselves and scatter. The parallel case is faster, so it runs more ticks and measures a later, different scene than the single-threaded one. Their speedup column therefore compares unlike work; compare one mode of them with the same mode of another build only.
+
+The bodies of `MotionOnly` drift as well, but slowly: over a parallel run its time rises by about a tenth and then stays there, so its speedup comes out slightly low.
+
 ## Rules and invariants
 
 - Size a run to the question. Pick the few benchmarks that answer it and start with a sanity check of about 30 seconds in total (one class or method, `--fast`, one threading mode where that answers it). Run a longer or full suite only when there is good reason to believe the short run is too noisy, or when asked for a deep run, and say how long it will take first. Do not run anything when existing measurements already answer the question.
