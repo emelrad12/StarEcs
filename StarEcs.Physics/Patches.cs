@@ -32,7 +32,7 @@ internal struct PileBody
     /// <summary>Whether some contact changed the body's path or velocity.</summary>
     public bool IsPushed;
 
-    /// <summary>Whether the body is deep in a heavier one that does not let it out, but leaves it to their contacts.</summary>
+    /// <summary>Whether the body is deep in a heavier one that holds it, or leaves it to their contacts, so that it may be pushed from two sides at once.</summary>
     public bool IsWedged;
 
     /// <summary>What a torque impulse adds to the angular velocity.</summary>

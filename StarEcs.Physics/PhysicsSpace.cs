@@ -625,8 +625,9 @@ public sealed class PhysicsSpace
     /// A body that meets a much heavier one does not change its path: the heavy body goes on as if it had met nothing and takes the light one along.
     /// </para>
     /// <para>
-    /// Of a pair that was solved in a pile only those pieces are swept that have no patch, because the paths already take the others into account. If a body of a
-    /// pile is put on another path, the much lighter ones that lie against it go with it.
+    /// Of a pair that was solved in a pile only those pieces are swept that have no patch, because the paths already take the others into account. Bodies that are
+    /// still in each other are not swept at all: they would meet at once, and one that a turning hull then takes along gets only its path and not its turn. If a
+    /// body of a pile is put on another path, the much lighter ones that lie against it go with it.
     /// </para>
     /// </summary>
     /// <remarks>
@@ -805,8 +806,10 @@ public sealed class PhysicsSpace
             BodyEntry[] bodies = space.Bodies;
             ref readonly BodyEntry a = ref bodies[first];
             ref readonly BodyEntry b = ref bodies[second];
+            bool isSolved = space._piles.IsSolved(first, second, out ReadOnlySpan<Patch> solved, out bool staysInside);
+            if (staysInside) return;
             if (b.IsRigid && IsMuchLighter(a, b)) space._heavy.Add(second);
-            if (space._piles.IsSolved(first, second, out ReadOnlySpan<Patch> solved) && StayTogether(a, b, from, leg, table)) return;
+            if (isSolved && StayTogether(a, b, from, leg, table)) return;
             if (!Meets(a, b, from, leg, a.ContactTime, a.StopTime, table, solved, flipped: b.IsRigid && second < first, out SweepHit hit)) return;
             if (b.IsRigid && IsMuchLighter(b, a)) space._light.Add((second, hit.Time));
             else if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);

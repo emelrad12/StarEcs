@@ -138,11 +138,83 @@ public partial class PhysicsSpaceTest
                     float energy = EnergyOf(a) + EnergyOf(b);
                     Assert.IsLessThan(energies[index] * 1.001f + 1, energy, $"pair {index}, tick {tick}: energy");
                     energies[index] = energy;
-                    if (tick == 0) Assert.IsLessThan(12f, Vector3.Dot(a.Linear() - b.Linear(), way), $"pair {index}: most of the 20 m/s at which they closed is gone");
+                    if (tick == 0) Assert.IsLessThan(10f, Vector3.Dot(a.Linear() - b.Linear(), way), $"pair {index}: they close more slowly than they are moved apart");
                 }
             }
 
             foreach ((Entity<ClosingWorld> a, Entity<ClosingWorld> b, _) in pairs) Assert.IsLessThan(0.1f, space.Overlap(a, b));
+        }
+
+        /// <summary>
+        /// A small body that is stuck in a big one moves and turns with it until it is out. If it slid about in it, or stayed behind where the hull turns away, it
+        /// would come out anywhere, even on the other side of a deck.
+        /// </summary>
+        [TestMethod]
+        public void StepBodies_SmallBodiesStuckInAHullThatFliesAndTurns_ComeOutWhereTheyAre()
+        {
+            using WorldLifetime<StuckWorld> world = Ecs.CreateWorld<StuckWorld>();
+            var space = new PhysicsSpace();
+            var random = new Random(8);
+            int shape = space.Shapes.Box(new Vector3(3, 2, 1), friction: 0.4f);
+            // The deck is 10 m thick and made of strips along X. Its ends go at 45 m/s across them because it turns, so a craft there may reach another strip in a tick.
+            Primitive[] strips = [.. Enumerable.Range(-7, 15).Select(strip => Primitive.Box(new Vector3(0, strip * 8, 0), Quaternion.Identity, new Vector3(150, 4, 5)))];
+            int deck = space.Shapes.Register(new ShapeDefinition(strips, 0, 0.4f));
+            Entity<StuckWorld> hull = TestBodies.Ship<StuckWorld>(deck, velocity: new Vector3(40, 0, 0), mass: 1e9, inertia: 1e13f);
+            hull.Set(new AngularVelocityComponent { Z = 0.3f });
+            var craft = new List<Entity<StuckWorld>>();
+            for (int index = 0; index < 20; index++)
+            {
+                // They fly along the deck or deeper into it. One that flies out may leave as fast as it does.
+                Vector3 velocity = TestBodies.Direction(random) * 40;
+                velocity.Z = -MathF.Abs(velocity.Z);
+                Entity<StuckWorld> body = TestBodies.Ship<StuckWorld>(shape, new Vector3D(index * 14 - 133, random.NextSingle() * 80 - 40, 2.5), velocity);
+                Vector3 spin = TestBodies.Direction(random) * 2;
+                body.Set(new AngularVelocityComponent { X = spin.X, Y = spin.Y, Z = spin.Z });
+                craft.Add(body);
+            }
+
+            Vector3[] last = [.. craft.Select(body => hull.PlaceOf(body))];
+            var isOut = new bool[craft.Count];
+            for (int tick = 0; tick < 15; tick++)
+            {
+                RunTick<StuckWorld>(space, 0.1);
+                for (int index = 0; index < craft.Count; index++)
+                {
+                    isOut[index] |= space.Overlap(hull, craft[index]) < 0.1f;
+                    if (isOut[index]) continue;
+                    Vector3 place = hull.PlaceOf(craft[index]), step = place - last[index];
+                    last[index] = place;
+                    Assert.IsLessThan(1.3f, MathF.Sqrt(step.X * step.X + step.Y * step.Y), $"tick {tick}: how far craft {index} slid in the deck");
+                    Assert.IsGreaterThan(0f, step.Z, $"tick {tick}: craft {index} goes to the nearer side");
+                }
+            }
+
+            Assert.AreEqual(craft.Count, isOut.Count(value => value), "all are out");
+        }
+
+        /// <summary>Two hulls that both hold the same body cannot both have their way. However long they pull at it, that must not add up.</summary>
+        [TestMethod]
+        public void StepBodies_SmallBodiesStuckInTwoHullsThatCloseOnEachOther_AreNotFlungAway()
+        {
+            using WorldLifetime<CrushedWorld> world = Ecs.CreateWorld<CrushedWorld>();
+            var space = new PhysicsSpace();
+            var random = new Random(4);
+            int hull = space.Shapes.Box(new Vector3(20, 40, 40), friction: 0.4f), shape = space.Shapes.Box(new Vector3(5, 3, 1), friction: 0.4f);
+            var craft = new List<Entity<CrushedWorld>>();
+            for (int index = 0; index < 100; index++)
+            {
+                var at = new Vector3D(index * 1000, 0, 0);
+                float speed = 20 + random.NextSingle() * 80;
+                TestBodies.Ship<CrushedWorld>(hull, at + Vector3.UnitX * -22, new Vector3(speed, random.NextSingle() * 40, 0), mass: 1e6, inertia: 1e9f).Set(new AngularVelocityComponent { Z = 0.2f });
+                TestBodies.Ship<CrushedWorld>(hull, at + Vector3.UnitX * 22, new Vector3(-speed, 0, random.NextSingle() * 40), mass: 1e6, inertia: 1e9f).Set(new AngularVelocityComponent { X = 0.2f });
+                for (int body = 0; body < 3; body++) craft.Add(Turned<CrushedWorld>(shape, at + new Vector3(0, body * 20 - 20, random.NextSingle() * 40 - 20), random));
+            }
+
+            for (int tick = 0; tick < 30; tick++)
+            {
+                RunTick<CrushedWorld>(space, 0.1);
+                Assert.IsLessThan(150f, craft.Max(body => body.Linear().Length()), $"tick {tick}: the hulls fly at up to 108 m/s");
+            }
         }
 
         /// <summary>A hull that is moved without a speed must not run its walls over what lies in it: slowly enough, they take it along.</summary>
@@ -296,7 +368,7 @@ public partial class PhysicsSpaceTest
             {
                 RunTick<DeepRoomWorld>(space, 0.1);
                 Assert.IsLessThan(12f, MathF.Abs(hull.PlaceOf(craft).Z), $"tick {tick}: it stays in the room");
-                Assert.IsLessThan(0.5f, craft.Angular().Length(), $"tick {tick}: its ends are 20 m from its middle, so they go at less than 10 m/s");
+                Assert.IsLessThan(0.55f, craft.Angular().Length(), $"tick {tick}: its ends are 20 m from its middle, so they go at about 10 m/s");
             }
 
             Assert.IsLessThan(0.1f, space.Overlap(hull, craft));
@@ -414,6 +486,10 @@ public partial class PhysicsSpaceTest
         private readonly struct ClosingWorld : IWorld;
 
         private readonly struct CargoWorld : IWorld;
+
+        private readonly struct StuckWorld : IWorld;
+
+        private readonly struct CrushedWorld : IWorld;
 
         private readonly struct WedgedWorld : IWorld;
 

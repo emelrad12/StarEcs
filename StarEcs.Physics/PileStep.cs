@@ -46,6 +46,9 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
     /// </summary>
     private const int MaxLooked = 200_000;
 
+    /// <summary>The friction of a small body that is stuck in a big one: so great that it never slides.</summary>
+    private const float Stuck = 1e6f;
+
     /// <summary>How nearly the same direction, as a cosine, a patch must push in to be the one that it was in the last tick, after its bodies were moved apart.</summary>
     private const float SameNormal = 0.99f;
 
@@ -352,8 +355,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             drive = MathF.Max(drive, DriveOf(pair, memories, flipped));
             if (!IsInside(ref pair, memory, memories, flipped, ref looked))
             {
-                // Left to its contacts, although it is deep in the other: it is the lighter one that is wedged.
-                if (Overlaps(pair, Deep)) (BodyAt(pair.A).InverseMass >= BodyAt(pair.B).InverseMass ? ref BodyAt(pair.A) : ref BodyAt(pair.B)).IsWedged = true;
+                if (Overlaps(pair, Deep)) MarkWedged(pair);
                 continue;
             }
 
@@ -368,6 +370,15 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         }
 
         return drive;
+    }
+
+    /// <summary>Marks the lighter body of a pair as wedged in the other.</summary>
+    private void MarkWedged(in PilePair pair)
+    {
+        ref PileBody a = ref BodyAt(pair.A);
+        ref PileBody b = ref BodyAt(pair.B);
+        if (a.InverseMass > b.InverseMass) a.IsWedged = true;
+        else if (b.InverseMass > a.InverseMass) b.IsWedged = true;
     }
 
     /// <summary>
@@ -529,12 +540,21 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         b.Push += direction * ((push - before) * b.InverseMass);
     }
 
-    /// <summary>Finds the patches again of bodies that are in each other, where the pushes of the whole pile have taken them.</summary>
+    /// <summary>
+    /// Finds the patches again of bodies that are in each other, where the pushes of the whole pile have taken them. A small body that does not get out of a big
+    /// one yet is held like a part of it. Otherwise it would slide and turn in it, mostly deeper, while a hull that was hit is thrown about.
+    /// </summary>
     private void RefindInside()
     {
+        BodyEntry[] entries = _solver.Space.Bodies;
         foreach (ref PilePair pair in _pairs)
-            if (pair.IsInside)
-                Refind(pair, BodyAt(pair.A), BodyAt(pair.B));
+        {
+            if (!pair.IsInside) continue;
+            Refind(pair, BodyAt(pair.A), BodyAt(pair.B));
+            if (!pair.StaysInside || !(PhysicsSpace.IsMuchLighter(entries[pair.A], entries[pair.B]) || PhysicsSpace.IsMuchLighter(entries[pair.B], entries[pair.A]))) continue;
+            foreach (ref Patch patch in PatchesOf(pair)) patch.Friction = Stuck;
+            MarkWedged(pair);
+        }
     }
 
     /// <summary>
@@ -701,7 +721,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
     }
 
     /// <summary>
-    /// Begins a substep with the pushes of the one before. A body that is wedged begins without: it cannot give way to everything that pushes it, so the pushes
+    /// Begins a substep with the pushes of the one before. Those on a body that is wedged are limited: it cannot give way to everything that pushes it, so they
     /// would grow from substep to substep, until they fling it away.
     /// </summary>
     private void Resume()
@@ -712,13 +732,7 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             {
                 ref PileBody a = ref _bodies[patch.BodyA];
                 ref PileBody b = ref _bodies[patch.BodyB];
-                if (a.IsWedged || b.IsWedged)
-                {
-                    foreach (ref PatchPoint point in patch.Used) point.Press.Impulse = 0;
-                    (patch.SlideU.Impulse, patch.SlideV.Impulse, patch.Twist.Impulse) = (0, 0, 0);
-                    continue;
-                }
-
+                if (a.IsWedged || b.IsWedged) Limit(ref patch);
                 foreach (ref PatchPoint point in patch.Used) point.Press.Push(ref a, ref b, point.Press.Impulse);
                 patch.SlideU.Push(ref a, ref b, patch.SlideU.Impulse);
                 patch.SlideV.Push(ref a, ref b, patch.SlideV.Impulse);
@@ -726,6 +740,17 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             }
         }
     }
+
+    /// <summary>Limits each push of a patch to what changes the speed there by <see cref="MaxDrift"/>.</summary>
+    private static void Limit(ref Patch patch)
+    {
+        foreach (ref PatchPoint point in patch.Used) Limit(ref point.Press, MaxDrift);
+        Limit(ref patch.SlideU, MaxDrift);
+        Limit(ref patch.SlideV, MaxDrift);
+        Limit(ref patch.Twist, MaxDrift / patch.Size);
+    }
+
+    private static void Limit(ref ContactRow row, float speed) => row.Impulse = Math.Clamp(row.Impulse, -speed * row.Mass, speed * row.Mass);
 
     private void Press(in Stiffness spring, float substep)
     {

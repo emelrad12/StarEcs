@@ -57,6 +57,9 @@ internal struct PilePair : IComparable<PilePair>
     /// <summary>Whether B gets clear of A in this tick, and does not just come nearer to that.</summary>
     public readonly bool GetsOut => Distance > 0 && Distance >= Left;
 
+    /// <summary>Whether the bodies are still in each other when the tick ends.</summary>
+    public readonly bool StaysInside => IsInside && !GetsOut;
+
     /// <summary>Whether the bodies pressed on each other or overlapped.</summary>
     public bool HasContact;
 
@@ -156,11 +159,12 @@ internal sealed class PileSolver(PhysicsSpace space)
 
     /// <summary>
     /// Whether the pair was solved in a pile. The paths of its bodies then already take each other into account where <paramref name="patches"/> says, whose A is
-    /// the lower of two rigid entries. <paramref name="first"/> is a rigid entry.
+    /// the lower of two rigid entries. <paramref name="first"/> is a rigid entry. If <paramref name="staysInside"/>, they are still in each other at the end.
     /// </summary>
-    internal bool IsSolved(int first, int second, out ReadOnlySpan<Patch> patches)
+    internal bool IsSolved(int first, int second, out ReadOnlySpan<Patch> patches, out bool staysInside)
     {
         patches = default;
+        staysInside = false;
         ref readonly BodyEntry a = ref space.Bodies[first];
         ref readonly BodyEntry b = ref space.Bodies[second];
         if (a.Pile < 0 || (b.IsRigid && b.Pile != a.Pile)) return false;
@@ -168,6 +172,7 @@ internal sealed class PileSolver(PhysicsSpace space)
         ReadOnlySpan<PilePair> pairs = PairsOf(a.Pile);
         int found = pairs.BinarySearch(new PilePair { Root = pairs[0].Root, A = b.IsRigid ? Math.Min(first, second) : first, B = b.IsRigid ? Math.Max(first, second) : second });
         if (found < 0) return false;
+        staysInside = pairs[found].StaysInside;
         patches = Patches.AsSpan(pairs[found].FirstPatch, pairs[found].PatchCount);
         return true;
     }
