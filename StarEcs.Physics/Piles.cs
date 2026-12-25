@@ -32,6 +32,18 @@ internal struct PilePair : IComparable<PilePair>
     /// <summary>The first patch, how many there is room for, and how many there are.</summary>
     public int FirstPatch, PatchRoom, PatchCount;
 
+    /// <summary>
+    /// The way by which B is pushed out of A, a direction and how far, and how hard it has been pushed along it so far. The distance is zero for bodies that got
+    /// into no new overlap.
+    /// </summary>
+    public Vector3 WayOut;
+    public float Distance, Push;
+
+    /// <summary>
+    /// For how many seconds the bodies have been deep in each other without getting less so, and the least their deepest overlap has been in that time.
+    /// </summary>
+    public float StuckFor, LeastOverlap;
+
     /// <summary>Whether the bodies pressed on each other or overlapped.</summary>
     public bool HasContact;
 

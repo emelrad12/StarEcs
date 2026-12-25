@@ -128,6 +128,14 @@ internal static class TestBodies
         return PrimitiveMath.Measure(primitiveA, primitiveB).Distance;
     }
 
+    /// <summary>How deep the pieces of two bodies that overlap most are in each other, or zero if none overlap.</summary>
+    internal static float Overlap<TA, TB>(this PhysicsSpace space, TA a, TB b) where TA : struct, IEntity where TB : struct, IEntity
+    {
+        ShapeTable table = space.Shapes.Table;
+        ShapeData shapeA = table.Shapes[a.Read<ShapeComponent>().Id], shapeB = table.Shapes[b.Read<ShapeComponent>().Id];
+        return ShapeMath.SweepShapes(table, shapeA, a.Rotation(), shapeB, b.Rotation(), b.Position() - a.Position(), Vector3.Zero, out SweepHit hit) ? hit.Depth : 0;
+    }
+
     private static WorldPrimitive Placed<TEntity>(PhysicsSpace space, TEntity body, Vector3D origin) where TEntity : struct, IEntity
     {
         ShapeTable table = space.Shapes.Table;

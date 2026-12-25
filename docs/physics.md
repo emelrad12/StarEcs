@@ -101,7 +101,14 @@ a ship that speeds up, and a stack stand.
   A body so rests on its face and does not rock. The points are found as the tick begins, for the whole way that the bodies would go. If a push turns one of
   them away, they are found again before the two would touch, so a body is not held up by what it now flies past.
 - **Overlaps.** Bodies that got inside each other since the last tick ended, because one was spawned there or has turned into the other, are pushed apart at once,
-  and others in their way with them. The slight overlap of bodies that press on each other parts slowly, so it adds no speed.
+  and others in their way with them. This moves them and gives them no speed. Each pair takes one way out, the shortest that clears all their pieces together.
+  The pieces cannot each push their own way: a body that lies across a floor and a wall would be pushed up by one and down by the other, and be thrown or stay
+  stuck. For shapes of many pieces that are deep in each other the search stops early, so their way may be a little longer than the shortest. The slight overlap
+  of bodies that press on each other parts slowly, so it adds no speed.
+- **Squeezed bodies.** A body that has turned upright in a low hangar is a little in the floor and a little in the ceiling, and the only place clear of both is
+  outside. It is not pushed out through the deck. Its contacts turn it instead until it fits. This holds for a body in one at least ten times as heavy, if it is
+  less than a third of the way through the piece that it is deepest in. If it is still as deep after three seconds, it does not fit, and it takes the way out
+  after all.
 - **Speed does not matter.** What happens between bodies depends only on how they move against each other, never on how fast all of them move together.
 
 Piles are independent of each other and are solved in parallel, but one pile is solved by one thread. The method is that of
@@ -161,6 +168,7 @@ runs while each is valid.
 - `StarEcs.Physics/RigidMotion.cs`: `RigidMotion`, `Wrench`, `BodyProperties`, `MotionState`: how forces and torques move and turn a body.
 - `StarEcs.Physics/Piles.cs`: `PileSolver`: finds the piles of a tick, solves them in parallel and remembers their pushes.
 - `StarEcs.Physics/PileStep.cs`, `Patches.cs`: one tick of one pile, and the bodies, patches and points it works on.
+- `StarEcs.Physics/WayOut.cs`: the shortest way by which one shape gets out of another.
 - `StarEcs.Physics/Manifolds.cs`: the points in which two primitives touch.
 - `StarEcs.Physics/BoxTree.cs`: the tree of bounding boxes that finds which bodies are near each other.
 - `StarEcs.Physics/Primitives.cs`, `ShapeMath.cs`, `Reach.cs`: swept tests, distances and the impulse response.

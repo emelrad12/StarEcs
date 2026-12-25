@@ -181,8 +181,8 @@ internal struct Patch
     /// <summary>Whether the patch pushed on its bodies at any moment of the tick, even if it took that back again.</summary>
     public bool HasPushed;
 
-    /// <summary>The gap that pushing overlaps apart must leave, and the push so far.</summary>
-    public float LeastGap, Push;
+    /// <summary>How hard the patch has pushed its bodies apart so far, so that others which are pushed out of an overlap do not push one into the other.</summary>
+    public float Push;
 
     [UnscopedRef]
     public Span<PatchPoint> Used => ((Span<PatchPoint>)Points)[..Count];
@@ -206,6 +206,9 @@ internal struct PatchMemory
 
     /// <summary>The smallest gap of the points as the tick left them. An overlap that is deeper when the next tick begins has another cause.</summary>
     public float Gap;
+
+    /// <summary>What the pair knew of being stuck.</summary>
+    public float LeastOverlap, StuckFor;
 }
 
 /// <summary>Where one point was, in A's frame, and how hard it pressed.</summary>

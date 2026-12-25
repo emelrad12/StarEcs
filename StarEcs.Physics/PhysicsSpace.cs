@@ -687,7 +687,7 @@ public sealed class PhysicsSpace
     /// Whether <paramref name="other"/> goes on when <paramref name="body"/> meets it on a second leg: it is at least ten times as heavy, or immovable, whose
     /// going on is to stand still.
     /// </summary>
-    private static bool IsMuchLighter(in BodyEntry body, in BodyEntry other) => body.InverseMass >= 10 * other.InverseMass;
+    internal static bool IsMuchLighter(in BodyEntry body, in BodyEntry other) => body.InverseMass >= 10 * other.InverseMass;
 
     /// <summary>
     /// Makes a body that is at <paramref name="at"/> at <paramref name="time"/> move by <paramref name="leg"/> in the rest of the tick, unless one of the much
