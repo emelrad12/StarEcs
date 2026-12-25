@@ -78,7 +78,34 @@ space.StepParticles<MainWorld>();        // the other particles hit the bodies
 gives the world point, the normal, the time within the tick, the overlap depth, the closing speed and the impulse. The step has already applied the response.
 Game code reads contacts to apply damage or play effects. A buffer is valid until the next step call.
 
+Bodies that lie against each other have a contact in every tick, with the time 0 and the impulse that presses them together over the tick. Code that reacts to
+hits should therefore look at the closing speed, which is about zero for them. A body that lies in a corner is pushed by the floor and by the wall; its one contact
+names the direction of the harder push, and its impulse is only what acted along that direction.
+
 A tick may be 20 to 200 ms; `StepBodies` throws for any other length.
+
+## Piles
+
+Bodies that lie against each other are solved together, so a push on one goes through it to all the others in the same tick. That is what lets things lie still in
+a ship that speeds up, and a stack stand.
+
+- **What a pile is.** Two bodies are near each other when the gap between them is less than a tenth of the smaller one's radius as the tick begins, or when they
+  touch during the tick. Bodies joined by such pairs, one after another, are a pile. It is solved as one if two of its bodies begin the tick near each other and
+  any two of them touch in it. All others, such as two ships that fly into each other, get one impulse at the moment they meet, which costs less.
+- **How it is solved.** The tick is cut into substeps of at most 1/240 s. In each, every contact is a stiff, damped spring that forgets a little of its push, so
+  an error dies away in place of being handed on. A contact starts from the push it ended the last tick with, so a pile at rest has almost nothing left to work
+  out. The push that holds a pile grows and shrinks with what drives it: when a thrust ends, the pushes it caused end too, and the pile does not spring apart.
+  A push that changed during the tick, because a hit went through it, is trusted less, so a hard hit on one side of a hull does not disturb what lies on the
+  other.
+- **Contact points.** Two boxes touch in up to four points, which carry the push, and friction acts once for each pair of pieces, in the middle of those points.
+  A body so rests on its face and does not rock. The points are found as the tick begins, for the whole way that the bodies would go. If a push turns one of
+  them away, they are found again before the two would touch, so a body is not held up by what it now flies past.
+- **Overlaps.** Bodies that got inside each other since the last tick ended, because one was spawned there or has turned into the other, are pushed apart at once,
+  and others in their way with them. The slight overlap of bodies that press on each other parts slowly, so it adds no speed.
+- **Speed does not matter.** What happens between bodies depends only on how they move against each other, never on how fast all of them move together.
+
+Piles are independent of each other and are solved in parallel, but one pile is solved by one thread. The method is that of
+[bepuphysics2](https://github.com/bepu/bepuphysics2) and other current engines, substepping with soft contacts; the code is StarEcs's own.
 
 ## Filters
 
@@ -108,12 +135,15 @@ runs while each is valid.
 
 - **Spin is ignored in sweeps.** A body sweeps along its path turned as it was when the tick began; its new rotation takes effect next tick.
 - **A contact ends a body's first path.** After its first contact a body goes on with its new velocity for the rest of the tick. If that second leg meets
-  another body, both stop there with no contact and keep their velocities; the next tick reports the contact. A body at least ten times as heavy as the
-  other does not stop: it goes on and takes the lighter one along, so a ship can move with loose things inside it. A third body can still run into one that
-  stopped or was taken along, by at most one tick's travel, and is pushed out the next tick.
+  another body, the two go on together from there with the velocity of their shared momentum. There is no contact and they keep their own velocities; the next
+  tick reports the contact. A body at least ten times as heavy as the other goes on unchanged and takes the lighter one along. If one of the two is a hull, the
+  much lighter bodies of its pile go with it and stay where they lie in it. Any other body can still run into one that was turned aside or taken along, by at
+  most one tick's travel, and is pushed out the next tick.
+- **A very long row settles slowly.** A push gets one body further in each substep. Rows of thirty bodies come to rest within seconds; longer ones ripple for
+  longer, and so does any row that loose bodies keep hitting.
 - **A particle stops against a light body.** A body's share of a particle's impulse lands after the phase, so a particle that hits a light body with
   little restitution stops at the contact for the rest of the tick. It never sinks in.
-- **One contact point per pair a tick**, at the middle of the touching patch.
+- **One contact per pair a tick**, at the point that is pushed hardest, also when they touch in several places.
 - **No joints, no sleeping, no continuous rotation.** Every body is stepped every tick.
 - **Touching tolerance.** Surfaces count as touching within 1 cm, or 0.1% of the smaller shape for large ones.
 
@@ -125,10 +155,13 @@ runs while each is valid.
 - `StarEcs.Physics/Shapes.cs`: `Primitive`, `ShapeRegistry` and the tables of registered shapes.
 - `StarEcs.Physics/StepQueries.cs`: the StarEcs queries the step runs over the bodies.
 - `StarEcs.Physics/RigidMotion.cs`: `RigidMotion`, `Wrench`, `BodyProperties`, `MotionState`: how forces and torques move and turn a body.
+- `StarEcs.Physics/Piles.cs`: `PileSolver`: finds the piles of a tick, solves them in parallel and remembers their pushes.
+- `StarEcs.Physics/PileStep.cs`, `Patches.cs`: one tick of one pile, and the bodies, patches and points it works on.
+- `StarEcs.Physics/Manifolds.cs`: the points in which two primitives touch.
 - `StarEcs.Physics/BoxTree.cs`: the tree of bounding boxes that finds which bodies are near each other.
 - `StarEcs.Physics/Primitives.cs`, `ShapeMath.cs`, `Reach.cs`: swept tests, distances and the impulse response.
 - `StarEcs.Physics/BodyValidation.cs`, `Validation.cs`: the checks of archetypes and component values.
 
 ## Testing
 
-`StarEcs.Physics.Tests` covers shape and contact math, motion, ray casts and range queries, and runs whole scenes for repeatability, invariants and allocation. `PhysicsBenchmarks` measures six scenes; see [benchmarks.md](benchmarks.md).
+`StarEcs.Physics.Tests` covers shape and contact math, motion, ray casts and range queries, runs piles in a bucket under thrust, and runs whole scenes for repeatability, invariants and allocation. `PhysicsBenchmarks` measures six scenes; see [benchmarks.md](benchmarks.md).

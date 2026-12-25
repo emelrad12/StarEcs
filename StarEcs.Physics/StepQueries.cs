@@ -60,6 +60,8 @@ internal static partial class StepQueries
             body.Entity = batch.GetEntity(lane);
             (body.StartX, body.StartY, body.StartZ) = (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);
             body.StartRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
+            body.StartLinear = new Vector3(linear.X.Span[lane], linear.Y.Span[lane], linear.Z.Span[lane]);
+            body.StartAngular = new Vector3(angular.X.Span[lane], angular.Y.Span[lane], angular.Z.Span[lane]);
         }
 
         RigidMotion.StepPiece(mask, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
@@ -112,7 +114,7 @@ internal static partial class StepQueries
             body.Entity = batch.GetEntity(lane);
             (body.StartX, body.StartY, body.StartZ) = (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);
             body.StartRotation = body.EndRotation = new Quaternion(rotations.X.Span[lane], rotations.Y.Span[lane], rotations.Z.Span[lane], rotations.W.Span[lane]);
-            body.Path = body.Linear = body.Angular = body.InverseInertia = Vector3.Zero;
+            body.Path = body.Linear = body.Angular = body.StartLinear = body.StartAngular = body.InverseInertia = Vector3.Zero;
             body.InverseMass = 0;
             body.IsRigid = false;
             FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
@@ -129,6 +131,7 @@ internal static partial class StepQueries
         body.StopTime = 1;
         body.Push = Vector3.Zero;
         body.TouchedIn = 0;
+        body.Pile = -1;
         space.SetBodyBounds(index, body, table.Shapes[shape].BoundRadius);
     }
 
@@ -301,7 +304,7 @@ internal static partial class StepQueries
             (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (moved.X, moved.Y, moved.Z);
             (velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]) = (particle.Linear.X, particle.Linear.Y, particle.Linear.Z);
 
-            space.ThreadContacts.Add(
+            space.ThreadContacts.Current.Add(
                 new Contact
                 {
                     A = batch.GetEntity(lane),

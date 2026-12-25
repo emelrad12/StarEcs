@@ -54,7 +54,7 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_HeavyBodyStoppedByAnother_TakesLightOnesNoFurtherThanItGoes()
+        public void StepBodies_HeavyBodySlowedByAnother_TakesLightOnesNoFurtherThanItGoes()
         {
             using WorldLifetime<StoppedWorld> world = Ecs.CreateWorld<StoppedWorld>();
             var space = new PhysicsSpace();
@@ -67,9 +67,9 @@ public partial class PhysicsSpaceTest
 
             RunTick<StoppedWorld>(space, Seconds);
 
-            Assert.AreEqual(1.5, ram.Position().X, 0.011);
-            Assert.AreEqual(3, taken.Position().X, 0.02);
-            Assert.AreEqual(new Vector3D(3.3, 3, 3), beyond.Position(), "the ram stops before it reaches this one");
+            Assert.AreEqual(1.75, ram.Position().X, 0.011, "after 1.5 m the two go on at the half of the ram's speed that each has of their momentum");
+            Assert.AreEqual(3.25, taken.Position().X, 0.02);
+            Assert.AreEqual(new Vector3D(3.3, 3, 3), beyond.Position(), "the ram does not reach this one");
         }
 
         /// <remarks>The light ball's own contact, with a rock, was resolved before the ram's second leg is swept, and comes later than the ram reaches it.</remarks>

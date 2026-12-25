@@ -66,6 +66,21 @@ internal static class TestBodies
         return spark.Commit();
     }
 
+    /// <summary>Spawns a hull of a thousand tonnes that has a floor below and a wall 1 m thick on either side along Y. It is 10 m wide inside.</summary>
+    internal static Entity<TWorld> OpenHull<TWorld>(PhysicsSpace space, Vector3D position = default) where TWorld : struct, IWorld
+    {
+        int shape = space.Shapes.Register(new ShapeDefinition(new[]
+        {
+            Primitive.Box(new Vector3(0, 0, -5.5f), Quaternion.Identity, new Vector3(6, 6, 0.5f)), Primitive.Box(new Vector3(0, 5.5f, 0), Quaternion.Identity, new Vector3(6, 0.5f, 6)),
+            Primitive.Box(new Vector3(0, -5.5f, 0), Quaternion.Identity, new Vector3(6, 0.5f, 6)),
+        }, 0, 0.4f));
+        return Ship<TWorld>(shape, position, mass: 1e6, inertia: 3e7f);
+    }
+
+    /// <summary>Where <paramref name="body"/> is in the frame of <paramref name="hull"/>.</summary>
+    internal static Vector3 PlaceOf<TWorld>(this Entity<TWorld> hull, Entity<TWorld> body) where TWorld : struct, IWorld =>
+        Vector3.Transform(body.Position() - hull.Position(), Quaternion.Conjugate(hull.Rotation()));
+
     /// <summary>Registers a capsule around the body origin, its segment along local <paramref name="axis"/>.</summary>
     internal static int Capsule(this ShapeRegistry shapes, Vector3 axis, float halfLength, float radius, float restitution = 0, float friction = 0) =>
         shapes.Register(new ShapeDefinition(new[] { Primitive.Capsule(-axis * halfLength, axis * halfLength, radius) }, restitution, friction));

@@ -4,8 +4,9 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Physics.Tests;
 
 /// <summary>
-/// The second leg of a tick: after its first contact a body goes on with its new velocity, and that leg is swept too. At a second hit the body stops there
-/// for the rest of the tick, with no contact and no change of velocity, and the next tick finds the pair touching at time 0.
+/// The second leg of a tick: after its first contact a body goes on with its new velocity, and that leg is swept too. From a second hit on the two bodies go
+/// on together, as their momentum would carry them, for the rest of the tick, with no contact and no change of velocity, and the next tick finds the pair
+/// touching at time 0.
 /// </summary>
 public partial class PhysicsSpaceTest
 {
@@ -36,7 +37,7 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_ReboundAcrossAThinBody_StopsTouchingItWithNoContactAndNoChangeOfVelocity()
+        public void StepBodies_ReboundAcrossAThinBody_GoesOnTouchingItWithNoContactAndNoChangeOfVelocity()
         {
             using WorldLifetime<ReboundWorld> world = Ecs.CreateWorld<ReboundWorld>();
             var space = new PhysicsSpace();
@@ -47,15 +48,16 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual((Entity)ball, contact.A);
             Assert.AreEqual((Entity)wall, contact.B);
             Assert.AreEqual(-100f, ball.Linear().X, 1e-3f, "the ball keeps the velocity of its bounce");
-            Assert.AreEqual(-9.45, ball.Position().X, 0.011, "without the sweep the ball would end at x = -21, beyond the plate");
+            // They meet when the ball is at x = -9.45 with 11.55 m to go, and share that way, because they weigh the same.
+            Assert.AreEqual(-9.45 - 11.55 / 2, ball.Position().X, 0.011, "without the sweep the ball would end at x = -21, beyond the plate");
             float gap = space.Gap(plate, ball);
             Assert.IsTrue(gap is >= 0 and <= 0.011f, $"touching the plate: gap {gap}");
             Assert.AreEqual(Vector3.Zero, plate.Linear());
-            Assert.AreEqual(new Vector3D(-10, 0, 0), plate.Position());
+            Assert.AreEqual(-10 - 11.55 / 2, plate.Position().X, 0.011);
         }
 
         [TestMethod]
-        public void StepBodies_TickAfterASecondLegStop_ReportsTheTouchingPairAtTimeZero()
+        public void StepBodies_TickAfterASecondLegHit_ReportsTheTouchingPairAtTimeZero()
         {
             using WorldLifetime<NextWorld> world = Ecs.CreateWorld<NextWorld>();
             var space = new PhysicsSpace();
@@ -76,10 +78,10 @@ public partial class PhysicsSpaceTest
 
         /// <remarks>
         /// B's contact with C, found along B's old path, is dropped once A turns B away early. C keeps its path and crosses B's new one, so B's second leg
-        /// meets C, and both stop there: C had no contact, so it stops where it is at that moment rather than going on into or through B.
+        /// meets C, and both go on together from there: C had no contact, so it leaves its path at that moment rather than going on into or through B.
         /// </remarks>
         [TestMethod]
-        public void StepBodies_StaleContactPartnerCrossingTheNewPath_StopsBothWhereTheyMeet()
+        public void StepBodies_StaleContactPartnerCrossingTheNewPath_GoesOnWithItFromWhereTheyMeet()
         {
             foreach ((Vector3D start, Vector3 velocity) in new[] { (new Vector3D(-40, 0, 0), new Vector3(800, 100, 0)), (new Vector3D(-9.85, 0, 0), new Vector3(250, 100, 0)) })
             {
@@ -96,7 +98,7 @@ public partial class PhysicsSpaceTest
                 Assert.AreEqual((Entity)b, contact.B, $"{what}: only A against B");
                 float gap = space.Gap(b, c);
                 Assert.IsTrue(gap is >= -0.01f and <= 0.02f, $"{what}: B and C end touching, gap {gap}");
-                Assert.IsLessThan(start.X + velocity.X * 0.1 - 0.1, c.Position().X, $"{what}: C stopped short of its end");
+                Assert.IsLessThan(start.X + velocity.X * 0.1 - 0.02, c.Position().X, $"{what}: B holds C back");
                 Assert.AreEqual(velocity, c.Linear(), $"{what}: C keeps its velocity");
 
                 Contact next = RunTick<StaleCrossWorld>(space, 0.1).Single();
@@ -108,10 +110,10 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_SecondLegsMeeting_CutsBothWhereTheyMeet()
+        public void StepBodies_SecondLegsMeetingHeadOn_EndsBothWhereTheyMeet()
         {
-            // Two balls bounce off their own walls at 0.05 and come back toward each other at 100 m/s each, so they meet at 0.15. Without the cut the second
-            // ball, swept after the first had stopped, would go on through it.
+            // Two balls bounce off their own walls at 0.05 and come back toward each other at 100 m/s each, so they meet at 0.15. Together they have no momentum,
+            // so they stay there. Were only the first to change its path, the second, swept after it, would go on through it.
             using WorldLifetime<MeetWorld> world = Ecs.CreateWorld<MeetWorld>();
             var space = new PhysicsSpace();
             int ball = space.Shapes.Sphere(0.5f, restitution: 1), wall = space.Shapes.Box(new Vector3(1, 10, 10));
@@ -129,6 +131,31 @@ public partial class PhysicsSpaceTest
             Contact next = RunTick<MeetWorld>(space, 0.1).Single();
             Assert.AreEqual(0f, next.Time);
             Assert.AreEqual(200f, next.ClosingSpeed, 0.01f);
+        }
+
+        [TestMethod]
+        public void StepBodies_SecondLegsMeeting_GoOnTheSameHoweverFastEverythingMoves()
+        {
+            foreach (float drift in new[] { 0f, 300f, -2000f })
+            {
+                using WorldLifetime<DriftWorld> world = Ecs.CreateWorld<DriftWorld>();
+                var space = new PhysicsSpace();
+                int ball = space.Shapes.Sphere(0.5f, restitution: 1), wall = space.Shapes.Box(new Vector3(1, 10, 10));
+                var along = new Vector3(0, drift, 0);
+                TestBodies.Ship<DriftWorld>(wall, new Vector3D(-3, 0, 0), along, mass: 1e6, inertia: 1e7f);
+                TestBodies.Ship<DriftWorld>(wall, new Vector3D(3, 0, 0), along, mass: 1e6, inertia: 1e7f);
+                Entity<DriftWorld> left = TestBodies.Ship<DriftWorld>(ball, new Vector3D(-1, 0, 0), along + new Vector3(-40, 0, 0));
+                Entity<DriftWorld> right = TestBodies.Ship<DriftWorld>(ball, new Vector3D(1.25, 0, 0), along + new Vector3(20, 0, 0));
+
+                RunTick<DriftWorld>(space, 0.1);
+
+                // Both leave their walls after 0.0125 s with 2 m between them, the left one at 40 m/s and the right one at 20 m/s. They meet a thirtieth of a
+                // second later, with the left one at x = -1.5 + 1.333, and go on to the right together at 10 m/s for the 0.05417 s that are left.
+                Assert.AreEqual(-1.5 + 1.3333 + 0.5417, left.Position().X, 0.03, $"at {drift} m/s");
+                Assert.AreEqual(1, right.Position().X - left.Position().X, 0.012, $"at {drift} m/s the balls end the tick touching");
+                Assert.AreEqual(drift * 0.1, left.Position().Y, 1e-3 + 1e-6 * Math.Abs(drift), $"at {drift} m/s the left one keeps up");
+                Assert.AreEqual(drift * 0.1, right.Position().Y, 1e-3 + 1e-6 * Math.Abs(drift), $"at {drift} m/s the right one keeps up");
+            }
         }
 
         [TestMethod]
@@ -151,7 +178,39 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_SecondLegMeetingTwoBodiesAtOnce_AlwaysStopsTheLowerEntry()
+        public void StepBodies_SecondLegMeetingAHull_MovesWhatLiesInItWithItButNotWhatLiesInTheNext()
+        {
+            using WorldLifetime<ShovedWorld> world = Ecs.CreateWorld<ShovedWorld>();
+            var space = new PhysicsSpace();
+            Entity<ShovedWorld> hull = TestBodies.OpenHull<ShovedWorld>(space), next = TestBodies.OpenHull<ShovedWorld>(space, new Vector3D(12.3, 0, 0));
+            int cube = space.Shapes.Box(new Vector3(0.5f));
+            // Two lie side by side in the first hull, 1 m from its wall, and one in the other hull, which is near enough for all of them to be one pile.
+            Entity<ShovedWorld> first = TestBodies.Ship<ShovedWorld>(cube, new Vector3D(0, 3.5, -4.495)), second = TestBodies.Ship<ShovedWorld>(cube, new Vector3D(0, 2.49, -4.495));
+            Entity<ShovedWorld> inNext = TestBodies.Ship<ShovedWorld>(cube, new Vector3D(12.3, 3.5, -4.495));
+            for (int tick = 0; tick < 10; tick++) Thrust();
+            Vector3 firstAt = hull.PlaceOf(first), secondAt = hull.PlaceOf(second), nextAt = next.PlaceOf(inNext);
+            Vector3D before = hull.Position();
+
+            // A ball as heavy as the hull flies away from it, bounces off a rock and meets the hull on its way back.
+            TestBodies.Rock<ShovedWorld>(space.Shapes.Box(new Vector3(5, 1, 5)), before + new Vector3(0, 12.5f, 0));
+            TestBodies.Ship<ShovedWorld>(space.Shapes.Sphere(2, restitution: 1), before + new Vector3(0, 9, 0), new Vector3(0, 100, 0), mass: 1e6, inertia: 1e6f);
+            Thrust();
+
+            Assert.IsLessThan(-3f, (hull.Position() - before).Y, "the ball shoves the hull");
+            TestPrimitives.AreNear(firstAt, hull.PlaceOf(first), 0.01f, "the cube by the wall");
+            TestPrimitives.AreNear(secondAt, hull.PlaceOf(second), 0.01f, "the cube beside it");
+            TestPrimitives.AreNear(nextAt, next.PlaceOf(inNext), 0.01f, "the cube in the other hull");
+
+            void Thrust()
+            {
+                hull.Set(new WrenchComponent { ForceZ = 2e6f });
+                next.Set(new WrenchComponent { ForceZ = 2e6f });
+                RunTick<ShovedWorld>(space, 0.1);
+            }
+        }
+
+        [TestMethod]
+        public void StepBodies_SecondLegMeetingTwoBodiesAtOnce_AlwaysMeetsTheLowerEntry()
         {
             using WorldLifetime<TieSecondLegWorld> world = Ecs.CreateWorld<TieSecondLegWorld>();
             var space = new PhysicsSpace();
@@ -164,7 +223,7 @@ public partial class PhysicsSpaceTest
 
             RunTick<TieSecondLegWorld>(space, 0.1);
 
-            Assert.IsLessThan(3.4, first.Position().Z, "the lower entry is the one stopped");
+            Assert.IsLessThan(3.4, first.Position().Z, "the lower entry is the one held back");
             Assert.AreEqual(3.5, second.Position().Z, 1e-4, "the higher entry keeps moving");
         }
 
@@ -188,6 +247,10 @@ public partial class PhysicsSpaceTest
         private readonly struct StaleCrossWorld : IWorld;
 
         private readonly struct MeetWorld : IWorld;
+
+        private readonly struct DriftWorld : IWorld;
+
+        private readonly struct ShovedWorld : IWorld;
 
         private readonly struct PushedSecondLegWorld : IWorld;
 

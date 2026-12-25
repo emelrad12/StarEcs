@@ -22,15 +22,22 @@ internal struct BodyEntry
 
     public Vector3 Linear;
     public Vector3 Angular;
+
+    /// <summary>The velocities the body began the tick with, before the tick's forces, the angular one in the body frame of the start rotation.</summary>
+    public Vector3 StartLinear, StartAngular;
+
     public Vector3 InverseInertia;
     public float InverseMass;
     public int Shape;
     public uint Layers, Mask, Group;
 
+    /// <summary>The pile the body was solved in, or -1.</summary>
+    public int Pile;
+
     /// <summary>When the body's first contact of the tick happened, or infinity. Later contacts found along its old path are dropped.</summary>
     public float ContactTime;
 
-    /// <summary>When a second-leg hit stopped the body, or a much heavier one took it along, for the rest of the tick, or 1.</summary>
+    /// <summary>When a second-leg hit put the body on another path, with the body it met, for the rest of the tick, or 1.</summary>
     public float StopTime;
 
     /// <summary>Where the body is at <see cref="StopTime"/>, if that is before the end of the tick. From there it goes straight to the end of its path.</summary>
@@ -47,13 +54,12 @@ internal struct BodyEntry
     /// <summary>Where a body with a contact stands when its second leg begins: at its first contact, pushed out of any overlap.</summary>
     public readonly Vector3 AtContact => FirstPath * ContactTime + Push;
 
-    /// <summary>Where the body goes to by itself: to where it stops, or else to the end of its path.</summary>
+    /// <summary>Where the body goes to by itself: to where it meets another on its second leg, or else to the end of its path.</summary>
     public readonly Vector3 AloneTo => StopTime < 1 ? AtStop : Path;
 
     /// <summary>
     /// Where the body's origin is, relative to its start, at <paramref name="time"/> in the tick. A body without a contact follows its path; one with a
-    /// contact follows its first path until then and goes straight on afterwards. From the moment a second-leg hit stopped it, either stands still or moves
-    /// with the heavier body that took it along.
+    /// contact follows its first path until then and goes straight on afterwards. From a second-leg hit on, either moves with the body it met.
     /// </summary>
     public readonly Vector3 OffsetAt(float time)
     {
@@ -62,6 +68,16 @@ internal struct BodyEntry
         if (time < ContactTime) return FirstPath * time;
         Vector3 atContact = AtContact;
         return atContact + (AloneTo - atContact) * ((time - ContactTime) / (StopTime - ContactTime));
+    }
+
+    /// <summary>How far the body would go in the rest of the tick at the velocity it has at <paramref name="time"/>, if nothing changed it.</summary>
+    public readonly Vector3 LegAfter(float time)
+    {
+        float left = 1 - time;
+        if (StopTime < 1 && time >= StopTime) return (Path - AtStop) * (left / (1 - StopTime));
+        if (StopTime <= ContactTime) return AloneTo * (left / StopTime);
+        if (time < ContactTime) return FirstPath * left;
+        return (AloneTo - AtContact) * (left / (StopTime - ContactTime));
     }
 
     /// <summary>
@@ -102,6 +118,12 @@ public sealed class PhysicsSpace
     /// </summary>
     public const float MaxRayLength = 1e12f;
 
+    /// <summary>
+    /// How near, as a share of the smaller body's size, two bodies must be to be solved together with the pile they are in even if they would not touch: a push
+    /// from the rest of the pile may bring them together in the course of the tick.
+    /// </summary>
+    private const float NearShare = 0.1f;
+
     private enum Phase
     {
         /// <summary>No body step has completed.</summary>
@@ -141,20 +163,27 @@ public sealed class PhysicsSpace
     internal Entity InvalidShapeEntity;
     internal int InvalidShapeId;
 
-    internal readonly ContactChunks ThreadContacts = new();
+    internal readonly ThreadChunks<ContactBuffer> ThreadContacts = new();
+    private readonly ThreadChunks<NearBuffer> _threadNear = new();
+    private readonly PileSolver _piles;
     private readonly ContactBuffer _pending = new(), _resolved = new();
     private ContactOrder[] _order = [];
 
     /// <summary>The much lighter bodies one second leg meets, each with when it meets them, as the fraction of the leg.</summary>
     private readonly List<(int Entry, float Time)> _light = [];
 
-    /// <summary>The much heavier bodies near one second leg, which may reach a body that stops there.</summary>
+    /// <summary>The much heavier bodies near one second leg, which may reach a body whose way changes there.</summary>
     private readonly List<int> _heavy = [];
+
+    /// <summary>The body that a second-leg hit put on another path, and those of its pile that go with it.</summary>
+    private readonly HashSet<int> _shoved = [];
 
     private int[] _touched = new int[16];
     private int _touchedCount;
     private int[] _touchedTargets = new int[16];
     private int _touchedTargetCount;
+
+    public PhysicsSpace() => _piles = new PileSolver(this);
 
     /// <summary>The shapes bodies of this space refer to.</summary>
     public ShapeRegistry Shapes { get; } = new();
@@ -191,7 +220,7 @@ public sealed class PhysicsSpace
 
         BodyTree.Build(BodyCount, BodyMinX, BodyMinY, BodyMinZ, BodyMaxX, BodyMaxY, BodyMaxZ);
         if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
-        ResolveBodyContacts();
+        ResolveBodyContacts<TWorld>();
         EndCall(Phase.Bodies);
     }
 
@@ -360,6 +389,7 @@ public sealed class PhysicsSpace
         _call++;
         Contacts.Clear();
         ThreadContacts.Reset();
+        _threadNear.Reset();
     }
 
     private void EndCall(Phase completed)
@@ -386,9 +416,16 @@ public sealed class PhysicsSpace
         (TargetMaxX, TargetMaxY, TargetMaxZ) = (new double[capacity], new double[capacity], new double[capacity]);
     }
 
-    /// <summary>Records the bounds of body entry <paramref name="index"/>: its shape's bounding sphere at both ends of its path.</summary>
+    /// <summary>How far apart the surfaces of two bodies may be for the bodies to be near.</summary>
+    internal static float NearReach(in ShapeData a, in ShapeData b) => NearShare * MathF.Min(a.BoundRadius, b.BoundRadius);
+
+    /// <summary>
+    /// Records the bounds of body entry <paramref name="index"/>: its shape's bounding sphere at both ends of its path, grown so that the bounds of near bodies
+    /// overlap.
+    /// </summary>
     internal void SetBodyBounds(int index, in BodyEntry body, float boundRadius)
     {
+        boundRadius *= 1 + 0.5f * NearShare;
         double endX = body.StartX + body.Path.X, endY = body.StartY + body.Path.Y, endZ = body.StartZ + body.Path.Z;
         BodyMinX[index] = Math.Min(body.StartX, endX) - boundRadius;
         BodyMinY[index] = Math.Min(body.StartY, endY) - boundRadius;
@@ -442,10 +479,15 @@ public sealed class PhysicsSpace
             ShapeTable table = space.Table;
             var offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ));
             Vector3 motion = b.Path - a.Path;
-            if (!ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out SweepHit hit)) return;
+            ref readonly ShapeData shapeA = ref table.Shapes[a.Shape];
+            ref readonly ShapeData shapeB = ref table.Shapes[b.Shape];
+            bool hits = ShapeMath.SweepShapes(table, shapeA, a.StartRotation, shapeB, b.StartRotation, offset, motion, NearReach(shapeA, shapeB), default, false, out SweepHit hit,
+                out bool near, out int patches);
+            if (hits || near) space._threadNear.Current.Add(new NearPair(first, second, patches, near, hits));
+            if (!hits || hit.Time == 0) return;
 
             Vector3 fromA = a.Path * hit.Time + hit.Point;
-            space.ThreadContacts.Add(
+            space.ThreadContacts.Current.Add(
                 new Contact
                 {
                     A = a.Entity,
@@ -464,11 +506,11 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Resolves the contacts the pair search found, in order of time. A contact later than the first contact of either of its rigid bodies
-    /// was found along a path that body no longer takes, so it is dropped. A body with a contact follows its old path until then and its new velocity
-    /// afterwards.
+    /// Solves the piles of bodies that lie against each other, and then resolves the other contacts the pair search found, in order of time. A contact later than
+    /// the first contact of either of its rigid bodies was found along a path that body no longer takes, so it is dropped. A body with a contact follows its old
+    /// path until then and its new velocity afterwards.
     /// </summary>
-    private void ResolveBodyContacts()
+    private void ResolveBodyContacts<TWorld>() where TWorld : struct, IWorld
     {
         _pending.Count = 0;
         foreach (ContactBuffer buffer in ThreadContacts.Used)
@@ -479,7 +521,11 @@ public sealed class PhysicsSpace
         _resolved.Count = 0;
         _touchedCount = 0;
         int count = _pending.Count;
-        if (count == 0) return;
+        _piles.Solve<TWorld>(_threadNear.Used, _resolved);
+        foreach (ref readonly PileBody body in _piles.SolvedBodies)
+            if (body.Entry >= 0)
+                Touch(body.Entry, ref Bodies[body.Entry]);
+        if (count == 0 && _touchedCount == 0) return;
 
         if (_order.Length < count) _order = new ContactOrder[Math.Max(count, _order.Length * 2)];
         Span<ContactOrder> order = _order.AsSpan(0, count);
@@ -531,6 +577,12 @@ public sealed class PhysicsSpace
         foreach (int entry in touched)
         {
             ref BodyEntry body = ref Bodies[entry];
+            if (body.ContactTime == 0)
+            {
+                ExtendBounds(entry, body, body.Push, table.Shapes[body.Shape].BoundRadius);
+                continue;
+            }
+
             body.FirstPath = body.Path;
             Vector3 atContact = body.AtContact;
             body.Path = atContact + body.Linear * (seconds * (1 - body.ContactTime));
@@ -546,6 +598,9 @@ public sealed class PhysicsSpace
             PositionComponent.Ref position = PositionComponent.Of(body.Entity);
             (position.X, position.Y, position.Z) = (body.StartX + body.Path.X, body.StartY + body.Path.Y, body.StartZ + body.Path.Z);
             WriteVelocities(body);
+            if (body.Pile < 0) continue;
+            RotationComponent.Ref rotation = RotationComponent.Of(body.Entity);
+            (rotation.X, rotation.Y, rotation.Z, rotation.W) = (body.EndRotation.X, body.EndRotation.Y, body.EndRotation.Z, body.EndRotation.W);
         }
 
         Contacts.Add(_resolved);
@@ -561,21 +616,24 @@ public sealed class PhysicsSpace
     }
 
     /// <summary>
-    /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. At the first
-    /// hit both bodies stop for the rest of the tick, with no impulse and no contact, so the next tick finds the pair touching at time 0. The other body stops
-    /// where it is at that moment: one without a contact on its path, one with a contact no later on its second leg. One whose contact comes later was
-    /// already resolved, and that cannot be undone: only the swept body stops.
+    /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. From the first
+    /// hit on both bodies go on together for the rest of the tick, at the velocity their shared momentum gives them, so the next tick finds the pair touching at
+    /// time 0. It changes only their paths: there is no impulse and no contact. Were they to stop instead, things in a fast ship would be left behind in the
+    /// world until its rear wall hit them; this way it does not matter how fast the ship is. The other body leaves its path where it is at that moment. One whose
+    /// contact comes later was already resolved, and that cannot be undone: the swept body goes with it.
     /// <para>
-    /// A body that meets a much heavier one does not stop it: the heavy body goes on as if it had met nothing and takes the light one along, so the pair still
-    /// ends the tick touching. Were it to stop, a ship full of loose things would hardly move.
+    /// A body that meets a much heavier one does not change its path: the heavy body goes on as if it had met nothing and takes the light one along.
+    /// </para>
+    /// <para>
+    /// Of a pair that was solved in a pile only those pieces are swept that have no patch, because the paths already take the others into account. If a body of a
+    /// pile is put on another path, the much lighter ones that lie against it go with it.
     /// </para>
     /// </summary>
     /// <remarks>
-    /// This is one pass in entry order, and it does not follow all that a stop sets off. Each sweep sees the paths of the bodies before it as they were
-    /// changed, but a change also alters a path that other bodies were already swept against: a third body that is not much heavier can still run into a body
-    /// that stopped, and one that is taken along into a third, which the next tick finds as an overlap, or which goes unnoticed when the two are clear of
-    /// each other again within the tick. The other body's motion is the line from where it is when the leg begins to where it is when the leg ends, exact
-    /// except for a body that turns in between.
+    /// This is one pass in entry order, and it does not follow all that a hit sets off. Each sweep sees the paths of the bodies before it as they were changed,
+    /// but a change also alters a path that other bodies were already swept against: a body that a hit put on another path can still run into a third, or a
+    /// third into it, which the next tick finds as an overlap, or which goes unnoticed when the two are clear of each other again within the tick. The other
+    /// body's motion is the line from where it is when the leg begins to where it is when the leg ends, exact except for a body that turns in between.
     /// </remarks>
     private void SweepSecondLeg(int entry, ShapeTable table)
     {
@@ -598,15 +656,21 @@ public sealed class PhysicsSpace
             stop = start + met.Time * duration;
             Vector3 at = from + (to - from) * met.Time;
             ref BodyEntry other = ref Bodies[met.Other];
+            Vector3 otherAt = other.OffsetAt(stop);
+            bool otherIsSettled = other.StopTime <= stop || (!float.IsPositiveInfinity(other.ContactTime) && other.ContactTime > stop);
             if (IsMuchLighter(body, other))
             {
                 TakeAlong(entry, ref body, stop, at, other, table);
             }
+            else if (otherIsSettled)
+            {
+                GoOn(entry, ref body, stop, at, other.Path - otherAt, table);
+            }
             else
             {
-                Stop(entry, ref body, stop, at, table);
-                bool contactLater = !float.IsPositiveInfinity(other.ContactTime) && other.ContactTime > stop;
-                if (!contactLater && other.StopTime > stop) Stop(met.Other, ref other, stop, other.OffsetAt(stop), table);
+                Vector3 shared = (body.LegAfter(stop) * other.InverseMass + other.LegAfter(stop) * body.InverseMass) / (body.InverseMass + other.InverseMass);
+                GoOn(entry, ref body, stop, at, shared, table);
+                GoOn(met.Other, ref other, stop, otherAt, shared, table);
             }
         }
 
@@ -626,31 +690,70 @@ public sealed class PhysicsSpace
     private static bool IsMuchLighter(in BodyEntry body, in BodyEntry other) => body.InverseMass >= 10 * other.InverseMass;
 
     /// <summary>
-    /// Stops a body at <paramref name="at"/> from <paramref name="time"/> on, unless one of the much heavier ones near the second leg reaches it there before
-    /// the tick ends and takes it along. Without that a ship that moves would run over whatever stops inside it.
+    /// Makes a body that is at <paramref name="at"/> at <paramref name="time"/> move by <paramref name="leg"/> in the rest of the tick, unless one of the much
+    /// heavier ones near the second leg reaches it before the tick ends and takes it along. Without that a ship that moves would run over things inside it.
     /// </summary>
-    private void Stop(int entry, ref BodyEntry body, float time, Vector3 at, ShapeTable table)
+    private void GoOn(int entry, ref BodyEntry body, float time, Vector3 at, Vector3 leg, ShapeTable table)
     {
-        (body.StopTime, body.AtStop, body.Path) = (time, at, at);
+        Vector3 change = at + leg - body.Path;
+        (body.StopTime, body.AtStop, body.Path) = (time, at, at + leg);
         Touch(entry, ref body);
+        Shove(entry, body, time, change, table);
 
         int first = -1;
         float earliest = 1;
         foreach (int heavy in _heavy)
         {
-            if (!IsMuchLighter(body, Bodies[heavy]) || !Meets(body, Bodies[heavy], at, Vector3.Zero, time, 1, table, out SweepHit hit)) continue;
+            if (!IsMuchLighter(body, Bodies[heavy]) || !Meets(body, Bodies[heavy], at, leg, time, 1, table, out SweepHit hit)) continue;
             if (first < 0 || hit.Time < earliest) (first, earliest) = (heavy, hit.Time);
         }
 
-        if (first >= 0) TakeAlong(entry, ref body, time + earliest * (1 - time), at, Bodies[first], table);
+        if (first >= 0) TakeAlong(entry, ref body, time + earliest * (1 - time), at + leg * earliest, Bodies[first], table);
+        else ExtendBounds(entry, body, at, table.Shapes[body.Shape].BoundRadius);
     }
 
     /// <summary>Makes a light body that is at <paramref name="at"/> at <paramref name="time"/> move as <paramref name="heavy"/> does from then on.</summary>
     private void TakeAlong(int entry, ref BodyEntry light, float time, Vector3 at, in BodyEntry heavy, ShapeTable table)
     {
-        (light.StopTime, light.AtStop, light.Path) = (time, at, at + heavy.Path - heavy.OffsetAt(time));
+        Vector3 path = at + heavy.Path - heavy.OffsetAt(time), change = path - light.Path;
+        (light.StopTime, light.AtStop, light.Path) = (time, at, path);
         ExtendBounds(entry, light, at, table.Shapes[light.Shape].BoundRadius);
         Touch(entry, ref light);
+        Shove(entry, light, time, change, table);
+    }
+
+    /// <summary>
+    /// Changes the paths of the much lighter bodies that lie against a body of a pile, directly or through one another, as that body's path was changed from
+    /// <paramref name="time"/> on. So they stay where the pile's solution put them against it. Without that a hull that is shoved would leave its cargo behind,
+    /// beyond its walls.
+    /// </summary>
+    private void Shove(int entry, in BodyEntry body, float time, Vector3 change, ShapeTable table)
+    {
+        if (body.Pile < 0 || _piles.LightestIn(body.Pile) < 10 * body.InverseMass) return;
+
+        _shoved.Clear();
+        _shoved.Add(entry);
+        ReadOnlySpan<PilePair> pairs = _piles.PairsOf(body.Pile);
+        int before;
+        do
+        {
+            before = _shoved.Count;
+            foreach (ref readonly PilePair pair in pairs)
+            {
+                bool hasA = _shoved.Contains(pair.A);
+                if (hasA == _shoved.Contains(pair.B)) continue;
+                int next = hasA ? pair.B : pair.A;
+                ref BodyEntry light = ref Bodies[next];
+                if (!light.IsRigid || !IsMuchLighter(light, body)) continue;
+
+                _shoved.Add(next);
+                Vector3 at = light.OffsetAt(time);
+                (light.StopTime, light.AtStop, light.Path) = (time, at, light.Path + change);
+                ExtendBounds(next, light, at, table.Shapes[light.Shape].BoundRadius);
+                Touch(next, ref light);
+            }
+        }
+        while (_shoved.Count > before);
     }
 
     /// <summary>
@@ -658,7 +761,12 @@ public sealed class PhysicsSpace
     /// taken as the straight line from where it is at the first moment to where it is at the second. That is exact for a body that does not turn in between;
     /// for one that does, its turn is smoothed into one line, and the test is an approximation.
     /// </summary>
-    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, out SweepHit hit)
+    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, out SweepHit hit) =>
+        Meets(a, b, from, leg, startTime, endTime, table, default, false, out hit);
+
+    /// <summary>As above, but leaves out the pieces that have a patch in <paramref name="solved"/>, whose A is body b if <paramref name="flipped"/>.</summary>
+    private static bool Meets(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, float startTime, float endTime, ShapeTable table, ReadOnlySpan<Patch> solved, bool flipped,
+        out SweepHit hit)
     {
         hit = default;
         if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return false;
@@ -666,7 +774,18 @@ public sealed class PhysicsSpace
         Vector3 atStart = b.OffsetAt(startTime);
         Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
         Vector3 motion = b.OffsetAt(endTime) - atStart - leg;
-        return ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, out hit);
+        return ShapeMath.SweepShapes(table, table.Shapes[a.Shape], a.StartRotation, table.Shapes[b.Shape], b.StartRotation, offset, motion, 0, solved, flipped, out hit, out _, out _);
+    }
+
+    /// <summary>
+    /// Whether two bodies stay, over a leg of the first, so near to where they were against each other when the tick began that only pieces which were near then
+    /// can touch.
+    /// </summary>
+    private static bool StayTogether(in BodyEntry a, in BodyEntry b, Vector3 from, Vector3 leg, ShapeTable table)
+    {
+        float reach = NearReach(table.Shapes[a.Shape], table.Shapes[b.Shape]);
+        Vector3 first = b.OffsetAt(a.ContactTime) - from, last = b.OffsetAt(a.StopTime) - from - leg;
+        return MathF.Max(first.LengthSquared(), last.LengthSquared()) <= reach * reach;
     }
 
     /// <summary>
@@ -687,7 +806,8 @@ public sealed class PhysicsSpace
             ref readonly BodyEntry a = ref bodies[first];
             ref readonly BodyEntry b = ref bodies[second];
             if (b.IsRigid && IsMuchLighter(a, b)) space._heavy.Add(second);
-            if (!Meets(a, b, from, leg, a.ContactTime, a.StopTime, table, out SweepHit hit)) return;
+            if (space._piles.IsSolved(first, second, out ReadOnlySpan<Patch> solved) && StayTogether(a, b, from, leg, table)) return;
+            if (!Meets(a, b, from, leg, a.ContactTime, a.StopTime, table, solved, flipped: b.IsRigid && second < first, out SweepHit hit)) return;
             if (b.IsRigid && IsMuchLighter(b, a)) space._light.Add((second, hit.Time));
             else if (!Found || HitOrder.IsBetter(hit, second, new SweepHit { Time = Time, Depth = Depth }, Other)) (Found, Time, Depth, Other) = (true, hit.Time, hit.Depth, second);
         }
@@ -806,7 +926,7 @@ internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float 
 
     /// <summary>
     /// Sweeps the leg against a body in the pieces of the tick in which the body moves in a straight line: its first path, its second leg after a contact,
-    /// and the rest of the tick once a second-leg hit stopped it or a heavier body took it along. The first piece with a hit has the earliest.
+    /// and the rest of the tick once a second-leg hit changed its way. The first piece with a hit has the earliest.
     /// </summary>
     private readonly bool SweepPieces(in BodyEntry body, double latest, out SweepHit hit, out double time)
     {
