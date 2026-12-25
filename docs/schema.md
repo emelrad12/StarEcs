@@ -99,6 +99,8 @@ Rules:
 - Runtime code cannot introduce component types, tags or archetypes. Entities are created only for archetypes in the schema, and a type outside it is rejected with an error that names `EcsSettings.Assemblies`.
 - The schema's component and archetype order is fixed at close, so the runtime ids (archetype ids and world ids) are stable for the program's life.
 
+A program can read the closed schema: `Ecs.Archetypes` lists every archetype in the order of the archetype ids, and `Ecs.GetComponents(archetype)` and `Ecs.GetTags(archetype)` list what one of them has, however it got it, in ordinal order of the full names. They throw while StarEcs is not initialized, and the last two also for a type that is no archetype of the schema.
+
 Diagnostics come from two places, and the split matters when you change a rule:
 
 | Check | Where | Reported as |

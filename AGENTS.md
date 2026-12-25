@@ -8,7 +8,7 @@ StarEcs is a parallel entity component system for .NET 11 on x64, built to itera
 
 StarEcs is a framework. A game consumes it, but the framework must never depend on that game.
 
-Usage examples are in [README.md](README.md); the scheduler's standalone API is in [StarEcs.Scheduling/README.md](StarEcs.Scheduling/README.md).
+[README.md](README.md) introduces StarEcs to people who have never heard of it, so details stay out of it. Usage examples are in the [guide](docs/guide.md); the scheduler's standalone API is in [StarEcs.Scheduling/README.md](StarEcs.Scheduling/README.md).
 
 ## Repository map
 
@@ -29,6 +29,7 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 
 | Document | Covers |
 | --- | --- |
+| [guide](docs/guide.md) | Using StarEcs from a program, by example: setup, schema, queries, mutation, handles, mods and staged updates. |
 | [architecture](docs/architecture.md) | Goals, projects, platform baseline, initialization and discovery, settings, error handling, public API policy. |
 | [schema](docs/schema.md) | Components, archetypes, the closed schema, groups, mod extensions, world markers and worlds. |
 | [storage](docs/storage.md) | Archetype storage, storage topology, columnar components, bare component access. |
@@ -36,6 +37,7 @@ Usage examples are in [README.md](README.md); the scheduler's standalone API is 
 | [queries](docs/queries.md) | Generated queries, the generator and analyzer diagnostics, vectorized and batched queries, weight hints. |
 | [scheduler](docs/scheduler.md) | Jobs, workers, stealing, completion, weight hints, worker-only threading, the profiler. |
 | [updates](docs/updates.md) | Staged updates, `UpdateRuntime` and ticks, scheduled invocation state. |
+| [physics](docs/physics.md) | The optional physics library: body kinds, shapes, the three calls of a tick, contacts, ray casts and range queries, its limits. |
 | [benchmarks](docs/benchmarks.md) | The benchmark project, its jobs and how to run it. |
 
 ## Working agreement

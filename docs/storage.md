@@ -40,7 +40,7 @@ Hot-path state lives in closed generic static classes, one set per world marker 
 |---|---|
 | `WorldState<TWorld>` | Lifetime flags, the world's `JobGroup`, the default mutation buffer, the set of explicit buffers and the per-world archetype storages. |
 | `PendingSpawns<TWorld>` | The pending-id counter, each thread's block of ids, and the results of tracked spawns not yet resolved. |
-| `ArchetypeState<TWorld, TArchetype>` | `ActiveCount`, `UsedLength`, `Generations`, `GenerationHistory`, the free-slot stack, `AliveWords` and `ZeroWords`. |
+| `ArchetypeState<TWorld, TArchetype>` | `ActiveCount`, `UsedLength`, `Generations`, `Reserved` (the generation each open direct reservation will commit), `GenerationHistory`, the free-slot stack, `AliveWords` and `ZeroWords`. |
 | `ComponentArray<TWorld, TArchetype, TComponent>` | The `TComponent[]` of a struct-layout component. `GetUnchecked(slot)` returns a ref into it with no bounds check. |
 | `ComponentColumns<TWorld, TArchetype, TComponent>` | The `ColumnSet` of a columnar component. |
 | `TagArray<TWorld, TArchetype, TTag>` | The bit words of one tag, or null while the archetype lacks the tag. |
@@ -112,7 +112,7 @@ Bare access reads a component through a handle without a query.
 
 - `ref TComponent Entity<TWorld, TArchetype>.Get<TComponent>()` returns `ComponentArray<...>.GetUnchecked(slot)`. It performs no runtime validation: it does not check world lifetime, slot bounds, generation, liveness or membership. The analyzer's proof (see [schema.md](schema.md)) is the membership check, and `IsAlive` is the liveness check.
 - `Entity<TWorld>.Get<TComponent>()` looks up the component array through the world's cross-archetype table, and throws `InvalidOperationException` when the archetype lacks the component or the handle is none.
-- `Entity.Get<TComponent>()` does the same through the plain handle's two-dimensional table, reached through runtime dispatch on the world id.
+- `Entity.Get<TComponent>()` does the same through a two-dimensional table that it indexes with the handle's world id and archetype id.
 - `Has<TComponent>()` answers membership for each handle. A type that is no component anywhere answers false.
 
 The caller must ensure that the entity belongs to the active world, that the component belongs to its archetype, that no conflicting job is running, and that no structural operation can replace the backing arrays while the reference is in use. StarEcs checks none of these on the typed handle. Both bare access and generated queries rely on caller-managed synchronization; see [entities.md](entities.md).
