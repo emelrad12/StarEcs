@@ -171,7 +171,9 @@ processor, and of two bodies at the same distance either may be named.
 - **Range.** The card finds what is within 2,000 km, along each axis, of where the ray in the middle of the batch starts. Rays that leave this space are cast on the
   processor, so put rays from the same region into one batch. A body too far out for the card and so large that it reaches in sends the whole batch to the processor.
 - **Rays for the processor.** The processor also casts rays with a radius, rays that met a body destroyed since the step, and the few whose hit the touching
-  tolerance decides: those that start at a surface or pass very close to an edge. All of this happens within the same call.
+  tolerance decides: those that start at a surface or pass very close to an edge. All of this happens within the same call. A portion of 262,144 rays with none
+  for the card is not sent.
+- **Waiting.** The calling thread [sleeps while the card works](accelerator.md#building-blocks), so it runs no queued work then.
 - **Memory.** The card holds the bodies, the shapes and up to 45 MB of rays and hits for each space that cast a big batch. `Ecs.Dispose` frees it, so do not make a
   new space again and again.
 

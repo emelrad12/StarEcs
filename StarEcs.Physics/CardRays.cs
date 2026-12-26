@@ -148,6 +148,9 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
     /// <summary>1 when a body that the card cannot place reaches into the cover.</summary>
     private int _outsideReachesIn;
 
+    /// <summary>1 when a portion that is being written has a ray for the card.</summary>
+    private int _anyForCard;
+
     internal Accelerator Card { get; } = card;
 
     /// <summary>
@@ -168,7 +171,7 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
         for (int first = 0; first < count && !space.HasInvalidRay; first += Portion)
         {
             Finish(jobs, lane, rays, hits);
-            Send(jobs, lane, rays, first, Math.Min(count - first, Portion));
+            Send(jobs, lane, rays, hits, first, Math.Min(count - first, Portion));
             (lane, other) = (other, lane);
         }
 
@@ -177,11 +180,17 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
         return true;
     }
 
-    /// <summary>Writes a portion of the rays and has the card cast them, unless one is invalid.</summary>
-    private void Send(WorldJobs jobs, Lane lane, Ray* rays, int first, int count)
+    /// <summary>Writes a portion of the rays and has the card cast them, unless one is invalid. A portion with no ray for the card is cast here and now.</summary>
+    private void Send(WorldJobs jobs, Lane lane, Ray* rays, RayHit* hits, int first, int count)
     {
+        _anyForCard = 0;
         jobs.Run(new WriteRaysJob(this, space, rays + first, first, Pointer(lane.Rays!)), count, JobWeightHint.Huge);
         if (space.HasInvalidRay) return;
+        if (_anyForCard == 0)
+        {
+            jobs.Run(new RayBatchJob(space, rays + first, hits + first), count, RayBatchJob.WeightOf(count));
+            return;
+        }
 
         GpuWork work = lane.Work;
         if (_bodiesWaiting)
@@ -358,6 +367,7 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
     {
         public void ExecuteRange(int start, int end)
         {
+            bool any = false;
             for (int index = start; index < end; index++)
             {
                 ref readonly Ray ray = ref rays[index];
@@ -367,10 +377,12 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
                     return;
                 }
 
-                to[index] = owner.IsForCard(ray, out Double3 from)
-                    ? new CardRay { From = new CardPosition(from), Way = ray.Direction, Length = ray.Length, Mask = ray.Mask, Group = ray.Group }
-                    : default;
+                bool forCard = owner.IsForCard(ray, out Double3 from);
+                any |= forCard;
+                to[index] = forCard ? new CardRay { From = new CardPosition(from), Way = ray.Direction, Length = ray.Length, Mask = ray.Mask, Group = ray.Group } : default;
             }
+
+            if (any) Volatile.Write(ref owner._anyForCard, 1);
         }
     }
 

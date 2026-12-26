@@ -168,6 +168,8 @@ Hit Find(RayData ray)
     float2 best = float2(1e30, 0), unsure = float2(1e30, 0);
     float deepest = 0, unsureDepth = 0;
     uint bestPiece = 0;
+    // How far the search still goes. Kept here because Vulkan does not say what CommittedRayT is before the first commit.
+    float latest = path.TMax;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, path);
     while (query.Proceed())
@@ -194,7 +196,8 @@ Hit Find(RayData ray)
                 answer.body = number;
             }
 
-            query.CommitProceduralPrimitiveHit(min(0.01, query.CommittedRayT()));
+            latest = min(latest, 0.01);
+            query.CommitProceduralPrimitiveHit(latest);
             continue;
         }
 
@@ -209,7 +212,8 @@ Hit Find(RayData ray)
             best = place;
             bestPiece = query.CandidatePrimitiveIndex();
             answer.body = number;
-            query.CommitProceduralPrimitiveHit(clamp(nearest + enter, 0, query.CommittedRayT()));
+            latest = clamp(nearest + enter, 0, latest);
+            query.CommitProceduralPrimitiveHit(latest);
         }
         else if (Later(float2(nearest, enter), unsure) < 0) unsure = float2(nearest, enter);
     }

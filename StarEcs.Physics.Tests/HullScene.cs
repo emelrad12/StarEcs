@@ -49,7 +49,8 @@ internal sealed class HullScene
     /// <param name="spread">How far from the scene's middle the hulls lie along each axis, at most.</param>
     /// <param name="reach">How long the rays are, at most. They start up to half as far from the hull that they are aimed at.</param>
     /// <param name="filters">Whether the hulls are on different layers and in different groups. Otherwise every ray sees all of them.</param>
-    public static HullScene Build<TWorld>(PhysicsSpace space, int seed, double far, bool onlyBoxes = false, bool filters = false, int hulls = 60, float spread = 500, float reach = 3000) where TWorld : struct, IWorld
+    public static HullScene Build<TWorld>(PhysicsSpace space, int seed, double far, bool onlyBoxes = false, bool filters = false, int hulls = 60, float spread = 500, float reach = 3000)
+        where TWorld : struct, IWorld
     {
         var scene = new HullScene(seed, reach);
         for (int shape = 0; shape < 12; shape++)

@@ -241,6 +241,39 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        [DataRow(true, true, true, DisplayName = "none")]
+        [DataRow(true, false, true, DisplayName = "only the second")]
+        [DataRow(false, true, false, DisplayName = "all but the second")]
+        public void RayCast_PortionsWithAndWithoutRaysForTheCard_AnswersEveryRay(params bool[] portionsWithRadius)
+        {
+            NeedCard();
+            using WorldLifetime<PartWorld> world = Ecs.CreateWorld<PartWorld>();
+            var space = new PhysicsSpace();
+            Ray[] some = HullScene.Build<PartWorld>(space, seed: 17, far: 0).Rays(HullRay.Aimed, 5003);
+            // Rays with a radius are for the processor.
+            Ray[] thick = [.. some.Select(ray => ray with { Radius = 0.5f })];
+            RayHit[] expected = OneByOne(space, thick);
+            int last = portionsWithRadius.Length - 1;
+            Ray[] rays =
+            [
+                .. portionsWithRadius.SelectMany((radius, portion) =>
+                    Enumerable.Range(0, portion == last ? 30_000 : CardRays.Portion).Select(index => (radius ? thick : some)[index % some.Length])),
+            ];
+            var hits = new RayHit[rays.Length];
+
+            space.RayCast(rays, hits);
+
+            Assert.IsNotNull(space.OnCard);
+            for (int portion = 0; portion <= last; portion++)
+            {
+                int from = portion * CardRays.Portion, to = Math.Min(from + CardRays.Portion, rays.Length);
+                if (portionsWithRadius[portion])
+                    for (int index = from; index < to; index++) Assert.AreEqual(expected[(index - from) % some.Length], hits[index], $"ray {index}, which has a radius");
+                else AssertAllMatch(space, rays[from..to], hits[from..to], $"portion {portion}");
+            }
+        }
+
+        [TestMethod]
         public void RayCast_BigBatchAfterWarmUp_AllocatesNothing()
         {
             NeedCard();
@@ -265,6 +298,8 @@ public partial class PhysicsSpaceTest
         }
 
         private readonly struct PortionWorld : IWorld;
+
+        private readonly struct PartWorld : IWorld;
 
         private readonly struct QuietCardWorld : IWorld;
     }
