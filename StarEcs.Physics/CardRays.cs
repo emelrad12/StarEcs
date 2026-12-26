@@ -382,7 +382,8 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
                 to[index] = forCard ? new CardRay { From = new CardPosition(from), Way = ray.Direction, Length = ray.Length, Mask = ray.Mask, Group = ray.Group } : default;
             }
 
-            if (any) Volatile.Write(ref owner._anyForCard, 1);
+            // Written once and not by every range: it lies beside what all cores read for each ray, and each write takes that away from them.
+            if (any && Volatile.Read(ref owner._anyForCard) == 0) Volatile.Write(ref owner._anyForCard, 1);
         }
     }
 
