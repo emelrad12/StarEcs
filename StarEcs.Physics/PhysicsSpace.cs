@@ -52,6 +52,9 @@ internal struct BodyEntry
 
     public bool IsRigid;
 
+    /// <summary>Whether the body has left the index since the step built it, so no ray or range query finds it: it was destroyed, or is now held.</summary>
+    public readonly bool IsGone => !Entity.IsAlive || (IsRigid && Entity.HasTag<Held>());
+
     /// <summary>Where a body with a contact stands when its second leg begins: at its first contact, pushed out of any overlap.</summary>
     public readonly Vector3 AtContact => FirstPath * ContactTime + Push;
 
@@ -105,8 +108,9 @@ internal struct TargetEntry
 /// The physics of one world. One tick is <see cref="StepBodies{TWorld}"/>, <see cref="StepInterceptors{TWorld}"/> and
 /// <see cref="StepParticles{TWorld}"/>, in that order; each blocks until its work is done and replaces <see cref="Contacts"/> with its own. Between calls the
 /// game reads the contacts and may spawn or destroy entities. Every archetype that includes <see cref="RigidBody"/>, <see cref="Particle"/> or
-/// <see cref="ImmovableBody"/> takes part, and those with a <see cref="Collider"/> or a <see cref="ParticleCollider"/> collide. The step works only on StarEcs
-/// scheduler threads, and with the scheduler in single-threaded mode two runs from the same state give identical results.
+/// <see cref="ImmovableBody"/> takes part, and those with a <see cref="Collider"/> or a <see cref="ParticleCollider"/> collide. A rigid body takes no part while it
+/// has the <see cref="Held"/> tag. The step works only on StarEcs scheduler threads, and with the scheduler in single-threaded mode two runs from the same state
+/// give identical results.
 /// </summary>
 public sealed class PhysicsSpace
 {
@@ -208,7 +212,8 @@ public sealed class PhysicsSpace
     public ContactList Contacts { get; } = new();
 
     /// <summary>
-    /// Moves every rigid body by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among the bodies that have a collider.
+    /// Moves every rigid body that is not held by <paramref name="seconds"/> under its wrench and drag, then finds and resolves the contacts among the bodies that
+    /// have a collider. It empties the wrenches of the held ones.
     /// Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
     /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, when a body's shape id
     /// is not registered, or when an archetype in the schema has only a part of a body or of a collider.
@@ -233,6 +238,7 @@ public sealed class PhysicsSpace
         BodyCount = 0;
         StepQueries.MoveRigidQuery<TWorld>(this).Complete();
         StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
+        StepQueries.ClearHeldWrenchesQuery<TWorld>().Complete();
         StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
 
         BodyTree.Build(BodyBounds.AsSpan(0, BodyCount));
@@ -281,9 +287,9 @@ public sealed class PhysicsSpace
 
     /// <summary>
     /// Finds the closest rigid or immovable body along <paramref name="ray"/>; of two at the same distance, the one with the lower index
-    /// entry, every time. Particles are not seen, and a body destroyed since the step is skipped. The ray is tested against each body only along the stretch within the body's reach, in
-    /// doubles, so a hit is as precise far along a long ray as near its start. The distance is a float, so far along a long ray it is only as precise as a float
-    /// of that size; the hit's point, in doubles, is not.
+    /// entry, every time. Particles are not seen, and a body that is held, or destroyed since the step, is skipped. The ray is tested against each body only along
+    /// the stretch within the body's reach, in doubles, so a hit is as precise far along a long ray as near its start. The distance is a float, so far along a long
+    /// ray it is only as precise as a float of that size; the hit's point, in doubles, is not.
     /// <para>
     /// A ray without a radius that goes into a box hits it on the surface. Every other hit is within the touching tolerance of a body that size before the
     /// surface: of a ray with a radius, on a sphere or a capsule, or where a ray comes that near a box without reaching it.
@@ -985,7 +991,7 @@ internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float 
         }
 
         if (Found && !HitOrder.IsBetter(time, hit.Depth, item, Time, Hit.Depth, Entry)) return latest;
-        if (!body.Entity.IsAlive) return latest;
+        if (body.IsGone) return latest;
         (Found, Entry, Hit, Time) = (true, item, hit, time);
         return time;
     }
@@ -1095,7 +1101,7 @@ internal ref struct BodyRange(PhysicsSpace space, RangeQuery query, Span<RangeHi
         float distance = Math.Max(Math.Abs(dx), Math.Max(Math.Abs(dy), Math.Abs(dz))) <= float.MaxValue
             ? ShapeMath.DistanceToOrigin(table, shape, body.EndRotation, new Vector3((float)dx, (float)dy, (float)dz))
             : (float)Math.Max(Math.Sqrt(dx * dx + dy * dy + dz * dz) - shape.BoundRadius, 0);
-        if (!(distance <= query.Radius) || !body.Entity.IsAlive) return;
+        if (!(distance <= query.Radius) || body.IsGone) return;
         if (Count < _hits.Length) _hits[Count] = new RangeHit { Entity = body.Entity, Distance = distance };
         Count++;
     }

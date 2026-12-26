@@ -132,14 +132,35 @@ Piles are independent of each other and are solved in parallel, but one pile is 
 covers the other's layers and they do not share a nonzero group. A ship and its own shells share a group so they never hit each other.
 
 An entity never changes archetype, so to switch off the collisions of one that has a collider, set its `Layers` to zero: it then collides with nothing and no
-query finds it. It still costs as much as a body that collides.
+query finds it. It still moves, and costs as much as a body that collides. A body that something else moves is [held](#held-bodies) instead.
+
+## Held bodies
+
+The `Held` tag takes a rigid body out of the physics while it is set, for one that something else moves: a craft that rails carry through a hangar, or a crate on
+a crane. Every `RigidBody` declares it.
+
+```csharp
+ship.SetTag<Held>();    // from here on the physics leaves it alone
+// In every tick, after the step calls: write its position, rotation and velocities.
+ship.ClearTag<Held>();  // it goes on from what was written last
+```
+
+- **A held body is not moved, hit or found.** It passes through everything and everything passes through it, and no ray cast or range query finds it. That holds
+  at once: particles and queries skip a body that is held between the step calls, although `StepBodies` indexed it.
+- **It costs next to nothing.** The step's queries pass over held bodies, so they are in no index and in no pile. All it does with them is empty their wrenches.
+- **Nothing is left over when it is let go.** A wrench added to a held body is dropped, as it would otherwise add up and act all at once. What the step remembers
+  of bodies that lie against each other, how hard they press and which way they get out of an overlap, lasts one tick, so a held body is forgotten. One that is
+  let go inside another is a new [overlap](#piles), which it drifts out of.
+- **Set and clear the tag between step calls,** not while one runs.
+- **Only rigid bodies can be held.** An immovable body or a particle whose archetype declares the tag fails the first step call.
 
 ## Ray casts and range queries
 
 `RayCast` finds the closest rigid or immovable body along a ray, optionally with a radius. `QueryRange` finds every body whose shape comes within a
 radius of a point, and writes the hits into a buffer you supply. It returns how many it found, which can be more than fit in the buffer. Both see bodies where the latest `StepBodies` left them: their answers hold from the end
-of one `StepBodies` until the next starts. A body the game moves in between is seen where the step left it. Both may be called from any number of threads,
-allocate nothing, and must not run while a step call is running. A ray's precision does not depend on its length, which may be up to `PhysicsSpace.MaxRayLength`, 10¹² metres.
+of one `StepBodies` until the next starts. A body the game moves in between is seen where the step left it, and one that is [held](#held-bodies) or destroyed is
+not seen. Both may be called from any number of threads, allocate nothing, and must not run while a step call is running. A ray's precision does not depend on its
+length, which may be up to `PhysicsSpace.MaxRayLength`, 10¹² metres.
 
 `RayCast(rays, hits)` casts many rays in one call, on all cores, and returns when every hit is there. `hits[i]` is what a cast of `rays[i]` alone gives, and a ray
 that hits nothing leaves a hit without an entity:
@@ -170,8 +191,8 @@ processor, and of two bodies at the same distance either may be named.
   small ones.
 - **Range.** The card finds what is within 2,000 km, along each axis, of where the ray in the middle of the batch starts. Rays that leave this space are cast on the
   processor, so put rays from the same region into one batch. A body too far out for the card and so large that it reaches in sends the whole batch to the processor.
-- **Rays for the processor.** The processor also casts rays with a radius, rays that met a body destroyed since the step, and the few whose hit the touching
-  tolerance decides: those that start at a surface or pass very close to an edge. All of this happens within the same call. A portion of 262,144 rays with none
+- **Rays for the processor.** The processor also casts rays with a radius, rays that met a body held or destroyed since the step, and the few whose hit
+  the touching tolerance decides: those that start at a surface or pass very close to an edge. All of this happens within the same call. A portion of 262,144 rays with none
   for the card is not sent.
 - **Waiting.** The calling thread [sleeps while the card works](accelerator.md#building-blocks), so it runs no queued work then.
 - **Memory.** The card holds the bodies, the shapes and up to 45 MB of rays and hits for each space that cast a big batch. `Ecs.Dispose` frees it, so do not make a
@@ -213,7 +234,7 @@ runs while each is valid. The accelerator cannot be switched on together with th
 ## Code map
 
 - `StarEcs.Physics/PhysicsSpace.cs`: `PhysicsSpace`: the three step calls, ray casts and range queries.
-- `StarEcs.Physics/Components.cs`: the components, the `Interceptor` tag and the body and collider groups.
+- `StarEcs.Physics/Components.cs`: the components, the `Interceptor` and `Held` tags and the body and collider groups.
 - `StarEcs.Physics/Contacts.cs`: `Contact`, `ContactList`, `Ray`, `RayHit`, `RangeQuery`, `RangeHit`.
 - `StarEcs.Physics/Shapes.cs`: `Primitive`, `ShapeRegistry` and the tables of registered shapes.
 - `StarEcs.Physics/PointCast.cs`, `HullCast.cs`, `HullBoxes.cs`: a ray without a radius through the bodies and through one hull, and a hull's boxes laid out for it.

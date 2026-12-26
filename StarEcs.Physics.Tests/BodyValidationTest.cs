@@ -71,6 +71,28 @@ public class BodyValidationTest
             Assert.Contains(missing.Name, failure.Message);
     }
 
+    /// <summary>The step leaves only rigid bodies out, so it would move a held particle, and miscount held immovable bodies.</summary>
+    [TestMethod]
+    [DataRow(typeof(TestRock), DisplayName = "an immovable body")]
+    [DataRow(typeof(TestBullet), DisplayName = "a particle")]
+    public void ThrowIfAnyPartial_BodyThatIsNotRigidWithTheHeldTag_Throws(Type archetype)
+    {
+        Type[] declared = [.. Ecs.GetComponents(archetype), typeof(Held)];
+
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => BodyValidation.ThrowIfAnyPartial([(typeof(TestArchetype), declared)]));
+
+        Assert.Contains(typeof(TestArchetype).FullName!, failure.Message);
+        Assert.Contains(nameof(Held), failure.Message);
+        Assert.Contains(nameof(RigidBody), failure.Message);
+    }
+
+    [TestMethod]
+    public void ThrowIfAnyPartial_RigidBodyWithTheHeldTagOrSomethingThatIsNoBody_Passes() => BodyValidation.ThrowIfAnyPartial(
+    [
+        (typeof(TestArchetype), [.. Ecs.GetComponents(typeof(TestShip)), typeof(Held)]),
+        (typeof(TestOtherArchetype), [typeof(CollisionFilterComponent), typeof(Held)]),
+    ]);
+
     /// <summary>The step would move such a body twice a tick, once as each.</summary>
     [TestMethod]
     public void ThrowIfAnyPartial_RigidBodyThatIsAlsoAParticle_Throws()

@@ -39,7 +39,7 @@ internal struct PointCast(PhysicsSpace space, Double3 start, Double3 path, Vecto
         if (!hull.Find(table.PrimitivesOf(shape), table.Hulls[body.Shape], shape.BoundRadius, Reach.Latest(from, to, latest) * stretch)) return latest;
 
         double time = stretch > 0 ? from + hull.Along / (double)stretch * (to - from) : from;
-        if (time > latest || (Found && !HitOrder.IsBetter(time, hull.Depth, item, Time, _depth, Entry)) || !body.Entity.IsAlive) return latest;
+        if (time > latest || (Found && !HitOrder.IsBetter(time, hull.Depth, item, Time, _depth, Entry)) || body.IsGone) return latest;
         (Found, Entry, Time, _depth) = (true, item, time, hull.Depth);
         (Normal, Point) = (Vector3.Transform(hull.Normal, body.EndRotation), Vector3.Transform(hull.Point, body.EndRotation));
         return time;

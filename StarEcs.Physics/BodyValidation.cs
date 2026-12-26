@@ -1,8 +1,9 @@
 namespace StarEcs.Physics;
 
 /// <summary>
-/// Checks that every archetype of bodies has a whole body, and a whole collider or none. The queries that move, index and cast bodies each name the components they
-/// need, so they would pass over a body that lacks one, and its entities would silently stand still or be hit by nothing.
+/// Checks that every archetype of bodies has a whole body, a whole collider or none, and the <see cref="Held"/> tag only if it is a rigid body. The queries that
+/// move, index and cast bodies each name the components they need, so they would pass over a body that lacks one, and its entities would silently stand still or
+/// be hit by nothing. Only those of rigid bodies leave held ones out.
 /// </summary>
 internal static class BodyValidation
 {
@@ -11,16 +12,20 @@ internal static class BodyValidation
     /// <summary>The components that only a rigid body has, so one of them is enough to tell that an archetype is meant to be one.</summary>
     private static readonly Type[] RigidOnlyParts = [.. RigidParts.Except(ParticleParts).Except(ImmovableParts)];
 
-    /// <summary>Throws <see cref="InvalidOperationException"/> listing every archetype of the initialized StarEcs schema that has only a part of a body or collider.</summary>
-    internal static void ThrowIfSchemaHasPartial() => ThrowIfAnyPartial(Ecs.Archetypes.Select(archetype => (archetype, Ecs.GetComponents(archetype))));
+    /// <summary>Throws <see cref="InvalidOperationException"/> listing every archetype of the initialized StarEcs schema whose body is not one the step can take.</summary>
+    internal static void ThrowIfSchemaHasPartial() =>
+        ThrowIfAnyPartial(Ecs.Archetypes.Select(archetype => (archetype, (IReadOnlyList<Type>)[.. Ecs.GetComponents(archetype), .. Ecs.GetTags(archetype)])));
 
-    /// <summary>Throws <see cref="InvalidOperationException"/> listing every one of these archetypes that has only a part of a body or collider.</summary>
-    internal static void ThrowIfAnyPartial(IEnumerable<(Type Archetype, IReadOnlyList<Type> Components)> archetypes)
+    /// <summary>
+    /// Throws <see cref="InvalidOperationException"/> listing every one of these archetypes, each with the components and tags it declares, that has only a part of
+    /// a body or collider, or has the <see cref="Held"/> tag without being a rigid body.
+    /// </summary>
+    internal static void ThrowIfAnyPartial(IEnumerable<(Type Archetype, IReadOnlyList<Type> Declared)> archetypes)
     {
         var problems = new List<string>();
-        foreach ((Type archetype, IReadOnlyList<Type> components) in archetypes)
+        foreach ((Type archetype, IReadOnlyList<Type> declared) in archetypes)
         {
-            if (FindProblem(components) is { } problem) problems.Add($"{archetype.FullName} {problem}");
+            if ((FindProblem(declared) ?? FindHeldProblem(declared)) is { } problem) problems.Add($"{archetype.FullName} {problem}");
         }
 
         if (problems.Count > 0) throw new InvalidOperationException($"The physics cannot step this schema:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
@@ -54,6 +59,12 @@ internal static class BodyValidation
             ? FindMissing(typeof(ShapeComponent), nameof(RigidBody), RigidParts, components)
             : FindMissing(typeof(ShapeComponent), nameof(ImmovableBody), ImmovableParts, components);
     }
+
+    /// <summary>What is wrong with the tags of a body that has these components and tags, or null if it may have the <see cref="Held"/> tag or lacks it.</summary>
+    private static string? FindHeldProblem(IReadOnlyList<Type> declared) =>
+        declared.Contains(typeof(PositionComponent)) && declared.Contains(typeof(Held)) && RigidParts.Except(declared).Any()
+            ? $"has the tag {nameof(Held)} but is no {nameof(RigidBody)}. Only a rigid body can be held, and the group gives it the tag."
+            : null;
 
     /// <summary>Says which <paramref name="parts"/> of a body's <paramref name="group"/> are not among <paramref name="components"/>, or null when all are.</summary>
     private static string? FindMissing(Type given, string group, Type[] parts, IReadOnlyList<Type> components)

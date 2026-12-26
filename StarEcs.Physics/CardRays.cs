@@ -408,8 +408,8 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
                 }
 
                 // The card does not know which bodies are gone since the step. What lies behind one is for the processor to find.
-                Entity entity = space.Bodies[found.Body].Entity;
-                if (!entity.IsAlive)
+                ref readonly BodyEntry body = ref space.Bodies[found.Body];
+                if (body.IsGone)
                 {
                     space.Cast(ray, out hits[index]);
                     continue;
@@ -421,7 +421,7 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
                 Double3 way = along > 0 ? Double3.Of(ray.Direction) * along : Double3.Of(normal) * (-0.5 * along);
                 hits[index] = new RayHit
                 {
-                    Entity = entity,
+                    Entity = body.Entity,
                     Distance = (float)Math.Max(along, 0),
                     PointX = ray.OriginX + way.X,
                     PointY = ray.OriginY + way.Y,

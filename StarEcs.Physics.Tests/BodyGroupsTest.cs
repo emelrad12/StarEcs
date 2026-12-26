@@ -37,8 +37,18 @@ public class BodyGroupsTest
 
         Assert.DoesNotContain(typeof(ShapeComponent), components);
         Assert.DoesNotContain(typeof(CollisionFilterComponent), components);
-        Assert.IsEmpty(Ecs.GetTags(archetype));
+        Assert.DoesNotContain(typeof(Interceptor), Ecs.GetTags(archetype).ToArray());
     }
+
+    [TestMethod]
+    [DataRow(typeof(TestShip), DisplayName = "with a collider")]
+    [DataRow(typeof(TestDrifter), DisplayName = "without one")]
+    public void GetTags_RigidBody_CanBeHeld(Type archetype) => Assert.Contains(typeof(Held), Ecs.GetTags(archetype).ToArray());
+
+    [TestMethod]
+    [DataRow(typeof(TestRock), DisplayName = "an immovable body")]
+    [DataRow(typeof(TestBullet), DisplayName = "a particle")]
+    public void GetTags_AnyOtherBody_CannotBeHeld(Type archetype) => Assert.DoesNotContain(typeof(Held), Ecs.GetTags(archetype).ToArray());
 
     private static IEnumerable<Type> ComponentsOf(Type group) =>
         group.GetCustomAttributes(typeof(WithComponentAttribute), false).Cast<WithComponentAttribute>().SelectMany(attribute => attribute.Components);

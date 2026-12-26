@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
+using StarEcs.Scheduling;
 
 namespace StarEcs.Physics;
 
@@ -12,6 +13,9 @@ namespace StarEcs.Physics;
 /// Whether a body collides is its archetype's choice. The queries that index, search and cast name <see cref="CollisionFilterComponent"/>, so they never visit
 /// a body without a collider; other queries, which exclude it, move those.
 /// </para>
+/// <para>
+/// The queries that count, move and index rigid bodies leave out those with the <see cref="Held"/> tag, so a held body is in no index and costs next to nothing.
+/// </para>
 /// </summary>
 internal static partial class StepQueries
 {
@@ -20,7 +24,7 @@ internal static partial class StepQueries
     /// found whose shape id the table does not hold, so <see cref="PhysicsSpace.StepBodies{TWorld}"/> throws before it moves anything. It names the positions only
     /// to pass over a shape on what is no body.
     /// </summary>
-    [VectorizedQuery(VectorSize = 64)]
+    [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Held))]
     private static void CountShaped<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, ShapeComponent.ReadOnlyColumns shapes, PhysicsSpace space)
         where TWorld : struct, IWorld
     {
@@ -41,7 +45,7 @@ internal static partial class StepQueries
     /// Moves the rigid bodies of a piece under their wrench and drag, and writes an index entry for each, with its start pose, its path and
     /// its bounds.
     /// </summary>
-    [VectorizedQuery(VectorSize = 64)]
+    [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Held))]
     private static void MoveRigid<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, RotationComponent.Columns rotations,
         LinearVelocityComponent.Columns linear, AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses,
         InertiaComponent.ReadOnlyColumns inertias, DragComponent.ReadOnlyColumns drags, ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters,
@@ -85,11 +89,32 @@ internal static partial class StepQueries
     }
 
     /// <summary>Moves the rigid bodies that have no collider under their wrench and drag.</summary>
-    [VectorizedQuery(VectorSize = 64), Without(typeof(CollisionFilterComponent))]
+    [VectorizedQuery(VectorSize = 64), Without(typeof(CollisionFilterComponent)), IfNotTag(typeof(Held))]
     private static void MoveRigidWithoutCollider(QueryBatch batch, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
         AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
         DragComponent.ReadOnlyColumns drags, PhysicsSpace space) =>
         RigidMotion.StepPiece(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+
+    /// <summary>
+    /// Drops what was added to the wrenches of the held bodies of a piece. A wrench is for one tick; left to add up while a body is held, it would all act when the
+    /// body is let go.
+    /// </summary>
+    [VectorizedQuery(VectorSize = 64, Weight = JobWeightHint.Medium), IfTag(typeof(Held))]
+    private static void ClearHeldWrenches(QueryBatch batch, WrenchComponent.Columns wrenches)
+    {
+        ulong mask = batch.Mask[0];
+        for (int index = 0; index < 64; index += 8)
+        {
+            if (((mask >> index) & 0xFF) == 0) continue;
+            Vector256<float> held = batch.LaneMask<float>(index);
+            wrenches.ForceX.Store(index, Vector256.AndNot(wrenches.ForceX.Load(index), held));
+            wrenches.ForceY.Store(index, Vector256.AndNot(wrenches.ForceY.Load(index), held));
+            wrenches.ForceZ.Store(index, Vector256.AndNot(wrenches.ForceZ.Load(index), held));
+            wrenches.TorqueX.Store(index, Vector256.AndNot(wrenches.TorqueX.Load(index), held));
+            wrenches.TorqueY.Store(index, Vector256.AndNot(wrenches.TorqueY.Load(index), held));
+            wrenches.TorqueZ.Store(index, Vector256.AndNot(wrenches.TorqueZ.Load(index), held));
+        }
+    }
 
     /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass.</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(LinearVelocityComponent))]

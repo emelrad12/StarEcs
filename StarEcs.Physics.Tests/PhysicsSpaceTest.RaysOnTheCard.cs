@@ -144,6 +144,42 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
+        [DataRow(true, DisplayName = "held before the step")]
+        [DataRow(false, DisplayName = "held after the step that indexed it")]
+        [DoNotParallelize]
+        public void RayCast_BigBatchAtAHeldBody_FindsWhatIsBehindItUntilItIsLetGo(bool beforeTheStep)
+        {
+            NeedCard();
+            using WorldLifetime<HeldCardWorld> world = Ecs.CreateWorld<HeldCardWorld>();
+            var space = new PhysicsSpace();
+            int shape = space.Shapes.Box(Vector3.One);
+            Entity<HeldCardWorld, TestShip> held = TestBodies.Ship<HeldCardWorld>(shape, new Vector3D(5, 0, 0));
+            Entity<HeldCardWorld> behind = TestBodies.Rock<HeldCardWorld>(shape, new Vector3D(20, 0, 0));
+            Ray[] rays = [.. Enumerable.Repeat(RayAlong(default, Vector3.UnitX, 1000), CardRays.SmallestBatch)];
+            var hits = new RayHit[rays.Length];
+            if (beforeTheStep) held.SetTag<Held>();
+            space.StepBodies<HeldCardWorld>(0.1);
+            if (!beforeTheStep)
+            {
+                // The card has the body from this batch on.
+                space.RayCast(rays, hits);
+                Assert.IsTrue(hits.All(hit => hit.Entity == (Entity)held && hit.Distance == 4), "before it is held");
+                held.SetTag<Held>();
+            }
+
+            space.RayCast(rays, hits);
+            Assert.IsNotNull(space.OnCard);
+            Assert.IsTrue(hits.All(hit => hit.Entity == (Entity)behind && hit.Distance == 19), $"while it is held: {hits[0]}");
+
+            held.ClearTag<Held>();
+            space.StepInterceptors<HeldCardWorld>();
+            space.StepParticles<HeldCardWorld>();
+            space.StepBodies<HeldCardWorld>(0.1);
+            space.RayCast(rays, hits);
+            Assert.IsTrue(hits.All(hit => hit.Entity == (Entity)held && hit.Distance == 4), $"once it is let go: {hits[0]}");
+        }
+
+        [TestMethod]
         public void RayCast_BigBatchesFarFromEachOtherInOneTick_BothFindTheirBodies()
         {
             NeedCard();
@@ -209,6 +245,8 @@ public partial class PhysicsSpaceTest
         private readonly struct MixedWorld : IWorld;
 
         private readonly struct MovedWorld : IWorld;
+
+        private readonly struct HeldCardWorld : IWorld;
 
         private readonly struct ApartWorld : IWorld;
 
