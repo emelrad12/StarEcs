@@ -78,6 +78,9 @@ public sealed class RayScene : GpuResource
 
     internal RayStructure Structure { get; }
 
+    /// <summary>Whether a list of steps builds it. Until then there is nothing in it that a shader could search.</summary>
+    internal bool IsBuilt { get; set; }
+
     /// <summary>The most models that it can hold.</summary>
     public int Capacity { get; }
 

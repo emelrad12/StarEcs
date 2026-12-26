@@ -114,6 +114,8 @@ StarEcs runs work only on scheduler threads. None of `StarEcs`, `StarEcs.Gpu` an
 
 A pool thread competes with pinned workers for cores, and it is never a mailbox consumer, so its work bypasses placement and stealing. A thread waiting for a job runs queued work and never sleeps, because a sleeping waiter would strand the queue behind it.
 
+The one wait that does sleep is `GpuWork.Wait`, for the graphics card. For the scheduler, the thread is then simply busy, as with one long range: other workers go on with the shared queue, and the thread that initialized the scheduler takes back what lies in the mailbox of a busy worker. It cannot deadlock, because the card finishes without any worker. `StarEcs.Gpu` stands below the scheduler and could not run its work anyway.
+
 ## Thread affinity
 
 Affinity applies only on Windows, on AMD processors with a 3D V-Cache layout. Other machines get no affinity: all workers are direct and every worker is a wake target.
@@ -149,7 +151,7 @@ SchedulerProfiler.StopLive();
 - Create and dispose the scheduler on one thread; mailboxes are written only by that thread.
 - Close every `JobGroup` before disposing the scheduler.
 - No lock, `Monitor`, lock-taking framework collection or OS wait on a job path.
-- A waiting thread keeps helping and never sleeps; a sleeping waiter can strand queued work and deadlock a nested wait.
+- A thread that waits for a job keeps helping and never sleeps; a sleeping waiter can strand queued work and deadlock a nested wait. Only waiting for the graphics card sleeps.
 - A detached item must not throw; an escaping exception ends the process.
 - Changing the constants in `JobSplit` changes every job's split. Measure first.
 - Payloads are cleared on recycle, so captured references are released when a job finishes.

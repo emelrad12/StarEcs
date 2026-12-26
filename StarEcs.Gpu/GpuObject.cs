@@ -9,7 +9,11 @@ public abstract class GpuObject : IDisposable
     private readonly Accelerator _accelerator;
     private volatile bool _disposed;
 
-    private protected GpuObject(Accelerator accelerator) => _accelerator = accelerator;
+    private protected GpuObject(Accelerator accelerator)
+    {
+        accelerator.ThrowIfClosed();
+        _accelerator = accelerator;
+    }
 
     private protected VulkanCard Card => _accelerator.Card;
 

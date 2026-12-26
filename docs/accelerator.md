@@ -22,7 +22,7 @@ NVIDIA's cards since the RTX 20 series and AMD's since the RX 6000 series have a
 
 Together with the single-threaded scheduler mode it throws. That mode gives the same results on every run, and a card does not promise that.
 
-`Ecs.Dispose` waits for the card, frees everything that was made with it, and closes it. Anything can also be disposed earlier, once no work that uses it has steps left to do.
+`Ecs.Dispose` waits for the card, frees everything that was made with it, and closes it. Whoever kept the accelerator gets an `ObjectDisposedException` from then on. Anything can also be disposed earlier, once no work that uses it has steps left to do.
 
 ## Building blocks
 
@@ -34,7 +34,12 @@ Together with the single-threaded scheduler mode it throws. That mode gives the 
 | `RayScene` | Many placed `BoxModel`s, which rays search. It is built on the card from a buffer of `RayInstance`s, and anew whenever one of them moves. |
 | `GpuWork` | A list of steps: `Copy`, `Run` and `Build`. `Start` sends it and `Wait` blocks until it is done. |
 
+This runs a shader that turns a thousand numbers into a thousand results, 64 for each group. `Double.spv` is any compute shader with two buffers and one integer value:
+
 ```csharp
+int[] input = [.. Enumerable.Range(0, 1000)];
+byte[] spirv = File.ReadAllBytes("Double.spv");
+
 GpuBuffer<int> numbers = card.CreateBuffer<int>(1000, GpuMemory.Upload);
 GpuBuffer<int> results = card.CreateBuffer<int>(1000, GpuMemory.Card);
 GpuBuffer<int> answer = card.CreateBuffer<int>(1000, GpuMemory.Download);
@@ -50,7 +55,8 @@ work.Wait();                              // answer.Span now holds the results
 
 - **Order.** Each step sees what all steps before it wrote, and what work that was started earlier wrote. Nobody has to state what depends on what. The price is that steps never overlap, so put things that can run at once into one shader run.
 - **Threads.** Any thread may use the accelerator, and several may run work at once. One `GpuWork` belongs to one thread at a time.
-- **Limits.** A `Run` takes up to 65,535 groups and up to 128 bytes of values, which every card can do.
+- **Waiting.** `Wait` puts the calling thread to sleep until the card is done, and it runs no queued work meanwhile, unlike a thread that waits for a job. This is safe on a worker as well: the card needs no worker to finish, so nothing can wait for itself.
+- **Limits.** A `Run` takes up to 65,535 groups and up to 128 bytes of values, and a shader binds up to 32 resources, which every card can do. A scene must have been built before a shader searches it.
 - **Use again.** After `Wait` a `GpuWork` is empty and can be filled again. Filling, starting and waiting allocate no managed memory.
 
 ## Shaders

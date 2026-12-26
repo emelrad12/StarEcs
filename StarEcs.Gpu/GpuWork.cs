@@ -51,7 +51,7 @@ public sealed unsafe class GpuWork : GpuObject
     /// Adds a run of <paramref name="shader"/> with <paramref name="groups"/> groups of threads along the first axis, at most <see cref="MaxGroups"/>.
     /// </summary>
     /// <param name="values">What the shader reads as push constants: a multiple of 4 bytes, at most <see cref="ComputeShader.MaxValueBytes"/>.</param>
-    /// <param name="resources">What it binds, in the order of the binding numbers.</param>
+    /// <param name="resources">What it binds, in the order of the binding numbers. A scene must have been built, by this list or an earlier one.</param>
     public void Run<TValues>(ComputeShader shader, int groups, in TValues values, params ReadOnlySpan<GpuResource> resources) where TValues : unmanaged
     {
         ArgumentNullException.ThrowIfNull(shader);
@@ -64,7 +64,9 @@ public sealed unsafe class GpuWork : GpuObject
         for (int index = 0; index < resources.Length; index++)
         {
             resources[index].ThrowIfDisposed();
-            if (resources[index].Binding != shader.Bindings[index]) throw new ArgumentException($"Binding {index} is a {shader.Bindings[index]} and got a {resources[index].Binding}.", nameof(resources));
+            if (resources[index].Binding != shader.Bindings[index])
+                throw new ArgumentException($"Binding {index} is a {shader.Bindings[index]} and got a {resources[index].Binding}.", nameof(resources));
+            if (resources[index] is RayScene { IsBuilt: false }) throw new InvalidOperationException($"The scene at binding {index} was never built.");
         }
 
         BeginStep();
@@ -85,6 +87,7 @@ public sealed unsafe class GpuWork : GpuObject
         instances.ThrowIfDisposed();
         BeginStep();
         scene.Structure.Build(_commands, instances.Block.Address, (uint)count);
+        scene.IsBuilt = true;
     }
 
     /// <summary>Adds the building of <paramref name="model"/>, which has as many boxes as <paramref name="boxes"/>.</summary>
@@ -106,7 +109,10 @@ public sealed unsafe class GpuWork : GpuObject
         (_filling, _running) = (false, true);
     }
 
-    /// <summary>Blocks until every step is done.</summary>
+    /// <summary>
+    /// Blocks until every step is done. The calling thread sleeps and runs no queued work meanwhile. That is safe on a worker too, because the card needs none
+    /// of them to finish.
+    /// </summary>
     public void Wait()
     {
         ThrowIfDisposed();
