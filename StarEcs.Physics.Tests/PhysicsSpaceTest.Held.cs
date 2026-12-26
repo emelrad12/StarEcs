@@ -80,6 +80,31 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual(Vector3.Zero, held.Linear());
         }
 
+        /// <summary>A craft can lie in the hull that carries it. While it is held neither pushes the other, and once let go they drift apart and get no speed.</summary>
+        [TestMethod]
+        public void StepBodies_HeldBodyInsideAnother_PushesAndIsPushedOnlyOnceLetGo()
+        {
+            using WorldLifetime<HeldInsideWorld> world = Ecs.CreateWorld<HeldInsideWorld>();
+            int shape = _space.Shapes.Box(new Vector3(2));
+            Entity<HeldInsideWorld, TestShip> hull = TestBodies.Ship<HeldInsideWorld>(shape);
+            Entity<HeldInsideWorld, TestShip> held = TestBodies.Ship<HeldInsideWorld>(shape, new Vector3D(0.5, 0, 0));
+            held.SetTag<Held>();
+
+            List<Contact> contacts = RunPhases<HeldInsideWorld>(_space, Seconds).Bodies;
+
+            Assert.IsEmpty(contacts);
+            Assert.AreEqual(default, hull.Position());
+            Assert.AreEqual(new Vector3D(0.5, 0, 0), held.Position());
+
+            held.ClearTag<Held>();
+            RunPhases<HeldInsideWorld>(_space, Seconds);
+
+            Assert.IsLessThan(0d, hull.Position().X);
+            Assert.IsGreaterThan(0.5, held.Position().X);
+            Assert.AreEqual(0, hull.Linear().Length(), 0.03f);
+            Assert.AreEqual(0, held.Linear().Length(), 0.03f);
+        }
+
         [TestMethod]
         public void StepParticles_BodyHeldBeforeOrAfterTheStep_IsFlownThroughByParticlesAndInterceptors()
         {
@@ -252,6 +277,8 @@ public partial class PhysicsSpaceTest
         private readonly struct HeldAmongWorld : IWorld;
 
         private readonly struct HeldInTheWayWorld : IWorld;
+
+        private readonly struct HeldInsideWorld : IWorld;
 
         private readonly struct HeldShotWorld : IWorld;
 
