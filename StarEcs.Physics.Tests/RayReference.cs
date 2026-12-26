@@ -20,7 +20,8 @@ internal static class RayReference
         {
             double deepest = around.Max(touch => touch.Depth);
             // Bodies whose faces lie in one plane are equally deep, and which of them is then taken for the deepest is down to the last bit of a float.
-            Entity[] deep = [.. around.Where(touch => touch.Depth >= deepest - 1e-6 * space.Table.Shapes[space.Bodies[touch.Entry].Shape].BoundRadius).Select(touch => space.Bodies[touch.Entry].Entity)];
+            Entity[] deep = [.. around.Where(touch => touch.Depth >= deepest - 1e-6 * space.Table.Shapes[space.Bodies[touch.Entry].Shape].BoundRadius)
+                .Select(touch => space.Bodies[touch.Entry].Entity)];
             Assert.IsTrue(found, $"{what}: it starts in a body");
             Assert.Contains(hit.Entity, deep, $"{what}: the body it is deepest in");
             Assert.AreEqual(0f, hit.Distance, what);
