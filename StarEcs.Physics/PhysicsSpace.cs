@@ -113,7 +113,7 @@ public sealed class PhysicsSpace
     public const double MinStepSeconds = 0.02, MaxStepSeconds = 0.2;
 
     /// <summary>
-    /// The longest ray <see cref="RayCast"/> accepts, in metres: a million kilometres, far beyond any body's reach of the origin. The cast works on the ray's
+    /// The longest ray <see cref="RayCast(in Ray, out RayHit)"/> accepts, in metres: a million kilometres, far beyond any body's reach of the origin. The cast works on the ray's
     /// path in floats, and the square of a much longer path is infinite.
     /// </summary>
     public const float MaxRayLength = 1e12f;
@@ -136,9 +136,18 @@ public sealed class PhysicsSpace
     private Phase _phase;
     private Type? _world;
 
+    /// <summary>Runs jobs in that world. There is one once a step call has named the world.</summary>
+    private WorldJobs? _worldJobs;
+
     /// <summary>1 from when a step call begins until it completes. It stays 1 after a call that threw, whose space, like its world, is in no state to go on.</summary>
     private int _stepping;
     private int _call;
+
+    /// <summary>1 while a batch of rays is being cast.</summary>
+    private int _batching;
+
+    /// <summary>The first invalid ray of the running batch, or <see cref="int.MaxValue"/>.</summary>
+    private int _firstInvalidRay;
 
     internal double Seconds;
     internal ShapeTable Table = ShapeTable.Empty;
@@ -265,8 +274,12 @@ public sealed class PhysicsSpace
     /// <summary>
     /// Finds the closest rigid or immovable body along <paramref name="ray"/>; of two at the same distance, the one with the lower index
     /// entry, every time. Particles are not seen, and a body destroyed since the step is skipped. The ray is tested against each body only along the stretch within the body's reach, in
-    /// doubles, so a hit is as precise far along a long ray as near its start: within the touching tolerance of a body that size. The distance is a float,
-    /// so far along a long ray it is only as precise as a float of that size; the hit's point, in doubles, is not.
+    /// doubles, so a hit is as precise far along a long ray as near its start. The distance is a float, so far along a long ray it is only as precise as a float
+    /// of that size; the hit's point, in doubles, is not.
+    /// <para>
+    /// A ray without a radius that goes into a box hits it on the surface. Every other hit is within the touching tolerance of a body that size before the
+    /// surface: of a ray with a radius, on a sphere or a capsule, or where a ray comes that near a box without reaching it.
+    /// </para>
     /// <para>
     /// Bodies stand where the most recent <see cref="StepBodies{TWorld}"/> left them, so the answers hold from the end of one <see cref="StepBodies{TWorld}"/>
     /// until the next one starts. The particle phases do not move bodies, so the answers are the same before and after them. A body that game code moves or
@@ -282,37 +295,84 @@ public sealed class PhysicsSpace
     /// </summary>
     public bool RayCast(in Ray ray, out RayHit hit)
     {
-        if (!(double.IsFinite(ray.OriginX) && double.IsFinite(ray.OriginY) && double.IsFinite(ray.OriginZ)))
-            throw new ArgumentException("The ray's origin is not finite.", nameof(ray));
-        if (!(MathF.Abs(ray.Direction.Length() - 1) <= 1e-4f)) throw new ArgumentException("The ray's direction is not a unit vector.", nameof(ray));
-        if (!(float.IsFinite(ray.Length) && ray.Length >= 0)) throw new ArgumentException("The ray's length is not a finite number of at least zero.", nameof(ray));
-        if (ray.Length > MaxRayLength) throw new ArgumentOutOfRangeException(nameof(ray), ray.Length, $"The ray is longer than MaxRayLength, {MaxRayLength} m.");
-        if (!(float.IsFinite(ray.Radius) && ray.Radius >= 0)) throw new ArgumentException("The ray's radius is not a finite number of at least zero.", nameof(ray));
+        if (!RayChecks.IsValid(ray)) throw RayChecks.Describe(ray, "The ray", nameof(ray));
         EnsureQueryable(nameof(RayCast));
+        return Cast(ray, out hit);
+    }
 
+    /// <summary>
+    /// Casts every ray of <paramref name="rays"/> on all cores and waits for the hits: <c>hits[i]</c> is what <see cref="RayCast(in Ray, out RayHit)"/> gives for
+    /// <c>rays[i]</c>. A ray that hits nothing leaves a default hit, whose entity is none. Hits beyond the number of rays stay as they are.
+    /// <para>
+    /// The answers hold as long as those of a single cast. One batch runs at a time in a space; single casts and range queries may run beside it. It allocates
+    /// nothing.
+    /// </para>
+    /// Throws <see cref="ArgumentException"/> when there is less room for hits than there are rays, what a single cast throws for the first invalid ray, whose
+    /// place it names, and <see cref="InvalidOperationException"/> before the first <see cref="StepBodies{TWorld}"/> and while another batch is running.
+    /// After an exception for a ray, the hits are unspecified.
+    /// </summary>
+    public unsafe void RayCast(ReadOnlySpan<Ray> rays, Span<RayHit> hits)
+    {
+        if (hits.Length < rays.Length) throw new ArgumentException($"There is room for {hits.Length} hits and there are {rays.Length} rays.", nameof(hits));
+        EnsureQueryable(nameof(RayCast));
+        if (Interlocked.CompareExchange(ref _batching, 1, 0) != 0) throw new InvalidOperationException("RayCast was called with a batch before another batch of this space had completed.");
+
+        _firstInvalidRay = int.MaxValue;
+        fixed (Ray* firstRay = rays)
+        fixed (RayHit* firstHit = hits)
+            if (rays.Length > 0) _worldJobs!.Run(new RayBatchJob(this, firstRay, firstHit), rays.Length, RayBatchJob.WeightOf(rays.Length));
+
+        int invalid = _firstInvalidRay;
+        Volatile.Write(ref _batching, 0);
+        if (invalid != int.MaxValue) throw RayChecks.Describe(rays[invalid], $"Ray {invalid}", nameof(rays));
+    }
+
+    /// <summary>Notes that ray <paramref name="index"/> of the running batch is invalid. The batch reports the first of them.</summary>
+    internal void ReportInvalidRay(int index)
+    {
+        int first = Volatile.Read(ref _firstInvalidRay);
+        while (index < first)
+        {
+            int before = Interlocked.CompareExchange(ref _firstInvalidRay, index, first);
+            if (before == first) return;
+            first = before;
+        }
+    }
+
+    /// <summary>Casts one valid ray.</summary>
+    internal bool Cast(in Ray ray, out RayHit hit)
+    {
         var origin = new Double3(ray.OriginX, ray.OriginY, ray.OriginZ);
         Double3 path = Double3.Of(ray.Direction) * ray.Length;
-        var cast = new BodyCast(this, origin, path, 0, 1, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
-        BodyTree.QueryRay(origin.X, origin.Y, origin.Z, path.X, path.Y, path.Z, ray.Radius, 1, ref cast);
-        if (!cast.Found)
+        if (ray.Radius == 0)
         {
-            hit = default;
-            return false;
+            var cast = new PointCast(this, origin, path, ray.Direction, ray.Length, ray.Mask, ray.Group);
+            BodyTree.QueryRay(origin.X, origin.Y, origin.Z, path.X, path.Y, path.Z, 0, 1, ref cast);
+            hit = cast.Found ? HitAt(ray, origin, path, cast.Entry, cast.Time, cast.Normal, cast.Point) : default;
+            return cast.Found;
         }
 
-        Double3 point = origin + path * cast.Time + cast.Hit.Point;
-        hit = new RayHit
+        var ball = new BodyCast(this, origin, path, 0, 1, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
+        BodyTree.QueryRay(origin.X, origin.Y, origin.Z, path.X, path.Y, path.Z, ray.Radius, 1, ref ball);
+        hit = ball.Found ? HitAt(ray, origin, path, ball.Entry, ball.Time, ball.Hit.Normal, ball.Hit.Point) : default;
+        return ball.Found;
+    }
+
+    /// <summary>The public form of a hit at <paramref name="time"/> of the path, with its normal toward the body and its point from where the ray then is.</summary>
+    private RayHit HitAt(in Ray ray, Double3 origin, Double3 path, int entry, double time, Vector3 normal, Vector3 point)
+    {
+        Double3 at = origin + path * time + point;
+        return new RayHit
         {
-            Entity = Bodies[cast.Entry].Entity,
-            Distance = (float)(cast.Time * ray.Length),
-            PointX = point.X,
-            PointY = point.Y,
-            PointZ = point.Z,
-            NormalX = -cast.Hit.Normal.X,
-            NormalY = -cast.Hit.Normal.Y,
-            NormalZ = -cast.Hit.Normal.Z,
+            Entity = Bodies[entry].Entity,
+            Distance = (float)(time * ray.Length),
+            PointX = at.X,
+            PointY = at.Y,
+            PointZ = at.Z,
+            NormalX = -normal.X,
+            NormalY = -normal.Y,
+            NormalZ = -normal.Z,
         };
-        return true;
     }
 
     /// <summary>
@@ -321,7 +381,7 @@ public sealed class PhysicsSpace
     /// larger than <c>hits.Length</c> when the buffer was too small. Hits come in index order, not by distance; the same query on the same index gives the
     /// same order.
     /// <para>
-    /// It sees what <see cref="RayCast"/> sees, its answers hold for as long, and it may be called as <see cref="RayCast"/> may. Any finite radius works:
+    /// It sees what <see cref="RayCast(in Ray, out RayHit)"/> sees, its answers hold for as long, and it may be called as <see cref="RayCast(in Ray, out RayHit)"/> may. Any finite radius works:
     /// the index is searched in doubles and distances are measured in floats from each body's own position, so even <see cref="float.MaxValue"/> does not
     /// overflow.
     /// </para>
@@ -344,7 +404,7 @@ public sealed class PhysicsSpace
     /// A target destroyed since the phase is skipped.
     /// <para>
     /// Callable only between <see cref="StepInterceptors{TWorld}"/> and <see cref="StepParticles{TWorld}"/>, from any number of threads at once; otherwise it
-    /// throws <see cref="InvalidOperationException"/>. As for <see cref="RayCast"/>, a call while a step call runs on another thread is not supported.
+    /// throws <see cref="InvalidOperationException"/>. As for <see cref="RayCast(in Ray, out RayHit)"/>, a call while a step call runs on another thread is not supported.
     /// </para>
     /// </summary>
     public int QueryParticleRange(in RangeQuery query, Span<RangeHit> hits)
@@ -378,6 +438,7 @@ public sealed class PhysicsSpace
         {
             BodyValidation.ThrowIfSchemaHasPartial();
             _world = typeof(TWorld);
+            _worldJobs = new WorldJobs<TWorld>();
         }
 
         if (_world != typeof(TWorld)) throw new InvalidOperationException($"This space steps world {_world}; it cannot also step {typeof(TWorld)}.");

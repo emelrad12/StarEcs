@@ -8,6 +8,9 @@ namespace StarEcs.Physics.Tests;
 /// </summary>
 internal static class DoubleGeometry
 {
+    /// <summary>How near a search along a ray comes to the place it looks for, in metres. Far along a long ray, where doubles are coarser, it goes on until they are the limit.</summary>
+    private const double Near = 1e-9;
+
     /// <summary>
     /// Where a ray from <paramref name="origin"/> along <paramref name="direction"/> first touches the body, in multiples of the direction, with the touching rule
     /// of the casts: it touches when it comes within <paramref name="band"/> of a primitive's surface, and one that starts within the band hits at zero only
@@ -16,14 +19,20 @@ internal static class DoubleGeometry
     public static double? Enter(PhysicsSpace space, in BodyEntry body, Vector3D origin, Vector3D direction, double length, double radius, double band, double? level = null)
     {
         double? best = null;
-        ShapeTable table = space.Table;
-        foreach (PrimitiveData primitive in table.PrimitivesOf(table.Shapes[body.Shape]))
-        {
-            double? entry = EnterPrimitive(Placed(body, primitive), origin, direction, length, radius, band, level ?? band);
-            if (entry is { } at && (best is null || at < best)) best = at;
-        }
-
+        for (int piece = 0; piece < space.Table.Shapes[body.Shape].Count; piece++)
+            if (EnterPiece(space, body, piece, origin, direction, length, radius, band, level) is { } at && (best is null || at < best)) best = at;
         return best;
+    }
+
+    /// <summary>As <see cref="Enter"/>, for one primitive of the body's shape.</summary>
+    public static double? EnterPiece(PhysicsSpace space, in BodyEntry body, int piece, Vector3D origin, Vector3D direction, double length, double radius, double band, double? level = null)
+    {
+        PrimitiveData primitive = space.Table.PrimitivesOf(space.Table.Shapes[body.Shape])[piece];
+        Solid solid = Placed(body, primitive);
+        // Nothing comes nearer to a piece than to the sphere round it, and most pieces are left out by that alone.
+        Vector3D gap = Minus(solid.Centre, At(origin, direction, Math.Clamp(Along(solid.Centre, origin, direction), 0, length)));
+        double outside = Math.Sqrt(Dot(gap, gap)) - primitive.BoundRadius * 1.000001 - radius;
+        return outside > Math.Max(level ?? band, band) + 1e-3 ? null : EnterPrimitive(solid, origin, direction, length, radius, band, level ?? band);
     }
 
     /// <summary>The signed distance from <paramref name="point"/> to the body's shape: negative inside.</summary>
@@ -70,7 +79,7 @@ internal static class DoubleGeometry
 
         // The distance to a convex shape is convex along a line: find its least value, then where it first falls to the level.
         (double low, double high) = (0.0, length);
-        for (int step = 0; step < 300; step++)
+        for (int step = 0; step < 300 && high - low > Near; step++)
         {
             double left = low + (high - low) / 3, right = high - (high - low) / 3;
             if (Along(left) <= Along(right)) high = right;
@@ -80,7 +89,7 @@ internal static class DoubleGeometry
         double least = (low + high) / 2;
         if (Along(least) > level) return null;
         (low, high) = (0.0, least);
-        for (int step = 0; step < 300; step++)
+        for (int step = 0; step < 300 && high - low > Near; step++)
         {
             double middle = (low + high) / 2;
             if (Along(middle) > level) low = middle;

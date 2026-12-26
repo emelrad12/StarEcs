@@ -86,14 +86,17 @@ internal struct PrimitiveData
 internal readonly record struct ShapeData(int First, int Count, float Restitution, float Friction, float BoundRadius);
 
 /// <summary>The registry's contents at one moment. Registration publishes a new table, so a table a step holds never changes.</summary>
-internal sealed class ShapeTable(ShapeData[] shapes, PrimitiveData[] primitives, int shapeCount)
+internal sealed class ShapeTable(ShapeData[] shapes, PrimitiveData[] primitives, HullBoxes[] hulls, int shapeCount)
 {
-    internal static readonly ShapeTable Empty = new([default], [], 1);
+    internal static readonly ShapeTable Empty = new([default], [], [new HullBoxes([])], 1);
 
     /// <summary>Indexed by shape id. Entry 0 is unused, because id 0 is not a shape.</summary>
     internal readonly ShapeData[] Shapes = shapes;
 
     internal readonly PrimitiveData[] Primitives = primitives;
+
+    /// <summary>Each shape's primitives as rays without a radius want them, by shape id.</summary>
+    internal readonly HullBoxes[] Hulls = hulls;
 
     /// <summary>One past the highest shape id.</summary>
     internal readonly int ShapeCount = shapeCount;
@@ -142,7 +145,8 @@ public sealed class ShapeRegistry
         var shapes = new ShapeData[table.ShapeCount + 1];
         Array.Copy(table.Shapes, shapes, table.ShapeCount);
         shapes[table.ShapeCount] = new ShapeData(table.Primitives.Length, primitives.Length, definition.Restitution, definition.Friction, boundRadius);
-        Volatile.Write(ref _table, new ShapeTable(shapes, allPrimitives, table.ShapeCount + 1));
+        HullBoxes[] hulls = [.. table.Hulls, new HullBoxes(allPrimitives.AsSpan(table.Primitives.Length))];
+        Volatile.Write(ref _table, new ShapeTable(shapes, allPrimitives, hulls, table.ShapeCount + 1));
         return table.ShapeCount;
     }
 

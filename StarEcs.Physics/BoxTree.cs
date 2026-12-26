@@ -134,7 +134,9 @@ internal sealed class BoxTree
 
     /// <summary>
     /// Visits every item whose box, grown by <paramref name="radius"/>, the segment from the origin to <c>origin + direction</c> passes through no later than
-    /// the fraction the visitor last returned. <paramref name="latest"/> is the fraction to start from, usually 1.
+    /// the fraction the visitor last returned. <paramref name="latest"/> is the fraction to start from, usually 1. Of the nodes below a node, the one the segment
+    /// enters first comes first, so a visitor that keeps the first hit soon has it, and most of what lies behind is left out. The up to four items of the lowest
+    /// nodes come in any order.
     /// </summary>
     internal void QueryRay<TVisitor>(double originX, double originY, double originZ, double directionX, double directionY, double directionZ, double radius, double latest,
         ref TVisitor visitor) where TVisitor : struct, IRayVisitor, allows ref struct
@@ -154,6 +156,7 @@ internal sealed class BoxTree
     /// direction without zero components never needs that, and its form leaves the check out.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
+    [SkipLocalsInit]
     private void QueryRay<TVisitor, TDirection>(double originX, double originY, double originZ, double directionX, double directionY, double directionZ, double radius,
         double latest, ref TVisitor visitor) where TVisitor : struct, IRayVisitor, allows ref struct where TDirection : struct, IRayDirection
     {
@@ -164,13 +167,14 @@ internal sealed class BoxTree
         ref double nodeMinX = ref MemoryMarshal.GetArrayDataReference(_minX), nodeMinY = ref MemoryMarshal.GetArrayDataReference(_minY), nodeMinZ = ref MemoryMarshal.GetArrayDataReference(_minZ);
         ref double nodeMaxX = ref MemoryMarshal.GetArrayDataReference(_maxX), nodeMaxY = ref MemoryMarshal.GetArrayDataReference(_maxY), nodeMaxZ = ref MemoryMarshal.GetArrayDataReference(_maxZ);
 
-        Span<int> stack = stackalloc int[MaxLevels * 4];
+        // The nodes still to be looked at, each with when the segment enters it, the next one last.
+        Span<(double Enter, int Packed)> stack = stackalloc (double, int)[MaxLevels * 4];
+        Span<double> enters = stackalloc double[4];
         int depth = 0;
-        stack[depth++] = Pack(_levels - 1, 0);
-        while (depth > 0)
+        (double Enter, int Packed) next = (0, Pack(_levels - 1, 0));
+        while (true)
         {
-            int packed = stack[--depth];
-            int level = packed >>> 27, node = packed & ((1 << 27) - 1);
+            int level = next.Packed >>> 27, node = next.Packed & ((1 << 27) - 1);
             int childLevel = level - 1, firstChild = node * 4;
             nint at = _levelStart[childLevel] + firstChild;
 
@@ -192,13 +196,40 @@ internal sealed class BoxTree
             Vector256<double> reached = Vector256.LessThanOrEqual(enter, leave) & Vector256.GreaterThanOrEqual(leave, Vector256<double>.Zero)
                 & Vector256.LessThanOrEqual(enter, Vector256.Create(latest));
             uint mask = reached.ExtractMostSignificantBits();
-            while (mask != 0)
+            // Children that the segment starts in are entered together, at the start.
+            Vector256.Max(enter, Vector256<double>.Zero).CopyTo(enters);
+            if (childLevel == 0)
             {
-                int child = firstChild + (int)Bmi1.TrailingZeroCount(mask);
-                mask = Bmi1.ResetLowestSetBit(mask);
-                if (childLevel == 0) latest = visitor.Visit(_itemAt[child], latest);
-                else stack[depth++] = Pack(childLevel, child);
+                for (; mask != 0; mask = Bmi1.ResetLowestSetBit(mask))
+                {
+                    int lane = (int)Bmi1.TrailingZeroCount(mask);
+                    if (enters[lane] <= latest) latest = visitor.Visit(_itemAt[firstChild + lane], latest);
+                }
             }
+            else if (mask != 0)
+            {
+                // The one entered first is next, and the others wait, farthest at the bottom.
+                int lane = (int)Bmi1.TrailingZeroCount(mask), bottom = depth;
+                next = (enters[lane], Pack(childLevel, firstChild + lane));
+                for (mask = Bmi1.ResetLowestSetBit(mask); mask != 0; mask = Bmi1.ResetLowestSetBit(mask))
+                {
+                    lane = (int)Bmi1.TrailingZeroCount(mask);
+                    (double Enter, int Packed) waits = (enters[lane], Pack(childLevel, firstChild + lane));
+                    if (waits.Enter < next.Enter) (next, waits) = (waits, next);
+                    int slot = depth++;
+                    for (; slot > bottom && stack[slot - 1].Enter < waits.Enter; slot--) stack[slot] = stack[slot - 1];
+                    stack[slot] = waits;
+                }
+
+                continue;
+            }
+
+            do
+            {
+                if (depth == 0) return;
+                next = stack[--depth];
+            }
+            while (next.Enter > latest);
         }
     }
 

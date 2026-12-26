@@ -141,6 +141,25 @@ radius of a point, and writes the hits into a buffer you supply. It returns how 
 of one `StepBodies` until the next starts. A body the game moves in between is seen where the step left it. Both may be called from any number of threads,
 allocate nothing, and must not run while a step call is running. A ray's precision does not depend on its length, which may be up to `PhysicsSpace.MaxRayLength`, 10¹² metres.
 
+`RayCast(rays, hits)` casts many rays in one call, on all cores, and returns when every hit is there. `hits[i]` is what a cast of `rays[i]` alone gives, and a ray
+that hits nothing leaves a hit without an entity:
+
+```csharp
+space.RayCast(rays, hits);
+if (!hits[7].Entity.IsNone) Aim(hits[7].Entity, hits[7].Distance);
+```
+
+An invalid ray throws as it does alone, and the message says which one it is. One batch runs at a time in a space, because it already uses every core; a second
+one throws. Single casts and range queries may run beside it.
+
+**Where a hit is.** A ray without a radius that goes into a box hits it exactly on the surface. Every other hit may lie up to the [touching tolerance](#limits)
+before the surface: that of a ray with a radius, on a sphere or a capsule, or of a ray that comes so near a box without reaching it. Along a ray that only
+grazes a surface, that centimetre can be metres.
+
+**How a ray finds its hit.** The tree of bodies is walked nearest first, so a hit soon rules out most of what lies behind it. At each body, the ray is turned into
+the body's own frame once, where eight boxes are tested with one set of instructions (`HullCast`). That is why a hull should be made of boxes: spheres and capsules
+are tested one by one, with the swept test that also serves rays with a radius.
+
 `QueryParticleRange` does the same for particles, but only between `StepInterceptors` and `StepParticles`. It sees only the particles that some
 interceptor's mask covered this tick, and with no interceptors it finds nothing.
 
@@ -180,6 +199,8 @@ runs while each is valid.
 - `StarEcs.Physics/Components.cs`: the components, the `Interceptor` tag and the body and collider groups.
 - `StarEcs.Physics/Contacts.cs`: `Contact`, `ContactList`, `Ray`, `RayHit`, `RangeQuery`, `RangeHit`.
 - `StarEcs.Physics/Shapes.cs`: `Primitive`, `ShapeRegistry` and the tables of registered shapes.
+- `StarEcs.Physics/PointCast.cs`, `HullCast.cs`, `HullBoxes.cs`: a ray without a radius through the bodies and through one hull, and a hull's boxes laid out for it.
+- `StarEcs.Physics/RayBatch.cs`: the job that casts many rays, and what makes a ray valid.
 - `StarEcs.Physics/StepQueries.cs`: the StarEcs queries the step runs over the bodies.
 - `StarEcs.Physics/RigidMotion.cs`: `RigidMotion`, `Wrench`, `BodyProperties`, `MotionState`: how forces and torques move and turn a body.
 - `StarEcs.Physics/Piles.cs`: `PileSolver`: finds the piles of a tick, solves them in parallel and remembers their pushes.
@@ -192,4 +213,4 @@ runs while each is valid.
 
 ## Testing
 
-`StarEcs.Physics.Tests` covers shape and contact math, motion, ray casts and range queries, runs piles in a bucket under thrust, and runs whole scenes for repeatability, invariants and allocation. `PhysicsBenchmarks` measures six scenes; see [benchmarks.md](benchmarks.md).
+`StarEcs.Physics.Tests` covers shape and contact math, motion, ray casts and range queries, checks casts of every kind against a reference in doubles (`RayReference`), runs piles in a bucket under thrust, and runs whole scenes for repeatability, invariants and allocation. `PhysicsBenchmarks` measures six scenes; see [benchmarks.md](benchmarks.md).
