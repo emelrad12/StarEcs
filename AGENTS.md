@@ -17,8 +17,9 @@ StarEcs is a framework. A game consumes it, but the framework must never depend 
 | `StarEcs/` | Runtime: schema, discovery, storage, entity handles, tags, mutation, destructors and staged updates. |
 | `StarEcs.Generators/` | Query source generator and the analyzer that proves component access (targets netstandard2.0). |
 | `StarEcs.Scheduling/` | Standalone lock-free job scheduler and its profiler. |
+| `StarEcs.Gpu/` | The graphics card as an optional accelerator: compute shaders and hardware ray tracing through Vulkan. |
 | `StarEcs.Physics/` | Optional collision and motion library built on StarEcs. |
-| `StarEcs.Tests/`, `StarEcs.Generators.Tests/`, `StarEcs.Scheduling.Tests/`, `StarEcs.Physics.Tests/` | MSTest suites. |
+| `StarEcs.Tests/`, `StarEcs.Generators.Tests/`, `StarEcs.Scheduling.Tests/`, `StarEcs.Gpu.Tests/`, `StarEcs.Physics.Tests/` | MSTest suites. |
 | `StarEcs.TestSupport/` | Shared test helpers. |
 | `StarEcs.SchemaFixtures.*/`, `StarEcs.UpdateFixtures/` | Fixture assemblies that model a library, a game and a mod for schema and update tests. |
 | `StarEcs.Benchmarks/` | BenchmarkDotNet suites; run in Release. |
@@ -36,6 +37,7 @@ StarEcs is a framework. A game consumes it, but the framework must never depend 
 | [entities](docs/entities.md) | Entity handles, tags, component destructors, direct and buffered mutation, synchronization rules. |
 | [queries](docs/queries.md) | Generated queries, the generator and analyzer diagnostics, vectorized and batched queries, weight hints. |
 | [scheduler](docs/scheduler.md) | Jobs, workers, stealing, completion, weight hints, worker-only threading, the profiler. |
+| [accelerator](docs/accelerator.md) | The graphics card: switching it on, its building blocks, shaders, speed. |
 | [updates](docs/updates.md) | Staged updates, `UpdateRuntime` and ticks, scheduled invocation state. |
 | [physics](docs/physics.md) | The optional physics library: body kinds, shapes, the three calls of a tick, contacts, ray casts and range queries, its limits. |
 | [benchmarks](docs/benchmarks.md) | The benchmark project, its jobs and how to run it. |
