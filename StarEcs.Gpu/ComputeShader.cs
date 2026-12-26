@@ -9,6 +9,9 @@ public sealed unsafe class ComputeShader : GpuObject
     /// <summary>The most bytes of values that a run can give a shader directly. Every card takes this many.</summary>
     public const int MaxValueBytes = 128;
 
+    /// <summary>The most resources that a shader can bind. Every card takes this many.</summary>
+    public const int MaxBindings = 32;
+
     private const uint SpirvMark = 0x07230203;
 
     private readonly GpuBinding[] _bindings;
@@ -17,6 +20,7 @@ public sealed unsafe class ComputeShader : GpuObject
     internal ComputeShader(Accelerator accelerator, ReadOnlySpan<byte> spirv, ReadOnlySpan<GpuBinding> bindings) : base(accelerator)
     {
         if (spirv.Length < 4 || spirv.Length % 4 != 0 || BinaryPrimitives.ReadUInt32LittleEndian(spirv) != SpirvMark) throw new ArgumentException("This is not SPIR-V.", nameof(spirv));
+        if (bindings.Length > MaxBindings) throw new ArgumentException($"A shader binds at most {MaxBindings} resources, not {bindings.Length}.", nameof(bindings));
         _bindings = bindings.ToArray();
         Span<DescriptorSetLayoutBinding> slots = stackalloc DescriptorSetLayoutBinding[bindings.Length];
         for (int index = 0; index < slots.Length; index++) slots[index] = new DescriptorSetLayoutBinding((uint)index, TypeOf(bindings[index]), 1, ShaderStageFlags.ComputeBit);
@@ -35,7 +39,14 @@ public sealed unsafe class ComputeShader : GpuObject
 
         DescriptorSetLayout sets = _set;
         var values = new PushConstantRange(ShaderStageFlags.ComputeBit, 0, MaxValueBytes);
-        var layout = new PipelineLayoutCreateInfo { SType = StructureType.PipelineLayoutCreateInfo, SetLayoutCount = 1, PSetLayouts = &sets, PushConstantRangeCount = 1, PPushConstantRanges = &values };
+        var layout = new PipelineLayoutCreateInfo
+        {
+            SType = StructureType.PipelineLayoutCreateInfo,
+            SetLayoutCount = 1,
+            PSetLayouts = &sets,
+            PushConstantRangeCount = 1,
+            PPushConstantRanges = &values,
+        };
         VulkanCard.Check(Card.Api.CreatePipelineLayout(Card.Device, &layout, null, out PipelineLayout made), "take a shader's bindings");
         Layout = made;
         Pipeline = Compile(spirv);

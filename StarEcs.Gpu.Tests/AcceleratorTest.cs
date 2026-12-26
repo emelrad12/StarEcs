@@ -23,6 +23,15 @@ public class AcceleratorTest
             Assert.ThrowsExactly<ArgumentException>(() => card.CreateBoxModel([]));
             Assert.ThrowsExactly<ArgumentException>(() => card.CreateShader("not a shader"u8));
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => card.CreateShader(TestCard.Spirv("scale"), GpuBinding.Buffer, (GpuBinding)9));
+            GpuBinding[] tooMany = new GpuBinding[ComputeShader.MaxBindings + 1];
+            Assert.Contains($"at most {ComputeShader.MaxBindings}", Assert.ThrowsExactly<ArgumentException>(() => card.CreateShader(TestCard.Spirv("scale"), tooMany)).Message);
+        }
+
+        [TestMethod]
+        public void CreateShader_AsManyBindingsAsAllowed_Works()
+        {
+            using ComputeShader shader = TestCard.Card.CreateShader(TestCard.Spirv("scale"), new GpuBinding[ComputeShader.MaxBindings]);
+            Assert.HasCount(ComputeShader.MaxBindings, shader.Bindings);
         }
 
         [TestMethod]
@@ -67,6 +76,26 @@ public class AcceleratorTest
                 Assert.ThrowsExactly<ObjectDisposedException>(() => _ = left.Span);
                 Assert.ThrowsExactly<InvalidOperationException>(() => _ = Ecs.Accelerator);
             }
+        }
+
+        [TestMethod]
+        public void Create_AfterStarEcsWasDisposed_Throws()
+        {
+            _ = TestCard.Card;
+            byte[] spirv = TestCard.Spirv("scale");
+            Ecs.Initialize(new EcsSettings { Assemblies = [], UseAccelerator = true });
+            Accelerator card = Ecs.Accelerator!;
+            // Used once before, so that the driver's functions are known.
+            _ = card.CreateBoxModel([new BoxBounds(-Vector3.One, Vector3.One)]);
+            _ = card.CreateRayScene(1);
+            Ecs.Dispose();
+
+            Assert.ThrowsExactly<ObjectDisposedException>(() => card.CreateBuffer<int>(1, GpuMemory.Card));
+            Assert.ThrowsExactly<ObjectDisposedException>(() => card.CreateShader(spirv, GpuBinding.Buffer, GpuBinding.Buffer));
+            Assert.ThrowsExactly<ObjectDisposedException>(() => card.CreateBoxModel([new BoxBounds(-Vector3.One, Vector3.One)]));
+            Assert.ThrowsExactly<ObjectDisposedException>(() => card.CreateRayScene(1));
+            Assert.ThrowsExactly<ObjectDisposedException>(card.CreateWork);
+            Assert.AreNotEqual("", card.Name);
         }
 
         [TestMethod]

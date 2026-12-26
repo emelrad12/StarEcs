@@ -2,7 +2,7 @@ namespace StarEcs.Gpu;
 
 /// <summary>
 /// The graphics card: it runs compute shaders and traces rays with the card's ray tracing hardware. The program has one, which StarEcs opens and closes. Any
-/// thread may use it. What is made here lives until it is disposed, or until StarEcs is.
+/// thread may use it. What is made here lives until it is disposed, or until StarEcs is. After that nothing more can be made.
 /// <para>
 /// A card or driver that fails throws <see cref="InvalidOperationException"/>, also when the card has no memory left.
 /// </para>
@@ -11,6 +11,7 @@ public sealed class Accelerator
 {
     private readonly HashSet<GpuObject> _objects = [];
     private readonly Lock _sync = new();
+    private volatile bool _closed;
 
     private Accelerator(VulkanCard card) => Card = card;
 
@@ -51,7 +52,10 @@ public sealed class Accelerator
         return model;
     }
 
-    /// <summary>Makes a scene with room for <paramref name="capacity"/> placed models, from one to <see cref="RayScene.MaxCapacity"/>. Rays can search it once a <see cref="GpuWork"/> has built it.</summary>
+    /// <summary>
+    /// Makes a scene with room for <paramref name="capacity"/> placed models, from one to <see cref="RayScene.MaxCapacity"/>. Rays can search it once a
+    /// <see cref="GpuWork"/> has built it.
+    /// </summary>
     public RayScene CreateRayScene(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
@@ -68,6 +72,8 @@ public sealed class Accelerator
         return made;
     }
 
+    internal void ThrowIfClosed() => ObjectDisposedException.ThrowIf(_closed, this);
+
     /// <summary>Takes something that is being disposed off the list. False when it was disposed before.</summary>
     internal bool Forget(GpuObject made)
     {
@@ -77,6 +83,7 @@ public sealed class Accelerator
     /// <summary>Waits for all work, frees everything that was made here, and closes the card.</summary>
     internal void Close()
     {
+        _closed = true;
         Card.WaitUntilIdle();
         foreach (GpuObject made in _objects.ToArray()) made.Dispose();
         Card.Dispose();

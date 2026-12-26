@@ -19,7 +19,8 @@ public class GpuWorkTest
             Accelerator card = TestCard.Card;
             const int count = 1000;
             using ComputeShader scale = ScaleShader();
-            using GpuBuffer<int> numbers = TestCard.Upload<int>([.. Enumerable.Range(0, count)]), results = card.CreateBuffer<int>(count, GpuMemory.Card), answer = card.CreateBuffer<int>(count, GpuMemory.Download);
+            using GpuBuffer<int> numbers = TestCard.Upload<int>([.. Enumerable.Range(0, count)]);
+            using GpuBuffer<int> results = card.CreateBuffer<int>(count, GpuMemory.Card), answer = card.CreateBuffer<int>(count, GpuMemory.Download);
             using GpuWork work = card.CreateWork();
 
             work.Run(scale, Groups(count), new Scale(count, 3, -7), numbers, results);

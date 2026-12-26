@@ -39,7 +39,8 @@ public class RaySceneTest
         Assert.AreEqual(2, model.Boxes);
         // The second is turned a quarter about Z, which takes its other box from X to Y.
         using GpuBuffer<RayInstance> instances = TestCard.Upload(
-            new RayInstance(model, new Vector3(100, 0, 0), Quaternion.Identity, number: 7), new RayInstance(model, new Vector3(0, 50, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2), number: 8));
+            new RayInstance(model, new Vector3(100, 0, 0), Quaternion.Identity, number: 7),
+            new RayInstance(model, new Vector3(0, 50, 0), Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2), number: 8));
         using RayScene scene = card.CreateRayScene(2);
 
         Found[] found = Trace(scene, instances, 2,
@@ -60,7 +61,8 @@ public class RaySceneTest
     {
         Accelerator card = TestCard.Card;
         using BoxModel model = card.CreateBoxModel(TwoBoxes);
-        using GpuBuffer<RayInstance> instances = TestCard.Upload(new RayInstance(model, new Vector3(10, 0, 0), Quaternion.Identity, 0), new RayInstance(model, new Vector3(0, 10, 0), Quaternion.Identity, 1));
+        using GpuBuffer<RayInstance> instances = TestCard.Upload(
+            new RayInstance(model, new Vector3(10, 0, 0), Quaternion.Identity, 0), new RayInstance(model, new Vector3(0, 10, 0), Quaternion.Identity, 1));
         using RayScene scene = card.CreateRayScene(1000);
         Line right = new(new Vector3(0, 0.1f, 0.2f), 1000, Vector3.UnitX, 0xFF), up = new(new Vector3(0.1f, 0, 0.2f), 1000, Vector3.UnitY, 0xFF);
         Assert.AreSequenceEqual<int>([0, 1], Trace(scene, instances, 2, right, up).Select(hit => hit.Instance));
@@ -87,8 +89,22 @@ public class RaySceneTest
         using RayScene scene = card.CreateRayScene(2);
         Line all = new(new Vector3(0, 0.1f, 0.2f), 1000, Vector3.UnitX, 0xFF);
 
-        Assert.AreSequenceEqual<int>([1, 1, RayInstance.MaxNumber, -1], Trace(scene, instances, 2, all, all with { Mask = 1 }, all with { Mask = 2 }, all with { Mask = 4 }).Select(hit => hit.Instance));
+        Found[] found = Trace(scene, instances, 2, all, all with { Mask = 1 }, all with { Mask = 2 }, all with { Mask = 4 });
+        Assert.AreSequenceEqual<int>([1, 1, RayInstance.MaxNumber, -1], found.Select(hit => hit.Instance));
         Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new RayInstance(model, default, Quaternion.Identity, RayInstance.MaxNumber + 1));
+    }
+
+    [TestMethod]
+    public void Run_SceneThatWasNeverBuilt_ThrowsAndTheSceneCanStillBeBuilt()
+    {
+        Accelerator card = TestCard.Card;
+        using BoxModel model = card.CreateBoxModel(TwoBoxes);
+        using GpuBuffer<RayInstance> instances = TestCard.Upload(new RayInstance(model, new Vector3(10, 0, 0), Quaternion.Identity, 3));
+        using RayScene scene = card.CreateRayScene(1);
+        var right = new Line(new Vector3(0, 0.1f, 0.2f), 1000, Vector3.UnitX, 0xFF);
+
+        Assert.Contains("never built", Assert.ThrowsExactly<InvalidOperationException>(() => Trace(scene, null, 0, right)).Message);
+        Assert.AreEqual(3, Trace(scene, instances, 1, right)[0].Instance);
     }
 
     [TestMethod]
