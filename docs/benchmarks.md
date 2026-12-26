@@ -36,7 +36,7 @@ The README shows a few results for readers who have never used StarEcs. They are
 | Change a number on each of a million entities | `QueryWalkBenchmarks.Dense1M` |
 | Move 100,000 simple ships | `PhysicsBenchmarks.MotionOnly` |
 | Find all ships around 100,000 places | `PhysicsBenchmarks.RangeQueriesAbout10` |
-| Follow a million lines of sight | `PhysicsBenchmarks.RayCasts` |
+| Follow a million lines of sight | `PhysicsBenchmarks.RayBatch` |
 | .NET `Parallel.For` | `ParallelLoopComparisonBenchmarks.ParallelFor`, a delegate call for each element |
 | .NET `Parallel.ForEach`, in blocks | `ParallelLoopComparisonBenchmarks.ParallelForEachRanges`, one plain loop in each range |
 | StarEcs, beside .NET | `ParallelLoopComparisonBenchmarks.EcsQuery` |
@@ -44,7 +44,7 @@ The README shows a few results for readers who have never used StarEcs. They are
 The comparison rows are the `Light` and `Heavy` work at a `Count` of 1,000,000. To repeat one of them, pass its name as the filter:
 
 ```powershell
-dotnet run -c Release -- --filter '*PhysicsBenchmarks.RayCasts'
+dotnet run -c Release -- --filter '*PhysicsBenchmarks.RayBatch'
 ```
 
 `ParticlesFewHits`, `ParticlesAndInterceptors` and `DenseClusters` are not among them. Every invocation of theirs is one more tick of the same scene, in which the particles fly away from the bodies and the clusters fall in on themselves and scatter. The parallel case is faster, so it runs more ticks and measures a later, different scene than the single-threaded one. Their speedup column therefore compares unlike work; compare one mode of them with the same mode of another build only.

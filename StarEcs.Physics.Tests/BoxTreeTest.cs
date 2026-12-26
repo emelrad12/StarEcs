@@ -330,6 +330,35 @@ public class BoxTreeTest
         }
 
         [TestMethod]
+        public void QueryRay_RowOfBoxesAlongTheRay_LooksAtNoneBehindTheFirstNode()
+        {
+            var scene = new Scene(500);
+            for (int item = 0; item < scene.Count; item++) scene.Set(item, (item * 7919 % 500) * 10 + 10, 0, 0, 1);
+            Build(scene);
+            foreach (double way in new[] { 6000.0, -6000.0 })
+            {
+                var visited = new List<int>();
+                var first = new FirstOnly(new Nearest(scene, way > 0 ? 0 : 6000, 0.1, 0.2, way, 0, 0), visited);
+
+                _tree.QueryRay(way > 0 ? 0 : 6000, 0.1, 0.2, way, 0, 0, 0, 1, ref first);
+
+                Assert.IsLessThanOrEqualTo(4, visited.Count, $"along {way}: the boxes looked at");
+                Assert.Contains(way > 0 ? 10.0 : 5000.0, visited.Select(item => scene.Centre(item).X), $"along {way}: the first box");
+            }
+        }
+
+        private struct FirstOnly(Nearest nearest, List<int> visited) : IRayVisitor
+        {
+            private Nearest _nearest = nearest;
+
+            public double Visit(int item, double latest)
+            {
+                visited.Add(item);
+                return _nearest.Visit(item, latest);
+            }
+        }
+
+        [TestMethod]
         public void QueryRay_OriginOnFaceWithSubnormalDirection_FindsTheBox()
         {
             var scene = new Scene(1);

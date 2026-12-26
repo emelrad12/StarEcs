@@ -25,6 +25,7 @@ public class PhysicsBenchmarks
     private PhysicsSpace _space = null!;
     private Random _random = null!;
     private Ray[] _rays = [];
+    private RayHit[] _hits = [];
     private RangeQuery[] _ranges = [];
     private int[] _found = [];
     private Action<int> _castRay = null!, _queryRange = null!;
@@ -93,7 +94,7 @@ public class PhysicsBenchmarks
     [Benchmark]
     public void DenseClusters() => Tick();
 
-    [GlobalSetup(Target = nameof(RayCasts))]
+    [GlobalSetup(Targets = [nameof(RayCasts), nameof(RayBatch)])]
     public void SetupRayCasts()
     {
         Start();
@@ -108,11 +109,16 @@ public class PhysicsBenchmarks
 
         _found = new int[_rays.Length];
         _castRay = index => _found[index] = _space.RayCast(_rays[index], out _) ? 1 : 0;
+        _hits = new RayHit[_rays.Length];
     }
 
     /// <summary>A million public ray casts of 500 m against 10,000 rigid bodies 20 m apart, from a parallel loop.</summary>
     [Benchmark]
     public void RayCasts() => Scheduler.ParallelFor(0, _rays.Length, _castRay);
+
+    /// <summary>The rays of <see cref="RayCasts"/> in one call.</summary>
+    [Benchmark]
+    public void RayBatch() => _space.RayCast(_rays, _hits);
 
     [GlobalSetup(Target = nameof(RangeQueriesAbout1))]
     public void SetupRangeQueriesAbout1() => SetupRanges(1);
