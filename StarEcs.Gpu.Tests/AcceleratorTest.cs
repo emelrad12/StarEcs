@@ -19,6 +19,7 @@ public class AcceleratorTest
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => card.CreateBuffer<int>(0, GpuMemory.Card));
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => card.CreateBuffer<int>(1, (GpuMemory)9));
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => card.CreateRayScene(0));
+            Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => card.CreateRayScene(RayScene.MaxCapacity + 1));
             Assert.ThrowsExactly<ArgumentException>(() => card.CreateBoxModel([]));
             Assert.ThrowsExactly<ArgumentException>(() => card.CreateShader("not a shader"u8));
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => card.CreateShader(TestCard.Spirv("scale"), GpuBinding.Buffer, (GpuBinding)9));

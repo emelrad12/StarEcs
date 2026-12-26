@@ -68,6 +68,8 @@ public class RaySceneTest
         Assert.AreSequenceEqual<int>([0, 1], Trace(scene, null, 0, right, up).Select(hit => hit.Instance), "work after the one that built it");
 
         instances.Span[0] = new RayInstance(model, new Vector3(20, 0, 0), Quaternion.Identity, 5);
+        instances.Span[1] = default;
+        Assert.AreSequenceEqual<int>([5, -1], Trace(scene, instances, 2, right, up).Select(hit => hit.Instance), "a default instance places nothing");
         Found[] moved = Trace(scene, instances, 1, right, up);
         Assert.AreSequenceEqual<int>([5, -1], moved.Select(hit => hit.Instance));
         Assert.AreEqual(19, moved[0].Along, 1e-3f);

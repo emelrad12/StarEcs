@@ -51,10 +51,11 @@ public sealed class Accelerator
         return model;
     }
 
-    /// <summary>Makes a scene with room for <paramref name="capacity"/> placed models, at least one. Rays can search it once a <see cref="GpuWork"/> has built it.</summary>
+    /// <summary>Makes a scene with room for <paramref name="capacity"/> placed models, from one to <see cref="RayScene.MaxCapacity"/>. Rays can search it once a <see cref="GpuWork"/> has built it.</summary>
     public RayScene CreateRayScene(int capacity)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(capacity, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(capacity, RayScene.MaxCapacity);
         return Keep(new RayScene(this, capacity));
     }
 

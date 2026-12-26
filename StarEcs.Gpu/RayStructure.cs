@@ -7,6 +7,9 @@ internal sealed unsafe class RayStructure : IDisposable
 {
     internal readonly AccelerationStructureKHR Handle;
 
+    /// <summary>What a structure of placed models names this one by.</summary>
+    internal readonly ulong Address;
+
     private readonly VulkanCard _card;
     private readonly AccelerationStructureTypeKHR _type;
     private readonly CardMemory _storage;
@@ -27,15 +30,8 @@ internal sealed unsafe class RayStructure : IDisposable
         AccelerationStructureKHR handle;
         VulkanCard.Check(card.Structures.CreateAccelerationStructure(card.Device, &create, null, &handle), "make a structure for rays");
         Handle = handle;
-    }
-
-    internal ulong Address
-    {
-        get
-        {
-            var address = new AccelerationStructureDeviceAddressInfoKHR { SType = StructureType.AccelerationStructureDeviceAddressInfoKhr, AccelerationStructure = Handle };
-            return _card.Structures.GetAccelerationStructureDeviceAddress(_card.Device, &address);
-        }
+        var address = new AccelerationStructureDeviceAddressInfoKHR { SType = StructureType.AccelerationStructureDeviceAddressInfoKhr, AccelerationStructure = handle };
+        Address = card.Structures.GetAccelerationStructureDeviceAddress(card.Device, &address);
     }
 
     /// <summary>Records the build from the <paramref name="count"/> boxes or instances at <paramref name="input"/>.</summary>

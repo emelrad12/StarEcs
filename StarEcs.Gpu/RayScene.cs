@@ -38,6 +38,7 @@ public sealed class BoxModel : GpuObject
 /// <summary>
 /// One placed <see cref="BoxModel"/>. A shader may write these itself. They are 64 bytes: the three rows of the matrix that turns and moves the model into the
 /// scene, four floats each; the number in the low 24 bits and the mask in the high 8; 4 bytes that are zero; and the model's <see cref="BoxModel.Address"/>.
+/// A default one places nothing.
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 public readonly struct RayInstance
@@ -69,6 +70,9 @@ public readonly struct RayInstance
 /// <summary>Many placed <see cref="BoxModel"/>s, which the rays of a shader search. It has to be built anew whenever one of them moves.</summary>
 public sealed class RayScene : GpuResource
 {
+    /// <summary>The most models that any scene can have room for. Every card can do this.</summary>
+    public const int MaxCapacity = (1 << 24) - 1;
+
     internal RayScene(Accelerator accelerator, int capacity) : base(accelerator, GpuBinding.Scene) =>
         (Capacity, Structure) = (capacity, new RayStructure(Card, AccelerationStructureTypeKHR.TopLevelKhr, (uint)capacity));
 
