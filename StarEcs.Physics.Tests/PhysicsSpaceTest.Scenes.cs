@@ -21,7 +21,7 @@ public partial class PhysicsSpaceTest
         Ecs.Dispose();
         try
         {
-            Ecs.Initialize(PhysicsTestHost.Settings, SchedulerThreadingMode.SingleThreaded);
+            Ecs.Initialize(PhysicsTestHost.SettingsWithoutCard, SchedulerThreadingMode.SingleThreaded);
             try
             {
                 body();

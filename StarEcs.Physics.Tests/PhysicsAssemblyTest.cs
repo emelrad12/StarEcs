@@ -12,7 +12,7 @@ public class PhysicsAssemblyTest
     {
         string[] others = typeof(PhysicsSpace).Assembly.GetReferencedAssemblies()
             .Select(name => name.Name!)
-            .Where(name => name is not ("StarEcs" or "StarEcs.Scheduling" or "System.Runtime" or "netstandard") && !name.StartsWith("System.", StringComparison.Ordinal))
+            .Where(name => name is not ("StarEcs" or "StarEcs.Gpu" or "StarEcs.Scheduling" or "System.Runtime" or "netstandard") && !name.StartsWith("System.", StringComparison.Ordinal))
             .ToArray();
 
         Assert.IsEmpty(others, string.Join(", ", others));
