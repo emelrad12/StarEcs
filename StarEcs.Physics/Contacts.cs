@@ -117,7 +117,7 @@ public sealed class ContactList
 }
 
 /// <summary>
-/// A ray for <see cref="PhysicsSpace.RayCast"/>: from an origin in world metres along the unit vector <paramref name="Direction"/> for
+/// A ray for <see cref="PhysicsSpace.RayCast(in Ray, out RayHit)"/>: from an origin in world metres along the unit vector <paramref name="Direction"/> for
 /// <paramref name="Length"/> metres, at most <see cref="PhysicsSpace.MaxRayLength"/>. A positive <paramref name="Radius"/> makes it a moving sphere. It hits
 /// bodies whose layers meet <paramref name="Mask"/>, except those in its nonzero <paramref name="Group"/>.
 /// </summary>

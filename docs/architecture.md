@@ -1,6 +1,6 @@
 # StarEcs architecture
 
-StarEcs is a parallel entity component system for .NET 11 on x64. A consumer declares archetypes, components, tags, groups and worlds with attributes, writes per-entity query methods, and StarEcs runs those methods as jobs on its own work-stealing scheduler. The runtime (`StarEcs`) owns the schema, storage, entity handles, mutation and staged updates. The scheduler (`StarEcs.Scheduling`) is a separate assembly that runs the jobs and is usable on its own. The source generator and analyzer (`StarEcs.Generators`) turn query methods into job code and prove at compile time that every component access is valid. This document covers the framework's shape and its rules. The other documents in this folder own their topics: [schema.md](schema.md), [storage.md](storage.md), [entities.md](entities.md), [queries.md](queries.md), [scheduler.md](scheduler.md), [updates.md](updates.md), [physics.md](physics.md) and [benchmarks.md](benchmarks.md). [guide.md](guide.md) shows how to use all of it, by example.
+StarEcs is a parallel entity component system for .NET 11 on x64. A consumer declares archetypes, components, tags, groups and worlds with attributes, writes per-entity query methods, and StarEcs runs those methods as jobs on its own work-stealing scheduler. The runtime (`StarEcs`) owns the schema, storage, entity handles, mutation and staged updates. The scheduler (`StarEcs.Scheduling`) is a separate assembly that runs the jobs and is usable on its own. The source generator and analyzer (`StarEcs.Generators`) turn query methods into job code and prove at compile time that every component access is valid. This document covers the framework's shape and its rules. The other documents in this folder own their topics: [schema.md](schema.md), [storage.md](storage.md), [entities.md](entities.md), [queries.md](queries.md), [scheduler.md](scheduler.md), [updates.md](updates.md), [accelerator.md](accelerator.md), [physics.md](physics.md) and [benchmarks.md](benchmarks.md). [guide.md](guide.md) shows how to use all of it, by example.
 
 ## Goals
 
@@ -18,14 +18,16 @@ Paths are relative to the `StarEcs` folder. `StarEcs/StarEcs.sln` contains every
 
 | Project | Target | Role |
 |---|---|---|
-| `StarEcs/StarEcs.csproj` | net11.0, unsafe allowed | The runtime: schema, storage, handles, mutation, generated-query support, staged updates. Sources in `StarEcs/Ecs/`, `StarEcs/Discovery/` and `StarEcs/Updates/`. References `StarEcs.Scheduling`. Does not reference the generator. |
+| `StarEcs/StarEcs.csproj` | net11.0, unsafe allowed | The runtime: schema, storage, handles, mutation, generated-query support, staged updates. Sources in `StarEcs/Ecs/`, `StarEcs/Discovery/` and `StarEcs/Updates/`. References `StarEcs.Scheduling` and `StarEcs.Gpu`. Does not reference the generator. |
 | `StarEcs.Scheduling/StarEcs.Scheduling.csproj` | net11.0, unsafe allowed | The lock-free job scheduler and `PlatformBaseline`, the one place the x86-64-v3 check lives. Its `InternalsVisibleTo` lists `StarEcs` and the scheduler, runtime and benchmark test assemblies. |
+| `StarEcs.Gpu/StarEcs.Gpu.csproj` | net11.0, unsafe allowed, Silk.NET.Vulkan | The graphics card as an accelerator: buffers, compute shaders and ray scenes. References nothing else of StarEcs. See [accelerator.md](accelerator.md). |
 | `StarEcs.Generators/StarEcs.Generators.csproj` | netstandard2.0 | `EcsGenerator`, an incremental source generator that emits query methods, `EcsAnalyzer`, which reports the `SECS` diagnostics, and `UpdateMethodSuppressor`, which silences CA1822 on update methods. Consumers reference it as an analyzer. |
-| `StarEcs.Physics/StarEcs.Physics.csproj` | net11.0, unsafe allowed | An optional library that moves and collides bodies stored as ordinary entities. References `StarEcs` and uses the generator as an analyzer, as any consumer does; nothing in StarEcs depends on it. See [physics.md](physics.md). |
+| `StarEcs.Physics/StarEcs.Physics.csproj` | net11.0, unsafe allowed | An optional library that moves and collides bodies stored as ordinary entities. References `StarEcs` and `StarEcs.Gpu`, has a shader of its own for big batches of rays, and uses the generator as an analyzer, as any consumer does; nothing in StarEcs depends on it. See [physics.md](physics.md). |
 | `StarEcs.Scheduling.Tests` | net11.0, MSTest, Moq | Tests for the scheduler and `PlatformBaseline`. |
+| `StarEcs.Gpu.Tests` | net11.0, MSTest | Tests for the accelerator, with shaders of their own. Those that need a graphics card are inconclusive without one. |
 | `StarEcs.Tests` | net11.0, MSTest | Runtime tests: schema, storage, handles, mutation, queries, columnar components and updates. Uses the generator as an analyzer, so its fixtures compile with the same proofs as consumers. |
 | `StarEcs.Generators.Tests` | net11.0, MSTest, Roslyn | Compiles sources in memory to test the generator's output, the analyzer's diagnostics and output reuse across edits. |
-| `StarEcs.Physics.Tests` | net11.0, MSTest | Tests for the physics library: shape and contact math, motion, queries, and whole scenes for repeatability, invariants and allocation. |
+| `StarEcs.Physics.Tests` | net11.0, MSTest | Tests for the physics library: shape and contact math, motion, queries, and whole scenes for repeatability, invariants and allocation. Those of rays on a graphics card are inconclusive without one. |
 | `StarEcs.TestSupport` | net11.0 | Test helpers: `ILUseScanner` reads compiled IL to find what a method uses, and `ThreadUseRules` lists the APIs that would run work off StarEcs's worker threads. The tests use them to enforce the threading rules. |
 | `StarEcs.SchemaFixtures.Library`, `.Game`, `.Mod` | net11.0 | Declaration fixtures for schema tests. `Game` references `Library`, and `Mod` references `Game`, so cross-assembly `[PartOf]` extensions can be tested. |
 | `StarEcs.UpdateFixtures` | net11.0 | Stage and manager declarations for the updates tests. |
@@ -48,11 +50,11 @@ StarEcs requires an x86-64-v3 CPU: AVX, AVX2, BMI1, BMI2, FMA, F16C, LZCNT and M
 `Ecs.Initialize(EcsSettings)` starts a program. In order:
 
 1. `EcsSettings.ReadAssemblies()` validates the list. It rejects a null list, a null entry and an assembly listed twice.
-2. An unknown threading mode throws, and so does a program that is already initialized. The second check comes before the scheduler starts, so the error names StarEcs and not the scheduler.
+2. An unknown threading mode throws, and so do the accelerator together with the single-threaded mode and a program that is already initialized. The last check comes before the scheduler starts, so the error names StarEcs and not the scheduler.
 3. `Scheduler.Initialize(mode)` runs the platform check and starts the worker threads.
-4. `ProgramState.Initialize` builds the `RuntimeSchema` from the listed assemblies. If that fails, `Ecs.Initialize` disposes the scheduler and rethrows, so a bad schema leaves no threads running.
+4. `ProgramState.Initialize` builds the `RuntimeSchema` from the listed assemblies and then opens the graphics card, if `UseAccelerator` is set. If either fails, `Ecs.Initialize` disposes the scheduler and rethrows, so a bad schema leaves no threads running. A machine without a usable card is no failure.
 
-`EcsSettings` holds the settings that apply to the whole program. Its only member is `Assemblies`, a required `IReadOnlyList<Assembly>` that lists the game and mod assemblies. An empty list is valid for a program with no archetypes.
+`EcsSettings` holds the settings that apply to the whole program. `Assemblies` is a required `IReadOnlyList<Assembly>` that lists the game and mod assemblies; an empty list is valid for a program with no archetypes. `UseAccelerator` opens the graphics card as `Ecs.Accelerator` and is off by default, see [accelerator.md](accelerator.md).
 
 ```csharp
 Ecs.Initialize(new EcsSettings { Assemblies = [typeof(Ship).Assembly] });
@@ -69,11 +71,11 @@ Rules that follow from the assembly list:
 
 `TypeHelper` (`StarEcs/Discovery/TypeHelper.cs`) performs the scans. Its public members read the listed assemblies from `ProgramState` and throw while StarEcs is not initialized. An assembly whose types cannot be loaded throws `InvalidOperationException` ("Cannot inspect assembly ..."), naming the assembly. `UpdateRuntime.Create` uses it to find stages and managers.
 
-`Ecs.Initialize` is not reentrant: a second call throws "StarEcs is already initialized." `Ecs.Dispose()` throws while any world is active, and it must run on the thread that called `Initialize`, because the scheduler's owner thread is that one. Disposal then completes the program's job group and disposes the scheduler.
+`Ecs.Initialize` is not reentrant: a second call throws "StarEcs is already initialized." `Ecs.Dispose()` throws while any world is active, and it must run on the thread that called `Initialize`, because the scheduler's owner thread is that one. Disposal then completes the program's job group, closes the graphics card and disposes the scheduler.
 
 ## Public API policy
 
-- Public members of `StarEcs` and `StarEcs.Scheduling` are framework surface. StarEcs has consumers outside this repository, so a public member with no caller in this repository is not dead code and is not removed for that reason.
+- Public members of `StarEcs`, `StarEcs.Gpu` and `StarEcs.Scheduling` are framework surface. StarEcs has consumers outside this repository, so a public member with no caller in this repository is not dead code and is not removed for that reason.
 - Members that are public only because generated code calls them are a generator contract. Examples are `ColumnSet`, `GeneratedColumns`, `GeneratedQuery`, `IColumnarComponent<TSelf>`, `IColumnarView<TSelf>` and `IArchetypeRangeJob`. They carry `[EditorBrowsable(EditorBrowsableState.Never)]`, and changing one requires changing `StarEcs.Generators` in the same change.
 - Emitted code fully qualifies every StarEcs and framework name (`global::StarEcs.`), so a consumer's `using` directives cannot change its meaning.
 
@@ -107,6 +109,7 @@ The scheduler's workers run all parallel work. Calling threads run queued work w
 - `StarEcs/Discovery/TypeHelper.cs`: assembly scans.
 - `StarEcs.Scheduling/PlatformBaseline.cs`: the platform check and its inputs seam.
 - `StarEcs.Generators/EcsGenerator.cs`, `EcsAnalyzer.cs`, `Diagnostics.cs`: generator, analyzer and `SECS` descriptors.
+- `Shaders.targets`: compiles the shaders of the projects that import it.
 - `Directory.Build.props`, `.editorconfig`: the recommended .NET and MSTest analyzer rules for every project, less the ones that do not fit the code.
 
 ## Testing

@@ -147,8 +147,12 @@ public partial class PhysicsSpaceTest
                 space.StepBodies<HeldUnseenWorld>(Seconds);
                 held.SetTag<Held>();
 
-                Assert.IsTrue(space.RayCast(RayAlong(new Vector3D(-10, 0, 0), Vector3.UnitX, 30), out RayHit hit), what);
-                Assert.AreEqual((Entity)behind, hit.Entity, what);
+                foreach (float radius in new[] { 0, 0.5f })
+                {
+                    Assert.IsTrue(space.RayCast(RayAlong(new Vector3D(-10, 0, 0), Vector3.UnitX, 30, radius), out RayHit hit), $"{what}, a ray with radius {radius}");
+                    Assert.AreEqual((Entity)behind, hit.Entity, $"{what}, a ray with radius {radius}");
+                }
+
                 Assert.AreEqual(1, space.QueryRange(new RangeQuery(0, 0, 0, 10, TestBodies.AllLayers, 0), hits), what);
                 Assert.AreEqual((Entity)behind, hits[0].Entity, what);
             }

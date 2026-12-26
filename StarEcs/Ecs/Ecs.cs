@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using StarEcs.Gpu;
 using StarEcs.Scheduling;
 
 namespace StarEcs;
@@ -45,14 +46,22 @@ public static class Ecs
         ArgumentNullException.ThrowIfNull(settings);
         Assembly[] assemblies = settings.ReadAssemblies();
         Scheduler.ThrowIfUnknown(mode);
+        if (settings.UseAccelerator && mode == SchedulerThreadingMode.SingleThreaded)
+            throw new ArgumentException("EcsSettings.UseAccelerator needs the multi-threaded scheduler: a graphics card does not give the same results on every run.", nameof(settings));
         // Before the scheduler starts, which would refuse a second start with an error that names the scheduler.
         ProgramState.ThrowIfInitialized();
         Scheduler.Initialize(mode);
-        try { ProgramState.Initialize(assemblies); }
+        try { ProgramState.Initialize(assemblies, settings.UseAccelerator); }
         catch { Scheduler.Dispose(); throw; }
     }
 
     public static void Dispose() => ProgramState.Dispose();
+
+    /// <summary>
+    /// The graphics card, or null when <see cref="EcsSettings.UseAccelerator"/> is off or the machine has no card that traces rays. Throws while StarEcs is not
+    /// initialized.
+    /// </summary>
+    public static Accelerator? Accelerator => ProgramState.Accelerator;
 
     /// <summary>Every archetype in the schema, in runtime id order: the ordinal order of their full names. Throws while StarEcs is not initialized.</summary>
     public static IReadOnlyList<Type> Archetypes => ProgramState.Schema.ArchetypeTypes;
@@ -127,6 +136,7 @@ internal static class ProgramState
     private static int _ownerThreadId;
     private static Assembly[]? _assemblies;
     private static RuntimeSchema? _schema;
+    private static Accelerator? _accelerator;
 
     /// <summary>
     /// The program's schema, read without locking on structural paths. Reading it while StarEcs is not initialized throws. Inlined, with the throw out of
@@ -154,6 +164,16 @@ internal static class ProgramState
         }
     }
 
+    /// <summary>The program's graphics card, if it has one. Reading it while StarEcs is not initialized throws.</summary>
+    internal static Accelerator? Accelerator
+    {
+        get
+        {
+            _ = Schema;
+            return Volatile.Read(ref _accelerator);
+        }
+    }
+
     internal static void ThrowIfInitialized()
     {
         lock (Sync)
@@ -163,14 +183,16 @@ internal static class ProgramState
     }
 
     /// <summary>Builds the schema and starts the program. The caller has started the scheduler, which only one program can hold at a time.</summary>
-    internal static void Initialize(Assembly[] assemblies)
+    internal static void Initialize(Assembly[] assemblies, bool useAccelerator)
     {
         lock (Sync)
         {
             RuntimeSchema schema = RuntimeSchema.Build(assemblies);
+            Accelerator? accelerator = useAccelerator ? Accelerator.Open() : null;
             _guard = Scheduler.CreateJobGroup();
             _ownerThreadId = Environment.CurrentManagedThreadId;
             _assemblies = assemblies;
+            Volatile.Write(ref _accelerator, accelerator);
             Volatile.Write(ref _schema, schema);
         }
     }
@@ -192,6 +214,7 @@ internal static class ProgramState
     internal static void Dispose()
     {
         JobGroup guard;
+        Accelerator? accelerator;
         lock (Sync)
         {
             if (_activeWorldCount != 0) throw new InvalidOperationException("All StarEcs worlds must be disposed before disposing StarEcs.");
@@ -200,10 +223,17 @@ internal static class ProgramState
             _guard = null;
             _ownerThreadId = 0;
             _assemblies = null;
+            accelerator = _accelerator;
             Volatile.Write(ref _schema, null);
+            Volatile.Write(ref _accelerator, null);
         }
 
-        try { guard.CompleteAndClose(); }
+        try
+        {
+            // The jobs first, because they may still use the card.
+            guard.CompleteAndClose();
+            accelerator?.Close();
+        }
         finally { Scheduler.Dispose(); }
     }
 }
