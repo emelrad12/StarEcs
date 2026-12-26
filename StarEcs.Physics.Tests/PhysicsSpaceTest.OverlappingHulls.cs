@@ -18,7 +18,10 @@ public partial class PhysicsSpaceTest
         /// </summary>
         private const float Touching = 0.02f;
 
-        /// <summary>The fastest a body may be, in m/s, that only an overlap has moved.</summary>
+        /// <summary>
+        /// The fastest a body may be, in m/s, that only an overlap has moved. The drift leaves an overlap to a contact if it is less than 1.6 cm more than touching
+        /// pieces may have. The contact parts that at 3.2 cm/s at most, of which two equally heavy bodies get half each.
+        /// </summary>
         private const float Still = 0.03f;
 
         /// <summary>How far an overlap may move a body in a tick of 0.1 s, in metres: 10 m/s, and a little for rounding.</summary>
@@ -104,6 +107,26 @@ public partial class PhysicsSpaceTest
             for (int tick = 0; tick < 80; tick++) RunDriftingTick(space, bodies, tick);
 
             foreach (List<Entity<CrowdWorld>> crowd in crowds) AssertParted(space, crowd);
+        }
+
+        /// <summary>
+        /// A craft in a hull drifts out against another hull that is in its way, so it gets into that one. In which of the two it is after the tick depends on the
+        /// order in which they are solved, and so on which was spawned first. It is never for a contact to part them: that would give the craft a speed that it keeps.
+        /// </summary>
+        [TestMethod]
+        public void StepBodies_BodyThatDriftsOutOfAHullIntoAnother_GetsNoSpeed()
+        {
+            foreach (double[] places in new double[][] { [-1.5, 3.01], [3.01, -1.5] })
+            {
+                using WorldLifetime<BlockedWorld> world = Ecs.CreateWorld<BlockedWorld>();
+                var space = new PhysicsSpace();
+                int wall = space.Shapes.Box(new Vector3(2, 20, 20));
+                // The craft is 1.5 m deep in the one hull and 1 cm away from the other.
+                Entity<BlockedWorld>[] hulls = [.. places.Select(x => (Entity<BlockedWorld>)TestBodies.Ship<BlockedWorld>(wall, new Vector3D(x, 0, 0), mass: 1e6, inertia: 1e8f))];
+                Entity<BlockedWorld> craft = TestBodies.Ship<BlockedWorld>(space.Shapes.Box(Vector3.One), mass: 1000, inertia: 1000);
+
+                for (int tick = 0; tick < 5; tick++) RunDriftingTick(space, [craft, .. hulls], tick);
+            }
         }
 
         /// <summary>
@@ -510,6 +533,8 @@ public partial class PhysicsSpaceTest
         private readonly struct PairsWorld : IWorld;
 
         private readonly struct CrowdWorld : IWorld;
+
+        private readonly struct BlockedWorld : IWorld;
 
         private readonly struct BigCrowdWorld : IWorld;
 
