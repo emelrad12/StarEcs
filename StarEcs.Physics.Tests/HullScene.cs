@@ -40,13 +40,19 @@ internal sealed class HullScene
     private readonly List<Primitive[]> _shapes = [];
     private readonly List<(int Shape, Vector3D Position, Quaternion Rotation)> _hulls = [];
 
-    private HullScene(int seed) => _random = new Random(seed);
+    /// <summary>How long rays are, at most.</summary>
+    private readonly float _reach;
+
+    private HullScene(int seed, float reach) => (_random, _reach) = (new Random(seed), reach);
 
     /// <param name="far">How far from the world's origin the scene lies, in metres.</param>
+    /// <param name="spread">How far from the scene's middle the hulls lie along each axis, at most.</param>
+    /// <param name="reach">How long the rays are, at most. They start up to half as far from the hull that they are aimed at.</param>
     /// <param name="filters">Whether the hulls are on different layers and in different groups. Otherwise every ray sees all of them.</param>
-    public static HullScene Build<TWorld>(PhysicsSpace space, int seed, double far, bool onlyBoxes = false, bool filters = false, int hulls = 60) where TWorld : struct, IWorld
+    public static HullScene Build<TWorld>(PhysicsSpace space, int seed, double far, bool onlyBoxes = false, bool filters = false, int hulls = 60, float spread = 500, float reach = 3000)
+        where TWorld : struct, IWorld
     {
-        var scene = new HullScene(seed);
+        var scene = new HullScene(seed, reach);
         for (int shape = 0; shape < 12; shape++)
         {
             var pieces = new Primitive[1 + scene._random.Next(40)];
@@ -58,7 +64,7 @@ internal sealed class HullScene
         for (int index = 0; index < hulls; index++)
         {
             int shape = scene._random.Next(scene._shapes.Count);
-            var position = new Vector3D(far + scene.Whole(500), scene.Whole(500), scene.Whole(500));
+            var position = new Vector3D(far + scene.Whole(spread), scene.Whole(spread), scene.Whole(spread));
             Quaternion rotation = index % 2 == 0 ? Quaternion.Identity : scene.Turn();
             Entity<TWorld> rock = TestBodies.Rock<TWorld>(shape + 1, position, layers: filters ? 1u << (index % 3) : TestBodies.AllLayers, group: filters ? (uint)(index % 4) : 0);
             rock.Set(new RotationComponent { X = rotation.X, Y = rotation.Y, Z = rotation.Z, W = rotation.W });
@@ -94,16 +100,16 @@ internal sealed class HullScene
         if (kind == HullRay.PastAnEdge) local[(axis + 1) % 3] += Between(-0.02f, 0.02f);
 
         Vector3 at = Placed(local), way = Vector3.Normalize(Cube(1) + new Vector3(1e-3f)), from = at;
-        float length = Between(1, 3000);
+        float length = Between(1, _reach);
         switch (kind)
         {
             case HullRay.Aimed or HullRay.PastAnEdge:
-                from -= way * Between(1, 1500);
+                from -= way * Between(1, _reach / 2);
                 break;
             case HullRay.AlongAnAxis:
                 way = Vector3.Zero;
                 way[_random.Next(3)] = Side();
-                from -= way * (_random.Next(3) == 0 ? 0 : MathF.Round(Between(1, 1500)));
+                from -= way * (_random.Next(3) == 0 ? 0 : MathF.Round(Between(1, _reach / 2)));
                 break;
             case HullRay.WithoutLength:
                 length = _random.Next(2) == 0 ? 0 : Between(0, 0.02f);

@@ -49,6 +49,9 @@ dotnet run -c Release -- --filter '*PhysicsBenchmarks.RayBatch'
 
 `ParticlesFewHits`, `ParticlesAndInterceptors` and `DenseClusters` are not among them. Every invocation of theirs is one more tick of the same scene, in which the particles fly away from the bodies and the clusters fall in on themselves and scatter. The parallel case is faster, so it runs more ticks and measures a later, different scene than the single-threaded one. Their speedup column therefore compares unlike work; compare one mode of them with the same mode of another build only.
 
+`RayBatchOnCardBenchmarks` needs a graphics card that traces rays and throws without one. A card slows its clock when it has little to do, so a batch in a game, once
+in a tick, can take longer than here, where one follows another.
+
 The bodies of `MotionOnly` drift as well, but slowly: over a parallel run its time rises by about a tenth and then stays there, so its speedup comes out slightly low.
 
 ## Rules and invariants
@@ -69,4 +72,4 @@ The bodies of `MotionOnly` drift as well, but slowly: over a parallel run its ti
 - `StarEcs.Benchmarks/BenchmarkHelper.cs`: `BenchmarkSchedulerMode` (single-threaded or parallel) and scheduler setup per mode.
 - `StarEcs.Benchmarks/BenchmarkTable.cs`, `BenchmarkTableEventProcessor.cs`: the output table (mean single thread, parallel speedup).
 - `StarEcs.Benchmarks/BenchmarkValidator.cs`: workload equivalence checks.
-- Suites: `EcsCoreBenchmarks.cs`, `EcsUsageBenchmarks.cs`, `EntityHandleBenchmarks.cs`, `QueryWalkBenchmarks.cs`, `ColumnarBenchmarks.cs`, `SystemChainBenchmarks.cs`, `SchedulerBenchmarks.cs`, `JobStartBenchmarks.cs`, `ParallelLoopComparisonBenchmarks.cs`, `SchedulerProfilerBenchmarks.cs`, `PhysicsBenchmarks.cs`. The physics scenes take their size from the environment variable `STARECS_PHYSICS_BENCHMARK_SCALE`, a factor on every body count that is 1 when unset.
+- Suites: `EcsCoreBenchmarks.cs`, `EcsUsageBenchmarks.cs`, `EntityHandleBenchmarks.cs`, `QueryWalkBenchmarks.cs`, `ColumnarBenchmarks.cs`, `SystemChainBenchmarks.cs`, `SchedulerBenchmarks.cs`, `JobStartBenchmarks.cs`, `ParallelLoopComparisonBenchmarks.cs`, `SchedulerProfilerBenchmarks.cs`, `PhysicsBenchmarks.cs`, `RayBatchOnCardBenchmarks.cs`. The physics scenes take their size from the environment variable `STARECS_PHYSICS_BENCHMARK_SCALE`, a factor on every body count that is 1 when unset.

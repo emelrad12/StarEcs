@@ -230,6 +230,23 @@ updates.RunTick(rules, context);
 
 `RunTick` blocks until the tick has finished. The calling thread runs methods itself and hands the methods ready alongside them to the scheduler's workers, so a tick allocates nothing and a chain of stages never leaves one thread. While it waits, the calling thread runs queued work too, and so does a method waiting for an ECS job, which may then run another update method first. The methods in one stage run concurrently. Related stages run before, inside or after the stage they name, and stages unrelated to each other run in parallel. See [updates.md](updates.md).
 
+## Use the graphics card
+
+A program that switches the accelerator on lets StarEcs use the machine's graphics card where that is faster. Today that is physics' big batches of ray casts:
+
+```csharp
+Ecs.Initialize(new EcsSettings { Assemblies = [typeof(Ship).Assembly, typeof(PhysicsSpace).Assembly], UseAccelerator = true });
+
+var rays = new Ray[100_000];
+var hits = new RayHit[rays.Length];
+// Each tick, after space.StepBodies<MainWorld>(seconds), fill the rays and cast them all in one call.
+space.RayCast(rays, hits);
+for (int index = 0; index < hits.Length; index++)
+    if (!hits[index].Entity.IsNone) Report(index, hits[index].Entity, hits[index].Distance);
+```
+
+The same code runs on a machine without a suitable card, where the processor's cores cast the rays. Your own shaders can use the card too: see [accelerator.md](accelerator.md).
+
 ## Things to know
 
 - **You own synchronization.** StarEcs does not detect conflicting access. Do not run queries that write the same component at the same time. Finish an archetype's queries before you spawn or destroy entities in it directly, or use buffered mutation instead.

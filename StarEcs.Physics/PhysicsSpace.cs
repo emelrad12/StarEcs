@@ -1,4 +1,5 @@
 using System.Numerics;
+using StarEcs.Gpu;
 using StarEcs.Scheduling;
 
 namespace StarEcs.Physics;
@@ -143,6 +144,12 @@ public sealed class PhysicsSpace
     private int _stepping;
     private int _call;
 
+    /// <summary>Counts the body steps, so that whoever keeps a copy of the bodies can tell when it is out of date.</summary>
+    internal int BodyStep;
+
+    /// <summary>Casts batches on the graphics card. There is one once a batch was big enough for it and the program had a card.</summary>
+    internal CardRays? OnCard;
+
     /// <summary>1 while a batch of rays is being cast.</summary>
     private int _batching;
 
@@ -213,6 +220,7 @@ public sealed class PhysicsSpace
 
         BeginCall<TWorld>(nameof(StepBodies), _phase is Phase.None or Phase.Particles, "the first call of a tick, after StepParticles");
         Seconds = seconds;
+        BodyStep++;
         Table = Shapes.Table;
 
         Counter = 0;
@@ -305,7 +313,11 @@ public sealed class PhysicsSpace
     /// <c>rays[i]</c>. A ray that hits nothing leaves a default hit, whose entity is none. Hits beyond the number of rays stay as they are.
     /// <para>
     /// The answers hold as long as those of a single cast. One batch runs at a time in a space; single casts and range queries may run beside it. It allocates
-    /// nothing.
+    /// nothing once its buffers have grown.
+    /// </para>
+    /// <para>
+    /// When the program has an <see cref="Ecs.Accelerator"/>, big batches are cast on the graphics card. A hit then agrees with that of a single cast within the
+    /// touching tolerance, and of two bodies at the same distance either may be the one.
     /// </para>
     /// Throws <see cref="ArgumentException"/> when there is less room for hits than there are rays, what a single cast throws for the first invalid ray, whose
     /// place it names, and <see cref="InvalidOperationException"/> before the first <see cref="StepBodies{TWorld}"/> and while another batch is running.
@@ -320,12 +332,23 @@ public sealed class PhysicsSpace
         _firstInvalidRay = int.MaxValue;
         fixed (Ray* firstRay = rays)
         fixed (RayHit* firstHit = hits)
-            if (rays.Length > 0) _worldJobs!.Run(new RayBatchJob(this, firstRay, firstHit), rays.Length, RayBatchJob.WeightOf(rays.Length));
+            if (rays.Length > 0 && !CastOnCard(firstRay, firstHit, rays.Length)) _worldJobs!.Run(new RayBatchJob(this, firstRay, firstHit), rays.Length, RayBatchJob.WeightOf(rays.Length));
 
         int invalid = _firstInvalidRay;
         Volatile.Write(ref _batching, 0);
         if (invalid != int.MaxValue) throw RayChecks.Describe(rays[invalid], $"Ray {invalid}", nameof(rays));
     }
+
+    /// <summary>Casts a batch on the graphics card, or returns false when it is too small, there is no card, or the card cannot do it right.</summary>
+    private unsafe bool CastOnCard(Ray* rays, RayHit* hits, int count)
+    {
+        if (count < CardRays.SmallestBatch || Ecs.Accelerator is not { } card) return false;
+        if (OnCard?.Card != card) OnCard = new CardRays(this, card);
+        return OnCard.Cast(_worldJobs!, rays, hits, count);
+    }
+
+    /// <summary>Whether an invalid ray of the running batch was reported.</summary>
+    internal bool HasInvalidRay => Volatile.Read(ref _firstInvalidRay) != int.MaxValue;
 
     /// <summary>Notes that ray <paramref name="index"/> of the running batch is invalid. The batch reports the first of them.</summary>
     internal void ReportInvalidRay(int index)

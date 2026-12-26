@@ -160,6 +160,23 @@ grazes a surface, that centimetre can be metres.
 the body's own frame once, where eight boxes are tested with one set of instructions (`HullCast`). That is why a hull should be made of boxes: spheres and capsules
 are tested one by one, with the swept test that also serves rays with a radius.
 
+**On the graphics card.** With an [accelerator](accelerator.md), batches of 20,000 rays or more go to the graphics card. Smaller ones gain little from the trip.
+Nothing else changes for the caller. A hit from the card agrees within the touching tolerance: a ray that just grazes an edge may hit there and miss on the
+processor, and of two bodies at the same distance either may be named.
+
+- **Speed.** With 23,000 bodies, the RTX 5070 Ti of a laptop casts 285,000 rays in 2.4 ms and 4 million in 24 ms, sending the bodies included. The 16 cores beside it
+  take 28 ms for the 285,000. A card with nothing else to do falls asleep between ticks and then takes longer: 13 ms for one such batch every 50 ms.
+- **Bodies** are sent with the first big batch after a `StepBodies`, and later batches use them again. So a few large batches in a tick cost less than many
+  small ones.
+- **Range.** The card finds what is within 2,000 km, along each axis, of where the ray in the middle of the batch starts. Rays that leave this space are cast on the
+  processor, so put rays from the same region into one batch. A body too far out for the card and so large that it reaches in sends the whole batch to the processor.
+- **Rays for the processor.** The processor also casts rays with a radius, rays that met a body destroyed since the step, and the few whose hit the touching
+  tolerance decides: those that start at a surface or pass very close to an edge. All of this happens within the same call. A portion of 262,144 rays with none
+  for the card is not sent.
+- **Waiting.** The calling thread [sleeps while the card works](accelerator.md#building-blocks), so it runs no queued work then.
+- **Memory.** The card holds the bodies, the shapes and up to 45 MB of rays and hits for each space that cast a big batch. `Ecs.Dispose` frees it, so do not make a
+  new space again and again.
+
 `QueryParticleRange` does the same for particles, but only between `StepInterceptors` and `StepParticles`. It sees only the particles that some
 interceptor's mask covered this tick, and with no interceptors it finds nothing.
 
@@ -167,7 +184,7 @@ interceptor's mask covered this tick, and with no interceptors it finds nothing.
 
 With the scheduler single-threaded (`Ecs.Initialize(settings, SchedulerThreadingMode.SingleThreaded)`), two runs from the same state give the same
 results bit for bit, contact lists included. Multi-threaded, contacts are found in an order that depends on timing, so results may differ slightly between
-runs while each is valid.
+runs while each is valid. The accelerator cannot be switched on together with the single-threaded mode, because a card does not promise the same bits.
 
 ## Limits
 
@@ -201,6 +218,7 @@ runs while each is valid.
 - `StarEcs.Physics/Shapes.cs`: `Primitive`, `ShapeRegistry` and the tables of registered shapes.
 - `StarEcs.Physics/PointCast.cs`, `HullCast.cs`, `HullBoxes.cs`: a ray without a radius through the bodies and through one hull, and a hull's boxes laid out for it.
 - `StarEcs.Physics/RayBatch.cs`: the job that casts many rays, and what makes a ray valid.
+- `StarEcs.Physics/CardRays.cs`, `Shaders/rays.hlsl`: big batches on the graphics card: what is sent and read back, and the search itself.
 - `StarEcs.Physics/StepQueries.cs`: the StarEcs queries the step runs over the bodies.
 - `StarEcs.Physics/RigidMotion.cs`: `RigidMotion`, `Wrench`, `BodyProperties`, `MotionState`: how forces and torques move and turn a body.
 - `StarEcs.Physics/Piles.cs`: `PileSolver`: finds the piles of a tick, solves them in parallel and remembers their pushes.
@@ -213,4 +231,4 @@ runs while each is valid.
 
 ## Testing
 
-`StarEcs.Physics.Tests` covers shape and contact math, motion, ray casts and range queries, checks casts of every kind against a reference in doubles (`RayReference`), runs piles in a bucket under thrust, and runs whole scenes for repeatability, invariants and allocation. `PhysicsBenchmarks` measures six scenes; see [benchmarks.md](benchmarks.md).
+`StarEcs.Physics.Tests` covers shape and contact math, motion, ray casts and range queries, checks casts of every kind against a reference in doubles (`RayReference`), runs piles in a bucket under thrust, and runs whole scenes for repeatability, invariants and allocation. The tests of rays on the graphics card check it against the same reference, and are inconclusive on a machine without one. `PhysicsBenchmarks` measures six scenes, and `RayBatchOnCardBenchmarks` one of them on the card; see [benchmarks.md](benchmarks.md).

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Physics.Tests;
@@ -14,8 +15,13 @@ public static class PhysicsTestHost
     private static Exception? _shutdownFailure;
     private static int _cleanupStarted;
 
-    /// <summary>The settings StarEcs is initialized with for the tests.</summary>
-    internal static EcsSettings Settings => new() { Assemblies = [typeof(PhysicsSpace).Assembly, typeof(PhysicsTestHost).Assembly] };
+    private static readonly Assembly[] Assemblies = [typeof(PhysicsSpace).Assembly, typeof(PhysicsTestHost).Assembly];
+
+    /// <summary>The settings StarEcs is initialized with for the tests, with the graphics card where the machine has one.</summary>
+    internal static EcsSettings Settings => new() { Assemblies = Assemblies, UseAccelerator = true };
+
+    /// <summary>The same without the card, which the single-threaded mode does not go together with.</summary>
+    internal static EcsSettings SettingsWithoutCard => new() { Assemblies = Assemblies };
 
     /// <summary>
     /// Runs <paramref name="action"/> on the thread that initialized StarEcs, which alone may dispose and initialize it again, and waits for it. Only a

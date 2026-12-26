@@ -14,6 +14,10 @@
     <ProjectReference Include="..\StarEcs.Generators\StarEcs.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
   <ItemGroup>
+    <HlslShader Include="Shaders\*.hlsl" />
+  </ItemGroup>
+  <Import Project="..\Shaders.targets" />
+  <ItemGroup>
     <InternalsVisibleTo Include="StarEcs.Physics.Tests" />
     <InternalsVisibleTo Include="StarEcs.Benchmarks" />
   </ItemGroup>
