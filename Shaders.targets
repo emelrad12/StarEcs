@@ -1,0 +1,20 @@
+<Project>
+  <!--
+    For a project with shaders. Compiles each HlslShader to SPIR-V and puts it into the assembly as the resource "<name>.spv". HlslInclude lists the files that
+    shaders include, so a change to one compiles them again. The compiler is a Windows program and is needed only here, not by programs that run.
+    The structs of buffers are laid out as C# lays them out, without padding a float3.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Direct3D.DXC" Version="1.10.2611.19" GeneratePathProperty="true" PrivateAssets="all" ExcludeAssets="all" />
+  </ItemGroup>
+  <Target Name="CompileShaders" Inputs="@(HlslShader);@(HlslInclude);$(MSBuildThisFileFullPath)" Outputs="@(HlslShader->'$(IntermediateOutputPath)%(Filename).spv')">
+    <MakeDir Directories="$(IntermediateOutputPath)" />
+    <Exec Command="&quot;$(PkgMicrosoft_Direct3D_DXC)\build\native\bin\x64\dxc.exe&quot; -nologo -spirv -fspv-target-env=vulkan1.2 -T cs_6_5 -E main -O3 -WX -fvk-use-dx-layout &quot;%(HlslShader.FullPath)&quot; -Fo &quot;$(IntermediateOutputPath)%(HlslShader.Filename).spv&quot;" />
+  </Target>
+  <Target Name="EmbedShaders" BeforeTargets="AssignTargetPaths" DependsOnTargets="CompileShaders">
+    <ItemGroup>
+      <EmbeddedResource Include="$(IntermediateOutputPath)%(HlslShader.Filename).spv" LogicalName="%(HlslShader.Filename).spv" WithCulture="false" />
+      <FileWrites Include="$(IntermediateOutputPath)%(HlslShader.Filename).spv" />
+    </ItemGroup>
+  </Target>
+</Project>
