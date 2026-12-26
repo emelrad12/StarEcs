@@ -110,7 +110,7 @@ Weights do not scale with entity counts, and nothing is measured at runtime. Que
 
 ## Worker-only threading
 
-StarEcs runs work only on scheduler threads. Neither `StarEcs` nor `StarEcs.Scheduling` uses the thread pool, `Parallel`, `Task.Run`, `Task.Factory`, `Task.Delay`, `Timer`, `TimeProvider.CreateTimer`, or constructs a `Thread`, except `SchedulerWorker`'s own workers. `StarEcs.Tests/ThreadUseTest.cs` enforces this by scanning IL.
+StarEcs runs work only on scheduler threads. None of `StarEcs`, `StarEcs.Gpu` and `StarEcs.Scheduling` uses the thread pool, `Parallel`, `Task.Run`, `Task.Factory`, `Task.Delay`, `Timer`, `TimeProvider.CreateTimer`, or constructs a `Thread`, except `SchedulerWorker`'s own workers. `StarEcs.Tests/ThreadUseTest.cs` enforces this by scanning IL.
 
 A pool thread competes with pinned workers for cores, and it is never a mailbox consumer, so its work bypasses placement and stealing. A thread waiting for a job runs queued work and never sleeps, because a sleeping waiter would strand the queue behind it.
 
