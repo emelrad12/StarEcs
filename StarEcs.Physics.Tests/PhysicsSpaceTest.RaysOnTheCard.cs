@@ -186,12 +186,13 @@ public partial class PhysicsSpaceTest
             var space = new PhysicsSpace();
             TestBodies.Rock<InvalidCardWorld>(space.Shapes.Sphere(1), new Vector3D(5, 0, 0));
             space.StepBodies<InvalidCardWorld>(0.1);
-            Ray[] good = [.. Enumerable.Repeat(RayAlong(default, Vector3.UnitX, 10), 30_000)];
+            Ray[] good = [.. Enumerable.Repeat(RayAlong(default, Vector3.UnitX, 10), CardRays.Portion + 30_000)];
             var hits = new RayHit[good.Length];
-            foreach (int place in new[] { 7, 15_000, 29_999 })
+            // One is the ray that the card's middle comes from, and others are in the second portion, which is written while the card casts the first.
+            foreach (int place in new[] { 7, good.Length / 2, CardRays.Portion + 7, good.Length - 1 })
             {
                 Ray[] bad = [.. good];
-                bad[29_999] = bad[29_999] with { Length = float.NaN };
+                bad[^1] = bad[^1] with { Length = float.NaN };
                 bad[place] = bad[place] with { Length = float.NaN };
                 Assert.Contains($"Ray {place}'s", Assert.ThrowsExactly<ArgumentException>(() => space.RayCast(bad, hits)).Message);
 
@@ -221,7 +222,7 @@ public partial class PhysicsSpaceTest
     public class RaysOnTheCardWithoutOtherTests
     {
         [TestMethod]
-        public void RayCast_BatchOfMoreThanAPortion_AnswersEveryRay()
+        public void RayCast_BatchOfSeveralPortions_AnswersEveryRay()
         {
             NeedCard();
             using WorldLifetime<PortionWorld> world = Ecs.CreateWorld<PortionWorld>();
@@ -230,7 +231,7 @@ public partial class PhysicsSpaceTest
             Ray[] some = scene.Rays(HullRay.Aimed, 24_001);
             var expected = new RayHit[some.Length];
             space.RayCast(some, expected);
-            Ray[] rays = [.. Enumerable.Range(0, CardRays.Portion + 30_000).Select(index => some[index % some.Length])];
+            Ray[] rays = [.. Enumerable.Range(0, 3 * CardRays.Portion + 30_000).Select(index => some[index % some.Length])];
             var hits = new RayHit[rays.Length];
 
             space.RayCast(rays, hits);

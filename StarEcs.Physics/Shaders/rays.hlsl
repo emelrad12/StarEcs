@@ -1,8 +1,8 @@
 // Finds the first hull on each ray of a batch.
 //
 // The card's hardware looks for boxes around the pieces of the hulls, in floats, and what it finds is tested here against the piece itself. Where that test is
-// not certain to agree with the processor's, the answer is to ask the processor: when the ray starts at or in a piece, and when it passes a piece so near its
-// edge that the touching tolerance decides.
+// not certain to agree with the processor's, the answer is to ask the processor: when the ray starts so near a surface that its direction decides whether it
+// touches, when it starts in a round piece, and when it passes a piece so near its edge that the touching tolerance decides.
 
 // A place, in whole steps of 1/1024 m from the middle of the scene and 1024ths of a step, ten bits for each axis. Differences are exact however far out both
 // ends are, and a place is never off by more than a micrometre: at a flat angle, much less than a millimetre beside a ray is centimetres along it.
@@ -15,7 +15,8 @@ struct RayData { Position from; float3 way; float length; uint mask; uint group;
 struct BodyData { Position at; float4 rotation; uint layers; uint group; int firstPiece; float touching; };
 struct Piece { float3 centre; float radius; float3 axisX; float halfLength; float3 axisY; int kind; float3 axisZ; float3 halfExtents; };
 
-// A place on a ray, as the sum of two distances from its start: to where the ray is nearest to a body, and on from there.
+// A place on a ray, as the sum of two distances from its start: to where the ray is nearest to a body, and on from there. For a ray that starts inside a piece,
+// the sum is negative: how deep.
 struct Hit { uint body; float nearest; float further; uint normal; };
 
 struct Values { uint count; };
@@ -107,6 +108,15 @@ bool Within(Piece piece, float3 from, float3 way, float margin, out float enter,
     return enter <= leave;
 }
 
+// Out of the face of a box that is nearest to a place inside it, in the box's own frame.
+float3 NormalInside(Piece box, float3 place)
+{
+    float3 depth = box.halfExtents - abs(place);
+    if (depth.x <= depth.y && depth.x <= depth.z) return float3(place.x < 0 ? -1 : 1, 0, 0);
+    if (depth.y <= depth.z) return float3(0, place.y < 0 ? -1 : 1, 0);
+    return float3(0, 0, place.z < 0 ? -1 : 1);
+}
+
 // Out of the surface where a line enters a piece, in the piece's own frame.
 float3 NormalAt(Piece piece, float3 from, float3 way, float enter)
 {
@@ -156,6 +166,7 @@ Hit Find(RayData ray)
     path.TMin = 0;
     path.TMax = ray.length + 1;
     float2 best = float2(1e30, 0), unsure = float2(1e30, 0);
+    float deepest = 0, unsureDepth = 0;
     uint bestPiece = 0;
     RayQuery<RAY_FLAG_NONE> query;
     query.TraceRayInline(scene, RAY_FLAG_NONE, 0xFF, path);
@@ -172,10 +183,22 @@ Hit Find(RayData ray)
         if (!Within(piece, placed.from, placed.way, body.touching, enter, leave) || nearest + leave < 0 || Later(float2(nearest, enter), float2(ray.length, 0)) > 0) continue;
         if (nearest + enter <= 0)
         {
-            answer.body = AskTheProcessor;
-            query.Abort();
-            return answer;
+            // Of the pieces that hold the start, the one it is deepest in is hit. Nothing further along the ray matters any more.
+            float3 inside = piece.halfExtents - abs(placed.from - placed.way * nearest);
+            float depth = piece.kind == Box ? min(inside.x, min(inside.y, inside.z)) : 0;
+            if (depth <= body.touching) unsureDepth = max(unsureDepth, piece.kind == Box ? body.touching : 1e30);
+            else if (depth > deepest)
+            {
+                deepest = depth;
+                bestPiece = query.CandidatePrimitiveIndex();
+                answer.body = number;
+            }
+
+            query.CommitProceduralPrimitiveHit(min(0.01, query.CommittedRayT()));
+            continue;
         }
+
+        if (deepest > 0) continue;
 
         // Well inside the piece before the ray ends: a hit, and where it enters the piece itself is where it is.
         if (Within(piece, placed.from, placed.way, -0.5 * body.touching, sureEnter, sureLeave) && Later(float2(nearest, sureEnter), float2(ray.length, 0)) <= 0)
@@ -191,7 +214,7 @@ Hit Find(RayData ray)
         else if (Later(float2(nearest, enter), unsure) < 0) unsure = float2(nearest, enter);
     }
 
-    if (Later(unsure, best) < 0) answer.body = AskTheProcessor;
+    if (unsureDepth > deepest || (deepest == 0 && Later(unsure, best) < 0)) answer.body = AskTheProcessor;
     if (answer.body >= AskTheProcessor) return answer;
 
     BodyData body = bodies[answer.body];
@@ -199,9 +222,9 @@ Hit Find(RayData ray)
     float nearest;
     float3 approach = Approach(ray, body, nearest);
     Placed placed = Place(body, piece, approach, ray.way);
-    float3 normal = NormalAt(piece, placed.from, placed.way, best.y);
-    answer.nearest = best.x;
-    answer.further = best.y;
+    float3 normal = deepest > 0 ? NormalInside(piece, placed.from - placed.way * nearest) : NormalAt(piece, placed.from, placed.way, best.y);
+    answer.nearest = deepest > 0 ? 0 : best.x;
+    answer.further = deepest > 0 ? -deepest : best.y;
     answer.normal = Pack(Turn(body.rotation, piece.axisX * normal.x + piece.axisY * normal.y + piece.axisZ * normal.z));
     return answer;
 }

@@ -33,6 +33,8 @@ public class PhysicsBenchmarks
     [Params(BenchmarkSchedulerMode.SingleThreaded, BenchmarkSchedulerMode.Parallel)]
     public BenchmarkSchedulerMode SchedulerMode { get; set; }
 
+    internal bool UseAccelerator { get; init; }
+
     [GlobalSetup(Target = nameof(MotionOnly))]
     public void SetupMotionOnly()
     {
@@ -173,7 +175,7 @@ public class PhysicsBenchmarks
 
     private void Start()
     {
-        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly, typeof(PhysicsSpace).Assembly] }, SchedulerMode.Features());
+        Ecs.Initialize(new EcsSettings { Assemblies = [typeof(BenchmarkHelper).Assembly, typeof(PhysicsSpace).Assembly], UseAccelerator = UseAccelerator }, SchedulerMode.Features());
         SchedulerMode.Validate(Scheduler.Engine);
         _world = Ecs.CreateWorld<PhysicsBenchmarkWorld>();
         _space = new PhysicsSpace();

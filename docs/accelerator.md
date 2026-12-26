@@ -1,6 +1,6 @@
 # Accelerator
 
-The accelerator is the graphics card, open to everything in the program. It runs compute shaders and traces rays with the card's ray tracing hardware. StarEcs opens it with the program, as it starts the scheduler, so all users share one device. It is optional: no part of StarEcs needs a card.
+The accelerator is the graphics card, open to everything in the program. It runs compute shaders and traces rays with the card's ray tracing hardware. StarEcs opens it with the program, as it starts the scheduler, so all users share one device. It is optional: no part of StarEcs needs a card. Physics casts [big batches of rays](physics.md#ray-casts-and-range-queries) on it.
 
 It lives in an assembly of its own, `StarEcs.Gpu`, and uses Vulkan. Its types are the building blocks below and nothing more: it does not run queries and does not know components.
 

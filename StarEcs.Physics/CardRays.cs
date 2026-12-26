@@ -76,7 +76,10 @@ internal struct CardHit
 
     public uint Body;
 
-    /// <summary>How far along the ray the hit is, as a sum: a float alone would be too coarse far along a long ray.</summary>
+    /// <summary>
+    /// How far along the ray the hit is, as a sum: a float alone would be too coarse far along a long ray. Negative for a ray that starts inside the body: how
+    /// deep.
+    /// </summary>
     public float Nearest, Further;
 
     /// <summary>The surface normal, laid onto an octahedron that is unfolded into a square, 16 bits for each axis.</summary>
@@ -96,14 +99,20 @@ internal struct CardHit
 /// The card works from a middle that is where the batch's middle ray starts. It gets the rays without a radius that stay within <see cref="Cover"/> of that
 /// middle; the processor casts the others, and those that the card leaves to it, in the same call.
 /// </para>
+/// <para>
+/// A batch goes in portions. While the card casts one, the processor writes the rays of the next.
+/// </para>
 /// </summary>
 internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
 {
-    /// <summary>The fewest rays worth the trip to the card. A card that is awake wins from about 5,000 rays and one that has fallen asleep from about 30,000.</summary>
+    /// <summary>
+    /// The fewest rays worth the trip to the card. A card that is awake is faster than 16 cores from below 10,000 rays on. One that falls asleep between two
+    /// batches takes about as long as they do for 20,000 to 40,000 rays, and wins above.
+    /// </summary>
     internal const int SmallestBatch = 20_000;
 
-    /// <summary>The most rays sent at once, so that their buffers stay below 110 MB. A larger batch goes in portions.</summary>
-    internal const int Portion = 1 << 20;
+    /// <summary>The most rays in a portion. The buffers for rays and hits then stay below 45 MB, and larger ones are no faster.</summary>
+    internal const int Portion = 1 << 18;
 
     /// <summary>How far from the middle the card finds everything, along each axis, in metres.</summary>
     internal const double Cover = 2_000_000;
@@ -118,7 +127,7 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
     private const float Margin = 2;
 
     private readonly ComputeShader _find = card.CreateShader(Spirv("rays"), GpuBinding.Scene, GpuBinding.Buffer, GpuBinding.Buffer, GpuBinding.Buffer, GpuBinding.Buffer);
-    private readonly GpuWork _work = card.CreateWork();
+    private readonly Lane[] _lanes = [new Lane(card.CreateWork()), new Lane(card.CreateWork())];
 
     private readonly List<BoxModel?> _models = [null];
     private GpuBuffer<CardPiece>? _pieces;
@@ -127,8 +136,8 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
     private GpuBuffer<RayInstance>? _instancesUp, _instances;
     private RayScene? _scene;
 
-    private GpuBuffer<CardRay>? _raysUp, _rays;
-    private GpuBuffer<CardHit>? _hits, _hitsDown;
+    private GpuBuffer<CardRay>? _rays;
+    private GpuBuffer<CardHit>? _hits;
 
     private Double3 _middle;
 
@@ -148,36 +157,55 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
     internal bool Cast(WorldJobs jobs, Ray* rays, RayHit* hits, int count)
     {
         ref readonly Ray middle = ref rays[count / 2];
-        if (space.BodyCount == 0 || !RayChecks.IsValid(middle)) return false;
+        if (space.BodyCount is 0 or > RayScene.MaxCapacity || !RayChecks.IsValid(middle)) return false;
 
         var start = new Double3(middle.OriginX, middle.OriginY, middle.OriginZ);
         if (_bodyStep != space.BodyStep || !IsWithin(start - _middle, Drift)) WriteBodies(jobs, start);
         if (_outsideReachesIn != 0) return false;
 
         ReserveRays(Math.Min(count, Portion));
-        for (int first = 0; first < count; first += Portion)
+        Lane lane = _lanes[0], other = _lanes[1];
+        for (int first = 0; first < count && !space.HasInvalidRay; first += Portion)
         {
-            int length = Math.Min(count - first, Portion);
-            jobs.Run(new WriteRaysJob(this, space, rays + first, first, Pointer(_raysUp!)), length, JobWeightHint.Huge);
-            if (space.HasInvalidRay) return true;
-
-            if (_bodiesWaiting)
-            {
-                _work.Copy(_bodiesUp!, _bodies!, space.BodyCount);
-                _work.Copy(_instancesUp!, _instances!, space.BodyCount);
-                _work.Build(_scene!, _instances!, space.BodyCount);
-                _bodiesWaiting = false;
-            }
-
-            _work.Copy(_raysUp!, _rays!, length);
-            _work.Run(_find, (length + 63) / 64, length, _scene!, _rays!, _bodies!, _pieces!, _hits!);
-            _work.Copy(_hits!, _hitsDown!, length);
-            _work.Start();
-            _work.Wait();
-            jobs.Run(new ReadHitsJob(this, space, rays + first, hits + first, Pointer(_hitsDown!)), length, JobWeightHint.Huge);
+            Finish(jobs, lane, rays, hits);
+            Send(jobs, lane, rays, first, Math.Min(count - first, Portion));
+            (lane, other) = (other, lane);
         }
 
+        Finish(jobs, lane, rays, hits);
+        Finish(jobs, other, rays, hits);
         return true;
+    }
+
+    /// <summary>Writes a portion of the rays and has the card cast them, unless one is invalid.</summary>
+    private void Send(WorldJobs jobs, Lane lane, Ray* rays, int first, int count)
+    {
+        jobs.Run(new WriteRaysJob(this, space, rays + first, first, Pointer(lane.Rays!)), count, JobWeightHint.Huge);
+        if (space.HasInvalidRay) return;
+
+        GpuWork work = lane.Work;
+        if (_bodiesWaiting)
+        {
+            work.Copy(_bodiesUp!, _bodies!, space.BodyCount);
+            work.Copy(_instancesUp!, _instances!, space.BodyCount);
+            work.Build(_scene!, _instances!, space.BodyCount);
+            _bodiesWaiting = false;
+        }
+
+        work.Copy(lane.Rays!, _rays!, count);
+        work.Run(_find, (count + 63) / 64, count, _scene!, _rays!, _bodies!, _pieces!, _hits!);
+        work.Copy(_hits!, lane.Hits!, count);
+        work.Start();
+        (lane.First, lane.Count) = (first, count);
+    }
+
+    /// <summary>Waits for the portion that the card is casting for a lane, if there is one, and writes its hits.</summary>
+    private void Finish(WorldJobs jobs, Lane lane, Ray* rays, RayHit* hits)
+    {
+        if (lane.Count == 0) return;
+        lane.Work.Wait();
+        jobs.Run(new ReadHitsJob(this, space, rays + lane.First, hits + lane.First, Pointer(lane.Hits!)), lane.Count, JobWeightHint.Huge);
+        lane.Count = 0;
     }
 
     /// <summary>Whether the card can cast a ray right.</summary>
@@ -225,9 +253,10 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
         using GpuBuffer<CardPiece> up = Card.CreateBuffer<CardPiece>(pieces.Length, GpuMemory.Upload);
         pieces.CopyTo(up.Span);
         Replace(ref _pieces, pieces.Length, GpuMemory.Card);
-        _work.Copy(up, _pieces, pieces.Length);
-        _work.Start();
-        _work.Wait();
+        GpuWork work = _lanes[0].Work;
+        work.Copy(up, _pieces, pieces.Length);
+        work.Start();
+        work.Wait();
     }
 
     private static BoxBounds BoxAround(PrimitiveData piece)
@@ -256,10 +285,13 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
     {
         if (_rays is not null && _rays.Count >= count) return;
         int capacity = (int)BitOperations.RoundUpToPowerOf2((uint)count);
-        Replace(ref _raysUp, capacity, GpuMemory.Upload);
         Replace(ref _rays, capacity, GpuMemory.Card);
         Replace(ref _hits, capacity, GpuMemory.Card);
-        Replace(ref _hitsDown, capacity, GpuMemory.Download);
+        foreach (Lane lane in _lanes)
+        {
+            Replace(ref lane.Rays, capacity, GpuMemory.Upload);
+            Replace(ref lane.Hits, capacity, GpuMemory.Download);
+        }
     }
 
     private void Replace<T>([NotNull] ref GpuBuffer<T>? buffer, int count, GpuMemory memory) where T : unmanaged
@@ -277,6 +309,17 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
         byte[] spirv = new byte[stream.Length];
         stream.ReadExactly(spirv);
         return spirv;
+    }
+
+    /// <summary>One portion on its way to the card and back. The card does one after another, so its own buffers need not be there twice.</summary>
+    private sealed class Lane(GpuWork work)
+    {
+        public readonly GpuWork Work = work;
+        public GpuBuffer<CardRay>? Rays;
+        public GpuBuffer<CardHit>? Hits;
+
+        /// <summary>Which rays of the batch the card has now, if any.</summary>
+        public int First, Count;
     }
 
     private readonly struct WriteBodiesJob(CardRays owner, PhysicsSpace space, CardBody* bodies, RayInstance* instances) : IRangeJob
@@ -361,13 +404,15 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
 
                 double along = (double)found.Nearest + found.Further;
                 Vector3 normal = found.UnpackNormal();
+                // From inside, the point is halfway to the nearest face.
+                Double3 way = along > 0 ? Double3.Of(ray.Direction) * along : Double3.Of(normal) * (-0.5 * along);
                 hits[index] = new RayHit
                 {
                     Entity = entity,
-                    Distance = (float)along,
-                    PointX = ray.OriginX + ray.Direction.X * along,
-                    PointY = ray.OriginY + ray.Direction.Y * along,
-                    PointZ = ray.OriginZ + ray.Direction.Z * along,
+                    Distance = (float)Math.Max(along, 0),
+                    PointX = ray.OriginX + way.X,
+                    PointY = ray.OriginY + way.Y,
+                    PointZ = ray.OriginZ + way.Z,
                     NormalX = normal.X,
                     NormalY = normal.Y,
                     NormalZ = normal.Z,
