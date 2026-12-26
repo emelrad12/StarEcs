@@ -97,7 +97,12 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         int substeps = (int)MathF.Ceiling(_seconds / MaxSubstep - 1e-3f);
         float substep = _seconds / substeps;
         BeginSubsteps(substeps);
-        if (overlap) RefindInside();
+        if (overlap)
+        {
+            RefindInside();
+            KeepShovedOverlaps();
+        }
+
         Settle();
         Recall(drive);
 
@@ -606,6 +611,27 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
             if (!pair.StaysInside || !(PhysicsSpace.IsMuchLighter(entries[pair.A], entries[pair.B]) || PhysicsSpace.IsMuchLighter(entries[pair.B], entries[pair.A]))) continue;
             foreach (ref Patch patch in PatchesOf(pair)) patch.Friction = Stuck;
             MarkWedged(pair);
+        }
+    }
+
+    /// <summary>
+    /// Takes from the contacts the overlaps into which bodies that drift apart have shoved others, because there was no room for all of them. A contact would part
+    /// such an overlap by giving the bodies a speed. Here it only keeps it from getting deeper, and the next tick finds a new overlap, of which the bodies drift out.
+    /// What a contact had to part before is still its own.
+    /// </summary>
+    private void KeepShovedOverlaps()
+    {
+        foreach (ref PilePair pair in _pairs)
+        {
+            if (pair.IsInside) continue;
+            foreach (ref Patch patch in PatchesOf(pair))
+            {
+                foreach (ref PatchPoint point in patch.Used)
+                {
+                    float shoved = point.Press.Parted(_bodies[patch.BodyA], _bodies[patch.BodyB]), own = MathF.Min(point.Gap, -patch.Tolerance);
+                    point.Gap = MathF.Max(point.Gap, own - shoved);
+                }
+            }
         }
     }
 
