@@ -105,7 +105,8 @@ a ship that speeds up, and a stack stand.
 - **Overlaps.** Bodies can get inside each other between two ticks, because one is spawned there or turns into the other. They then drift apart, at no more than
   10 m/s, until they are clear. An overlap of less than a metre is gone after one tick of 100 ms, while two big ships spawned on one spot take many seconds. The
   drift only moves the bodies and gives them no speed. It is slow so that nothing jumps, and so that the walls of a hull take along what lies in it. While it
-  lasts, the contacts stop the two from getting deeper into each other.
+  lasts, the contacts stop the two from getting deeper into each other. Where there is no room for all, bodies that drift apart shove others into each other. The
+  contacts of those only keep them from getting deeper too, and they drift apart from the next tick on. If their contacts parted them, they would keep the speed.
 - **One way out.** Each pair drifts along one way, the shortest that clears all their pieces together. The pieces cannot each push their own way: a body that lies
   across a floor and a wall would be pushed up by one and down by the other, and be thrown or stay stuck. The way is searched once and then turns with the
   heavier body. For shapes of many pieces that are deep in each other the search stops early, so their way may be a little longer than the shortest. A pile
