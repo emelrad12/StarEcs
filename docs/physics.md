@@ -248,7 +248,8 @@ runs while each is valid. The accelerator cannot be switched on together with th
 - `StarEcs.Physics/Manifolds.cs`: the points in which two primitives touch.
 - `StarEcs.Physics/BoxTree.cs`, `Bounds.cs`: the tree of bounding boxes that finds which bodies are near each other, and one such box.
 - `StarEcs.Physics/Primitives.cs`, `ShapeMath.cs`, `Reach.cs`: swept tests, distances and the impulse response.
-- `StarEcs.Physics/BodyValidation.cs`, `Validation.cs`: the checks of archetypes and component values.
+- `StarEcs.Physics/BodyValidation.cs`, `Validation.cs`: the checks of archetypes and component values. What a single mass, moment of inertia, drag, friction or restitution may be is public in
+  `PhysicsValidation`, so that a program that loads bodies from data can name the wrong value before it spawns anything.
 
 ## Testing
 

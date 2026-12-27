@@ -242,7 +242,7 @@ public sealed class PhysicsSpace
         StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
 
         BodyTree.Build(BodyBounds.AsSpan(0, BodyCount));
-        if (BodyCount > 0) GeneratedQuery.Schedule<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
+        if (BodyCount > 0) Ecs.ScheduleRange<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
         ResolveBodyContacts<TWorld>();
         EndCall(Phase.Bodies);
     }

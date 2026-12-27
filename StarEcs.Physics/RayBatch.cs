@@ -55,5 +55,5 @@ internal abstract class WorldJobs
 
 internal sealed class WorldJobs<TWorld> : WorldJobs where TWorld : struct, IWorld
 {
-    internal override void Run<TJob>(TJob job, int count, JobWeightHint weight) => GeneratedQuery.Schedule<TWorld, TJob>(job, count, weight).Complete();
+    internal override void Run<TJob>(TJob job, int count, JobWeightHint weight) => Ecs.ScheduleRange<TWorld, TJob>(job, count, weight).Complete();
 }

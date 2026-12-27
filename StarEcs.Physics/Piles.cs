@@ -143,7 +143,7 @@ internal sealed class PileSolver(PhysicsSpace space)
     internal void Solve<TWorld>(ReadOnlySpan<NearBuffer> near, ContactBuffer resolved) where TWorld : struct, IWorld
     {
         FindPiles(near);
-        if (_pileCount > 0) GeneratedQuery.Schedule<TWorld, PileJob>(new PileJob(this), _pileCount, JobWeightHint.Huge).Complete();
+        if (_pileCount > 0) Ecs.ScheduleRange<TWorld, PileJob>(new PileJob(this), _pileCount, JobWeightHint.Huge).Complete();
 
         _remembered.Clear();
         BodyEntry[] entries = space.Bodies;

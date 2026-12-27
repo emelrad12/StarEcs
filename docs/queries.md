@@ -49,7 +49,7 @@ The by-value rule is the easy one to get wrong. A component taken by value is a 
 - A job state struct `__StarEcs<Method>State<TWorld>`, implementing `IRangeJob` for a single archetype or `IArchetypeRangeJob` for several. It holds the target and the uniforms. It fetches the archetype's arrays when a range starts and hands them to the visitor.
 - A visitor struct `__StarEcs<Method>Visitor<TWorld>`, implementing `ISlotVisitor` (per entity) or `IBatchVisitor` (vectorized). Its `VisitWord` or `Visit` method holds the callback's inlined body. The vector size is a constant of the visitor type, so the JIT compiles the loop for that size.
 - For a query over several archetypes, the type lists that say which. A query that names its archetypes gets `__StarEcs<Method>StateArchetypes`. An argument-free one gets `__StarEcs<Method>StateComponents` and `__StarEcs<Method>StateWithout`, and `IfTags` and `IfNotTags` lists when it has filters.
-- The public method `<Method>Query<TWorld>(uniforms...)`, which returns `JobHandle`. It is `static` when the callback is. It validates the world first. When no entity is alive in the queried archetypes it then returns `default` without scheduling. Otherwise it sizes the job and schedules it through `GeneratedQuery.Schedule`, `ScheduleNamed` or `ScheduleMatching`; the last two make both checks themselves.
+- The public method `<Method>Query<TWorld>(uniforms...)`, which returns `JobHandle`. It is `static` when the callback is. It validates the world first. When no entity is alive in the queried archetypes it then returns `default` without scheduling. Otherwise it sizes the job and schedules it through `Ecs.ScheduleRange`, `GeneratedQuery.ScheduleNamed` or `GeneratedQuery.ScheduleMatching`; the last two make both checks themselves.
 
 Generated names follow fixed patterns so that diagnostics and profiler labels stay stable. The job's profiler name is the declaring type's short name and the method, `Manager.Method`.
 
@@ -137,11 +137,13 @@ A quick query should say `Tiny`. Declaring a heavy query lighter than it is caus
 
 ## Scheduling
 
-- **Single archetype.** `GeneratedQuery.Schedule` takes the archetype's index count, `ceil(UsedLength / slotsPerIndex)`, where `slotsPerIndex` is 1 for a per-entity query and `VectorSize` for a vectorized one (`GeneratedQuery.GetIndexCount`).
+- **Single archetype.** `Ecs.ScheduleRange` takes the archetype's index count, `ceil(UsedLength / slotsPerIndex)`, where `slotsPerIndex` is 1 for a per-entity query and `VectorSize` for a vectorized one (`GeneratedQuery.GetIndexCount`).
 - **Argument-free.** `ScheduleMatching` resolves the archetypes that have every queried component, none of the `[Without]` components and the filter tags, once per world type and query, then caches the result (`QueryArchetypes<TJob>.Match`). The job covers the concatenated ranges of those archetypes.
 - **Named.** `ScheduleNamed` resolves the listed archetypes once and caches them. An archetype outside the schema throws.
 - All three validate that the world is active. A query over no live entities returns `default` without scheduling.
 - The job's ranges are cut at any slot, so even a few heavy entities spread across threads. A vectorized query is cut only between pieces.
+
+`Ecs.ScheduleRange<TWorld, TJob>(job, count, weight)` is also for a program's own `IRangeJob`, such as one that goes through a list instead of entities. It belongs to the world as a query does, so the world completes it before it is disposed.
 
 The generated query does not synchronize with other work. Callers must not run a structural change on an archetype while its query is in flight. The job completes through the returned `JobHandle`, which callers `Complete` or chain. See [entities.md](entities.md) for the synchronization rules and [scheduler.md](scheduler.md) for the job system.
 

@@ -411,7 +411,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
             source.AppendLine();
             AppendLine(source, indent, "var " + indexCountName + " = global::StarEcs.GeneratedQuery.GetIndexCount<" + worldTypeName + ", " + archetype + ">(" + query.SlotsPerIndex + ");");
             AppendLine(source, indent, "var " + stateVariableName + " = new " + state + "(" + string.Join(", ", stateArguments) + ");");
-            AppendLine(source, indent, "return global::StarEcs.GeneratedQuery.Schedule<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + indexCountName + ", " +
+            AppendLine(source, indent, "return global::StarEcs.Ecs.ScheduleRange<" + worldTypeName + ", " + state + ">(" + stateVariableName + ", " + indexCountName + ", " +
                 query.Weight + ");");
         }
         else
