@@ -1,4 +1,5 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Scheduling.Tests;
 
@@ -67,13 +68,17 @@ public partial class SchedulerTest
                 using var started = new ManualResetEventSlim();
                 using var release = new ManualResetEventSlim();
                 var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release, Environment.CurrentManagedThreadId), 0, 2, JobWeightHint.Huge);
-                Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
-                var closing = Task.Run(group.CompleteAndClose, TestContext.CancellationToken);
-                Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(20), TestContext.CancellationToken));
+                started.Wait(TestContext.CancellationToken);
+                var closing = Task.Run(() =>
+                {
+                    group.CompleteAndClose();
+                    return handle.IsCompleted;
+                }, TestContext.CancellationToken);
+                group.WaitUntilClosed();
+                Assert.IsFalse(closing.IsCompleted);
                 release.Set();
-                Assert.IsTrue(closing.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+                Assert.IsTrue(closing.GetAwaiter().GetResult());
                 handle.Complete();
-                Assert.IsTrue(handle.IsCompleted);
             }
             finally { Scheduler.Dispose(); }
         }

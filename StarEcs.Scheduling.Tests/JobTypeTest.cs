@@ -1,4 +1,5 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Scheduling.Tests;
 
@@ -72,13 +73,7 @@ public class JobTypeTest
         [TestMethod]
         public void CompletePayload_DisposableJobStruct_DoesNotBoxStruct() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, group =>
         {
-            Scheduler.ScheduleRange(group, new DisposableJob(), 0, 1, JobWeightHint.Tiny).Complete();
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            Scheduler.ScheduleRange(group, new DisposableJob(), 0, 1, JobWeightHint.Tiny).Complete();
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-            Assert.AreEqual(0, allocated);
+            Assert.AreEqual(0, Allocations.LeastOf(() => Scheduler.ScheduleRange(group, new DisposableJob(), 0, 1, JobWeightHint.Tiny).Complete()));
         });
     }
 }

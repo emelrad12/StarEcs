@@ -50,7 +50,7 @@ public static class PhysicsTestHost
     {
         _ownerThread = new Thread(RunOwnerThread) { IsBackground = true, Name = "StarEcs physics test owner" };
         _ownerThread.Start();
-        if (!StartupCompleted.Wait(TimeSpan.FromSeconds(30), _.CancellationToken)) throw new TimeoutException("StarEcs physics test initialization timed out.");
+        StartupCompleted.Wait(_.CancellationToken);
         if (_startupFailure is not null) throw new InvalidOperationException("StarEcs physics test initialization failed.", _startupFailure);
     }
 
@@ -59,7 +59,7 @@ public static class PhysicsTestHost
     {
         if (Interlocked.Exchange(ref _cleanupStarted, 1) != 0) return;
         OwnerActions.CompleteAdding();
-        if (_ownerThread is null || !_ownerThread.Join(TimeSpan.FromSeconds(30))) throw new TimeoutException("StarEcs physics test shutdown timed out.");
+        _ownerThread!.Join();
         StartupCompleted.Dispose();
         OwnerActions.Dispose();
         if (_shutdownFailure is not null) throw new InvalidOperationException("StarEcs physics test shutdown failed.", _shutdownFailure);

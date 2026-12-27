@@ -63,7 +63,7 @@ public class JobHandleTest
         public void Complete_FailureAlreadyReportedByTheGroup_DoesNotThrow() => SchedulerScenario.Run(group =>
         {
             var handle = Scheduler.ScheduleRange(group, new ThrowJob(), 0, JobLength);
-            Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, SchedulerScenario.Timeout));
+            SpinWait.SpinUntil(() => handle.IsCompleted);
             Assert.ThrowsExactly<AggregateException>(group.ThrowPendingFailures);
 
             handle.Complete();
@@ -133,7 +133,7 @@ public class JobHandleTest
             using (gate)
             {
                 // Completing runs any range no worker has started on this thread, which the gate lets through: the job fails only if a worker holds one.
-                Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered > 0, SchedulerScenario.Timeout), "No worker started a range.");
+                SpinWait.SpinUntil(() => gate.Entered > 0);
                 Assert.IsFalse(next.IsCompleted);
                 Assert.IsTrue(old.IsCompleted);
                 old.Complete();

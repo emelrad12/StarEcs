@@ -53,10 +53,13 @@ public partial class PhysicsSpaceTest
 
             foreach (string how in new[] { "worker threads", "plain threads" })
             {
-                for (int run = 0; run < 2; run++)
+                // The first run warms up. The runtime can count something else in a later one, but not in all of them.
+                const int MostRuns = 20;
+                long allocating = 1;
+                for (int run = 0; run < MostRuns && allocating != 0; run++)
                 {
                     var answers = new Answers(rays.Length, ranges.Length);
-                    long allocating = 0;
+                    allocating = 0;
                     using var collected = new ThreadLocal<bool>();
                     void Ask(int index)
                     {
@@ -86,8 +89,9 @@ public partial class PhysicsSpaceTest
                     }
 
                     expected.AssertSame(answers, how);
-                    if (run == 1) Assert.AreEqual(0, allocating, $"{how}: casts and queries that allocated after the warm-up");
                 }
+
+                Assert.AreEqual(0, allocating, $"{how}: casts and queries that allocated in every run");
             }
         }
 

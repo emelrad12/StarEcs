@@ -15,7 +15,7 @@ public class JobRecordTest
     {
         var handle = Scheduler.ScheduleRange(group, new NoOpRangeJob(), 0, 1024, JobWeightHint.Huge);
         int index = SchedulerScenario.RecordIndex(handle);
-        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, SchedulerScenario.Timeout));
+        SpinWait.SpinUntil(() => handle.IsCompleted);
 
         Assert.AreEqual(0, SlotPool<JobRecord>.Get(index).DirectCount);
     });

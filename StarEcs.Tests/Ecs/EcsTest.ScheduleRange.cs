@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Scheduling;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 
@@ -28,7 +29,7 @@ public sealed partial class EcsTest
             var world = global::StarEcs.Ecs.CreateWorld<DisposedWorld>();
             var runs = new int[Count];
 
-            global::StarEcs.Ecs.ScheduleRange<DisposedWorld, SlowJob>(new SlowJob(runs, Environment.CurrentManagedThreadId), Count, JobWeightHint.Huge);
+            global::StarEcs.Ecs.ScheduleRange<DisposedWorld, HeldUntilClosedJob>(new HeldUntilClosedJob(runs, Environment.CurrentManagedThreadId, WorldState<DisposedWorld>.Jobs), Count, JobWeightHint.Huge);
             world.Dispose();
             int[] done = [.. runs];
 
@@ -55,12 +56,12 @@ public sealed partial class EcsTest
             }
         }
 
-        /// <summary>Takes long on every thread but the one that scheduled it, which runs a range before it goes on.</summary>
-        private readonly struct SlowJob(int[] runs, int scheduler) : IRangeJob
+        /// <summary>Runs on until its group is closed, on every thread but the one that scheduled it, which runs a range before it goes on.</summary>
+        private readonly struct HeldUntilClosedJob(int[] runs, int scheduler, JobGroup jobs) : IRangeJob
         {
             public void ExecuteRange(int start, int end)
             {
-                if (Environment.CurrentManagedThreadId != scheduler) Thread.Sleep(50);
+                if (Environment.CurrentManagedThreadId != scheduler) jobs.WaitUntilClosed();
                 new CountingJob(runs).ExecuteRange(start, end);
             }
         }

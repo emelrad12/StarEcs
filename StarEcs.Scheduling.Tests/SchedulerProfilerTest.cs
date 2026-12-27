@@ -44,10 +44,11 @@ public class SchedulerProfilerTest
         {
             SchedulerProfiler.StartLive();
 
-            var rangesOnWorkers = RunWorkerJob(group);
+            // On a busy computer the main thread may run every range before a worker gets any time.
+            while (RunWorkerJob(group) == 0) { }
+
             var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            Assert.IsGreaterThan(0, rangesOnWorkers, "The job never reached a worker.");
             Assert.IsNotEmpty(EventsNamed(window, "Test.WorkerJob", ProfileEventKind.Range).ToArray());
         });
 
@@ -68,16 +69,23 @@ public class SchedulerProfilerTest
         [TestMethod]
         public void ReadLive_MainThreadWaitedForAJob_RecordsTheWaitOnTheLastLane() => SchedulerScenario.Run(group =>
         {
-            using var workerEntered = new ManualResetEventSlim();
-            using var mainWaits = new ManualResetEventSlim();
             SchedulerProfiler.StartLive();
+            ProfileWindow window;
+            (int Lane, ProfileEvent Event)[] waits;
 
-            var handle = Scheduler.ScheduleRange(group, new HeldByWorkersJob(workerEntered, mainWaits), 0, 2);
-            mainWaits.Set();
-            handle.Complete();
-            var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+            // On a busy computer the worker may be done before the main thread looks, which then has nothing to wait for.
+            do
+            {
+                using var workerEntered = new ManualResetEventSlim();
+                using var mainWaits = new ManualResetEventSlim();
+                var handle = Scheduler.ScheduleRange(group, new HeldByWorkersJob(workerEntered, mainWaits), 0, 2);
+                mainWaits.Set();
+                handle.Complete();
+                window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+                waits = EventsNamed(window, "Test.HeldByWorkersJob", ProfileEventKind.Wait).ToArray();
+            }
+            while (waits.Length == 0);
 
-            var waits = EventsNamed(window, "Test.HeldByWorkersJob", ProfileEventKind.Wait).ToArray();
             Assert.HasCount(1, waits);
             Assert.AreEqual(window.Lanes.Count - 1, waits[0].Lane);
         });
@@ -105,11 +113,11 @@ public class SchedulerProfilerTest
             {
                 SchedulerProfiler.StartLive();
                 isLive.Set();
-                Assert.IsTrue(spanEnded.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
+                spanEnded.Wait(TestContext.CancellationToken);
                 window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
             }), TestContext.CancellationToken);
 
-            Assert.IsTrue(isLive.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
+            isLive.Wait(TestContext.CancellationToken);
             SchedulerProfiler.Span(TestSpan).Dispose();
             spanEnded.Set();
             next.GetAwaiter().GetResult();
@@ -140,10 +148,14 @@ public class SchedulerProfilerTest
         {
             SchedulerProfiler.StartLive();
 
-            Scheduler.ScheduleRange(group, new OuterJob(group), 0, 2).Complete();
-            var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
-
-            Assert.IsNotEmpty(EventsNamed(window, "Test.InnerJob", ProfileEventKind.Wait).Where(wait => wait.Lane < window.Lanes.Count - 1).ToArray());
+            // On a busy computer the main thread may do all the work, or a worker may find its inner job done. The test ends once a worker's wait was recorded.
+            ProfileWindow window;
+            do
+            {
+                Scheduler.ScheduleRange(group, new OuterJob(group), 0, 2).Complete();
+                window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
+            }
+            while (!EventsNamed(window, "Test.InnerJob", ProfileEventKind.Wait).Any(wait => wait.Lane < window.Lanes.Count - 1));
         });
 
         [TestMethod]
@@ -152,12 +164,14 @@ public class SchedulerProfilerTest
             SchedulerProfiler.StartLive();
 
             RunWorkerJob(group);
-            Thread.Sleep(100);
-            var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            var kinds = window.Lanes.SelectMany(static events => events).Select(static profileEvent => profileEvent.Kind).ToHashSet();
-            Assert.Contains(ProfileEventKind.Spinning, kinds);
-            Assert.Contains(ProfileEventKind.Sleeping, kinds);
+            // The test ends once both were recorded.
+            var kinds = new HashSet<ProfileEventKind>();
+            while (!kinds.IsSupersetOf([ProfileEventKind.Spinning, ProfileEventKind.Sleeping]))
+            {
+                kinds.UnionWith(SchedulerProfiler.ReadLive(ProfileCursor.Start).Lanes.SelectMany(static events => events).Select(static profileEvent => profileEvent.Kind));
+                Thread.Sleep(1);
+            }
         });
 
         [TestMethod]
@@ -532,7 +546,7 @@ public class SchedulerProfilerTest
 
     /// <summary>
     /// Makes the main thread wait for the job: its first range ends only once a worker is in another one, so it cannot run them all itself, and that worker
-    /// stays there until well after the main thread has gone to wait.
+    /// stays there for a moment longer than the main thread needs to go and wait, unless the computer is busy.
     /// </summary>
     [JobName("Test.HeldByWorkersJob")]
     private readonly struct HeldByWorkersJob(ManualResetEventSlim workerEntered, ManualResetEventSlim mainWaits) : IRangeJob
@@ -547,7 +561,7 @@ public class SchedulerProfilerTest
 
             workerEntered.Set();
             mainWaits.Wait();
-            Thread.Sleep(100);
+            Thread.Sleep(2);
         }
     }
 

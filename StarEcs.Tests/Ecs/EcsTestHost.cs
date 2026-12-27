@@ -23,11 +23,7 @@ public static class EcsTestHost
         };
         _ownerThread.Start();
 
-        if (!StartupCompleted.Wait(TimeSpan.FromSeconds(30), _.CancellationToken))
-        {
-            throw new TimeoutException("StarEcs test initialization timed out.");
-        }
-
+        StartupCompleted.Wait(_.CancellationToken);
         if (_startupFailure is not null)
         {
             throw new InvalidOperationException("StarEcs test initialization failed.", _startupFailure);
@@ -43,11 +39,7 @@ public static class EcsTestHost
         }
 
         OwnerActions.CompleteAdding();
-        if (_ownerThread is null || !_ownerThread.Join(TimeSpan.FromSeconds(30)))
-        {
-            throw new TimeoutException("StarEcs test shutdown timed out.");
-        }
-
+        _ownerThread!.Join();
         StartupCompleted.Dispose();
         OwnerActions.Dispose();
         if (_shutdownFailure is not null)

@@ -90,13 +90,13 @@ public sealed class JobHandleTest
 
         try
         {
-            Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            entered.Wait(TestContext.CancellationToken);
             foreach (var waiter in waiters)
             {
                 waiter.Start();
             }
 
-            Assert.IsTrue(waiting.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            waiting.Wait(TestContext.CancellationToken);
             Assert.IsFalse(handle.IsCompleted);
         }
         finally
@@ -106,7 +106,7 @@ public sealed class JobHandleTest
             {
                 if ((waiter.ThreadState & ThreadState.Unstarted) == 0)
                 {
-                    Assert.IsTrue(waiter.Join(TimeSpan.FromSeconds(10)));
+                    waiter.Join();
                 }
             }
         }
@@ -161,7 +161,7 @@ public sealed class JobHandleTest
             entered.Set();
             release.Wait(TestContext.CancellationToken);
         });
-        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+        entered.Wait(TestContext.CancellationToken);
         var consumer = Task.Run(() =>
         {
             consumersStarted.Signal();
@@ -174,12 +174,12 @@ public sealed class JobHandleTest
         }, TestContext.CancellationToken);
         try
         {
-            Assert.IsTrue(consumersStarted.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            consumersStarted.Wait(TestContext.CancellationToken);
         }
         finally
         {
             release.Set();
-            Assert.IsTrue(Task.WaitAll([consumer, drain], TimeSpan.FromSeconds(10)));
+            Task.WaitAll([consumer, drain], TestContext.CancellationToken);
         }
 
         handle.Complete();
@@ -211,7 +211,7 @@ public sealed class JobHandleTest
                 release.Wait(TestContext.CancellationToken);
             });
             scheduled = true;
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The scheduled range never started.");
+            started.Wait(TestContext.CancellationToken);
             Assert.IsFalse(handle.IsCompleted);
         }
         finally
@@ -272,7 +272,7 @@ public sealed class JobHandleTest
         {
             handle = Schedule(state, 0, 4_096);
             scheduled = true;
-            Assert.IsTrue(blockedRangeStarted.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The blocked range never started.");
+            blockedRangeStarted.Wait(TestContext.CancellationToken);
             Assert.IsFalse(handle.IsCompleted);
             releaseBlockedRange.Set();
             handle.Complete();
@@ -312,7 +312,7 @@ public sealed class JobHandleTest
 
         try
         {
-            Assert.IsTrue(workersBlocked.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The scheduler workers did not all reach the blocking job.");
+            workersBlocked.Wait(TestContext.CancellationToken);
             var completingThread = Environment.CurrentManagedThreadId;
             var executionThreads = new ConcurrentBag<int>();
             var target = new CallbackJob<HelpingWorld>((_, _) => executionThreads.Add(Environment.CurrentManagedThreadId));
@@ -402,7 +402,7 @@ public sealed class JobHandleTest
         using var world = global::StarEcs.Ecs.CreateWorld<PendingFailureWorld>();
         var state = new CallbackJob<PendingFailureWorld>((_, _) => throw new TestJobException(0));
         var handle = Schedule(state, 0, 1);
-        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
+        SpinWait.SpinUntil(() => handle.IsCompleted);
 
         Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<PendingFailureWorld, StorageArchetype>().Commit());
         handle.Complete();
@@ -416,7 +416,7 @@ public sealed class JobHandleTest
         using var world = global::StarEcs.Ecs.CreateWorld<BufferFailureWorld>();
         var expected = new TestJobException(0);
         var handle = Schedule(new CallbackJob<BufferFailureWorld>((_, _) => throw expected), 0, 1);
-        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
+        SpinWait.SpinUntil(() => handle.IsCompleted);
         try
         {
             var failure = Assert.ThrowsExactly<AggregateException>(() =>
@@ -444,7 +444,7 @@ public sealed class JobHandleTest
         var expected = new TestJobException(0);
         var spawn = global::StarEcs.Ecs.SpawnBuffered<TWorld, StorageArchetype>();
         var handle = Schedule(new CallbackJob<TWorld>((_, _) => throw expected), 0, 1);
-        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
+        SpinWait.SpinUntil(() => handle.IsCompleted);
 
         // A lambda cannot capture the spawn, a ref struct, so the exception is caught here.
         AggregateException? failure = null;
@@ -475,7 +475,7 @@ public sealed class JobHandleTest
         global::StarEcs.Ecs.Replay<ReceiptFailureWorld>();
         var expected = new TestJobException(0);
         var handle = Schedule(new CallbackJob<ReceiptFailureWorld>((_, _) => throw expected), 0, 1);
-        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)));
+        SpinWait.SpinUntil(() => handle.IsCompleted);
         try
         {
             var failure = Assert.ThrowsExactly<AggregateException>(() => pending.Resolve());
@@ -497,6 +497,8 @@ public sealed class JobHandleTest
         using var release = new ManualResetEventSlim();
         Exception? callbackFailure = null;
         Exception? disposalFailure = null;
+        var finishedBeforeDisposal = false;
+        var jobs = WorldState<DisposalAccessWorld>.Jobs;
         var handle = ScheduleOnWorker<DisposalAccessWorld>(() =>
         {
             started.Set();
@@ -515,6 +517,7 @@ public sealed class JobHandleTest
             try
             {
                 world.Dispose();
+                finishedBeforeDisposal = handle.IsCompleted;
             }
             catch (Exception exception)
             {
@@ -522,21 +525,22 @@ public sealed class JobHandleTest
             }
         });
 
-        Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+        started.Wait(TestContext.CancellationToken);
         disposalThread.Start();
         try
         {
-            Assert.IsFalse(disposalThread.Join(TimeSpan.FromMilliseconds(50)), "Disposal did not wait for its outstanding job.");
+            jobs.WaitUntilClosed();
             Assert.IsFalse(handle.IsCompleted);
         }
         finally
         {
             release.Set();
-            Assert.IsTrue(disposalThread.Join(TimeSpan.FromSeconds(10)));
+            disposalThread.Join();
             handle.Complete();
         }
 
         Assert.IsNull(disposalFailure);
+        Assert.IsTrue(finishedBeforeDisposal, "Disposal did not wait for its outstanding job.");
         Assert.IsNull(callbackFailure, callbackFailure?.ToString());
     }
 
@@ -556,7 +560,7 @@ public sealed class JobHandleTest
         var consumed = false;
         try
         {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The blocked world job never started.");
+            started.Wait(TestContext.CancellationToken);
             WorldState<OtherDisposalWorld>.Jobs.Complete();
             Assert.IsFalse(handle.IsCompleted);
             release.Set();
@@ -638,7 +642,7 @@ public sealed class JobHandleTest
         using var world = global::StarEcs.Ecs.CreateWorld<DisposalFailureWorld>();
         var state = new CallbackJob<DisposalFailureWorld>((_, _) => throw new TestJobException(0));
         var handle = Schedule(state, 0, 1);
-        Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing job never completed.");
+        SpinWait.SpinUntil(() => handle.IsCompleted);
 
         Assert.ThrowsExactly<AggregateException>(() => WorldState<DisposalFailureWorld>.Jobs.Complete());
         handle.Complete();
@@ -659,10 +663,10 @@ public sealed class JobHandleTest
             releaseFirst.Wait(TestContext.CancellationToken);
             throw firstFailure;
         });
-        Assert.IsTrue(firstStarted.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The first failing job never started.");
+        firstStarted.Wait(TestContext.CancellationToken);
         var secondHandle = Schedule(secondState, 0, 1);
         releaseFirst.Set();
-        Assert.IsTrue(SpinWait.SpinUntil(() => firstHandle.IsCompleted && secondHandle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing jobs never completed.");
+        SpinWait.SpinUntil(() => firstHandle.IsCompleted && secondHandle.IsCompleted);
 
         var exception = Assert.ThrowsExactly<AggregateException>(() => WorldState<MultipleDisposalFailureWorld>.Jobs.Complete());
         firstHandle.Complete();

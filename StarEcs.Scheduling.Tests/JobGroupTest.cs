@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Scheduling.Tests;
 
@@ -72,7 +73,7 @@ public class JobGroupTest
             using var gate = new JobGate();
             var handles = Enumerable.Range(0, 3).Select(_ => Scheduler.ScheduleRange(group, new GatedJob(gate), 0, JobLength, JobWeightHint.Huge)).ToArray();
             gate.Fail();
-            Assert.IsTrue(SpinWait.SpinUntil(() => handles.All(static handle => handle.IsCompleted), SchedulerScenario.Timeout));
+            SpinWait.SpinUntil(() => handles.All(static handle => handle.IsCompleted));
 
             var failure = Assert.ThrowsExactly<AggregateException>(group.ThrowPendingFailures);
             Assert.HasCount(gate.Entered, failure.InnerExceptions);
@@ -93,12 +94,16 @@ public class JobGroupTest
             var group = Scheduler.CreateJobGroup();
             using var gate = new JobGate();
             var handles = Enumerable.Range(0, 4).Select(_ => Scheduler.ScheduleRange(group, new GatedJob(gate), 0, JobLength)).ToArray();
-            var closing = Task.Run(group.CompleteAndClose, TestContext.CancellationToken);
+            var closing = Task.Run(() =>
+            {
+                group.CompleteAndClose();
+                return handles.All(static handle => handle.IsCompleted);
+            }, TestContext.CancellationToken);
 
-            Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(50), TestContext.CancellationToken));
+            group.WaitUntilClosed();
+            Assert.IsFalse(closing.IsCompleted);
             gate.Open();
-            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
-            Assert.IsTrue(handles.All(static handle => handle.IsCompleted));
+            Assert.IsTrue(closing.GetAwaiter().GetResult());
         });
 
         [TestMethod]
@@ -111,7 +116,7 @@ public class JobGroupTest
             var visits = new int[JobLength];
             try
             {
-                Assert.IsTrue(SpinWait.SpinUntil(() =>
+                SpinWait.SpinUntil(() =>
                 {
                     try
                     {
@@ -122,7 +127,7 @@ public class JobGroupTest
                     {
                         return true;
                     }
-                }, SchedulerScenario.Timeout));
+                });
                 Assert.IsFalse(closing.IsCompleted);
             }
             finally
@@ -130,7 +135,7 @@ public class JobGroupTest
                 gate.Open();
             }
 
-            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
+            closing.Wait(TestContext.CancellationToken);
             Assert.IsTrue(held.IsCompleted);
         });
 
@@ -141,14 +146,18 @@ public class JobGroupTest
             using var gate = new JobGate();
             var tracker = new PayloadTracker();
             Scheduler.ScheduleRange(group, new TrackedJob(gate, tracker), 0, JobLength);
-            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered > 0, SchedulerScenario.Timeout));
-            var closing = Task.Run(group.CompleteAndClose, TestContext.CancellationToken);
+            SpinWait.SpinUntil(() => gate.Entered > 0);
+            var closing = Task.Run(() =>
+            {
+                group.CompleteAndClose();
+                return tracker.Disposals;
+            }, TestContext.CancellationToken);
 
-            Assert.IsFalse(closing.Wait(TimeSpan.FromMilliseconds(50), TestContext.CancellationToken));
+            group.WaitUntilClosed();
+            Assert.IsFalse(closing.IsCompleted);
             Assert.AreEqual(0, tracker.Disposals);
             gate.Open();
-            Assert.IsTrue(closing.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
-            Assert.AreEqual(1, tracker.Disposals);
+            Assert.AreEqual(1, closing.GetAwaiter().GetResult());
             Assert.AreEqual(0, tracker.DisposedWhileRunning);
         });
 

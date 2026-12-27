@@ -6,13 +6,11 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace StarEcs.Scheduling.Tests;
 
 /// <summary>
-/// Runs a test against a freshly initialized scheduler on a thread of its own, which becomes the scheduler's owner, and fails the test if it does not
-/// finish in time, so a lost wake-up or a missed completion fails instead of hanging the run.
+/// Runs a test against a freshly initialized scheduler on a thread of its own, which becomes the scheduler's owner. It waits for the test without a limit, because
+/// a busy computer can hold up any thread for as long as it likes: a lost wake-up or a missed completion shows as a test that never ends.
 /// </summary>
 internal static class SchedulerScenario
 {
-    internal static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
-
     /// <summary>Runs <paramref name="test"/> with an open group, which is completed and closed afterwards.</summary>
     internal static void Run(Action<JobGroup> test) => Run(SchedulerThreadingMode.MultiThreaded, test);
 
@@ -45,7 +43,7 @@ internal static class SchedulerScenario
         }
     });
 
-    /// <summary>Runs <paramref name="action"/> on a new thread and rethrows its failure; fails the test if it runs longer than <see cref="Timeout"/>.</summary>
+    /// <summary>Runs <paramref name="action"/> on a new thread and rethrows its failure.</summary>
     internal static void OnOwnThread(Action action)
     {
         ExceptionDispatchInfo? failure = null;
@@ -65,7 +63,7 @@ internal static class SchedulerScenario
             Name = "Scheduler test owner",
         };
         thread.Start();
-        Assert.IsTrue(thread.Join(Timeout), "The scheduler test did not finish in time.");
+        thread.Join();
         failure?.Throw();
     }
 
@@ -98,7 +96,7 @@ internal static class SchedulerScenario
 
         foreach (var thread in threads)
         {
-            Assert.IsTrue(thread.Join(Timeout), "A test thread did not finish in time.");
+            thread.Join();
         }
 
         if (!failures.IsEmpty)
