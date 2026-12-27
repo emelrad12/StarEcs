@@ -3,9 +3,9 @@ using StarEcs.Scheduling;
 
 namespace StarEcs.Tests.Ecs;
 
-/// <summary>Jobs of a program's own among those of a world.</summary>
 public sealed partial class EcsTest
 {
+    /// <summary>Jobs of a program's own among those of a world.</summary>
     [TestClass]
     public sealed class ScheduleRange
     {
@@ -28,10 +28,11 @@ public sealed partial class EcsTest
             var world = global::StarEcs.Ecs.CreateWorld<DisposedWorld>();
             var runs = new int[Count];
 
-            global::StarEcs.Ecs.ScheduleRange<DisposedWorld, CountingJob>(new CountingJob(runs), Count, JobWeightHint.Huge);
+            global::StarEcs.Ecs.ScheduleRange<DisposedWorld, SlowJob>(new SlowJob(runs, Environment.CurrentManagedThreadId), Count, JobWeightHint.Huge);
             world.Dispose();
+            int[] done = [.. runs];
 
-            Assert.IsTrue(runs.All(times => times == 1));
+            Assert.IsTrue(done.All(times => times == 1));
         }
 
         [TestMethod]
@@ -51,6 +52,16 @@ public sealed partial class EcsTest
             public void ExecuteRange(int start, int end)
             {
                 for (int index = start; index < end; index++) Interlocked.Increment(ref runs[index]);
+            }
+        }
+
+        /// <summary>Takes long on every thread but the one that scheduled it, which runs a range before it goes on.</summary>
+        private readonly struct SlowJob(int[] runs, int scheduler) : IRangeJob
+        {
+            public void ExecuteRange(int start, int end)
+            {
+                if (Environment.CurrentManagedThreadId != scheduler) Thread.Sleep(50);
+                new CountingJob(runs).ExecuteRange(start, end);
             }
         }
 
