@@ -22,7 +22,7 @@ public partial class SchedulerEngineTest
                 var handle = Scheduler.ScheduleRange(group, new BlockingFirstBlockJob(visits, calls, new int[1], Environment.CurrentManagedThreadId, started, release), 0, visits.Length);
                 try
                 {
-                    Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+                    started.Wait(TestContext.CancellationToken);
                     Scheduler.Engine.RequestSteal();
                 }
                 finally { release.Set(); }
@@ -60,7 +60,7 @@ public partial class SchedulerEngineTest
                 var handle = Scheduler.ScheduleRange(group, job, 0, visits.Length, JobWeightHint.Small);
                 try
                 {
-                    Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+                    started.Wait(TestContext.CancellationToken);
                     Scheduler.Engine.RequestSteal();
                 }
                 finally { release.Set(); }

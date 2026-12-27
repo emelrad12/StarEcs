@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Scheduling;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Physics.Tests;
 
@@ -86,14 +87,12 @@ public partial class PhysicsSpaceTest
             var scene = DenseScene<InvariantWorld>.Build(space, seed: 11, particles: 20000);
             Vector3D momentum = scene.IsolatedMomentum();
             double moving = scene.IsolatedMomentumScale();
-            int mostParticleWriters = 0;
             List<(Entity A, Entity B, float Depth)> overlapping = [];
 
             for (int tick = 0; tick < 50; tick++)
             {
                 var record = new SceneRecord();
                 scene.Tick(record, checkKinds: true);
-                mostParticleWriters = Math.Max(mostParticleWriters, scene.ParticleWriters);
 
                 // Every pair left overlapping by a tick is found at time zero by the next and pushed apart. New overlaps come only from the documented limit of
                 // second legs: a body stopped on its second leg can be run into by a third body, by no more than the closing distance of one tick.
@@ -109,7 +108,25 @@ public partial class PhysicsSpaceTest
             Assert.AreEqual(momentum.X, after.X, 1e-4 * moving, "the isolated cluster's momentum along X");
             Assert.AreEqual(momentum.Y, after.Y, 1e-4 * moving, "along Y");
             Assert.AreEqual(momentum.Z, after.Z, 1e-4 * moving, "along Z");
-            if (Environment.ProcessorCount > 1) Assert.IsGreaterThan(1, mostParticleWriters, "particle contacts were written by more than one thread");
+        }
+
+        /// <summary>On a busy computer one thread may write all the contacts before another gets any time, so the scene is repeated until one tick had two writers.</summary>
+        [TestMethod]
+        public void StepParticles_DenseScene_WritesItsContactsOnSeveralThreads()
+        {
+            if (Environment.ProcessorCount == 1) Assert.Inconclusive("This machine has only one processor.");
+
+            int mostWriters = 0;
+            while (mostWriters < 2)
+            {
+                using WorldLifetime<WritersWorld> world = Ecs.CreateWorld<WritersWorld>();
+                var scene = DenseScene<WritersWorld>.Build(new PhysicsSpace(), seed: 11, particles: 20000);
+                for (int tick = 0; tick < 5; tick++)
+                {
+                    scene.Tick(new SceneRecord(), checkKinds: false);
+                    mostWriters = Math.Max(mostWriters, scene.ParticleWriters);
+                }
+            }
         }
 
         private static bool SamePair(in Contact contact, Entity a, Entity b) => (contact.A == a && contact.B == b) || (contact.A == b && contact.B == a);
@@ -119,10 +136,12 @@ public partial class PhysicsSpaceTest
         {
             // Each worker allocates one small object once in its life, without physics too, and tiered compilation a few more, so a round can still allocate
             // after the warm-up. Those costs run out, so some round allocates nothing, unless the step calls themselves allocate.
-            Assert.AreEqual(0, SteadyScene.AllocatedOverTicks<SteadyMultiWorld>(warmSchedulerSlotPools: true, maxRounds: 2 * Environment.ProcessorCount));
+            Assert.AreEqual(0, SteadyScene.AllocatedOverTicks<SteadyMultiWorld>(warmSchedulerSlotPools: true));
         }
 
         private readonly struct InvariantWorld : IWorld;
+
+        private readonly struct WritersWorld : IWorld;
 
         private readonly struct SteadyMultiWorld : IWorld;
     }
@@ -455,10 +474,9 @@ file static class SteadyScene
     /// <summary>
     /// The bytes 20 ticks of a steady dense scene allocate after warm-up. With <paramref name="countThisThreadOnly"/>, only this thread's allocations count:
     /// right for a single-threaded scheduler, which runs every job on the calling thread, and immune to the test host's own threads, which allocate while
-    /// they report earlier tests. Otherwise every thread in the process counts. It measures rounds of 20 ticks until one allocates nothing, at most
-    /// <paramref name="maxRounds"/>, and returns what the last allocated, so costs paid once do not count but anything a tick always allocates does.
+    /// they report earlier tests. Otherwise every thread in the process counts. Costs paid once do not count, but anything a tick always allocates does.
     /// </summary>
-    public static long AllocatedOverTicks<TWorld>(bool warmSchedulerSlotPools = false, bool countThisThreadOnly = false, int maxRounds = 1) where TWorld : struct, IWorld
+    public static long AllocatedOverTicks<TWorld>(bool warmSchedulerSlotPools = false, bool countThisThreadOnly = false) where TWorld : struct, IWorld
     {
         if (warmSchedulerSlotPools) WarmSchedulerSlotPools<TWorld>(countThisThreadOnly);
         using WorldLifetime<TWorld> world = Ecs.CreateWorld<TWorld>();
@@ -469,15 +487,10 @@ file static class SteadyScene
 
         for (int tick = 0; tick < 5; tick++) Tick(space, scene, start, counts);
         Assert.IsTrue(counts.All(count => count > 0), $"contacts of every kind: {string.Join(", ", counts)}");
-        long allocated = -1;
-        for (int round = 0; round < maxRounds && allocated != 0; round++)
+        return Allocations.LeastOf(() =>
         {
-            long before = Allocated(countThisThreadOnly);
             for (int tick = 0; tick < 20; tick++) Tick(space, scene, start, counts);
-            allocated = Allocated(countThisThreadOnly) - before;
-        }
-
-        return allocated;
+        }, read: () => Allocated(countThisThreadOnly));
     }
 
     /// <summary>

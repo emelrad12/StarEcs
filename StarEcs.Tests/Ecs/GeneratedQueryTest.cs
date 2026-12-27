@@ -4,6 +4,7 @@ using StarEcs.SchemaFixtures.Game;
 using StarEcs.SchemaFixtures.Library;
 using StarEcs.SchemaFixtures.Mod;
 using StarEcs.Tests.Ecs.Storage;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 
@@ -81,15 +82,16 @@ public partial class GeneratedQueryTest
             using var world = global::StarEcs.Ecs.CreateWorld<RepeatedMatchWorld>();
             SpawnArena<RepeatedMatchWorld>();
             var totals = new int[1];
-            SumPositionsQuery<RepeatedMatchWorld>(totals).Complete();
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
             var handle = SumPositionsQuery<RepeatedMatchWorld>(totals);
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             handle.Complete();
+            var calls = 1;
 
-            Assert.AreEqual(0, allocated);
-            Assert.AreEqual(2 * (1 + 2 + 10), totals[0]);
+            Assert.AreEqual(0, Allocations.LeastOf(() => handle = SumPositionsQuery<RepeatedMatchWorld>(totals), afterEach: () =>
+            {
+                handle.Complete();
+                calls++;
+            }));
+            Assert.AreEqual(calls * (1 + 2 + 10), totals[0]);
         }
 
         [TestMethod]
@@ -205,15 +207,16 @@ public partial class GeneratedQueryTest
             using var world = global::StarEcs.Ecs.CreateWorld<RepeatedNamedWorld>();
             SpawnArena<RepeatedNamedWorld>();
             var totals = new int[1];
-            SumShieldsQuery<RepeatedNamedWorld>(totals).Complete();
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
             var handle = SumShieldsQuery<RepeatedNamedWorld>(totals);
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             handle.Complete();
+            var calls = 1;
 
-            Assert.AreEqual(0, allocated);
-            Assert.AreEqual(2 * (5 + 6 + 7), totals[0]);
+            Assert.AreEqual(0, Allocations.LeastOf(() => handle = SumShieldsQuery<RepeatedNamedWorld>(totals), afterEach: () =>
+            {
+                handle.Complete();
+                calls++;
+            }));
+            Assert.AreEqual(calls * (5 + 6 + 7), totals[0]);
         }
 
         [Query(typeof(GameShip), typeof(GameWall))]

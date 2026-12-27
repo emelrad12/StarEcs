@@ -26,21 +26,8 @@ public partial class MutationBufferTest
         private readonly struct RetainedWorld : IWorld;
         private readonly struct IdBlockWorld : IWorld;
 
-        /// <summary>
-        /// Runs <paramref name="work"/> on a thread of its own and returns once it has started, so a timeout on the task measures the work alone. Tests run on
-        /// thread-pool threads and keep the pool busy, so a pool task can wait seconds before it starts.
-        /// </summary>
-        private static Task<T> StartOnOwnThread<T>(Func<T> work)
-        {
-            var started = new TaskCompletionSource();
-            var task = Task.Factory.StartNew(() =>
-            {
-                started.SetResult();
-                return work();
-            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-            Assert.IsTrue(started.Task.Wait(TimeSpan.FromSeconds(5)), "The thread never started.");
-            return task;
-        }
+        /// <summary>Runs <paramref name="work"/> on a thread of its own, because a thread that waits for a task of the thread pool may run it itself.</summary>
+        private static Task<T> StartOnOwnThread<T>(Func<T> work) => Task.Factory.StartNew(work, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
         [TestMethod]
         public void Default_buffer_accepts_concurrent_independent_producers()
@@ -61,10 +48,11 @@ public partial class MutationBufferTest
             var syncField = typeof(WorldState<DefaultBufferFastPathWorld>).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Static)!;
             var sync = (Lock)syncField.GetValue(null)!;
 
+            // A lookup that waited for the lock would never end.
             using (sync.EnterScope())
             {
                 var retrieval = StartOnOwnThread(WorldState<DefaultBufferFastPathWorld>.GetDefaultBuffer);
-                Assert.IsTrue(retrieval.Wait(TimeSpan.FromSeconds(1), TestContext.CancellationToken), "An initialized default-buffer lookup waited for the world lock.");
+                retrieval.Wait(TestContext.CancellationToken);
                 Assert.AreSame(expected, retrieval.Result);
             }
         }
@@ -145,24 +133,26 @@ public partial class MutationBufferTest
             const int spawns = 1_000;
             using var world = global::StarEcs.Ecs.CreateWorld<SteadyStateWorld>();
             using var buffer = global::StarEcs.Ecs.CreateBuffer<SteadyStateWorld>();
-            for (var index = 0; index < spawns; index++)
+            var replays = 0;
+            Record();
+            Replay();
+
+            Assert.AreEqual(0, Allocations.LeastOf(Record, afterEach: Replay));
+            Assert.AreEqual(replays * spawns, ArchetypeState<SteadyStateWorld, StorageArchetype>.ActiveCount);
+
+            void Record()
             {
-                buffer.Spawn<StorageArchetype>().Commit();
+                for (var index = 0; index < spawns; index++)
+                {
+                    buffer.Spawn<StorageArchetype>().Commit();
+                }
             }
 
-            buffer.Replay();
-
-            var before = GC.GetAllocatedBytesForCurrentThread();
-            for (var index = 0; index < spawns; index++)
+            void Replay()
             {
-                buffer.Spawn<StorageArchetype>().Commit();
+                buffer.Replay();
+                replays++;
             }
-
-            var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-            buffer.Replay();
-
-            Assert.AreEqual(0, allocated);
-            Assert.AreEqual(2 * spawns, ArchetypeState<SteadyStateWorld, StorageArchetype>.ActiveCount);
         }
 
         [TestMethod]
@@ -173,8 +163,8 @@ public partial class MutationBufferTest
             var worldSync = (Lock)typeof(WorldState<TrackedFastPathWorld>).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
             var pendingSync = (Lock)typeof(PendingSpawns<TrackedFastPathWorld>).GetField("Sync", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
             Task<PendingEntity<TrackedFastPathWorld, StorageArchetype>> spawn;
-            bool finishedWhileLocked;
 
+            // A spawn that waited for one of the locks would never end.
             using (worldSync.EnterScope())
             using (pendingSync.EnterScope())
             {
@@ -183,15 +173,12 @@ public partial class MutationBufferTest
                     buffer.Spawn<StorageArchetype>().Commit(out var pending);
                     return pending;
                 });
-                finishedWhileLocked = spawn.Wait(TimeSpan.FromSeconds(1), TestContext.CancellationToken);
+                spawn.Wait(TestContext.CancellationToken);
             }
 
-            // Replayed before asserting, so a failure still leaves the buffer empty for the world's disposal.
-            var receipt = spawn.Result;
             buffer.Replay();
 
-            Assert.IsTrue(finishedWhileLocked, "A tracked spawn waited for the world lock or the pending result lock.");
-            Assert.IsTrue(receipt.Resolve().IsAlive);
+            Assert.IsTrue(spawn.Result.Resolve().IsAlive);
         }
 
         [TestMethod]

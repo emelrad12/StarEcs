@@ -63,7 +63,7 @@ public partial class SchedulerTest
                 var visits = new int[8_000];
                 var producers = Enumerable.Range(0, 8).Select(part => Task.Run(() =>
                     Scheduler.ParallelFor(part * 1_000, (part + 1) * 1_000, index => Interlocked.Increment(ref visits[index])), TestContext.CancellationToken)).ToArray();
-                Assert.IsTrue(Task.WaitAll(producers, TimeSpan.FromSeconds(10)));
+                Task.WaitAll(producers, TestContext.CancellationToken);
                 Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
             }
             finally { Scheduler.Dispose(); }

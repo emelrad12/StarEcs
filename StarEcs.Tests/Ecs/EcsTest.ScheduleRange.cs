@@ -1,5 +1,6 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Scheduling;
+using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 
@@ -28,7 +29,8 @@ public sealed partial class EcsTest
             var world = global::StarEcs.Ecs.CreateWorld<DisposedWorld>();
             var runs = new int[Count];
 
-            global::StarEcs.Ecs.ScheduleRange<DisposedWorld, SlowJob>(new SlowJob(runs, Environment.CurrentManagedThreadId), Count, JobWeightHint.Huge);
+            var job = new HeldUntilClosedJob(runs, Environment.CurrentManagedThreadId, WorldState<DisposedWorld>.Jobs);
+            global::StarEcs.Ecs.ScheduleRange<DisposedWorld, HeldUntilClosedJob>(job, Count, JobWeightHint.Huge);
             world.Dispose();
             int[] done = [.. runs];
 
@@ -55,12 +57,18 @@ public sealed partial class EcsTest
             }
         }
 
-        /// <summary>Takes long on every thread but the one that scheduled it, which runs a range before it goes on.</summary>
-        private readonly struct SlowJob(int[] runs, int scheduler) : IRangeJob
+        /// <summary>Runs on until a while after its group was closed, on every thread but the one that scheduled it, which runs a range before it goes on.</summary>
+        private readonly struct HeldUntilClosedJob(int[] runs, int scheduler, JobGroup jobs) : IRangeJob
         {
             public void ExecuteRange(int start, int end)
             {
-                if (Environment.CurrentManagedThreadId != scheduler) Thread.Sleep(50);
+                if (Environment.CurrentManagedThreadId != scheduler)
+                {
+                    jobs.WaitUntilClosed();
+                    // Time for a disposal that does not wait to return. If a busy computer needs more, such a mistake goes unnoticed, but nothing fails without one.
+                    Thread.Sleep(50);
+                }
+
                 new CountingJob(runs).ExecuteRange(start, end);
             }
         }

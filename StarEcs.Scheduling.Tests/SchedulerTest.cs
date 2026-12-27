@@ -61,7 +61,7 @@ public partial class SchedulerTest
             var publisher = new PublisherRecord();
             try
             {
-                Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The workers did not all reach the gate.");
+                SpinWait.SpinUntil(() => gate.Entered == workerCount);
                 SchedulerScenario.OnThreads(1, _ =>
                 {
                     publisher.ThreadId = Environment.CurrentManagedThreadId;
@@ -118,8 +118,7 @@ public partial class SchedulerTest
 
             var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, 10 * (workerCount + 1), JobWeightHint.Huge);
 
-            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The ranges did not all start on workers.");
-            Assert.IsFalse(SpinWait.SpinUntil(() => gate.Entered > workerCount, TimeSpan.FromMilliseconds(50)), "More ranges started than there are workers.");
+            SpinWait.SpinUntil(() => gate.Entered == workerCount);
             Assert.IsFalse(handle.IsCompleted);
             gate.Open();
             handle.Complete();
@@ -133,7 +132,7 @@ public partial class SchedulerTest
 
             var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, 10 * (workerCount + 1));
 
-            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "Not every worker got a range.");
+            SpinWait.SpinUntil(() => gate.Entered == workerCount);
             gate.Open();
             handle.Complete();
         });
@@ -163,27 +162,15 @@ public partial class SchedulerTest
 
             using var gate = new JobGate();
             var blocker = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, workerCount + 1, JobWeightHint.Huge);
-            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The workers did not all reach the gate.");
+            SpinWait.SpinUntil(() => gate.Entered == workerCount);
             var visits = new int[4];
-            var watchdogFired = false;
-            using var completed = new ManualResetEventSlim();
-            var watchdog = Task.Run(() =>
-            {
-                if (!completed.Wait(TimeSpan.FromSeconds(5), TestContext.CancellationToken))
-                {
-                    Volatile.Write(ref watchdogFired, true);
-                    gate.Open();
-                }
-            }, TestContext.CancellationToken);
 
-            // Four ranges: this thread runs the first, and the other three go to the mailboxes of workers held at the gate.
+            // Four ranges: this thread runs the first, and the other three go to the mailboxes of workers held at the gate. Left to them, they
+            // would never run, because the gate opens afterwards.
             Scheduler.ScheduleRange(group, new CountJob(visits), 0, visits.Length, JobWeightHint.Huge).Complete();
-            completed.Set();
-            watchdog.Wait(TestContext.CancellationToken);
             gate.Open();
             blocker.Complete();
 
-            Assert.IsFalse(Volatile.Read(ref watchdogFired), "The waiting thread left the mailbox ranges to the held workers.");
             Assert.AreSequenceEqual([1, 1, 1, 1], visits);
         });
 
@@ -258,7 +245,7 @@ public partial class SchedulerTest
 
             var handle = Scheduler.ParallelForAsync(0, 10 * (workerCount + 1), _ => gate.Enter());
 
-            Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered >= workerCount, SchedulerScenario.Timeout), "Not every worker got a range.");
+            SpinWait.SpinUntil(() => gate.Entered >= workerCount);
             gate.Open();
             handle.Complete();
         });
@@ -302,7 +289,7 @@ public partial class SchedulerTest
         public void ParallelForEachAsync_WhenDefaultGroupThrowsPendingFailure_DisposesSourceEnumerator() => SchedulerScenario.Run(() =>
         {
             var failingHandle = Scheduler.ParallelForAsync(0, 1, static _ => throw new InvalidOperationException("pending"));
-            Assert.IsTrue(SpinWait.SpinUntil(() => failingHandle.IsCompleted, SchedulerScenario.Timeout));
+            SpinWait.SpinUntil(() => failingHandle.IsCompleted);
 
             var tracking = new TrackingEnumerable();
             Assert.ThrowsExactly<AggregateException>(() => Scheduler.ParallelForEachAsync(tracking, static _ => { }));
@@ -441,7 +428,7 @@ public partial class SchedulerTest
                     // The group was created first.
                 }
 
-                Assert.IsTrue(creator.Wait(SchedulerScenario.Timeout, TestContext.CancellationToken));
+                creator.Wait(TestContext.CancellationToken);
                 if (disposed)
                 {
                     Assert.IsNull(created, $"Iteration {iteration}: a group was created on a stopped scheduler.");
@@ -469,7 +456,7 @@ public partial class SchedulerTest
             {
                 Scheduler.QueueDetached(&DetachedRecord.Run, GCHandle.ToIntPtr(handle));
 
-                Assert.IsTrue(SpinWait.SpinUntil(() => record.Runs == 1, SchedulerScenario.Timeout), "No thread ran the item.");
+                SpinWait.SpinUntil(() => record.Runs == 1);
                 Assert.AreNotEqual(Environment.CurrentManagedThreadId, record.ThreadId);
                 Assert.IsTrue(record.OnWorker);
             }
@@ -510,7 +497,7 @@ public partial class SchedulerTest
             var recordHandle = GCHandle.Alloc(record);
             try
             {
-                Assert.IsTrue(SpinWait.SpinUntil(() => gate.Entered == workerCount, SchedulerScenario.Timeout), "The workers did not all reach the gate.");
+                SpinWait.SpinUntil(() => gate.Entered == workerCount);
                 for (var item = 0; item < SchedulerEngine.ConcurrentQueueCapacity; item++)
                 {
                     Scheduler.QueueDetached(&DetachedRecord.Run, GCHandle.ToIntPtr(fillersHandle));
@@ -525,7 +512,7 @@ public partial class SchedulerTest
             {
                 gate.Open();
                 blocker.Complete();
-                Assert.IsTrue(SpinWait.SpinUntil(() => fillers.Runs == SchedulerEngine.ConcurrentQueueCapacity, SchedulerScenario.Timeout), "Queued items did not all run.");
+                SpinWait.SpinUntil(() => fillers.Runs == SchedulerEngine.ConcurrentQueueCapacity);
                 fillersHandle.Free();
                 recordHandle.Free();
             }

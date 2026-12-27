@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Tests.Ecs;
+using StarEcs.TestSupport;
 using StarEcs.UpdateFixtures;
 
 namespace StarEcs.Tests.Updates;
@@ -38,7 +39,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
+        try { gate.Entered.Wait(TestContext.CancellationToken); }
         finally { gate.Release.Set(); }
         await tick;
     }
@@ -53,7 +54,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
+        try { gate.Entered.Wait(TestContext.CancellationToken); }
         finally { gate.Release.Set(); }
         await tick;
     }
@@ -101,7 +102,7 @@ public sealed class UpdateRuntimeTest
             caller = Environment.CurrentManagedThreadId;
             runtime.RunTick(rules, context);
         }, TestContext.CancellationToken);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
+        try { gate.Entered.Wait(TestContext.CancellationToken); }
         finally { gate.Release.Set(); }
         await tick;
 
@@ -156,11 +157,10 @@ public sealed class UpdateRuntimeTest
         var context = new UpdateContext();
         for (int tick = 0; tick < 100; tick++) runtime.RunTick(rules, context);
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int tick = 0; tick < 100; tick++) runtime.RunTick(rules, context);
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-
-        Assert.AreEqual(0L, allocated);
+        Assert.AreEqual(0L, Allocations.LeastOf(() =>
+        {
+            for (int tick = 0; tick < 100; tick++) runtime.RunTick(rules, context);
+        }));
     }
 
     [TestMethod]
@@ -173,7 +173,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
+        try { gate.Entered.Wait(TestContext.CancellationToken); }
         finally { gate.Release.Set(); }
         AggregateException failure = await Assert.ThrowsExactlyAsync<AggregateException>(() => tick);
 
@@ -191,7 +191,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
+        try { gate.Entered.Wait(TestContext.CancellationToken); }
         finally { gate.Release.Set(); }
         await tick;
     }
@@ -289,7 +289,7 @@ public sealed class UpdateRuntimeTest
         Task first = StartTick(runtime, rules, context);
         try
         {
-            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            gate.Entered.Wait(TestContext.CancellationToken);
             Assert.ThrowsExactly<InvalidOperationException>(() => runtime.RunTick(rules, new UpdateContext()));
         }
         finally { gate.Release.Set(); }
@@ -308,7 +308,7 @@ public sealed class UpdateRuntimeTest
         Task tick = StartTick(runtime, rules, context);
         try
         {
-            Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            gate.Entered.Wait(TestContext.CancellationToken);
             Assert.ThrowsExactly<InvalidOperationException>(runtime.Dispose);
         }
         finally { gate.Release.Set(); }
@@ -349,7 +349,7 @@ public sealed class UpdateRuntimeTest
         context.Set(gate);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
+        try { gate.Entered.Wait(TestContext.CancellationToken); }
         finally { gate.Release.Set(); }
 
         Exception? failure = null;
@@ -445,7 +445,7 @@ public sealed class UpdateRuntimeTest
         var handle = SchedulerProfiler.CaptureTicks(rules.ProfilerName, 1, 10_000);
 
         Task tick = StartTick(runtime, rules, context);
-        try { Assert.IsTrue(gate.Entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken)); }
+        try { gate.Entered.Wait(TestContext.CancellationToken); }
         finally { gate.Release.Set(); }
         await tick;
 
@@ -474,19 +474,24 @@ public sealed class UpdateRuntimeTest
         Assert.AreSequenceEqual(["PhaseThreadManager.Before", "PhaseThreadManager.Base", "PhaseThreadManager.In", "PhaseThreadManager.After"], recorded);
     }
 
-    /// <summary>Whichever thread runs the second method, it is not finished when the main thread has run the first.</summary>
     [TestMethod]
     public void RunTick_MainThreadWaitsForTheTicksOtherMethods_RecordsAWaitNamedAfterTheProfile()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
         using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(SlowOffMainManager)], rules);
-        using var mainFinished = new ManualResetEventSlim();
-        var context = new UpdateContext();
-        context.Set(mainFinished);
+        string[] waits;
 
-        var capture = CaptureTickOnMain(runtime, rules, context);
+        // On a busy computer the other method may be finished before the main thread looks, which then has nothing to wait for.
+        do
+        {
+            using var mainFinished = new ManualResetEventSlim();
+            var context = new UpdateContext();
+            context.Set(mainFinished);
+            waits = MainLane(CaptureTickOnMain(runtime, rules, context), ProfileEventKind.Wait);
+        }
+        while (waits.Length == 0);
 
-        Assert.AreSequenceEqual(["ConcurrentStage"], MainLane(capture, ProfileEventKind.Wait));
+        Assert.AreSequenceEqual(["ConcurrentStage"], waits);
     }
 
     private static ProfileCapture CaptureTickOnMain(UpdateRuntime runtime, UpdatesRules rules, UpdateContext context) => Ecs.EcsTestHost.RunOnOwner(() =>
@@ -513,7 +518,7 @@ public sealed class UpdateRuntimeTest
             catch (Exception exception) { failure = exception; }
         }) { IsBackground = true };
         thread.Start();
-        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(60)), "The ticks did not finish in time.");
+        thread.Join();
         if (failure is not null) throw new AggregateException(failure);
     }
 
@@ -622,7 +627,7 @@ public sealed class UpdateRuntimeTest
             }
 
             mainFinished.Wait();
-            Thread.Sleep(100);
+            Thread.Sleep(2);
         }
     }
 

@@ -100,10 +100,12 @@ public partial class GeneratedQueryTest
             {
                 first = StaticQuerySystem.HoldFirstReadQuery<ReaderWorld>(firstEntered, firstRelease);
                 firstScheduled = true;
-                Assert.IsTrue(firstEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The first reader never entered its callback.");
+                firstEntered.Wait(TestContext.CancellationToken);
 
                 second = StaticQuerySystem.HoldFirstReadQuery<ReaderWorld>(secondEntered, secondRelease);
                 secondScheduled = true;
+                secondEntered.Wait(TestContext.CancellationToken);
+                Assert.IsFalse(first.IsCompleted);
             }
             finally
             {
@@ -119,8 +121,6 @@ public partial class GeneratedQueryTest
                     first.Complete();
                 }
             }
-
-            Assert.AreEqual(0, secondEntered.CurrentCount);
         }
 
         [TestMethod]
@@ -143,12 +143,14 @@ public partial class GeneratedQueryTest
             {
                 writer = StaticQuerySystem.HoldFirstWriteQuery<OverlappingQueryWorld>(writerEntered, writerRelease);
                 writerScheduled = true;
-                Assert.IsTrue(writerEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The writer never entered its callback.");
+                writerEntered.Wait(TestContext.CancellationToken);
 
                 reader = StaticQuerySystem.HoldFirstReadQuery<OverlappingQueryWorld>(readerEntered, writerRelease);
                 readerScheduled = true;
                 secondWriter = StaticQuerySystem.HoldFirstWriteQuery<OverlappingQueryWorld>(secondWriterEntered, writerRelease);
                 secondWriterScheduled = true;
+                readerEntered.Wait(TestContext.CancellationToken);
+                secondWriterEntered.Wait(TestContext.CancellationToken);
                 Assert.IsFalse(writer.IsCompleted);
             }
             finally
@@ -169,9 +171,6 @@ public partial class GeneratedQueryTest
                     writer.Complete();
                 }
             }
-
-            Assert.AreEqual(0, readerEntered.CurrentCount);
-            Assert.AreEqual(0, secondWriterEntered.CurrentCount);
         }
 
         [TestMethod]
@@ -191,10 +190,12 @@ public partial class GeneratedQueryTest
             {
                 first = StaticQuerySystem.HoldFirstWriteQuery<DisjointWriterWorld>(firstEntered, release);
                 firstScheduled = true;
-                Assert.IsTrue(firstEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The first writer never entered its callback.");
+                firstEntered.Wait(TestContext.CancellationToken);
 
                 second = StaticQuerySystem.HoldSecondWriteQuery<DisjointWriterWorld>(secondEntered, release);
                 secondScheduled = true;
+                secondEntered.Wait(TestContext.CancellationToken);
+                Assert.IsFalse(first.IsCompleted);
             }
             finally
             {
@@ -209,8 +210,6 @@ public partial class GeneratedQueryTest
                     first.Complete();
                 }
             }
-
-            Assert.AreEqual(0, secondEntered.CurrentCount);
         }
 
         [TestMethod]
@@ -231,7 +230,7 @@ public partial class GeneratedQueryTest
             {
                 handle = StaticQuerySystem.HoldFirstReadQuery<CallerMutationWorld>(entered, release);
                 scheduled = true;
-                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The query never entered its callback.");
+                entered.Wait(TestContext.CancellationToken);
 
                 // The callback is parked and does not access component storage while the caller mutates it.
                 if (buffered)
@@ -299,7 +298,7 @@ public partial class GeneratedQueryTest
 
             try
             {
-                Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken), "The instance query never entered its callback.");
+                entered.Wait(TestContext.CancellationToken);
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
                 GC.Collect();
@@ -330,7 +329,7 @@ public partial class GeneratedQueryTest
             }
 
             var handle = StaticQuerySystem.ThrowWhenIdMatchesQuery<FailureWorld>(1);
-            Assert.IsTrue(SpinWait.SpinUntil(() => handle.IsCompleted, TimeSpan.FromSeconds(10)), "The failing query never completed.");
+            SpinWait.SpinUntil(() => handle.IsCompleted);
 
             var worldFailure = Assert.ThrowsExactly<AggregateException>(() => global::StarEcs.Ecs.Spawn<FailureWorld, EntityWithQueryComponents>().Commit());
             Assert.IsInstanceOfType<QueryCallbackException>(worldFailure.InnerExceptions.Single());

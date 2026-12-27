@@ -151,37 +151,21 @@ public sealed class WorldLifetimeTest
         {
             using var world = OffPathWorld.Create<DrainBufferWorld>();
             var jobs = WorldState<DrainBufferWorld>.Jobs;
-            var stateField = typeof(JobGroup).GetField("_state", BindingFlags.NonPublic | BindingFlags.Instance)!;
             using var workerEntered = new ManualResetEventSlim();
-            using var allowWorkerToRecord = new ManualResetEventSlim();
 
             Scheduler.ScheduleRange(jobs, new CallbackRangeJob((start, _) =>
             {
                 if (start == 1)
                 {
                     workerEntered.Set();
-                    allowWorkerToRecord.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken);
+                    jobs.WaitUntilClosed();
                     global::StarEcs.Ecs.SpawnBuffered<DrainBufferWorld, PlainArchetype>().Commit();
                 }
             }), 0, 2, JobWeightHint.Huge);
 
-            Assert.IsTrue(workerEntered.Wait(TimeSpan.FromSeconds(10), TestContext.CancellationToken));
+            workerEntered.Wait(TestContext.CancellationToken);
 
-            var releaser = Task.Run(() =>
-            {
-                SpinWait.SpinUntil(() => (int)stateField.GetValue(jobs)! < 0, TimeSpan.FromSeconds(10));
-                allowWorkerToRecord.Set();
-            }, TestContext.CancellationToken);
-
-            try
-            {
-                Assert.ThrowsExactly<InvalidOperationException>(world.Lifetime.Dispose);
-            }
-            finally
-            {
-                allowWorkerToRecord.Set();
-                releaser.GetAwaiter().GetResult();
-            }
+            Assert.ThrowsExactly<InvalidOperationException>(world.Lifetime.Dispose);
         }
 
         private readonly struct CallbackRangeJob(Action<int, int> callback) : IRangeJob
