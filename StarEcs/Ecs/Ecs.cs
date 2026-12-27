@@ -126,6 +126,14 @@ public static class Ecs
     /// throws <see cref="InvalidEntityException"/>, as it names no world to record into.
     /// </summary>
     public static void DestroyBuffered<TEntity>(in TEntity entity) where TEntity : struct, IEntity => entity.DestroyBuffered();
+
+    /// <summary>
+    /// Schedules <paramref name="job"/> over indices 0 to <paramref name="count"/> among the world's own jobs, so that the world is not disposed before it is done. The calling
+    /// thread runs one range before this returns. Throws while the world is not active, and when there is no index.
+    /// </summary>
+    /// <param name="weight">How long the whole job takes on one thread, which sets how it is cut up.</param>
+    public static JobHandle ScheduleRange<TWorld, TJob>(TJob job, int count, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
+        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, count, weight);
 }
 
 internal static class ProgramState

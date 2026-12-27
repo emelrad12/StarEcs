@@ -6,9 +6,9 @@ namespace StarEcs.Physics;
 /// <summary>
 /// The single input contract enforced at every entry boundary of <c>StarEcs.Physics</c> (<see cref="ShapeRegistry.Register"/>, component
 /// <see cref="IColumnarValidator{TReadOnlyRef}"/> implementations and <see cref="RigidMotion.Step"/>), so internal motion, tree and contact code can rely
-/// on these invariants without repeating checks.
+/// on these invariants without repeating checks. The rules for single values are public, so that whoever loads a body from data can say which value is wrong before it is spawned.
 /// </summary>
-internal static class PhysicsValidation
+public static class PhysicsValidation
 {
     internal const float UnitQuaternionTolerance = 1e-4f;
 
@@ -21,18 +21,20 @@ internal static class PhysicsValidation
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsFinite(Vector3 value) => IsFinite(value.X, value.Y, value.Z);
 
+    /// <summary>Whether <paramref name="value"/> can be a drag coefficient, a radius or a friction coefficient: finite and at least zero.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsNonNegativeFinite(float value) => float.IsFinite(value) && value >= 0;
+    public static bool IsNonNegativeFinite(float value) => float.IsFinite(value) && value >= 0;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsNonNegativeFinite(Vector3 value) => IsNonNegativeFinite(value.X) && IsNonNegativeFinite(value.Y) && IsNonNegativeFinite(value.Z);
 
+    /// <summary>Whether <paramref name="value"/> says how much something bounces: from 0 to 1.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsRestitution(float value) => value >= 0 && value <= 1;
+    public static bool IsRestitution(float value) => value >= 0 && value <= 1;
 
     /// <summary>Whether <paramref name="kilograms"/> is finite, positive and produces a finite positive <c>float</c> inverse mass.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsValidMass(double kilograms)
+    public static bool IsValidMass(double kilograms)
     {
         float inverse = (float)(1.0 / kilograms);
         return double.IsFinite(kilograms) && kilograms > 0 && float.IsFinite(inverse) && inverse > 0;
@@ -40,7 +42,7 @@ internal static class PhysicsValidation
 
     /// <summary>Whether a principal moment of inertia is finite, positive and produces a finite positive <c>float</c> inverse.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool IsValidInertia(float value)
+    public static bool IsValidInertia(float value)
     {
         float inverse = 1f / value;
         return float.IsFinite(value) && value > 0 && float.IsFinite(inverse) && inverse > 0;

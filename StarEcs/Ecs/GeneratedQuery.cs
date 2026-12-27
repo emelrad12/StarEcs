@@ -247,10 +247,6 @@ public static class GeneratedQuery
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static QueryBatch<TWorld> CreateBatch<TWorld>(QueryBatch batch, uint[] generations, int archetypeId) where TWorld : struct, IWorld => new(batch, generations, archetypeId);
 
-    /// <summary>Schedules a single-archetype query over its <paramref name="indexCount"/> slots or vector pieces.</summary>
-    public static JobHandle Schedule<TWorld, TJob>(TJob job, int indexCount, JobWeightHint weight) where TWorld : struct, IWorld where TJob : struct, IRangeJob =>
-        Scheduler.ScheduleRange(WorldState<TWorld>.Jobs, job, 0, indexCount, weight);
-
     /// <summary>
     /// Schedules an argument-free query over every archetype in the world that has all of <paramref name="components"/> and none of <paramref name="without"/>,
     /// as one job. Matching archetypes are resolved once per world type and query, then cached. An archetype that lacks an <paramref name="ifTags"/> tag cannot
