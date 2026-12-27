@@ -530,6 +530,8 @@ public sealed class JobHandleTest
         try
         {
             jobs.WaitUntilClosed();
+            // Time for a disposal that does not wait to return. On a busy computer it may not be enough, and then such a mistake goes unnoticed, but nothing fails without one.
+            Assert.IsFalse(disposalThread.Join(TimeSpan.FromMilliseconds(50)), "Disposal did not wait for its outstanding job.");
             Assert.IsFalse(handle.IsCompleted);
         }
         finally
