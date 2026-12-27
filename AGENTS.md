@@ -95,6 +95,10 @@ For substantial features, follow requirements-first development:
   - Use shared test-data builders, test subclasses of abstract production types, scenario helper methods, and `[DataRow]` for parameterized cases.
   - Group tests per method with nested `[TestClass]` classes, inside an outer class that has no `[TestClass]` when it holds no test itself, and split large suites across files with `file`-scoped helper types.
 - **Assertions:** use only MSTest 4 `Assert` (including `Assert.ThrowsExactly`, `Assert.AreSequenceEqual` and `Assert.Contains`), not the older `CollectionAssert` and `StringAssert`; no fluent assertion library.
+- **Real time:** a test must give the same result however long the computer holds it up. A false alarm costs more than a run that hangs.
+  - Wait without a limit for what you expect: `await`, `Join()`, `SpinWait.SpinUntil(condition)`. No timeout, deadline or pause may make a test fail. A deadlock then shows as a run that does not end.
+  - Where another thread has to get its turn at the right moment, hold the threads with a gate, or repeat until it happened.
+  - Measure allocations with `Allocations.LeastOf` from `StarEcs.TestSupport`. Speed belongs in a benchmark, never in a test.
 - **Suspected bugs:** if a test exposes what looks like a production mistake, stop and ask rather than writing the test to pass the incorrect behaviour.
 
 ## Project rules
