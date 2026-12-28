@@ -110,7 +110,7 @@ Columnar components have no single element, so `Get<TComponent>()` is an error: 
 
 Bare access reads a component through a handle without a query.
 
-- `ref TComponent Entity<TWorld, TArchetype>.Get<TComponent>()` returns `ComponentArray<...>.GetUnchecked(slot)`. It performs no runtime validation: it does not check world lifetime, slot bounds, generation, liveness or membership. The analyzer's proof (see [schema.md](schema.md)) is the membership check, and `IsAlive` is the liveness check.
+- `ref TComponent Entity<TWorld, TArchetype>.Get<TComponent>()` returns `ComponentArray<...>.GetUnchecked(slot)`. It performs no runtime validation: it does not check world lifetime, slot bounds, generation, liveness or membership. The analyzer proves both instead: membership (see [schema.md](schema.md)), and that the entity is alive (see [entities.md](entities.md)).
 - `Entity<TWorld>.Get<TComponent>()` looks up the component array through the world's cross-archetype table, and throws `InvalidOperationException` when the archetype lacks the component or the handle is none.
 - `Entity.Get<TComponent>()` does the same through a two-dimensional table that it indexes with the handle's world id and archetype id.
 - `Has<TComponent>()` answers membership for each handle. A type that is no component anywhere answers false.

@@ -159,7 +159,7 @@ ship.ClearTag<Held>();  // it goes on from what was written last
 `RayCast` finds the closest rigid or immovable body along a ray, optionally with a radius. `QueryRange` finds every body whose shape comes within a
 radius of a point, and writes the hits into a buffer you supply. It returns how many it found, which can be more than fit in the buffer. Both see bodies where the latest `StepBodies` left them: their answers hold from the end
 of one `StepBodies` until the next starts. A body the game moves in between is seen where the step left it, and one that is [held](#held-bodies) or destroyed is
-not seen. Both may be called from any number of threads, allocate nothing, and must not run while a step call is running. A ray's precision does not depend on its
+not seen. What a single cast hits is therefore alive, and its handle needs no check (see [entities.md](entities.md)). Both may be called from any number of threads, allocate nothing, and must not run while a step call is running. A ray's precision does not depend on its
 length, which may be up to `PhysicsSpace.MaxRayLength`, 10¹² metres.
 
 `RayCast(rays, hits)` casts many rays in one call, on all cores, and returns when every hit is there. `hits[i]` is what a cast of `rays[i]` alone gives, and a ray
@@ -167,7 +167,8 @@ that hits nothing leaves a hit without an entity:
 
 ```csharp
 space.RayCast(rays, hits);
-if (!hits[7].Entity.IsNone) Aim(hits[7].Entity, hits[7].Distance);
+RayHit hit = hits[7];
+if (hit.Entity.IsAlive) Aim(hit.Entity, hit.Distance);
 ```
 
 An invalid ray throws as it does alone, and the message says which one it is. One batch runs at a time in a space, because it already uses every core; a second

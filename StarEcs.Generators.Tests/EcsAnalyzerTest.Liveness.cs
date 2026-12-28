@@ -122,6 +122,7 @@ public partial class EcsAnalyzerTest
         [DataRow("var found = new List<Entity<MainWorld>>(); list.ToList().ForEach(one => found.Add(one)); found[0].SetTag<Docked>();", "found[0]", DisplayName = "added by a lambda")]
         [DataRow("var found = new List<Entity<MainWorld>>(); Find(); found[0].SetTag<Docked>(); void Find() => found.Add(list[0]);", "found[0]", DisplayName = "added by a local function")]
         [DataRow("var found = new List<Entity<MainWorld>>(); Collect(found); found[0].SetTag<Docked>();", "found[0]", DisplayName = "added by another method")]
+        [DataRow("var found = new Entity<MainWorld>[4]; Seat(found); found[0].SetTag<Docked>();", "found[0]", DisplayName = "in an array that another method leaves gaps in")]
         [DataRow("crew.ToList().ForEach(one => { other.SetTag<Docked>(); Ecs.Replay<MainWorld>(); });", "other", DisplayName = "in the next run of a lambda that destroys")]
         [DataRow("var next = other; crew.ToList().ForEach(one => next = list[0]); next.SetTag<Docked>();", "next", DisplayName = "overwritten by a lambda")]
         [DataRow("var next = other; Swap(); next.SetTag<Docked>(); void Swap() => next = list[0];", "next", DisplayName = "overwritten by a local function")]
@@ -158,6 +159,8 @@ public partial class EcsAnalyzerTest
         [DataRow("public Entity<MainWorld> Find(in Link link) => link.Owner;", DisplayName = "a returned handle that is promised")]
         [DataRow("[return: MaybeDead] public Entity<MainWorld> Find(in Link link) => link.Target;", DisplayName = "a returned handle without a promise")]
         [DataRow("[return: Alive] public Entity<MainWorld> Find(in Link link) => link.Target;", DisplayName = "a returned handle by the author's word")]
+        [DataRow("private readonly record struct Berth([Alive] Entity<MainWorld> Craft, int Pad); private static void Run(Berth berth) => berth.Craft.SetTag<Docked>();", DisplayName = "a record's parameter")]
+        [DataRow("private abstract class Finder { [return: MaybeDead] public abstract Entity<MainWorld> Find(); } private sealed class Nobody : Finder { public override Entity<MainWorld> Find() => default; }", DisplayName = "an override of a method that promises nothing")]
         [DataRow("public Entity<MainWorld>? Find(in Link link) => link.Target.IsAlive ? link.Target : null;", DisplayName = "a returned nullable")]
         [DataRow("public bool TryFind(in Link link, out Entity<MainWorld> found) { found = link.Target; return found.IsAlive; }", DisplayName = "found when it is alive")]
         [DataRow("public bool TryFind(in Link link, out Entity<MainWorld> found) { found = default; if (!link.Target.IsAlive) return false; found = link.Target; return true; }", DisplayName = "found after a check")]
@@ -185,6 +188,9 @@ public partial class EcsAnalyzerTest
 
         [TestMethod]
         [DataRow("public Entity<MainWorld> Find(in Link link) => link.Target;", DisplayName = "a returned handle")]
+        [DataRow("public async System.Threading.Tasks.Task Run(Entity<MainWorld> ship) { await System.Threading.Tasks.Task.Yield(); ship.SetTag<Docked>(); }", DisplayName = "after an await")]
+        [DataRow("public IEnumerable<int> Run(Entity<MainWorld> ship) { yield return 1; ship.SetTag<Docked>(); }", DisplayName = "after a yield")]
+        [DataRow("private abstract class Finder { [return: MaybeDead] public abstract Entity<MainWorld> Find(); } private static void Run(Finder finder) => finder.Find().SetTag<Docked>();", DisplayName = "a base method that promises nothing")]
         [DataRow("public Entity<MainWorld> Find() => default;", DisplayName = "a returned none")]
         [DataRow("public Entity<MainWorld> Ship { get { return _link.Target; } } private Link _link; public Entity<MainWorld> Find() => Ship;", DisplayName = "a property handed on")]
         [DataRow("public bool TryFind(in Link link, out Entity<MainWorld> found) { found = link.Target; return true; }", DisplayName = "found without a check")]
@@ -298,6 +304,8 @@ public partial class EcsAnalyzerTest
                 private static int Count(IReadOnlyList<Entity<MainWorld>> all) => all.Count;
 
                 private static void Fill([Alive] List<Entity<MainWorld>> all) => all.Add(Find());
+
+                private static void Seat([Alive(OrNone = true)] Entity<MainWorld>[] places) => places[1] = Find();
 
                 private static void Collect(List<Entity<MainWorld>> all) => all.Add(FindAny());
 

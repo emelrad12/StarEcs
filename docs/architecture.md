@@ -60,6 +60,8 @@ StarEcs requires an x86-64-v3 CPU: AVX, AVX2, BMI1, BMI2, FMA, F16C, LZCNT and M
 Ecs.Initialize(new EcsSettings { Assemblies = [typeof(Ship).Assembly] });
 ```
 
+`StarEcs.LivenessChecks` is the one setting outside `EcsSettings`. It is a runtime option of the process, because the JIT can compile the check away only when the answer is fixed before the first access is compiled. See [entities.md](entities.md).
+
 Rules that follow from the assembly list:
 
 - StarEcs scans only the listed assemblies. Archetypes, worlds, `[PartOf]` extensions, managers and stages are discovered only there.

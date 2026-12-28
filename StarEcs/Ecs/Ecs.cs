@@ -50,6 +50,8 @@ public static class Ecs
             throw new ArgumentException("EcsSettings.UseAccelerator needs the multi-threaded scheduler: a graphics card does not give the same results on every run.", nameof(settings));
         // Before the scheduler starts, which would refuse a second start with an error that names the scheduler.
         ProgramState.ThrowIfInitialized();
+        // Read before any code that uses a handle is compiled: the JIT leaves the check out only when it knows by then that the option is off.
+        RuntimeHelpers.RunClassConstructor(typeof(LivenessChecks).TypeHandle);
         Scheduler.Initialize(mode);
         try { ProgramState.Initialize(assemblies, settings.UseAccelerator); }
         catch { Scheduler.Dispose(); throw; }

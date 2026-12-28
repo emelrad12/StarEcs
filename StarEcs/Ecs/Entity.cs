@@ -218,6 +218,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
     }
 
     /// <summary>The word holding this entity's <typeparamref name="TTag"/>, through the table spanning every world. None, an inactive world or a tag the archetype lacks throws.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)] // The liveness check makes it too big to be inlined by itself, even where it is compiled away.
     private ref ulong TagWord<TTag>() where TTag : struct
     {
         EntityHandle.ThrowIfNone(_generation);

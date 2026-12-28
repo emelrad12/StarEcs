@@ -7,6 +7,10 @@ namespace StarEcs;
 /// <see cref="Entity{TWorld, TArchetype}"/>. Each layer fixes one more type argument at compile time and is correspondingly faster. Code that takes any
 /// handle constrains on it, <c>where TEntity : struct, IEntity</c>, and reaches each struct's own implementation through a constrained call, without boxing.
 /// The internal members can only be implemented inside StarEcs, so no other type can be a handle.
+/// <para>
+/// Reading and writing components and the entity's tags needs a living entity. Nothing checks that at run time: the analyzer proves it, and where it cannot, the
+/// access is an error (SECS029) until <see cref="IsAlive"/> or an <see cref="AliveAttribute"/> shows it.
+/// </para>
 /// </summary>
 public interface IEntity
 {
@@ -42,7 +46,6 @@ public interface IEntity
 
     /// <summary>
     /// Whether this entity's <typeparamref name="TTag"/> is set. A none handle throws, and the world and plain handles throw when the archetype lacks the tag.
-    /// Liveness is not checked.
     /// </summary>
     bool HasTag<TTag>() where TTag : struct;
 

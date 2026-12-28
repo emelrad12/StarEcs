@@ -89,6 +89,7 @@ All `SECS` diagnostics are reported by `EcsAnalyzer` (`StarEcs.Generators/EcsAna
 | SECS026 | Invalid manager | A manager is not a concrete, non-generic class, is not marked `[IsManager]`, or has no constructor that takes one `ManagerBag`. See [updates.md](updates.md). |
 | SECS027 | Invalid update method | An `[UpdatesIn]` method has the wrong shape, or names a type that is not a stage. |
 | SECS028 | Undeclared manager dependency | A manager's constructor gets a manager that its `[RequiresManager]` attributes do not name. |
+| SECS029 | Entity may not be alive | A handle's components or tags are used, or it is passed on, stored or returned where a living entity is promised, and nothing shows that its entity is alive. The message says why. See [entities.md](entities.md). |
 
 `SECS010` and `SECS012` are not defined. Roslyn's release tracking lists every diagnostic in `StarEcs.Generators/AnalyzerReleases.Unshipped.md`.
 
@@ -96,7 +97,7 @@ A stray `[IfTag]`, `[IfNotTag]` (SECS016) or `[Without]` (SECS014) on a method t
 
 SECS022 leaves a generic helper's own type parameter alone, because only its callers know the type; the runtime checks the access. SECS025 looks at what is written in the callback, its lambdas and its local functions, not at the methods it calls.
 
-Analyzers must stay enabled. Running a consumer with analyzers disabled removes every SECS error. An invalid bare `Get<T>()` would then compile and read an unchecked array. This is unsupported.
+Analyzers must stay enabled. Running a consumer with analyzers disabled removes every SECS error. An invalid bare `Get<T>()`, or one on an entity that is gone, would then compile and read an unchecked array. This is unsupported.
 
 ## Membership proofs
 

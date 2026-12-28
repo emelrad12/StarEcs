@@ -162,6 +162,22 @@ if (anywhere.TryAs<MainWorld, Ship>(out var ship) && ship.IsAlive)
 
 Converting to a less specific handle is implicit. Converting back uses `As` (which throws on a mismatch) or `TryAs`. `IsAlive` compares the handle's generation with the slot's, so a handle to a destroyed entity never reaches the entity that reused its slot.
 
+The compiler makes sure that you ask. Entities from a query, a spawn or a parameter are alive. One that you load from a component or a list may be gone, so using it without `IsAlive` is an error. Where a rule of your game keeps such a handle good, say so once:
+
+```csharp
+[Component]
+public struct Mount
+{
+    [Alive] public Entity<MainWorld> Ship;                      // a turret is destroyed together with its ship
+    public Entity<MainWorld> Target;                            // may be gone at any time
+}
+
+mount.Ship.SetTag<Alarmed>();
+if (mount.Target.IsAlive) mount.Target.Get<Hull>().Integrity -= 1;
+```
+
+In your tests, turn on the runtime option `StarEcs.LivenessChecks`, which checks at every access that what `[Alive]` says is true. [entities.md](entities.md) has the whole rule.
+
 ## Component destructors
 
 ```csharp

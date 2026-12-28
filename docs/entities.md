@@ -1,6 +1,6 @@
 # Entities
 
-An entity is one slot in one archetype's storage in one world, named by a handle that carries the slot and a generation. This document covers the handle types, liveness, spawn reservations, spawn hooks, destroying, tags, component destructors, the two mutation modes, and the synchronization rules callers keep. Archetypes and world markers are in [schema.md](schema.md). The arrays behind slots are in [storage.md](storage.md). Queries are in [queries.md](queries.md). Job scheduling is in [scheduler.md](scheduler.md), and stage and tick ordering is in [updates.md](updates.md).
+An entity is one slot in one archetype's storage in one world, named by a handle that carries the slot and a generation. This document covers the handle types, liveness and how the compiler proves it, spawn reservations, spawn hooks, destroying, tags, component destructors, the two mutation modes, and the synchronization rules callers keep. Archetypes and world markers are in [schema.md](schema.md). The arrays behind slots are in [storage.md](storage.md). Queries are in [queries.md](queries.md). Job scheduling is in [scheduler.md](scheduler.md), and stage and tick ordering is in [updates.md](updates.md).
 
 ## Handle types
 
@@ -14,7 +14,7 @@ There are three handle structs with one API. Each layer fixes one more type argu
 
 All three implement `IEntity` (`StarEcs/Ecs/IEntity.cs`). Its public members are `IsNone`, `IsAlive`, `Has<T>()`, `Get<T>()`, `Set<T>(in T)`, `Read<T>()`, `ArchetypeHasTag<T>()`, `HasTag<T>()`, `SetTag<T>()` and `ClearTag<T>()`. Generic code constrains on `where TEntity : struct, IEntity`, so each struct's own method is reached through a constrained call without boxing. The interface's internal members can be implemented only inside StarEcs, so no other type can be a handle. `IEntity<TWorld>` adds nothing; the two world-bound handles implement it, and world-typed entry points such as `DestroyContext<TWorld>.Destroy` constrain on it, so the compiler rejects another world's handle.
 
-A default handle is none: generation 0. `IsNone` is true and `IsAlive` is false. A none handle throws from `Has`, the runtime-checked `Get` and all tag members. The typed handle's `Get` and `Set` do not check for none. The analyzer has already proven the access, and it stays a plain array read.
+A default handle is none: generation 0. `IsNone` is true and `IsAlive` is false. A none handle throws from `Has`, the runtime-checked `Get` and all tag members. The typed handle's `Get` and `Set` do not check for none. The analyzer has already proven the access and that the entity is alive (see Proving that an entity is alive below), so it stays a plain array read.
 
 Handles compare by value. Two handles to one entity are equal once both are widened to the same form. `ToString` names the type arguments, for example `Entity<MainWorld, Ship>(slot 2, generation 3)`.
 
@@ -26,7 +26,7 @@ Widening is implicit: typed to world, world to plain, and typed to plain. Narrow
 - `Entity.As<TWorld, TArchetype>()` and `Entity.TryAs<TWorld, TArchetype>(out ...)`
 - `Entity<TWorld>.As<TArchetype>()` and `Entity<TWorld>.TryAs<TArchetype>(out ...)`
 
-The throwing form raises `InvalidOperationException` naming both types. The trying form returns false. A world or archetype outside the schema throws from either form, except that `TryAs<TWorld, TArchetype>` on a handle of another world returns false before it looks at the archetype. A none handle narrows to none, and `TryAs` returns true for it, so an optional handle needs no branch. The throws sit in separate methods so that `As` inlines, because a query narrows a stored handle once per entity.
+The throwing form raises `InvalidOperationException` naming both types. The trying form returns false. A world or archetype outside the schema throws from either form, except that `TryAs<TWorld, TArchetype>` on a handle of another world returns false before it looks at the archetype. A none handle narrows to none, and `TryAs` returns true for it, so an optional handle needs no branch. A narrowed handle is as alive as the one it came from: `TryAs` says nothing about that, and the analyzer still asks for `IsAlive`. The throws sit in separate methods so that `As` inlines, because a query narrows a stored handle once per entity.
 
 ## Liveness and generations
 
@@ -39,6 +39,73 @@ Each archetype in each world keeps a `uint` generation per slot. A handle is ali
 - On the world and typed handles, `IsAlive` throws if the world is not active. The plain handle dispatches on its world id.
 
 A plain `Entity` is meaningful for one program lifetime, because world and archetype ids are assigned by `Ecs.Initialize`. Handles have no serialization support.
+
+## Proving that an entity is alive
+
+A handle to a destroyed entity still names a slot, so an access through it would read or write a default, or another entity that reused the slot. No access checks for that: a check would cost every access, although nearly all of them are on entities that are known to be alive. Instead the analyzer proves it, the way the compiler proves that a reference is not null. Where it cannot, using the handle is an error (SECS029).
+
+Reading and writing components (`Get`, `Set`, `Read`, a columnar component's `Of`), the entity's tags (`HasTag`, `SetTag`, `ClearTag`) and passing the handle to a method all need a living entity. `Has`, `ArchetypeHasTag`, narrowing, comparing, `IsNone` and `IsAlive` take any handle.
+
+A handle is alive without a check when it comes from:
+
+- a query's entity parameter, or `QueryBatch.GetEntity`;
+- a spawn: `Commit`, a receipt's `Resolve`, or `SpawnReservation.Entity`, whose slot is reserved for it;
+- a parameter. A method counts on a living entity in every handle it takes, and the analyzer asks each caller for one instead;
+- a method that returns one handle, or gives one in an `out` parameter. That method is the one that has to prove it. A method that returns `bool` promises its `out` handle only when it returns true, so the caller has to ask.
+
+A handle from anywhere else, such as a component, a field, a list or a tuple of unknown origin, is alive only after `IsAlive` said so:
+
+```csharp
+if (link.Target.IsAlive) link.Target.Get<Fuel>().Value += 10;
+
+if (link is not { Target.IsAlive: true }) return;
+
+foreach (var ship in ships.Where(ship => ship.IsAlive)) ship.SetTag<Docked>();
+```
+
+That lasts until something can destroy entities: `Ecs.Destroy`, a replay, `UpdateRuntime.RunTick`, an `await` or a `yield`, or a call of a method in the same assembly that does one of these. Destroying one entity may take others with it through its destructors, so a loop that destroys the elements of a list has to ask for each one.
+
+### Stating what the compiler cannot see
+
+Some handles stay good because of a rule of the program, such as a turret's link to its ship, which is destroyed only together with it. An attribute states that once, on what holds the handle:
+
+| Attribute | On | States |
+|---|---|---|
+| `[Alive]` | field, property, parameter, return value | Every handle here is alive whenever it is read. |
+| `[Alive(OrNone = true)]` | the same | Every handle here is alive or none, as in a list with empty places. `IsNone` rules that out before each use. |
+| `[MaybeDead]` | parameter, return value | The handle may name an entity that is gone, or none. The caller may pass any handle, and whoever uses it asks first. |
+
+```csharp
+[Component] public struct Mount { [Alive] public Entity<MainWorld> Ship; }
+
+[Alive(OrNone = true)] private readonly Entity<MainWorld>[] _pads = new Entity<MainWorld>[8];
+
+private static void Release([MaybeDead] Entity<MainWorld> craft) { if (craft.IsAlive) craft.ClearTag<Docked>(); }
+```
+
+On an array, a collection, a tuple or a `Func` that gives handles, the attribute covers each handle in it. On a record's constructor parameter it covers the property too. What is put into such a place has to be what it states, so an unproven handle cannot get in. What an attribute states of a returned handle or an `out` parameter is the author's word: the analyzer does not look for a proof in the method. An override or implementation has what its base method states. A field or property that states nothing promises nothing, because entities are destroyed while it keeps their handles.
+
+### What the analyzer does not see
+
+- Another thread that destroys the entity in the middle of a method. Callers exclude that, as they do for every structural change.
+- A write to a field between a check and the use, by another method. As with null, a field counts as unchanged until this method writes it.
+- A referenced assembly's method that destroys entities, unless it is one of StarEcs's own.
+- An array that is not filled yet. A new one counts as empty rather than as full of none handles.
+- Whether what an attribute states is true.
+
+### Checking it at run time
+
+The runtime option `StarEcs.LivenessChecks` makes every one of these accesses check that the entity is alive or its slot reserved for it. A dead one then throws `InvalidEntityException`, and a none handle `InvalidOperationException`. It exists for tests, where it finds the statements that are not true and whatever else the analyzer does not see. A test project turns it on for its own process:
+
+```xml
+<ItemGroup>
+  <RuntimeHostConfigurationOption Include="StarEcs.LivenessChecks" Value="true" />
+</ItemGroup>
+```
+
+It is off by default and read once, when StarEcs starts, into a `static readonly` field. The JIT compiles the check away when it is off, so a program that does not turn it on pays nothing for it.
+
+Tests that use dead and none handles on purpose turn SECS029 off for their folder in `.editorconfig`, and rely on the option instead.
 
 ## Spawning and destroying directly
 
@@ -54,7 +121,7 @@ Entity<MainWorld, Ship> ship = reservation.Commit();
 `Ecs.Spawn<TWorld, TArchetype>()` returns a `SpawnReservation<TWorld, TArchetype>` (`StarEcs/Ecs/SpawnReservation.cs`). It throws if the world is not active, or if a destructor or spawn hook of the same world is running.
 
 - **Reserve.** The reservation takes a slot the way every spawn does: a free slot first, last in first out; otherwise the used length advances and the arrays grow. The slot's alive bit stays clear and its generation stays 0, so queries do not visit it and no handle to it is alive. Its components are default and its tags clear. Fresh array elements are already default, and a reused slot was reset when its previous occupant was destroyed, so reserving does not clear it again.
-- **Write.** The reservation has the typed handle's access members: `Get<T>()`, `Set<T>(in T)`, `Read<T>()`, `HasTag<T>()`, `SetTag<T>()` and `ClearTag<T>()`. They are unchecked and proven by the analyzer, as on `Entity<TWorld, TArchetype>`. `reservation.Entity` is the handle the entity will have. Its `IsAlive` is false until commit, but its component and tag access reaches the reserved slot, because no handle's access checks liveness. A parent and child being built together can therefore store each other's handles.
+- **Write.** The reservation has the typed handle's access members: `Get<T>()`, `Set<T>(in T)`, `Read<T>()`, `HasTag<T>()`, `SetTag<T>()` and `ClearTag<T>()`. They are unchecked and proven by the analyzer, as on `Entity<TWorld, TArchetype>`. `reservation.Entity` is the handle the entity will have. Its `IsAlive` is false until commit, but its component and tag access reaches the reserved slot, because no handle's access checks liveness, and the analyzer counts the handle as alive. A parent and child being built together can therefore store each other's handles.
 - **Commit.** `Commit()` runs the archetype's validators (see Spawn hooks below). If every validator passes, the slot's generation is written, its alive bit is set and the active count rises. The entity's `OnSpawned` hooks then run, and `Commit` returns the live typed handle. If any validator fails, `Commit` throws `SpawnValidationException` listing every failure, and the entity never becomes alive. `Commit()` on a reservation that was already committed throws `InvalidOperationException`.
 
 A reservation is a `ref struct`, so it cannot be stored in a field, captured or kept past the method that opened it. It has no `Dispose` and nothing to undo: an exception between reserve and commit, a failed validation included, ends the supported path (see [architecture.md](architecture.md)). A reservation that is never committed is a bug: its slot stays reserved.
@@ -80,7 +147,7 @@ The access members are on `IEntity`, so every handle has them.
 
 - `HasTag<T>()` is a volatile read of the bit.
 - `SetTag<T>()` and `ClearTag<T>()` are `Interlocked.Or` and `Interlocked.And` on the word. Sixty-four neighbouring entities share a word, so jobs may change tags of the same or neighbouring entities concurrently, at the cost of contention on that word. These atomic operations are the only concurrent tag writes.
-- Every tag access is bounds-checked, unlike typed component access. None of them checks liveness.
+- Every tag access is bounds-checked, unlike typed component access. None of them checks liveness, which the analyzer proves (SECS029).
 - A none handle throws. The typed handle's membership is proven by the analyzer (`SECS015`). The world and plain handles throw `InvalidOperationException` when the archetype lacks the tag.
 - `ArchetypeHasTag<T>()` asks whether the archetype declares the tag. It needs no proof. A type that is no tag is an error where it is written out (SECS022), and answers false where a generic helper passes it.
 
@@ -259,7 +326,7 @@ StarEcs has no runtime permission system and no conflict detection for queries, 
 - A replay requires exclusion of conflicting access to every archetype it touches, for its whole duration. Overlapping replays are ordered by the caller. Replays of buffers with disjoint archetype sets may run concurrently.
 - Concurrent buffer appends are supported. Parallel producers submit independent mutations: they do not target the same existing entity and do not depend on another buffered command's result.
 - Replay and buffer or world disposal require the caller to exclude overlapping buffer operations. Nothing enforces this.
-- Bare component access checks neither liveness, world activity nor membership at runtime. The analyzer guards the typed handle, and running consumers with analyzers disabled is unsupported.
+- Bare component access checks neither liveness, world activity nor membership at runtime. The analyzer proves liveness on every handle and membership on the typed one, and running consumers with analyzers disabled is unsupported.
 
 StarEcs does check world activity, handle validity on a direct destroy and during replay, the destructor and spawn hook guard, a second commit of one reservation, a buffered spawn that reaches its replay uncommitted, pending receipt use and disposal with pending commands.
 
@@ -274,13 +341,15 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 - Concurrent tag writes use atomic `Or` and `And`. Structural paths use unsynchronized bit operations, which the caller's exclusion makes safe.
 - A destructor runs while its entity is alive, and queued destroys drain before the outer operation returns. A destructor may not start a direct structural change in its own world.
 - Buffer commands are immutable. A replay applies them in order, and a failure while applying propagates with the replay partly applied.
-- Typed `Get` and `Set` are unchecked and safe only because the analyzer proves membership.
+- Typed `Get` and `Set` are unchecked and safe only because the analyzer proves membership and liveness.
 - Destroys go through the handle's own path (`IEntity.DestroyDirect`, `DestroyBuffered`). Do not bypass them with direct array writes.
 
 ## Code map
 
 - `StarEcs/Ecs/IEntity.cs`: `IEntity`, `IEntity<TWorld>`, `EntityHandle`.
 - `StarEcs/Ecs/Entity.cs`: `Entity`, `Entity<TWorld>`, `Entity<TWorld, TArchetype>`.
+- `StarEcs/Ecs/AliveAttribute.cs`: `[Alive]` and `[MaybeDead]`.
+- `StarEcs/Ecs/LivenessChecks.cs`: the runtime option that checks every access.
 - `StarEcs/Ecs/Ecs.cs`: `Ecs` static API (spawn, destroy, buffered forms, `CreateBuffer`), `IWorld`, `WorldLifetime<TWorld>`, `InvalidEntityException`.
 - `StarEcs/Ecs/SpawnReservation.cs`: `SpawnReservation<TWorld, TArchetype>`, reserve and commit.
 - `StarEcs/Ecs/BufferedSpawn.cs`: `BufferedSpawn<TWorld, TArchetype>` and value staging.
@@ -298,6 +367,8 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 ## Testing
 
 - `StarEcs.Tests/Ecs/EntityTest.cs`, `EntityFamilyTest*.cs`: narrowing, none behaviour, equality and tag access on each handle.
+- `StarEcs.Tests/Ecs/LivenessChecksTest.cs`: every access through a dead, a none and a reserved handle with the runtime option on, which the test projects of StarEcs and its physics turn on.
+- `StarEcs.Generators.Tests/EcsAnalyzerTest.Liveness.cs`: the code in which a handle is or is not proven alive, and what the attributes state.
 - `StarEcs.Tests/Ecs/TagTest.cs`, `TagStorageTest.cs`: tag ids, bit-array sizing, growth and reset on destroy.
 - `StarEcs.Tests/Ecs/ColumnarDestructorTest.cs`, `DestroyContextTest.cs`: destructor order, queued destroys and disposal.
 - `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write and commit; the future handle; nested reservations; committing twice, also after the entity was destroyed or its slot reserved again; disposing a world with a reservation never committed.

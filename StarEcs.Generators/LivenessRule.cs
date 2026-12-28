@@ -296,11 +296,18 @@ internal sealed class LivenessRule
                 if (argument.Parameter is not { RefKind: not RefKind.Out } parameter || argument.ArgumentKind == ArgumentKind.DefaultValue) continue;
                 if (argument.Value.Type?.TypeKind == TypeKind.Delegate) isDestroying |= VisitDelegate(argument, parameter, instance, arguments);
                 var required = GetRequired(method, parameter);
-                if (required is { } needed) Require(argument.Value, needed);
+                if (required is { } needed)
+                {
+                    Require(argument.Value, needed);
+                    // The method may have filled the collection with whatever its parameter allows.
+                    if (LivenessTypes.IsFillable(parameter.Type)) Share(argument.Value, parameter.Type, new(needed, LivenessCause.Parameter, parameter));
+                }
+
                 if (parameter.RefKind == RefKind.Ref && FindPlace(argument.Value) is { } written)
                     Write(written, FindSource(parameter.OriginalDefinition.Type, null, arguments) ?? LivenessFact.Unknown(LivenessCause.Parameter, parameter), null);
                 // A library method that is written for any element only passes them on, unless it takes the collection as a whole and keeps it.
-                else if (required is null && parameter.OriginalDefinition.Type is var taken && (taken is ITypeParameterSymbol || !LivenessTypes.MentionsTypeParameter(taken))) Share(argument.Value, parameter.Type);
+                else if (required is null && parameter.OriginalDefinition.Type is var taken && (taken is ITypeParameterSymbol || !LivenessTypes.MentionsTypeParameter(taken)))
+                    Share(argument.Value, parameter.Type, LivenessFact.Unknown(LivenessCause.Collection));
             }
 
             if (instance is not null) Keep(method, instance, arguments);
@@ -411,11 +418,10 @@ internal sealed class LivenessRule
             else if (FindPlace(collection) is { } place && state.Find(place) is { } known) state.Learn(place, known.Or(Evaluate(value)));
         }
 
-        /// <summary>Whoever else has the collection from now on may put any handle into it.</summary>
-        private void Share(IOperation collection, ITypeSymbol? sharedAs)
+        /// <summary>Whoever else has the collection from now on may put handles into it.</summary>
+        private void Share(IOperation collection, ITypeSymbol? sharedAs, LivenessFact added)
         {
-            if (!LivenessTypes.IsFillable(sharedAs) || FindPlace(collection) is not { } place || state.Find(place) is not { } known) return;
-            state.Learn(place, known.Or(LivenessFact.Unknown(LivenessCause.Collection)));
+            if (LivenessTypes.IsFillable(sharedAs) && FindPlace(collection) is { } place && state.Find(place) is { } known) state.Learn(place, known.Or(added));
         }
 
         private void NoteCall(IMethodSymbol function)
@@ -440,7 +446,7 @@ internal sealed class LivenessRule
             }
 
             if (FindTargetPromise(target) is { } promised) Require(value, promised);
-            else if (target is IMemberReferenceOperation) Share(value, value.Type);
+            else if (target is IMemberReferenceOperation) Share(value, value.Type, LivenessFact.Unknown(LivenessCause.Collection));
             if (FindPlace(target) is { } place) Write(place, Evaluate(value), FindPlace(value));
         }
 
@@ -470,8 +476,9 @@ internal sealed class LivenessRule
         /// <summary>One value of a deconstructed one. A record's own properties state more than the record does.</summary>
         private LivenessFact EvaluateElement(IOperation value, int index, int count)
         {
-            var parameter = value.Type?.IsTupleType == true ? null : value.Type?.GetMembers("Deconstruct").OfType<IMethodSymbol>().FirstOrDefault(method => method.Parameters.Length == count)?.Parameters[index];
-            return parameter is not null && value.Type!.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property ? EvaluateMember(property, value) : Evaluate(value);
+            var parts = value.Type?.IsTupleType == true ? null : value.Type?.GetMembers("Deconstruct").OfType<IMethodSymbol>().FirstOrDefault(method => method.Parameters.Length == count);
+            var property = parts is null ? null : value.Type!.GetMembers(parts.Parameters[index].Name).OfType<IPropertySymbol>().FirstOrDefault();
+            return property is null ? Evaluate(value) : EvaluateMember(property, value);
         }
 
         private void Write(LivenessPlace place, LivenessFact fact, LivenessPlace? source)
@@ -665,8 +672,8 @@ internal sealed class LivenessRule
         }
 
         /// <summary>What comes out of a collection of which nothing is known comes from a collection, whatever the collection itself comes from.</summary>
-        private static LivenessFact AsElement(LivenessFact collection) => collection is { Liveness: Liveness.Unknown, Cause: not LivenessCause.Destroyed } ? LivenessFact.Unknown(LivenessCause.Collection)
-            : collection;
+        private static LivenessFact AsElement(LivenessFact collection) =>
+            collection is { Liveness: Liveness.Unknown, Cause: not LivenessCause.Destroyed } ? LivenessFact.Unknown(LivenessCause.Collection) : collection;
 
         private LivenessFact EvaluateCall(IInvocationOperation call)
         {
