@@ -53,7 +53,7 @@ internal sealed class EcsUsageScenario : IDisposable
     private const int EntityCount = 65_536;
     private const int ChurnBatchSize = 256;
     private readonly MutationBuffer<UsageWorld> _buffer;
-    private readonly Entity<UsageWorld, BenchmarkEntity>[] _entities = new Entity<UsageWorld, BenchmarkEntity>[EntityCount];
+    [Alive] private readonly Entity<UsageWorld, BenchmarkEntity>[] _entities = new Entity<UsageWorld, BenchmarkEntity>[EntityCount];
     private readonly PendingEntity<UsageWorld, BenchmarkEntity>[] _pending = new PendingEntity<UsageWorld, BenchmarkEntity>[ChurnBatchSize];
     private readonly GenericBenchmarkSystem _system = new();
     private readonly WorldLifetime<UsageWorld> _world;

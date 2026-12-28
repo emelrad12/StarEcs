@@ -9,9 +9,9 @@ namespace StarEcs.Benchmarks;
 public class EntityHandleBenchmarks
 {
     private const int EntityCount = 10_000;
-    private readonly Entity<HandleWorld, EntityWithNumericComponents>[] _typed = new Entity<HandleWorld, EntityWithNumericComponents>[EntityCount];
-    private readonly Entity<HandleWorld>[] _world = new Entity<HandleWorld>[EntityCount];
-    private readonly Entity[] _plain = new Entity[EntityCount];
+    [Alive] private readonly Entity<HandleWorld, EntityWithNumericComponents>[] _typed = new Entity<HandleWorld, EntityWithNumericComponents>[EntityCount];
+    [Alive] private readonly Entity<HandleWorld>[] _world = new Entity<HandleWorld>[EntityCount];
+    [Alive] private readonly Entity[] _plain = new Entity[EntityCount];
     private WorldLifetime<HandleWorld> _lifetime = null!;
     private int _setupThreadId;
 

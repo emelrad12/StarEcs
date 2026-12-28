@@ -8,6 +8,10 @@ dotnet_diagnostic.CA1720.severity = none
 # Components, job structs and rows sent over the network are structs of public fields. The rule still covers classes.
 dotnet_code_quality.CA1051.exclude_structs = true
 
+# Tests use dead, empty and made-up handles on purpose, and they run with the check that asks at run time what this rule asks of the code.
+[{StarEcs.Tests,StarEcs.Physics.Tests}/**.cs]
+dotnet_diagnostic.SECS029.severity = none
+
 # BenchmarkDotNet calls benchmarks on an instance, and their global clean-up disposes what they own.
 [StarEcs.Benchmarks/**.cs]
 dotnet_diagnostic.CA1822.severity = none

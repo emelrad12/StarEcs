@@ -116,7 +116,8 @@ public class EcsCoreBenchmarks
 
         for (var index = 0; index < entities.Length; index += 3)
         {
-            Ecs.Destroy(entities[index]);
+            var entity = entities[index];
+            if (entity.IsAlive) Ecs.Destroy(entity);
         }
     }
 
@@ -196,8 +197,8 @@ public class EcsCoreBenchmarks
 public class EcsMutationBenchmarks
 {
     private const int MutationBatchSize = 256;
-    private readonly Entity<DirectMutationWorld, EntityWithNumericComponents>[] _directEntities = new Entity<DirectMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
-    private readonly Entity<BufferedMutationWorld, EntityWithNumericComponents>[] _bufferedEntities = new Entity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
+    [Alive] private readonly Entity<DirectMutationWorld, EntityWithNumericComponents>[] _directEntities = new Entity<DirectMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
+    [Alive] private readonly Entity<BufferedMutationWorld, EntityWithNumericComponents>[] _bufferedEntities = new Entity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
     private readonly PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[] _pendingEntities = new PendingEntity<BufferedMutationWorld, EntityWithNumericComponents>[MutationBatchSize];
     private readonly List<IDisposable> _worlds = [];
     private MutationBuffer<BufferedMutationWorld> _buffer = null!;

@@ -29,8 +29,8 @@ public class ColumnarBenchmarks
     private const double Step = 0.5;
 
     private WorldLifetime<ColumnarBenchWorld> _world = null!;
-    private Entity<ColumnarBenchWorld, ColumnarBodyEntity>[] _columnar = [];
-    private Entity<ColumnarBenchWorld, StructBodyEntity>[] _structs = [];
+    [Alive] private Entity<ColumnarBenchWorld, ColumnarBodyEntity>[] _columnar = [];
+    [Alive] private Entity<ColumnarBenchWorld, StructBodyEntity>[] _structs = [];
     private double[] _rawVX = [], _rawVY = [], _rawVZ = [], _rawX = [], _rawY = [], _rawZ = [];
     private int _startVX, _startVY, _startVZ, _startX, _startY, _startZ;
     private nint _baseVX, _baseVY, _baseVZ, _baseX, _baseY, _baseZ;

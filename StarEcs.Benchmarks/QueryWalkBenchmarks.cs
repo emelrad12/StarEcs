@@ -23,7 +23,7 @@ public class QueryWalkBenchmarks
     private const int Seed = 20261212;
 
     private readonly List<IDisposable> _worlds = [];
-    private Entity<ContendedWorld, WalkEntity>[] _contended = [];
+    [Alive] private Entity<ContendedWorld, WalkEntity>[] _contended = [];
     private Action<int> _contendedBody = null!;
     private int _setupThreadId;
 
@@ -156,6 +156,7 @@ public class QueryWalkBenchmarks
         Ecs.Dispose();
     }
 
+    [return: Alive]
     private Entity<TWorld, WalkEntity>[] Spawn<TWorld>(int count) where TWorld : struct, IWorld
     {
         _worlds.Add(Ecs.CreateWorld<TWorld>());
@@ -181,7 +182,7 @@ public class QueryWalkBenchmarks
             foreach (var entity in entities)
             {
                 if (random.NextDouble() < alive) visits++;
-                else Ecs.Destroy(entity);
+                else if (entity.IsAlive) Ecs.Destroy(entity);
             }
         }
 
@@ -228,10 +229,9 @@ public class QueryWalkBenchmarks
     private void Contended()
     {
         _contended = Spawn<ContendedWorld>(ContendedEntities);
-        var entities = _contended;
         _contendedBody = index =>
         {
-            var entity = entities[index & (ContendedEntities - 1)];
+            var entity = _contended[index & (ContendedEntities - 1)];
             entity.SetTag<WalkTagA>();
             entity.ClearTag<WalkTagA>();
         };
