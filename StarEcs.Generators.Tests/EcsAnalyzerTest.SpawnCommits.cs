@@ -23,6 +23,10 @@ public partial class EcsAnalyzerTest
         [DataRow("for (var i = 0; i < 3; i++) { var ship = SPAWN; ship.Set(new Position { X = i }); ship.Commit(); }", DisplayName = "in a loop")]
         [DataRow("OPEN ship; if (flag) ship = SPAWN; else ship = SPAWN; ship.Commit();", DisplayName = "assigned on two paths")]
         [DataRow("var ship = flag ? SPAWN : SPAWN; ship.Commit();", DisplayName = "chosen by a condition")]
+        [DataRow("OPEN ship; ship = flag ? SPAWN : SPAWN; ship.Commit();", DisplayName = "assigned by a condition")]
+        [DataRow("while (true) { var ship = SPAWN; ship.Commit(); if (flag) break; }", DisplayName = "in a loop without an end")]
+        [DataRow("var ship = SPAWN; try { ship.SetTag<Dead>(); ship.Commit(); } catch (InvalidOperationException) { }", DisplayName = "in a try block")]
+        [DataRow("var ship = SPAWN; var copy = ship; ship = Open(); ship.Commit(); copy.Commit();", DisplayName = "overwritten with a copy left")]
         [DataRow("var ship = SPAWN; ship.Set(flag ? new Position() : default); ship.Commit();", DisplayName = "after a conditional write")]
         [DataRow("var ship = SPAWN; try { ship.SetTag<Dead>(); } finally { ship.Commit(); }", DisplayName = "in a finally block")]
         [DataRow("var ship = SPAWN; Finish(ship);", DisplayName = "passed on")]
@@ -80,7 +84,7 @@ public partial class EcsAnalyzerTest
         [TestMethod]
         public void Analyze_TrackedCommit_ReportsNothing()
         {
-            var result = RunBody("var ship = Ecs.SpawnBuffered<MainWorld, Ship>(); ship.Commit(out var pending); _ = pending;", "BufferedSpawn<MainWorld, Ship>", "Ecs.SpawnBuffered<MainWorld, Ship>()");
+            var result = RunBody("var ship = SPAWN; ship.Commit(out var pending); _ = pending;", "BufferedSpawn<MainWorld, Ship>", "Ecs.SpawnBuffered<MainWorld, Ship>()");
 
             GeneratorAssert.NoCompilationErrors(result);
             GeneratorAssert.NoStarEcsDiagnostics(result);

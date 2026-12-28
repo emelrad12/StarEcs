@@ -92,6 +92,8 @@ public partial class EcsAnalyzerTest
         [DataRow("public struct Unmarked; [WithComponent(typeof(Unmarked))] public struct Station : IArchetype;",
             "Archetype 'Station' is invalid: its [WithComponent] names 'Unmarked', which is not marked [Component]", DisplayName = "unmarked component")]
         [DataRow("[WithComponent(typeof(Dead))] public struct Station : IArchetype;", "its [WithComponent] names 'Dead', which is a tag; name it in [WithTag]", DisplayName = "tag as a component")]
+        [DataRow("[WithComponent(typeof(Dead)), WithTag(typeof(Dead))] public struct Station : IArchetype;", "its [WithComponent] names 'Dead', which is a tag; name it in [WithTag]",
+            DisplayName = "tag in both lists")]
         [DataRow("[WithTag(typeof(Position))] public struct Station : IArchetype;", "its [WithTag] names 'Position', which is not marked [Tag]", DisplayName = "component as a tag")]
         [DataRow("[WithGroup(typeof(Position))] public struct Station : IArchetype;", "its [WithGroup] names 'Position', which is not marked [ComponentGroup]",
             DisplayName = "component as a group")]
@@ -153,13 +155,16 @@ public partial class EcsAnalyzerTest
         public void Analyze_InvalidDestructor_ReportsTheRule(string declaration, string rule) => AssertInvalid(declaration, "Component 'Bad' is invalid: " + rule);
 
         [TestMethod]
-        [DataRow("[Component] public struct Bad : IComponentValidator<Plain> { public static void Validate<TWorld>(in Plain c, ReadOnlyEntity<TWorld> e, ValidationContext x) where TWorld : struct, IWorld { } }",
+        [DataRow("[Component] public struct Bad : IComponentValidator<Plain> { " +
+            "public static void Validate<TWorld>(in Plain c, ReadOnlyEntity<TWorld> e, ValidationContext x) where TWorld : struct, IWorld { } }",
             "its IComponentValidator<Plain> names another type; a hook interface names the implementing type itself", DisplayName = "another component")]
         [DataRow("[Component(Layout = ComponentLayout.Columns)] public partial struct Bad : IComponentValidator<Bad> { public double X; " +
             "static void IComponentValidator<Bad>.Validate<TWorld>(in Bad c, ReadOnlyEntity<TWorld> e, ValidationContext x) { } }",
             "it implements IComponentValidator<Bad>; a columnar component implements IColumnarValidator<Bad.ReadOnlyRef>", DisplayName = "struct form on a columnar component")]
-        [DataRow("[Component] public struct Bad : IColumnarSpawned<Other.ReadOnlyRef> { public static void OnSpawned<TWorld>(Other.ReadOnlyRef c, Entity<TWorld> e) where TWorld : struct, IWorld { } }",
-            "only a columnar component implements IColumnarSpawned<Other.ReadOnlyRef>; a struct-layout component implements IComponentSpawned<Bad>", DisplayName = "columnar form on a struct component")]
+        [DataRow("[Component] public struct Bad : IColumnarSpawned<Other.ReadOnlyRef> { " +
+            "public static void OnSpawned<TWorld>(Other.ReadOnlyRef c, Entity<TWorld> e) where TWorld : struct, IWorld { } }",
+            "only a columnar component implements IColumnarSpawned<Other.ReadOnlyRef>; a struct-layout component implements IComponentSpawned<Bad>",
+            DisplayName = "columnar form on a struct component")]
         [DataRow("[Component(Layout = ComponentLayout.Columns)] public partial struct Bad : IColumnarValidator<Bad.Ref> { public double X; " +
             "public static void Validate<TWorld>(Ref c, ReadOnlyEntity<TWorld> e, ValidationContext x) where TWorld : struct, IWorld { } }",
             "its IColumnarValidator<Bad.Ref> names another type; a columnar component's hooks take its own ReadOnlyRef", DisplayName = "its own writable view")]
@@ -167,7 +172,8 @@ public partial class EcsAnalyzerTest
             "it implements IArchetypeSpawned<Hooked>, which only an archetype implements", DisplayName = "archetype form on a component")]
         [DataRow("[Tag] public struct Bad : IComponentSpawned<Bad> { public static void OnSpawned<TWorld>(in Bad c, Entity<TWorld> e) where TWorld : struct, IWorld { } }",
             "it implements IComponentSpawned<Bad>; only components and archetypes have spawn hooks", DisplayName = "tag with a hook")]
-        [DataRow("[ComponentGroup, WithTag(typeof(Dead))] public struct Bad : IComponentSpawned<Bad> { public static void OnSpawned<TWorld>(in Bad c, Entity<TWorld> e) where TWorld : struct, IWorld { } }",
+        [DataRow("[ComponentGroup, WithTag(typeof(Dead))] public struct Bad : IComponentSpawned<Bad> { " +
+            "public static void OnSpawned<TWorld>(in Bad c, Entity<TWorld> e) where TWorld : struct, IWorld { } }",
             "it implements IComponentSpawned<Bad>; only components and archetypes have spawn hooks", DisplayName = "group with a hook")]
         [DataRow("public struct Bad : IArchetype, IArchetypeSpawned<Hooked> { public static void OnSpawned<TWorld>(Entity<TWorld, Hooked> e) where TWorld : struct, IWorld { } }",
             "its IArchetypeSpawned<Hooked> names another type; a hook interface names the implementing type itself", DisplayName = "another archetype")]

@@ -38,8 +38,9 @@ internal static class SpawnCommitRule
                 foreach (var operation in statements[index].DescendantsAndSelf())
                 {
                     if (operation is IFlowAnonymousFunctionOperation lambda) AnalyzeGraph(context, graph.GetAnonymousFunctionControlFlowGraph(lambda, context.CancellationToken));
-                    else if (IsSpawn(operation) && IsLost(graph, block, index, operation))
-                        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.UncommittedSpawn, operation.Syntax.GetLocation(), operation.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+                    if (!IsSpawn(operation) || !IsLost(graph, block, index, operation)) continue;
+                    var type = operation.Type!.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat);
+                    context.ReportDiagnostic(Diagnostic.Create(Diagnostics.UncommittedSpawn, operation.Syntax.GetLocation(), type));
                 }
             }
         }
@@ -87,7 +88,7 @@ internal static class SpawnCommitRule
 
     private enum SpawnUse
     {
-        /// <summary>Its value or a member other than the commit is used, or nothing is, and the value goes no further.</summary>
+        /// <summary>It is dropped, or only a member other than the commit is used, so the spawn goes no further.</summary>
         Read,
 
         /// <summary>It is stored in a local or in one of the graph's temporaries, which hold it from then on.</summary>

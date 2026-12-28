@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Linq;
+using System.Threading;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 
@@ -83,7 +84,7 @@ internal static class SchemaRules
     }
 
     /// <summary>Every <c>[WithComponent]</c>, <c>[WithTag]</c>, <c>[WithGroup]</c> and <c>[PartOf]</c> list that is empty, or names null or a type in another role.</summary>
-    private static IEnumerable<(string Rule, Location Location)> GetMemberListViolations(INamedTypeSymbol type, System.Threading.CancellationToken cancellation)
+    private static IEnumerable<(string Rule, Location Location)> GetMemberListViolations(INamedTypeSymbol type, CancellationToken cancellation)
     {
         foreach (var attribute in type.GetAttributes())
         {
@@ -97,7 +98,8 @@ internal static class SchemaRules
             foreach (var member in members)
             {
                 if (member is null) yield return ($"its [{name}] names a null {kind}", location);
-                else if (member.TypeKind != TypeKind.Error && GetMemberViolation(kind, member) is { } violation) yield return ($"its [{name}] names '{member.ToDisplayString()}', {violation}", location);
+                else if (member.TypeKind != TypeKind.Error && GetMemberViolation(kind, member) is { } violation)
+                    yield return ($"its [{name}] names '{member.ToDisplayString()}', {violation}", location);
             }
         }
     }
