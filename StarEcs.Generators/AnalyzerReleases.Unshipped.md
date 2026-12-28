@@ -27,3 +27,4 @@ SECS025 | StarEcs.Schema | Error | Direct structural change in a query callback
 SECS026 | StarEcs.Schema | Error | Invalid manager
 SECS027 | StarEcs.Schema | Error | Invalid update method
 SECS028 | StarEcs.Schema | Error | Undeclared manager dependency
+SECS029 | StarEcs.Schema | Error | Entity may not be alive

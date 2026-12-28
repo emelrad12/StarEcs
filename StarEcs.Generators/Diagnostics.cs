@@ -73,4 +73,6 @@ internal static class Diagnostics
 
     internal static readonly DiagnosticDescriptor UndeclaredManager = new("SECS028", "Undeclared manager dependency",
         "Manager '{0}' gets '{1}' while it is constructed, but does not name it in [RequiresManager]", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor MaybeDeadEntity = new("SECS029", "Entity may not be alive", "'{0}' {1}", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

@@ -19,7 +19,8 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         Diagnostics.InvalidQueryTarget, Diagnostics.InvalidQueryParameter, Diagnostics.DuplicateQueryComponent, Diagnostics.RepeatedAttributeType, Diagnostics.GroupCycle,
         Diagnostics.InvalidWithout, Diagnostics.TagMembership, Diagnostics.InvalidTagFilter, Diagnostics.ColumnarNotPartial, Diagnostics.ColumnarStructWay,
         Diagnostics.ColumnarViewForm, Diagnostics.InvalidSchemaDeclaration, Diagnostics.RepeatedMember, Diagnostics.MemberRole, Diagnostics.UncommittedSpawn,
-        Diagnostics.DroppedHandle, Diagnostics.DirectChangeInQuery, Diagnostics.InvalidManager, Diagnostics.InvalidUpdateMethod, Diagnostics.UndeclaredManager);
+        Diagnostics.DroppedHandle, Diagnostics.DirectChangeInQuery, Diagnostics.InvalidManager, Diagnostics.InvalidUpdateMethod, Diagnostics.UndeclaredManager,
+        Diagnostics.MaybeDeadEntity);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -28,6 +29,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(static start =>
         {
             var memberships = new MembershipIndex(start.Compilation);
+            var destroys = new DestroyIndex(start.Compilation);
             start.RegisterSymbolAction(symbolContext => AnalyzeQuery(symbolContext, memberships), SymbolKind.Method);
             start.RegisterSymbolAction(ManagerRules.AnalyzeUpdateMethod, SymbolKind.Method);
             start.RegisterSymbolAction(AnalyzeColumnarDeclaration, SymbolKind.NamedType);
@@ -39,6 +41,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(ManagerRules.AnalyzeGet, OperationKind.Invocation);
             start.RegisterOperationAction(AnalyzeDroppedHandle, OperationKind.ExpressionStatement);
             start.RegisterOperationBlockAction(SpawnCommitRule.Analyze);
+            start.RegisterOperationBlockAction(blockContext => LivenessRule.Analyze(blockContext, destroys));
         });
     }
 

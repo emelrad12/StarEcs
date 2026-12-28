@@ -83,7 +83,7 @@ public partial class EcsAnalyzerTest
         [DataRow("Ecs.Destroy(entity);", "Ecs.Destroy", "Ecs.DestroyBuffered", DisplayName = "destroy")]
         [DataRow("Ecs.Spawn<TWorld, Ship>().Commit();", "Ecs.Spawn", "Ecs.SpawnBuffered", DisplayName = "spawn")]
         [DataRow("Ecs.Spawn<MainWorld, Ship>().Commit();", "Ecs.Spawn", "Ecs.SpawnBuffered", DisplayName = "spawn in another world")]
-        [DataRow("Action destroy = () => Ecs.Destroy(entity); destroy();", "Ecs.Destroy", "Ecs.DestroyBuffered", DisplayName = "destroy in a lambda")]
+        [DataRow("Action destroy = () => { if (entity.IsAlive) Ecs.Destroy(entity); }; destroy();", "Ecs.Destroy", "Ecs.DestroyBuffered", DisplayName = "destroy in a lambda")]
         [DataRow("Remove(); void Remove() => Ecs.Destroy(entity);", "Ecs.Destroy", "Ecs.DestroyBuffered", DisplayName = "destroy in a local function")]
         public void Analyze_DirectChangeInAQueryCallback_ReportsIt(string body, string change, string buffered)
         {

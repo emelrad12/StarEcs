@@ -17,7 +17,7 @@ internal static class TestSources
         {
             [Query(typeof(Ship))] private static int Count<TWorld>() where TWorld : struct, IWorld => 0;
             [Query(typeof(Ship))] private static void Refuel<TWorld>(ref Fuel fuel) where TWorld : struct, IWorld { }
-            public static ref Fuel Read<TWorld>(ref Entity<TWorld, Ship> ship) where TWorld : struct, IWorld => ref ship.Get<Fuel>();
+            public static ref Fuel Read<TWorld>(Entity<TWorld, Ship> ship) where TWorld : struct, IWorld => ref ship.Get<Fuel>();
         }
         """;
 }
