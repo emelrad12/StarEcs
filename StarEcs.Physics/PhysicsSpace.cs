@@ -1,6 +1,7 @@
 using System.Numerics;
 using StarEcs.Gpu;
 using StarEcs.Scheduling;
+using static System.FormattableString;
 
 namespace StarEcs.Physics;
 
@@ -183,6 +184,10 @@ public sealed class PhysicsSpace
     internal Entity InvalidShapeEntity;
     internal int InvalidShapeId;
 
+    /// <summary>1 once a query has found a body that is not finite, and the first one found.</summary>
+    private int _notFiniteFound;
+    private Entity _notFinite;
+
     internal readonly ThreadChunks<ContactBuffer> ThreadContacts = new();
     private readonly ThreadChunks<NearBuffer> _threadNear = new();
     private readonly PileSolver _piles;
@@ -216,7 +221,7 @@ public sealed class PhysicsSpace
     /// have a collider. It empties the wrenches of the held ones.
     /// Throws <see cref="ArgumentOutOfRangeException"/> for a tick outside <see cref="MinStepSeconds"/> to
     /// <see cref="MaxStepSeconds"/>, and <see cref="InvalidOperationException"/> when called out of order, for a second world type, when a body's shape id
-    /// is not registered, or when an archetype in the schema has only a part of a body or of a collider.
+    /// is not registered, when a body is not finite after its move, or when an archetype in the schema has only a part of a body or of a collider.
     /// </summary>
     public void StepBodies<TWorld>(double seconds) where TWorld : struct, IWorld
     {
@@ -240,6 +245,7 @@ public sealed class PhysicsSpace
         StepQueries.MoveRigidWithoutColliderQuery<TWorld>(this).Complete();
         StepQueries.ClearHeldWrenchesQuery<TWorld>().Complete();
         StepQueries.GatherImmovableQuery<TWorld>(this).Complete();
+        ThrowIfNotFinite();
 
         BodyTree.Build(BodyBounds.AsSpan(0, BodyCount));
         if (BodyCount > 0) Ecs.ScheduleRange<TWorld, PairJob>(new PairJob(this), BodyCount, JobWeightHint.Huge).Complete();
@@ -250,6 +256,8 @@ public sealed class PhysicsSpace
     /// <summary>
     /// Moves every particle tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first thing each one hits: a rigid or immovable
     /// body, or another particle standing where it is.
+    /// Throws <see cref="InvalidOperationException"/> when called out of order, when an interceptor is no longer finite, or when one hits a rigid body whose velocity
+    /// or spin was written since <see cref="StepBodies{TWorld}"/>.
     /// </summary>
     public void StepInterceptors<TWorld>() where TWorld : struct, IWorld
     {
@@ -268,6 +276,7 @@ public sealed class PhysicsSpace
 
         TargetTree.Build(TargetBounds.AsSpan(0, TargetCount));
         if (InterceptorCount > 0) StepQueries.CastInterceptorsQuery<TWorld>(this).Complete();
+        ThrowIfNotFinite();
         FinishParticleContacts();
         EndCall(Phase.Interceptors);
     }
@@ -275,12 +284,15 @@ public sealed class PhysicsSpace
     /// <summary>
     /// Moves every particle not tagged <see cref="Interceptor"/> along its velocity for the tick and resolves the first rigid or immovable body each one hits.
     /// A particle without a collider hits nothing and moves its whole path.
+    /// Throws <see cref="InvalidOperationException"/> when called out of order, when a particle is no longer finite, or when one hits a rigid body whose velocity or
+    /// spin was written since <see cref="StepBodies{TWorld}"/>.
     /// </summary>
     public void StepParticles<TWorld>() where TWorld : struct, IWorld
     {
         BeginCall<TWorld>(nameof(StepParticles), _phase == Phase.Interceptors, "after StepInterceptors");
         StepQueries.CastParticlesQuery<TWorld>(this).Complete();
         StepQueries.MoveParticlesWithoutColliderQuery<TWorld>(this).Complete();
+        ThrowIfNotFinite();
         FinishParticleContacts();
         EndCall(Phase.Particles);
     }
@@ -484,6 +496,49 @@ public sealed class PhysicsSpace
     {
         _phase = completed;
         Volatile.Write(ref _stepping, 0);
+    }
+
+    /// <summary>Notes a body whose state is not finite, for the running call to throw once its queries are done. Any thread may call it.</summary>
+    internal void ReportNotFinite(Entity body)
+    {
+        if (Interlocked.CompareExchange(ref _notFiniteFound, 1, 0) == 0) _notFinite = body;
+    }
+
+    /// <summary>
+    /// Throws if a query of this call reported a body that is not finite. In the index such a body would hide healthy ones from each other, from rays and from range
+    /// queries, so no call completes with one.
+    /// </summary>
+    private void ThrowIfNotFinite()
+    {
+        if (_notFiniteFound == 0) return;
+
+        throw new InvalidOperationException($"The state of {_notFinite} is not finite: {Describe(_notFinite)}.");
+    }
+
+    /// <summary>Where a body is and how it moves, as far as its archetype says.</summary>
+    private static string Describe(Entity body)
+    {
+        PositionComponent position = body.Read<PositionComponent>();
+        string state = Invariant($"position ({position.X}, {position.Y}, {position.Z})");
+        if (body.Has<RotationComponent>())
+        {
+            RotationComponent rotation = body.Read<RotationComponent>();
+            state += Invariant($", rotation ({rotation.X}, {rotation.Y}, {rotation.Z}, {rotation.W})");
+        }
+
+        if (body.Has<LinearVelocityComponent>())
+        {
+            LinearVelocityComponent linear = body.Read<LinearVelocityComponent>();
+            state += Invariant($", velocity ({linear.X}, {linear.Y}, {linear.Z})");
+        }
+
+        if (body.Has<AngularVelocityComponent>())
+        {
+            AngularVelocityComponent angular = body.Read<AngularVelocityComponent>();
+            state += Invariant($", spin ({angular.X}, {angular.Y}, {angular.Z})");
+        }
+
+        return state;
     }
 
     private void ReserveBodies(int count)
@@ -887,7 +942,7 @@ public sealed class PhysicsSpace
 
     /// <summary>
     /// Finishes a particle phase. Each particle has already applied its own half of its contact; here the other halves land, in buffer order, on the bodies
-    /// and particles that were hit, and their new velocities are written back.
+    /// and particles that were hit, and their new velocities are written back. It throws if such a body's velocity or spin was written since the last call.
     /// </summary>
     private void FinishParticleContacts()
     {
@@ -912,6 +967,7 @@ public sealed class PhysicsSpace
                 {
                     ref BodyEntry body = ref Bodies[extra.EntryB];
                     if (!body.IsRigid) continue;
+                    if (body.TouchedIn != _call) ThrowIfVelocityWasWritten(body);
                     ImpulseBody impulse = body.ForImpulse;
                     impulse.Apply(extra.ImpulseOnB, extra.LeverB);
                     (body.Linear, body.Angular) = (impulse.Linear, impulse.Angular);
@@ -937,6 +993,22 @@ public sealed class PhysicsSpace
             LinearVelocityComponent.Ref linear = LinearVelocityComponent.Of(target.Entity);
             (linear.X, linear.Y, linear.Z) = (target.Linear.X, target.Linear.Y, target.Linear.Z);
         }
+    }
+
+    /// <summary>
+    /// Throws if a body about to get its first impulse of this call no longer has the velocity and spin that the step left it with. The impulses are added to the
+    /// step's own copy and the sum is written back, so what was written in between would be lost.
+    /// </summary>
+    private static void ThrowIfVelocityWasWritten(in BodyEntry body)
+    {
+        LinearVelocityComponent linear = body.Entity.Read<LinearVelocityComponent>();
+        AngularVelocityComponent angular = body.Entity.Read<AngularVelocityComponent>();
+        if (new Vector3(linear.X, linear.Y, linear.Z) == body.Linear && new Vector3(angular.X, angular.Y, angular.Z) == body.Angular) return;
+
+        throw new InvalidOperationException(Invariant($"{body.Entity} was hit, but its velocity or spin was written since {nameof(StepBodies)} moved it, and the hit would undo that. ")
+            + Invariant($"It has the velocity ({linear.X}, {linear.Y}, {linear.Z}) and the spin ({angular.X}, {angular.Y}, {angular.Z}), and the step left it with the velocity ")
+            + Invariant($"({body.Linear.X}, {body.Linear.Y}, {body.Linear.Z}) and the spin ({body.Angular.X}, {body.Angular.Y}, {body.Angular.Z}). ")
+            + $"Write them before {nameof(StepBodies)} or after {nameof(StepParticles)}.");
     }
 
     private void Touch(int entry, ref BodyEntry body)
