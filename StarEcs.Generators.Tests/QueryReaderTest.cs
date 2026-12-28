@@ -403,25 +403,6 @@ public sealed class QueryReaderTest
     }
 
     [TestMethod]
-    public void By_value_component_parameter_remains_a_uniform_argument()
-    {
-        var result = GeneratorTestHost.Run("""
-            using StarEcs;
-            namespace Game;
-            public partial struct EntityWithComponents : IArchetype;
-            [Component, PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
-            public partial class QuerySystem
-            {
-                [Query(typeof(EntityWithComponents))]
-                private static void Move<TWorld>(ref ValueComponent value, ValueComponent uniform) where TWorld : struct, IWorld { }
-            }
-            """);
-
-        AssertNoCompilationErrors(result);
-        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "Game.ValueComponent");
-    }
-
-    [TestMethod]
     [DataRow("usedLength")]
     [DataRow("state")]
     [DataRow("TWorld")]

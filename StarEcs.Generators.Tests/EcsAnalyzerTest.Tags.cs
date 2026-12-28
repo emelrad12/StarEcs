@@ -120,7 +120,7 @@ public partial class EcsAnalyzerTest
                 "[ComponentGroup, WithGroup(typeof(B)), WithTag(typeof(Dead))] public struct A; [ComponentGroup, WithGroup(typeof(A))] public struct B; " +
                 "[WithGroup(typeof(A))] public struct Ship : IArchetype;", "return ship.HasTag<Dead>();"));
 
-            Assert.AreEqual(GroupCycleDiagnostic, result.AnalyzerDiagnostics.Single().Id);
+            Assert.AreEqual(GroupCycleDiagnostic, result.AnalyzerDiagnostics.Single(static diagnostic => diagnostic.Id != SchemaDeclarationDiagnostic).Id);
         }
 
         [TestMethod]
@@ -139,7 +139,7 @@ public partial class EcsAnalyzerTest
         {
             var result = GeneratorTestHost.Run(TagSnippet("public struct Ship : IArchetype; " + declaration, "ship.Get<Cargo>(); return true;"));
 
-            Assert.AreEqual(ComponentMembershipDiagnostic, result.AnalyzerDiagnostics.Single().Id);
+            Assert.AreEqual(ComponentMembershipDiagnostic, result.AnalyzerDiagnostics.Single(static diagnostic => diagnostic.Id != SchemaDeclarationDiagnostic).Id);
         }
 
         [TestMethod]

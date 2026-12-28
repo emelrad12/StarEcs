@@ -212,17 +212,27 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         return ReadComponent(query, parameter, parameter.Type, parameter.RefKind == RefKind.In ? QueryParameterKind.Read : QueryParameterKind.Write);
     }
 
-    /// <summary>A by-value argument that every callback of the query receives. Null after reporting a violation.</summary>
+    /// <summary>
+    /// A by-value argument that every callback of the query receives. A component is none, because a component taken by value is one whose <c>in</c> or
+    /// <c>ref</c> was forgotten. Null after reporting a violation.
+    /// </summary>
     private QueryParameterDeclaration? ReadUniform(QueryContext query, IParameterSymbol parameter)
     {
         if (parameter.RefKind != RefKind.None) return Reject(query, parameter, "only by-value uniform, in component, and ref component parameters are supported");
+        if (IsColumnarStructWay(parameter, parameter.Type)) return null;
+        if (StarEcsSymbols.IsComponent(parameter.Type))
+        {
+            return Reject(query, parameter, $"component '{parameter.Type.ToDisplayString()}' is taken by value, which would pass one value to every call; take it as " +
+                (query.Vectorized ? $"Span<{parameter.Type.Name}> or ReadOnlySpan<{parameter.Type.Name}>" : "in or ref"));
+        }
+
         if (parameter.Type.IsRefLikeType || parameter.Type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer ||
             query.Method.Arity == 1 && ContainsTypeParameter(parameter.Type, query.Method.TypeParameters[0]))
             return Reject(query, parameter, "uniform arguments must be storable independently of the query world");
         return new(parameter, QueryParameterKind.Uniform);
     }
 
-    /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c> or a span, which has no struct to bind.</summary>
+    /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c>, a value or a span, which has no struct to bind.</summary>
     private bool IsColumnarStructWay(IParameterSymbol parameter, ITypeSymbol component)
     {
         if (!StarEcsSymbols.IsColumnar(component)) return false;

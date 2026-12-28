@@ -25,6 +25,14 @@ internal static class StarEcsSymbols
     /// <summary>Whether the attribute is <c>[UpdatesIn]</c>, which marks a manager's update method.</summary>
     internal static bool IsUpdatesInAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "UpdatesInAttribute");
 
+    /// <summary>Whether the attribute is <c>[RequiresManager]</c>, which names the managers another one gets while it is constructed.</summary>
+    internal static bool IsRequiresManagerAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "RequiresManagerAttribute");
+
+    /// <summary>Whether the attribute makes a class a stage: <c>[IsStage]</c>, or a relation to another stage.</summary>
+    internal static bool IsStageAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "IsStageAttribute") ||
+        IsStarEcsAttribute(attribute, "IsStageThatUpdatesBeforeAttribute") || IsStarEcsAttribute(attribute, "IsStageThatUpdatesInAttribute") ||
+        IsStarEcsAttribute(attribute, "IsStageThatUpdatesAfterAttribute");
+
     /// <summary>Whether the attribute is <c>[IfTag]</c> or <c>[IfNotTag]</c>, a query's tag filter.</summary>
     internal static bool IsTagFilterAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "IfTagAttribute") || IsStarEcsAttribute(attribute, "IfNotTagAttribute");
 
@@ -33,6 +41,16 @@ internal static class StarEcsSymbols
 
     /// <summary>Whether the type is marked <c>[Component]</c>, the one component role marker.</summary>
     internal static bool IsComponent(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "ComponentAttribute"));
+
+    /// <summary>Whether the type is marked <c>[ComponentGroup]</c>.</summary>
+    internal static bool IsComponentGroup(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "ComponentGroupAttribute"));
+
+    /// <summary>
+    /// Whether the attribute declares a role or a membership, so that the type it marks belongs to the schema. An archetype is marked by its interface.
+    /// </summary>
+    internal static bool IsSchemaAttribute(AttributeData attribute) => attribute.AttributeClass is
+        { Name: "ComponentAttribute" or "ComponentGroupAttribute" or "TagAttribute" or "WithComponentAttribute" or "WithGroupAttribute" or "WithTagAttribute" or "PartOfAttribute" } declared &&
+        IsInStarEcsNamespace(declared);
 
     /// <summary>
     /// Whether the type is a columnar component: marked <c>[Component(Layout = ComponentLayout.Columns)]</c>. The enum's
@@ -84,6 +102,8 @@ internal static class StarEcsSymbols
 
     internal static bool IsArchetype(INamedTypeSymbol type) => type.AllInterfaces.Any(IsArchetypeInterface);
 
+    internal static bool IsWorld(INamedTypeSymbol type) => type.AllInterfaces.Any(IsWorldInterface);
+
     internal static bool IsWorldInterface(INamedTypeSymbol type) => IsStarEcsType(type, "IWorld", 0);
 
     internal static bool IsTypedEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 2);
@@ -94,6 +114,21 @@ internal static class StarEcsSymbols
     /// </summary>
     internal static bool IsTypedAccess(ITypeSymbol type) => IsStarEcsType(type, "Entity", 2) || IsStarEcsType(type, "SpawnReservation", 2) ||
         IsStarEcsType(type, "BufferedSpawn", 2) || IsStarEcsType(type, "ReadOnlyEntity", 2);
+
+    /// <summary>Whether the type is an open spawn, direct or buffered, which its <c>Commit</c> completes.</summary>
+    internal static bool IsSpawn(ITypeSymbol type) => IsStarEcsType(type, "SpawnReservation", 2) || IsStarEcsType(type, "BufferedSpawn", 2);
+
+    /// <summary>
+    /// Whether the type has members that access an entity's components and tags: a handle, the interface that handles share, an open spawn or a validator's
+    /// read-only view.
+    /// </summary>
+    internal static bool IsEntityAccess(ITypeSymbol type) => IsEntityHandle(type) || IsTypedAccess(type) || IsStarEcsType(type, "ReadOnlyEntity", 1);
+
+    /// <summary>Whether the type is the <c>JobHandle</c> of a scheduled job.</summary>
+    internal static bool IsJobHandle(ITypeSymbol type) => type is INamedTypeSymbol { Name: "JobHandle", Arity: 0, ContainingType: null } && IsInSchedulingNamespace(type);
+
+    /// <summary>Whether the type belongs to the job scheduler, which knows nothing of worlds and queries.</summary>
+    internal static bool IsInSchedulingNamespace(ISymbol symbol) => symbol.ContainingNamespace.ToDisplayString() == "StarEcs.Scheduling";
 
     internal static bool IsWorldEntity(ITypeSymbol type) => IsStarEcsType(type, "Entity", 1);
 
@@ -131,7 +166,7 @@ internal static class StarEcsSymbols
     private static bool IsArchetypeInterface(INamedTypeSymbol type) => IsStarEcsType(type, "IArchetype", 0);
 
     /// <summary>Whether the type is the top-level StarEcs type with this name and arity.</summary>
-    private static bool IsStarEcsType(ITypeSymbol type, string name, int arity) =>
+    internal static bool IsStarEcsType(ITypeSymbol type, string name, int arity) =>
         type is INamedTypeSymbol { ContainingType: null } named && named.Name == name && named.Arity == arity && IsInStarEcsNamespace(named);
 
     private static bool IsInStarEcsNamespace(ISymbol symbol) => symbol.ContainingNamespace.ToDisplayString() == "StarEcs";
