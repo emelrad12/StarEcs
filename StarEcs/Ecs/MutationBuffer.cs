@@ -185,11 +185,13 @@ internal static class MutationReplay
                 }
 
                 var (slot, generation) = storage.TakeSlot();
+                if (LivenessChecks.IsEnabled) storage.SetReserved(slot, generation);
                 for (var write = command.FirstWrite; write >= 0; write = chunk.Writes[write].Next)
                     chunk.Stores[chunk.Writes[write].Store]!.Apply(chunk.Writes[write].Value, slot, generation);
 
                 var entity = new Entity<TWorld>(command.ArchetypeId, slot, generation);
                 SpawnHooks<TWorld>.Validate(storage, entity);
+                if (LivenessChecks.IsEnabled) storage.SetReserved(slot, 0);
                 storage.Activate(slot, generation);
                 if (storage.Spawned.Length != 0) (spawned ??= []).Add(entity);
                 if (command.PendingId != 0) (publications ??= []).Add((command.PendingId, entity));

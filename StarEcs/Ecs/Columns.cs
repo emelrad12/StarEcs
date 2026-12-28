@@ -386,8 +386,11 @@ public static class GeneratedColumns
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ColumnSlot Locate<TWorld, TArchetype, TComponent>(Entity<TWorld, TArchetype> entity)
-        where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct =>
-        new(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1);
+        where TWorld : struct, IWorld where TArchetype : struct, IArchetype where TComponent : struct
+    {
+        if (LivenessChecks.IsEnabled) LivenessChecks.ThrowIfDead<TWorld>(ArchetypeId<TArchetype>.Get(), entity.Slot, entity.Generation);
+        return new(ComponentColumns<TWorld, TArchetype, TComponent>.Columns, entity.Slot, 1);
+    }
 
     /// <summary>The entity's slot, checked as <c>Get&lt;TComponent&gt;()</c> is on the world handle.</summary>
     public static ColumnSlot Locate<TWorld, TComponent>(Entity<TWorld> entity) where TWorld : struct, IWorld where TComponent : struct
@@ -400,6 +403,7 @@ public static class GeneratedColumns
             throw EntityHandle.MissingComponent<TComponent>();
         }
 
+        if (LivenessChecks.IsEnabled) LivenessChecks.ThrowIfDead<TWorld>(entity.ArchetypeId, entity.Slot, entity.Generation);
         return new(columns, entity.Slot, 1);
     }
 
@@ -414,6 +418,7 @@ public static class GeneratedColumns
             throw EntityHandle.MissingComponent<TComponent>();
         }
 
+        if (LivenessChecks.IsEnabled) WorldRuntime.Get(entity.WorldId).ThrowIfDead(entity.ArchetypeId, entity.Slot, entity.Generation);
         return new(columns, entity.Slot, 1);
     }
 }

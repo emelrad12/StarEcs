@@ -14,6 +14,23 @@ namespace StarEcs.Tests.Ecs;
 public class TagStorageTest
 {
     [TestClass]
+    public class Word
+    {
+        [TestMethod]
+        public void Word_SlotInTheLastWord_ReturnsThatWord()
+        {
+            var words = new ulong[4];
+
+            TagBits.Word(words, 255) = 1;
+
+            Assert.AreSequenceEqual(new ulong[] { 0, 0, 0, 1 }, words);
+        }
+
+        [TestMethod]
+        public void Word_SlotOutsideTheArray_ThrowsIndexOutOfRange() => Assert.ThrowsExactly<IndexOutOfRangeException>(static () => TagBits.Word(new ulong[4], 256));
+    }
+
+    [TestClass]
     public class Spawn
     {
         [TestMethod]

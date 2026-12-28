@@ -40,7 +40,7 @@ public readonly ref struct DestroyContext<TWorld> where TWorld : struct, IWorld
     /// Queues a destroy of a handle bound to this world; the compiler rejects another world's handle. A plain <see cref="Entity"/> is narrowed with
     /// <see cref="Entity.As{TWorld}"/> first, which yields none for none.
     /// </summary>
-    public void Destroy<TEntity>(in TEntity entity) where TEntity : struct, IEntity<TWorld>
+    public void Destroy<TEntity>([MaybeDead] in TEntity entity) where TEntity : struct, IEntity<TWorld>
     {
         if (!_valid)
         {

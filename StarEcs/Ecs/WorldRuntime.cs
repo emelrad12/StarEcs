@@ -38,6 +38,9 @@ internal abstract class WorldRuntime
 
     internal abstract bool IsAlive(int archetypeId, int slot, uint generation);
 
+    /// <inheritdoc cref="LivenessChecks.ThrowIfDead{TWorld}" />
+    internal abstract void ThrowIfDead(int archetypeId, int slot, uint generation);
+
     internal abstract void DestroyDirect(int archetypeId, int slot, uint generation);
 
     internal abstract void DestroyBuffered(int archetypeId, int slot, uint generation);
@@ -52,6 +55,8 @@ internal sealed class WorldRuntime<TWorld> : WorldRuntime where TWorld : struct,
         WorldState<TWorld>.ThrowIfInactive();
         return WorldState<TWorld>.GetStorage(archetypeId).IsAlive(slot, generation);
     }
+
+    internal override void ThrowIfDead(int archetypeId, int slot, uint generation) => LivenessChecks.ThrowIfDead<TWorld>(archetypeId, slot, generation);
 
     internal override void DestroyDirect(int archetypeId, int slot, uint generation) => UntypedStorage<TWorld>.Destroy(archetypeId, slot, generation);
 

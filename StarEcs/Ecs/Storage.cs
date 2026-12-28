@@ -20,7 +20,8 @@ internal static class ArchetypeState<TWorld, TArchetype> where TWorld : struct, 
     internal static uint[] Generations = Array.Empty<uint>();
 
     // The generation each direct reservation will commit, per slot, or 0 when the slot holds no uncommitted reservation. A reserved slot keeps generation 0
-    // and a clear alive bit, so only this array tells a reservation not yet committed from one that was committed and has since been destroyed.
+    // and a clear alive bit, so only this array tells a reservation not yet committed from one that was committed and has since been destroyed. A replay fills
+    // it for its own spawns only while the liveness checks are on, which would refuse the slot otherwise.
     internal static uint[] Reserved = Array.Empty<uint>();
 
     // Last issued generation across completed lifetimes; uint.MaxValue permanently retires a slot.
@@ -129,6 +130,12 @@ internal abstract class ArchetypeStorage<TWorld>(int id, ComponentStorage<TWorld
 
     internal abstract bool IsAlive(int slot, uint generation);
 
+    /// <summary>Whether the slot is reserved for the entity with <paramref name="generation"/>, whose spawn is not committed yet.</summary>
+    internal abstract bool IsReserved(int slot, uint generation);
+
+    /// <summary>Notes the generation that a taken slot is reserved for, or 0 once its spawn is done.</summary>
+    internal abstract void SetReserved(int slot, uint generation);
+
     /// <summary>The generation of the entity in a used slot, or 0 when the slot is free.</summary>
     internal abstract uint GetGeneration(int slot);
 
@@ -162,6 +169,11 @@ internal sealed class ArchetypeStorage<TWorld, TArchetype>(int id, ComponentStor
     internal override bool IsAlive(int slot, uint generation) =>
         (uint)slot < (uint)ArchetypeState<TWorld, TArchetype>.UsedLength && generation != 0 &&
         Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]) == generation;
+
+    internal override bool IsReserved(int slot, uint generation) =>
+        (uint)slot < (uint)ArchetypeState<TWorld, TArchetype>.UsedLength && generation != 0 && ArchetypeState<TWorld, TArchetype>.Reserved[slot] == generation;
+
+    internal override void SetReserved(int slot, uint generation) => ArchetypeState<TWorld, TArchetype>.Reserved[slot] = generation;
 
     internal override uint GetGeneration(int slot) => Volatile.Read(ref ArchetypeState<TWorld, TArchetype>.Generations[slot]);
 

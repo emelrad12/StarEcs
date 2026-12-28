@@ -112,15 +112,15 @@ public partial class EntityFamilyTest
         }
 
         [TestMethod]
-        public void HasTag_SlotOutsideTheTagArray_ThrowsIndexOutOfRangeForEachHandle()
+        public void HasTag_SlotOutsideTheTagArray_ThrowsInvalidEntityForEachHandle()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<RangeWorld>();
             global::StarEcs.Ecs.Spawn<RangeWorld, GameShip>().Commit();
             var outside = new Entity<RangeWorld, GameShip>(OutsideSlot, 1);
 
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.HasTag<Entity<RangeWorld, GameShip>, GameDocked>(outside));
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.HasTag<Entity<RangeWorld>, GameDocked>(outside));
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.HasTag<Entity, GameDocked>(outside));
+            Assert.ThrowsExactly<InvalidEntityException>(() => TagFamily.HasTag<Entity<RangeWorld, GameShip>, GameDocked>(outside));
+            Assert.ThrowsExactly<InvalidEntityException>(() => TagFamily.HasTag<Entity<RangeWorld>, GameDocked>(outside));
+            Assert.ThrowsExactly<InvalidEntityException>(() => TagFamily.HasTag<Entity, GameDocked>(outside));
         }
 
         private static void AssertNamesTagAndArchetype(InvalidOperationException exception)
@@ -189,15 +189,15 @@ public partial class EntityFamilyTest
         }
 
         [TestMethod]
-        public void SetTag_SlotOutsideTheTagArray_ThrowsAndWritesNothing()
+        public void SetTag_SlotOutsideTheTagArray_ThrowsInvalidEntityAndWritesNothing()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<RangeWorld>();
             global::StarEcs.Ecs.Spawn<RangeWorld, GameShip>().Commit();
             var outside = new Entity<RangeWorld, GameShip>(OutsideSlot, 1);
 
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity<RangeWorld, GameShip>, GameDocked>(outside));
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity<RangeWorld>, GameDocked>(outside));
-            Assert.ThrowsExactly<IndexOutOfRangeException>(() => TagFamily.SetTag<Entity, GameDocked>(outside));
+            Assert.ThrowsExactly<InvalidEntityException>(() => TagFamily.SetTag<Entity<RangeWorld, GameShip>, GameDocked>(outside));
+            Assert.ThrowsExactly<InvalidEntityException>(() => TagFamily.SetTag<Entity<RangeWorld>, GameDocked>(outside));
+            Assert.ThrowsExactly<InvalidEntityException>(() => TagFamily.SetTag<Entity, GameDocked>(outside));
 
             Assert.AreSequenceEqual(new ulong[4], TagArray<RangeWorld, GameShip, GameDocked>.Words);
         }

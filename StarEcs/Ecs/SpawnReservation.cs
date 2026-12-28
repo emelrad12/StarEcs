@@ -20,6 +20,7 @@ public readonly ref struct SpawnReservation<TWorld, TArchetype> where TWorld : s
     }
 
     /// <summary>The handle the entity will have once committed. It is not alive until then, but its component and tag access reaches the reserved slot.</summary>
+    [Alive]
     public Entity<TWorld, TArchetype> Entity => new(_slot, _generation);
 
     /// <summary>The component's slot, unchecked: the analyzer proves the archetype has it. A columnar component has none; use <see cref="Set{TComponent}"/>.</summary>

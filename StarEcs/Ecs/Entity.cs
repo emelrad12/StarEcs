@@ -59,6 +59,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
             throw EntityHandle.MissingComponent<TComponent>();
         }
 
+        if (LivenessChecks.IsEnabled) WorldRuntime.Get(_worldId).ThrowIfDead(_archetypeId, _slot, _generation);
         return ref items[_slot];
     }
 
@@ -227,6 +228,7 @@ public readonly struct Entity : IEntity, IEquatable<Entity>
             throw TagBits.Missing<TTag>(_archetypeId);
         }
 
+        if (LivenessChecks.IsEnabled) WorldRuntime.Get(_worldId).ThrowIfDead(_archetypeId, _slot, _generation);
         return ref TagBits.Word(words, _slot);
     }
 
@@ -297,6 +299,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
             throw EntityHandle.MissingComponent<TComponent>();
         }
 
+        if (LivenessChecks.IsEnabled) LivenessChecks.ThrowIfDead<TWorld>(_archetypeId, _slot, _generation);
         return ref items[_slot];
     }
 
@@ -404,6 +407,7 @@ public readonly struct Entity<TWorld> : IEntity<TWorld>, IEquatable<Entity<TWorl
             throw TagBits.Missing<TTag>(_archetypeId);
         }
 
+        if (LivenessChecks.IsEnabled) LivenessChecks.ThrowIfDead<TWorld>(_archetypeId, _slot, _generation);
         return ref TagBits.Word(words, _slot);
     }
 }
@@ -451,6 +455,7 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
     public ref TComponent Get<TComponent>() where TComponent : struct
     {
         if (Columnar<TComponent>.IsColumnar) throw Columnar<TComponent>.NoReference();
+        if (LivenessChecks.IsEnabled) LivenessChecks.ThrowIfDead<TWorld>(ArchetypeId<TArchetype>.Get(), _slot, _generation);
         return ref ComponentArray<TWorld, TArchetype, TComponent>.GetUnchecked(_slot);
     }
 
@@ -546,6 +551,7 @@ public readonly struct Entity<TWorld, TArchetype> : IEntity<TWorld>, IEquatable<
             throw TagBits.Missing<TArchetype, TTag>();
         }
 
+        if (LivenessChecks.IsEnabled) LivenessChecks.ThrowIfDead<TWorld>(ArchetypeId<TArchetype>.Get(), _slot, _generation);
         return ref TagBits.Word(words, _slot);
     }
 }

@@ -24,8 +24,8 @@ public class ColumnarQueryTest
 
         for (var index = 0; index < ships.Length; index++)
         {
-            Assert.AreEqual(destroyed.Contains(index) ? 0 : index + 0.5, ColumnarBody.Of(ships[index]).X, $"ship {index}");
-            Assert.AreEqual(destroyed.Contains(index) ? null : "seen", ColumnarBody.Of(ships[index]).Name, $"ship {index}");
+            Assert.AreEqual(destroyed.Contains(index) ? 0 : index + 0.5, ViewSlot(ships[index]).X, $"ship {index}");
+            Assert.AreEqual(destroyed.Contains(index) ? null : "seen", ViewSlot(ships[index]).Name, $"ship {index}");
         }
     }
 
@@ -79,7 +79,7 @@ public class ColumnarQueryTest
 
         for (var index = 0; index < ships.Length; index++)
         {
-            Assert.AreEqual(docked.Contains(index) ? (byte)5 : (byte)0, ColumnarBody.Of(ships[index]).Flags, $"ship {index}");
+            Assert.AreEqual(docked.Contains(index) ? (byte)5 : (byte)0, ViewSlot(ships[index]).Flags, $"ship {index}");
         }
     }
 
@@ -109,6 +109,12 @@ public class ColumnarQueryTest
 
         return docked;
     }
+
+    /// <summary>The columns at the ship's slot, also after it was destroyed, to show what a query left in a vacant slot.</summary>
+    private static ColumnarBody.Ref ViewSlot<TWorld>(Entity<TWorld, ColumnarShip> ship) where TWorld : struct, IWorld =>
+        View<ColumnarBody.Ref>(new ColumnSlot(ComponentColumns<TWorld, ColumnarShip, ColumnarBody>.Columns, ship.Slot, 1));
+
+    private static TView View<TView>(ColumnSlot slot) where TView : IColumnarView<TView>, allows ref struct => TView.Create(slot);
 
     /// <summary>Spawns the ships with <c>Pair.A</c> set to each one's index, then destroys every seventh, whose slots stay reset and are not reused.</summary>
     private static Entity<TWorld, ColumnarShip>[] SpawnShips<TWorld>(out HashSet<int> destroyed) where TWorld : struct, IWorld
