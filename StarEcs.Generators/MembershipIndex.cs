@@ -60,7 +60,7 @@ internal sealed class MembershipIndex(Compilation compilation)
             var expansion = Expand(archetype);
             return expansion.Cycle is not null
                 ? ImmutableArray<INamedTypeSymbol>.Empty
-                : expansion.Components.Where(StarEcsSymbols.IsComponent).Concat(expansion.Tags.Where(StarEcsSymbols.IsTag)).ToImmutableArray();
+                : expansion.Contributions.Select(static contribution => contribution.Member).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToImmutableArray();
         }
     }
 
@@ -99,9 +99,9 @@ internal sealed class MembershipIndex(Compilation compilation)
         foreach (var attribute in owner.GetAttributes())
         {
             if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithComponentAttribute"))
-                foreach (var component in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.Add(expansion.Components, component, description);
+                foreach (var component in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.AddComponent(component, description);
             else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithTagAttribute"))
-                foreach (var tag in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.Add(expansion.Tags, tag, description);
+                foreach (var tag in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.AddTag(tag, description);
             else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithGroupAttribute"))
             {
                 foreach (var group in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>())
@@ -194,15 +194,24 @@ internal sealed class MembershipIndex(Compilation compilation)
 
         internal HashSet<INamedTypeSymbol> Tags { get; } = new(SymbolEqualityComparer.Default);
 
-        /// <summary>Every path to every member, so a member reached twice is here twice. The path is null for the owner's own declaration.</summary>
+        /// <summary>
+        /// Every path to every member, so a member reached twice is here twice. The path is null for the owner's own declaration. A type named in the wrong role
+        /// contributes nothing.
+        /// </summary>
         internal List<(INamedTypeSymbol Member, string? Path)> Contributions { get; } = [];
 
         internal string? Cycle { get; set; }
 
-        internal void Add(HashSet<INamedTypeSymbol> members, INamedTypeSymbol member, string? path)
+        internal void AddComponent(INamedTypeSymbol component, string? path)
         {
-            members.Add(member);
-            Contributions.Add((member, path));
+            Components.Add(component);
+            if (StarEcsSymbols.IsComponent(component)) Contributions.Add((component, path));
+        }
+
+        internal void AddTag(INamedTypeSymbol tag, string? path)
+        {
+            Tags.Add(tag);
+            if (StarEcsSymbols.IsTag(tag)) Contributions.Add((tag, path));
         }
     }
 }

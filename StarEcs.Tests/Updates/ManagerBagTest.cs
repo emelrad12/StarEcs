@@ -193,6 +193,7 @@ public sealed class ManagerBagTest
         public RepeatedDependencyEntryManager(ManagerBag managers) { }
     }
 
+#pragma warning disable SECS026, SECS028 // The bag rejects these managers itself, for assemblies that were built without the analyzer.
     [IsManager]
     [RequiresManager(typeof(RootManager))]
     private sealed class UndeclaredLookupManager
@@ -210,6 +211,7 @@ public sealed class ManagerBagTest
     {
         public ObjectConstructorManager(object dependency) { }
     }
+#pragma warning restore SECS026, SECS028
 
     [IsManager]
     [RequiresManager(typeof(NotAManager))]

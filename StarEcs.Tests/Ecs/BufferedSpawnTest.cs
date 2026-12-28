@@ -74,7 +74,9 @@ public sealed class BufferedSpawnTest
     public void Replay_ReachesASpawnNeverCommitted_Throws()
     {
         using var world = OffPathWorld.Create<NeverCommittedWorld>();
+#pragma warning disable SECS023 // The replay reports a spawn that the analyzer could not see being left open, so this one is left open.
         global::StarEcs.Ecs.SpawnBuffered<NeverCommittedWorld, PlainArchetype>().Set(new DestructorPayload { Value = 1 });
+#pragma warning restore SECS023
 
         var failure = Assert.ThrowsExactly<InvalidOperationException>(global::StarEcs.Ecs.Replay<NeverCommittedWorld>);
 

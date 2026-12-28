@@ -730,6 +730,7 @@ public sealed class UpdateRuntimeTest
         private void In(UpdateContext context) => Interlocked.Increment(ref context.Get<UpdateGate>().InStageCalls);
     }
 
+#pragma warning disable SECS026, SECS027 // The runtime rejects these managers itself, for assemblies that were built without the analyzer.
     [IsManager]
     private sealed class InvalidSignatureManager
     {
@@ -755,6 +756,7 @@ public sealed class UpdateRuntimeTest
     {
         [UpdatesIn(typeof(BaseStage))] protected void Update(UpdateContext context) { }
     }
+#pragma warning restore SECS026, SECS027
 
     [IsManager]
     private sealed class InheritedUpdateManager : UpdateManagerBase

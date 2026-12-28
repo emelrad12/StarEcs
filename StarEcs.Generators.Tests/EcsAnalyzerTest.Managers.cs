@@ -68,11 +68,13 @@ public partial class EcsAnalyzerTest
         [DataRow("typeof(int)", "it updates in 'int', which is not a stage", DisplayName = "int")]
         [DataRow("null!", "it updates in a null stage", DisplayName = "null")]
         public void Analyze_UpdateMethodInAWrongStage_ReportsTheRule(string stage, string rule) => AssertReported(
-            "[IsManager] public sealed class Mover { public Mover(ManagerBag managers) { } [UpdatesIn(" + stage + ")] private void Move(UpdateContext context) { } }", InvalidUpdateMethodDiagnostic, rule);
+            "[IsManager] public sealed class Mover { public Mover(ManagerBag managers) { } [UpdatesIn(" + stage + ")] private void Move(UpdateContext context) { } }",
+            InvalidUpdateMethodDiagnostic, rule);
 
         [TestMethod]
         [DataRow("[IsManager] public sealed class Mover { public Mover(ManagerBag managers) => managers.Get<Clock>(); }", DisplayName = "no dependency")]
-        [DataRow("[IsManager, RequiresManager(typeof(Radar))] public sealed class Mover { public Mover(ManagerBag managers) { ArgumentNullException.ThrowIfNull(managers); _ = managers.Get<Clock>(); } }",
+        [DataRow("[IsManager, RequiresManager(typeof(Radar))] public sealed class Mover { " +
+            "public Mover(ManagerBag managers) { ArgumentNullException.ThrowIfNull(managers); _ = managers.Get<Clock>(); } }",
             DisplayName = "another dependency")]
         [DataRow("[IsManager] public sealed class Mover(ManagerBag managers) { public Clock Clock { get; } = managers.Get<Clock>(); }", DisplayName = "primary constructor, property")]
         [DataRow("[IsManager] public sealed class Mover(ManagerBag managers) { public readonly Clock Clock = managers.Get<Clock>(); }", DisplayName = "primary constructor, field")]

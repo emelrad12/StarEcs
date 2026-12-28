@@ -17,6 +17,7 @@ public sealed class SpawnReservationTest
             Assert.IsFalse(reservation.Entity.IsAlive);
             Assert.AreEqual(0, ArchetypeState<OpenWorld, PlainArchetype>.ActiveCount);
             Assert.AreEqual(0u, ArchetypeState<OpenWorld, PlainArchetype>.Generations[reservation.Entity.Slot]);
+            reservation.Commit();
         }
 
         [TestMethod]
@@ -144,7 +145,9 @@ public sealed class SpawnReservationTest
         public void Dispose_WorldWithAReservationNeverCommitted_DisposesAndRetiresTheReservedSlot()
         {
             var world = global::StarEcs.Ecs.CreateWorld<RetiredWorld>();
+#pragma warning disable SECS023 // Disposing a world has to cope with a reservation that the analyzer could not see being left open, so this one is left open.
             var slot = global::StarEcs.Ecs.Spawn<RetiredWorld, PlainArchetype>().Entity.Slot;
+#pragma warning restore SECS023
             world.Dispose();
 
             using var recreated = global::StarEcs.Ecs.CreateWorld<RetiredWorld>();
