@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.Intrinsics;
 
 namespace StarEcs.Physics;
 
@@ -20,6 +21,18 @@ public static class PhysicsValidation
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool IsFinite(Vector3 value) => IsFinite(value.X, value.Y, value.Z);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsFinite(Quaternion value) => IsFinite(value.X, value.Y, value.Z) && float.IsFinite(value.W);
+
+    /// <summary>The lanes, one bit each, in which one of three values is infinite or not a number.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static uint NotFinite(Vector256<double> x, Vector256<double> y, Vector256<double> z)
+    {
+        // Times zero, only a value that is not finite gives anything but zero, and that stays in every sum.
+        Vector256<double> all = x * 0.0 + y * 0.0 + z * 0.0;
+        return ~Vector256.Equals(all, all).ExtractMostSignificantBits() & 0xF;
+    }
 
     /// <summary>Whether <paramref name="value"/> can be a drag coefficient, a radius or a friction coefficient: finite and at least zero.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

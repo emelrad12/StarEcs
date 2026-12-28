@@ -37,8 +37,7 @@ A particle with the `Interceptor` tag is an interceptor, such as a point-defence
 Positions are doubles, so a body can be a billion kilometres from the origin. Masses are doubles too, and everything else is a float. The units are metres, kilograms, seconds and
 radians. Velocities are in world space, and angular velocity, inertia, drag and torque are in the body's frame.
 
-A rigid body tumbles by Euler's equations. However fast a hit makes it spin, the step stays finite: angular drag only slows a spin and never reverses it, and
-a body without drag or torque keeps its angular momentum.
+A rigid body tumbles by Euler's equations. Angular drag only slows a spin and never reverses it, and a body without drag or torque keeps its angular momentum.
 
 ## Shapes
 
@@ -83,6 +82,23 @@ hits should therefore look at the closing speed, which is about zero for them. A
 names the direction of the harder push, and its impulse is only what acted along that direction.
 
 A tick may be 20 to 200 ms; `StepBodies` throws for any other length.
+
+## Broken state
+
+The step repairs nothing. When it finds a body that it cannot go on with, the call throws and names the body, and as after
+[any other exception](architecture.md#error-handling) the program is expected to end.
+
+- **A body that is not finite.** Each call throws if a body or particle that it moves gets a position, rotation, velocity or spin that is infinite or not a
+  number, and `StepBodies` also looks at the immovable bodies. In the index, one such body would hide healthy ones: they would fly through each other, and rays
+  and range queries would miss them. It comes from a value that the game wrote, such as a wrench along the direction of a zero vector, or from a motion too fast
+  for the arithmetic, such as a spin of a billion radians per second. A body that a contact leaves like that is found when it is moved next, and a
+  [held](#held-bodies) one once it is let go.
+- **A velocity written between the calls.** From `StepBodies` to the end of `StepParticles`, the velocity and spin of a rigid body with a collider belong to the
+  step. A particle's impulse is added to what the step left the body with, and the sum is written back, so anything written in between would be lost. The call
+  throws when a particle hits such a body. Nothing notices one that is not hit, so write velocities before `StepBodies` or after `StepParticles`.
+- **An `Interceptor` tag changed between `StepInterceptors` and `StepParticles`.** Each of the two calls moves the particles that it finds with or without the tag.
+  One that loses it in between moves twice in that tick, and one that gets it does not move at all. Nothing checks this, because only a record of every particle
+  that has moved would show it. Change the tag at any other time.
 
 ## Piles
 
@@ -152,6 +168,7 @@ ship.ClearTag<Held>();  // it goes on from what was written last
   of bodies that lie against each other, how hard they press and which way they get out of an overlap, lasts one tick, so a held body is forgotten. One that is
   let go inside another is a new [overlap](#piles), which it drifts out of.
 - **Set and clear the tag between step calls,** not while one runs.
+- **Every rigid body has the tag.** An archetype that lists the components of `RigidBody` one by one and leaves out the tag fails the first step call.
 - **Only rigid bodies can be held.** An immovable body or a particle whose archetype declares the tag fails the first step call.
 
 ## Ray casts and range queries
