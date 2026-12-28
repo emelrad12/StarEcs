@@ -255,7 +255,8 @@ public partial struct ParticleComponent : IColumnarValidator<ParticleComponent.R
 }
 
 /// <summary>
-/// Marks a particle that moves in <see cref="PhysicsSpace.StepInterceptors{TWorld}"/>, before the other particles, and can hit them where they stand.
+/// Marks a particle that moves in <see cref="PhysicsSpace.StepInterceptors{TWorld}"/>, before the other particles, and can hit them where they stand. Never set or
+/// clear it between that call and <see cref="PhysicsSpace.StepParticles{TWorld}"/>: the particle would move twice in that tick, or not at all, and nothing checks it.
 /// </summary>
 [Tag]
 public struct Interceptor;

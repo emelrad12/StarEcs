@@ -44,7 +44,8 @@ public static class RigidMotion
     /// gyroscopic term alone, and applies torque and drag for the other half. Neither part can make a spin grow without bound, however fast it is: drag
     /// divides the spin by 1 + ½·h·(c/I)·|ω|, which is its exact solution without torque and balances a constant torque at exactly the terminal spin, and the turn
     /// keeps the length of the angular momentum. The rotation turns by the same amount, so the angular momentum in the world stays the same without torque and
-    /// drag. A method that subtracts the drag overshoots zero by more each time once h·(c/I)·|ω| is above two or three.
+    /// drag. A method that subtracts the drag overshoots zero by more each time once h·(c/I)·|ω| is above two or three. Only the arithmetic has a limit: from about
+    /// a billion radians per second on it can overflow, and the result is then not finite.
     /// </remarks>
     public static void Step(ref MotionState state, in BodyProperties body, in Wrench applied, double seconds)
     {
@@ -110,9 +111,9 @@ public static class RigidMotion
 
     /// <summary>
     /// <see cref="Step"/> for the bodies of a piece whose bits <paramref name="mask"/> has, eight lanes at a time. It writes back position, rotation and
-    /// velocities, masked to the matched lanes, and clears the wrench.
+    /// velocities, masked to the matched lanes, and clears the wrench. It returns the bits of those bodies whose motion is no longer finite.
     /// </summary>
-    internal static unsafe void StepPiece(ulong mask, float seconds, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
+    internal static unsafe ulong StepPiece(ulong mask, float seconds, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
         AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
         DragComponent.ReadOnlyColumns drags)
     {
@@ -127,6 +128,7 @@ public static class RigidMotion
         time.Set(seconds / Substeps);
         Vector256<float> zeroF = Vector256<float>.Zero;
         Vector256<double> oneD = Vector256.Create(1.0);
+        ulong notFinite = 0;
 
         for (int index = 0; index < 64; index += 8)
         {
@@ -160,6 +162,7 @@ public static class RigidMotion
                 drags.AngularX.Load(index), drags.AngularY.Load(index), drags.AngularZ.Load(index));
 
             for (int substep = 0; substep < Substeps; substep++) StepLanes(ref state, in body, in time);
+            notFinite |= (ulong)NotFinite(in state) << index;
 
             positions.X.Store(index, state.PxLo);
             positions.X.Store(index + 4, state.PxHi);
@@ -185,6 +188,21 @@ public static class RigidMotion
             wrenches.TorqueY.Store(index, zeroF);
             wrenches.TorqueZ.Store(index, zeroF);
         }
+
+        return notFinite & mask;
+    }
+
+    /// <summary>The lanes, one bit each, of the bodies with a value that is infinite or not a number.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint NotFinite(in StateLanes state)
+    {
+        // Times zero, only a value that is not finite gives anything but zero, and that stays in every sum.
+        Vector256<float> zero = Vector256<float>.Zero;
+        Vector256<float> turn = MulAdd(state.Qx, zero, MulAdd(state.Qy, zero, MulAdd(state.Qz, zero, state.Qw * zero)));
+        Vector256<float> speed = MulAdd(state.Vx, zero, MulAdd(state.Vy, zero, state.Vz * zero)), spin = MulAdd(state.Wx, zero, MulAdd(state.Wy, zero, state.Wz * zero));
+        Vector256<float> all = turn + speed + spin;
+        uint finite = Vector256.Equals(all, all).ExtractMostSignificantBits();
+        return (~finite & 0xFF) | PhysicsValidation.NotFinite(state.PxLo, state.PyLo, state.PzLo) | (PhysicsValidation.NotFinite(state.PxHi, state.PyHi, state.PzHi) << 4);
     }
 
     /// <summary>

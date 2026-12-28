@@ -43,7 +43,7 @@ internal static partial class StepQueries
 
     /// <summary>
     /// Moves the rigid bodies of a piece under their wrench and drag, and writes an index entry for each, with its start pose, its path and
-    /// its bounds.
+    /// its bounds. It reports a body that is no longer finite then.
     /// </summary>
     [VectorizedQuery(VectorSize = 64), IfNotTag(typeof(Held))]
     private static void MoveRigid<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, RotationComponent.Columns rotations,
@@ -68,7 +68,8 @@ internal static partial class StepQueries
             body.StartAngular = new Vector3(angular.X.Span[lane], angular.Y.Span[lane], angular.Z.Span[lane]);
         }
 
-        RigidMotion.StepPiece(mask, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+        ulong notFinite = RigidMotion.StepPiece(mask, (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+        if (notFinite != 0) space.ReportNotFinite(batch.GetEntity((int)Bmi1.X64.TrailingZeroCount(notFinite)));
 
         ShapeTable table = space.Table;
         entry = first;
@@ -88,12 +89,15 @@ internal static partial class StepQueries
         }
     }
 
-    /// <summary>Moves the rigid bodies that have no collider under their wrench and drag.</summary>
+    /// <summary>Moves the rigid bodies that have no collider under their wrench and drag, and reports one that is no longer finite then.</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(CollisionFilterComponent)), IfNotTag(typeof(Held))]
-    private static void MoveRigidWithoutCollider(QueryBatch batch, PositionComponent.Columns positions, RotationComponent.Columns rotations, LinearVelocityComponent.Columns linear,
-        AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses, InertiaComponent.ReadOnlyColumns inertias,
-        DragComponent.ReadOnlyColumns drags, PhysicsSpace space) =>
-        RigidMotion.StepPiece(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+    private static void MoveRigidWithoutCollider<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, RotationComponent.Columns rotations,
+        LinearVelocityComponent.Columns linear, AngularVelocityComponent.Columns angular, WrenchComponent.Columns wrenches, MassComponent.ReadOnlyColumns masses,
+        InertiaComponent.ReadOnlyColumns inertias, DragComponent.ReadOnlyColumns drags, PhysicsSpace space) where TWorld : struct, IWorld
+    {
+        ulong notFinite = RigidMotion.StepPiece(batch.Mask[0], (float)space.Seconds, positions, rotations, linear, angular, wrenches, masses, inertias, drags);
+        if (notFinite != 0) space.ReportNotFinite(batch.GetEntity((int)Bmi1.X64.TrailingZeroCount(notFinite)));
+    }
 
     /// <summary>
     /// Drops what was added to the wrenches of the held bodies of a piece. A wrench is for one tick; left to add up while a body is held, it would all act when the
@@ -116,7 +120,7 @@ internal static partial class StepQueries
         }
     }
 
-    /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass.</summary>
+    /// <summary>Writes an index entry for each immovable body of a piece: it stands still, with infinite mass. It reports one that is not finite.</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(LinearVelocityComponent))]
     private static void GatherImmovable<TWorld>(QueryBatch<TWorld> batch, PositionComponent.ReadOnlyColumns positions, RotationComponent.ReadOnlyColumns rotations,
         ShapeComponent.ReadOnlyColumns shapes, CollisionFilterComponent.ReadOnlyColumns filters, PhysicsSpace space) where TWorld : struct, IWorld =>
@@ -142,6 +146,7 @@ internal static partial class StepQueries
             body.Path = body.Linear = body.Angular = body.StartLinear = body.StartAngular = body.InverseInertia = Vector3.Zero;
             body.InverseMass = 0;
             body.IsRigid = false;
+            if (!(PhysicsValidation.IsFinite(body.StartX, body.StartY, body.StartZ) && PhysicsValidation.IsFinite(body.StartRotation))) space.ReportNotFinite(body.Entity);
             FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
         }
     }
@@ -230,40 +235,55 @@ internal static partial class StepQueries
         where TWorld : struct, IWorld =>
         Cast(batch, positions, velocities, masses, particles, filters, space, hitsParticles: false);
 
-    /// <summary>Moves the particles that have no collider to the end of their path.</summary>
+    /// <summary>Moves the particles that have no collider to the end of their path, and reports one that is no longer finite then.</summary>
     [VectorizedQuery(VectorSize = 64), Without(typeof(CollisionFilterComponent))]
-    private static void MoveParticlesWithoutCollider(QueryBatch batch, PositionComponent.Columns positions, LinearVelocityComponent.ReadOnlyColumns velocities,
-        ParticleComponent.ReadOnlyColumns particles, PhysicsSpace space) =>
-        Coast(batch.Mask[0], (float)space.Seconds, positions, velocities);
+    private static void MoveParticlesWithoutCollider<TWorld>(QueryBatch<TWorld> batch, PositionComponent.Columns positions, LinearVelocityComponent.ReadOnlyColumns velocities,
+        ParticleComponent.ReadOnlyColumns particles, PhysicsSpace space) where TWorld : struct, IWorld
+    {
+        ulong notFinite = Coast(batch.Mask[0], (float)space.Seconds, positions, velocities);
+        if (notFinite != 0) space.ReportNotFinite(batch.GetEntity((int)Bmi1.X64.TrailingZeroCount(notFinite)));
+    }
 
     /// <summary>
     /// Moves the particles of a piece whose bits <paramref name="mask"/> has along their velocity, eight lanes at a time. The path is the float product, widened
-    /// as it is added, the same path a particle that hits nothing takes in <see cref="Cast{TWorld}"/>, to the bit.
+    /// as it is added, the same path a particle that hits nothing takes in <see cref="Cast{TWorld}"/>, to the bit. It returns the bits of those that are no
+    /// longer finite, which a velocity that is not finite makes them too.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void Coast(ulong mask, float seconds, PositionComponent.Columns positions, LinearVelocityComponent.ReadOnlyColumns velocities)
+    private static ulong Coast(ulong mask, float seconds, PositionComponent.Columns positions, LinearVelocityComponent.ReadOnlyColumns velocities)
     {
         Vector256<float> time = Vector256.Create(seconds);
+        ulong notFinite = 0;
         for (int index = 0; index < 64; index += 8)
         {
             if (((mask >> index) & 0xFF) == 0) continue;
             (Vector256<double> xLow, Vector256<double> xHigh) = Vector256.Widen(velocities.X.Load(index) * time);
             (Vector256<double> yLow, Vector256<double> yHigh) = Vector256.Widen(velocities.Y.Load(index) * time);
             (Vector256<double> zLow, Vector256<double> zHigh) = Vector256.Widen(velocities.Z.Load(index) * time);
-            positions.X.Store(index, positions.X.Load(index) + xLow);
-            positions.X.Store(index + 4, positions.X.Load(index + 4) + xHigh);
-            positions.Y.Store(index, positions.Y.Load(index) + yLow);
-            positions.Y.Store(index + 4, positions.Y.Load(index + 4) + yHigh);
-            positions.Z.Store(index, positions.Z.Load(index) + zLow);
-            positions.Z.Store(index + 4, positions.Z.Load(index + 4) + zHigh);
+            xLow += positions.X.Load(index);
+            xHigh += positions.X.Load(index + 4);
+            yLow += positions.Y.Load(index);
+            yHigh += positions.Y.Load(index + 4);
+            zLow += positions.Z.Load(index);
+            zHigh += positions.Z.Load(index + 4);
+            positions.X.Store(index, xLow);
+            positions.X.Store(index + 4, xHigh);
+            positions.Y.Store(index, yLow);
+            positions.Y.Store(index + 4, yHigh);
+            positions.Z.Store(index, zLow);
+            positions.Z.Store(index + 4, zHigh);
+            notFinite |= (ulong)(PhysicsValidation.NotFinite(xLow, yLow, zLow) | (PhysicsValidation.NotFinite(xHigh, yHigh, zHigh) << 4)) << index;
         }
+
+        return notFinite & mask;
     }
 
     /// <summary>
     /// Moves each particle of a piece along its velocity for the tick, as a ray cast through the body index, and, when <paramref name="hitsParticles"/>,
     /// through the standing particles too. At its first hit it applies its own half of the response and goes on with its new velocity for the rest of the
     /// tick; the other half is recorded with the contact and applied once the phase's queries are done. That second leg is cast too, and at a second hit the
-    /// particle stops there, with no contact and its velocity unchanged. A particle that hits nothing moves to the end of its path.
+    /// particle stops there, with no contact and its velocity unchanged. A particle that hits nothing moves to the end of its path. One whose path does not end
+    /// at a finite place is reported and goes nowhere.
     /// <para>
     /// The second leg is cast against the bodies' motion from before this phase's impulses, since their halves land only after it. So a particle that hits a
     /// light body with little restitution is still closing on that body's old motion, meets it again at once and stops at the contact for the rest of the
@@ -281,13 +301,18 @@ internal static partial class StepQueries
             var start = new Double3(positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]);
             var velocity = new Vector3(velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]);
             // The path is the float product, as the motion of a particle is defined; the cast along it runs in doubles.
-            Double3 path = Double3.Of(velocity * seconds);
+            Double3 path = Double3.Of(velocity * seconds), end = start + path;
+            if (!PhysicsValidation.IsFinite(end.X, end.Y, end.Z))
+            {
+                space.ReportNotFinite(batch.GetEntity(lane));
+                continue;
+            }
+
             float radius = particles.Radius.Span[lane];
             uint layers = filters.Layers.Span[lane], mask = filters.Mask.Span[lane], group = filters.Group.Span[lane];
 
             if (!FindHit(space, start, path, 0, 1, radius, layers, mask, group, hitsParticles, out SweepHit hit, out double time, out int entryB, out bool hitParticle))
             {
-                Double3 end = start + path;
                 (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (end.X, end.Y, end.Z);
                 continue;
             }
