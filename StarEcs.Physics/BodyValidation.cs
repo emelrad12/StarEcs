@@ -1,9 +1,9 @@
 namespace StarEcs.Physics;
 
 /// <summary>
-/// Checks that every archetype of bodies has a whole body, a whole collider or none, and the <see cref="Held"/> tag only if it is a rigid body. The queries that
-/// move, index and cast bodies each name the components they need, so they would pass over a body that lacks one, and its entities would silently stand still or
-/// be hit by nothing. Only those of rigid bodies leave held ones out.
+/// Checks that every archetype of bodies has a whole body, a whole collider or none, and the <see cref="Held"/> tag exactly if it is a rigid body. The queries
+/// that move, index and cast bodies each name the components they need, so they would pass over a body that lacks one, and its entities would silently stand still
+/// or be hit by nothing. Only those of rigid bodies leave held ones out, and whatever reaches a rigid body asks whether it is held.
 /// </summary>
 internal static class BodyValidation
 {
@@ -18,7 +18,7 @@ internal static class BodyValidation
 
     /// <summary>
     /// Throws <see cref="InvalidOperationException"/> listing every one of these archetypes, each with the components and tags it declares, that has only a part of
-    /// a body or collider, or has the <see cref="Held"/> tag without being a rigid body.
+    /// a body or collider, has the <see cref="Held"/> tag without being a rigid body, or is a rigid body without the tag.
     /// </summary>
     internal static void ThrowIfAnyPartial(IEnumerable<(Type Archetype, IReadOnlyList<Type> Declared)> archetypes)
     {
@@ -60,11 +60,15 @@ internal static class BodyValidation
             : FindMissing(typeof(ShapeComponent), nameof(ImmovableBody), ImmovableParts, components);
     }
 
-    /// <summary>What is wrong with the tags of a body that has these components and tags, or null if it may have the <see cref="Held"/> tag or lacks it.</summary>
-    private static string? FindHeldProblem(IReadOnlyList<Type> declared) =>
-        declared.Contains(typeof(PositionComponent)) && declared.Contains(typeof(Held)) && RigidParts.Except(declared).Any()
-            ? $"has the tag {nameof(Held)} but is no {nameof(RigidBody)}. Only a rigid body can be held, and the group gives it the tag."
-            : null;
+    /// <summary>What is wrong with the tags of a body that has these components and tags, or null if it is a rigid body with the <see cref="Held"/> tag or neither.</summary>
+    private static string? FindHeldProblem(IReadOnlyList<Type> declared)
+    {
+        bool isRigid = !RigidParts.Except(declared).Any();
+        if (!declared.Contains(typeof(PositionComponent)) || isRigid == declared.Contains(typeof(Held))) return null;
+        return isRigid
+            ? $"has every component of a {nameof(RigidBody)} but not the tag {nameof(Held)}. Give it the group {nameof(RigidBody)}, which has the tag too."
+            : $"has the tag {nameof(Held)} but is no {nameof(RigidBody)}. Only a rigid body can be held, and the group gives it the tag.";
+    }
 
     /// <summary>Says which <paramref name="parts"/> of a body's <paramref name="group"/> are not among <paramref name="components"/>, or null when all are.</summary>
     private static string? FindMissing(Type given, string group, Type[] parts, IReadOnlyList<Type> components)
