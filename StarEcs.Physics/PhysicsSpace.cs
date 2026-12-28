@@ -506,7 +506,7 @@ public sealed class PhysicsSpace
 
     /// <summary>
     /// Throws if a query of this call reported a body that is not finite. In the index such a body would hide healthy ones from each other, from rays and from range
-    /// queries, so the call ends before it builds an index of it.
+    /// queries, so no call completes with one.
     /// </summary>
     private void ThrowIfNotFinite()
     {
