@@ -29,8 +29,8 @@ internal sealed record ColumnarModel(string HintName, string Namespace, Equatabl
     /// </summary>
     private const string Inline = "[global::System.Runtime.CompilerServices.MethodImpl(global::System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]";
 
-    /// <summary>The names the generated members take.</summary>
-    private static readonly HashSet<string> ReservedNames = new(StringComparer.Ordinal) { "Ref", "ReadOnlyRef", "Columns", "ReadOnlyColumns", "Of", "Load", "Store" };
+    /// <summary>The names the generated members take, which no other member of a columnar component may have.</summary>
+    internal static readonly HashSet<string> ReservedNames = new(StringComparer.Ordinal) { "Ref", "ReadOnlyRef", "Columns", "ReadOnlyColumns", "Of", "Load", "Store" };
 
     /// <summary>
     /// The model of a columnar component the generator can extend: a non-generic struct declared partial with every containing type. Its columns are its public,

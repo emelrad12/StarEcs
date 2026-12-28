@@ -4,6 +4,7 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace StarEcs.Generators;
 
@@ -17,7 +18,8 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics { get; } = ImmutableArray.Create(Diagnostics.ComponentMembership, Diagnostics.InvalidQuery,
         Diagnostics.InvalidQueryTarget, Diagnostics.InvalidQueryParameter, Diagnostics.DuplicateQueryComponent, Diagnostics.RepeatedAttributeType, Diagnostics.GroupCycle,
         Diagnostics.InvalidWithout, Diagnostics.TagMembership, Diagnostics.InvalidTagFilter, Diagnostics.ColumnarNotPartial, Diagnostics.ColumnarStructWay,
-        Diagnostics.ColumnarViewForm);
+        Diagnostics.ColumnarViewForm, Diagnostics.InvalidSchemaDeclaration, Diagnostics.RepeatedMember, Diagnostics.MemberRole, Diagnostics.UncommittedSpawn,
+        Diagnostics.DroppedHandle, Diagnostics.DirectChangeInQuery, Diagnostics.InvalidManager, Diagnostics.InvalidUpdateMethod, Diagnostics.UndeclaredManager);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -27,8 +29,16 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         {
             var memberships = new MembershipIndex(start.Compilation);
             start.RegisterSymbolAction(symbolContext => AnalyzeQuery(symbolContext, memberships), SymbolKind.Method);
+            start.RegisterSymbolAction(ManagerRules.AnalyzeUpdateMethod, SymbolKind.Method);
             start.RegisterSymbolAction(AnalyzeColumnarDeclaration, SymbolKind.NamedType);
+            start.RegisterSymbolAction(symbolContext => SchemaRules.Analyze(symbolContext, memberships), SymbolKind.NamedType);
+            start.RegisterSymbolAction(ManagerRules.AnalyzeManager, SymbolKind.NamedType);
             start.RegisterSyntaxNodeAction(nodeContext => AnalyzeTypedAccess(nodeContext, memberships), SyntaxKind.GenericName, SyntaxKind.IdentifierName);
+            start.RegisterOperationAction(AnalyzeMemberRole, OperationKind.Invocation, OperationKind.MethodReference);
+            start.RegisterOperationAction(AnalyzeDirectChange, OperationKind.Invocation);
+            start.RegisterOperationAction(ManagerRules.AnalyzeGet, OperationKind.Invocation);
+            start.RegisterOperationAction(AnalyzeDroppedHandle, OperationKind.ExpressionStatement);
+            start.RegisterOperationBlockAction(SpawnCommitRule.Analyze);
         });
     }
 
@@ -64,6 +74,52 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Diagnostics.ColumnarNotPartial, type.Locations.FirstOrDefault() ?? Location.None, type.ToDisplayString(),
                 nonPartial.ToDisplayString()));
         }
+    }
+
+    /// <summary>
+    /// Reports a type accessed as a component or tag that is none. This covers every handle, since the world and plain handles have no archetype to prove
+    /// membership in. A generic helper's own type parameter is not known here, so the runtime checks it. The access that <see cref="AnalyzeTypedAccess"/> proves
+    /// is left to it.
+    /// </summary>
+    private static void AnalyzeMemberRole(OperationAnalysisContext context)
+    {
+        var method = context.Operation is IInvocationOperation call ? call.TargetMethod : ((IMethodReferenceOperation)context.Operation).Method;
+        var isQuestion = method.Name is "Has" or "ArchetypeHasTag";
+        var isTag = method.Name is "HasTag" or "SetTag" or "ClearTag" or "ArchetypeHasTag";
+        if (!isQuestion && !isTag && method.Name is not ("Get" or "Set" or "Read") || method.TypeArguments.Length != 1 ||
+            method.TypeArguments[0] is not INamedTypeSymbol { TypeKind: not TypeKind.Error } member || !StarEcsSymbols.IsEntityAccess(method.ContainingType) ||
+            !isQuestion && StarEcsSymbols.IsTypedAccess(method.ContainingType) || (isTag ? StarEcsSymbols.IsTag(member) : StarEcsSymbols.IsComponent(member)))
+            return;
+
+        var reason = isTag ? "not marked [Tag]" : StarEcsSymbols.IsTag(member) ? "a tag, not a component" : "not marked [Component]";
+        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.MemberRole, context.Operation.Syntax.GetLocation(), member.ToDisplayString(), method.Name, reason));
+    }
+
+    /// <summary>
+    /// Reports a direct spawn or destroy written in a query callback, also inside its lambdas and local functions. The callback runs on several threads while its
+    /// query reads the storage that the change would move.
+    /// </summary>
+    private static void AnalyzeDirectChange(OperationAnalysisContext context)
+    {
+        if (((IInvocationOperation)context.Operation).TargetMethod is not { Name: "Spawn" or "Destroy" } change || !StarEcsSymbols.IsStarEcsType(change.ContainingType, "Ecs", 0) ||
+            context.ContainingSymbol is not IMethodSymbol callback || !callback.GetAttributes().Any(StarEcsSymbols.IsAnyQueryAttribute))
+            return;
+
+        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DirectChangeInQuery, context.Operation.Syntax.GetLocation(), callback.ToDisplayString(), change.Name));
+    }
+
+    /// <summary>
+    /// Reports a statement that drops the handle a query, or a method that returns one's handle, gave back. The scheduler's own methods are left out, because a
+    /// job group can wait for their jobs.
+    /// </summary>
+    private static void AnalyzeDroppedHandle(OperationAnalysisContext context)
+    {
+        var dropped = ((IExpressionStatementOperation)context.Operation).Operation;
+        if (dropped is IConditionalAccessOperation conditional) dropped = conditional.WhenNotNull;
+        if (dropped is not IInvocationOperation { Type: { } type, TargetMethod: { } method } || !StarEcsSymbols.IsJobHandle(type) || StarEcsSymbols.IsInSchedulingNamespace(method.ContainingType))
+            return;
+
+        context.ReportDiagnostic(Diagnostic.Create(Diagnostics.DroppedHandle, dropped.Syntax.GetLocation(), method.Name));
     }
 
     /// <summary>

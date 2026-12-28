@@ -35,11 +35,11 @@ public partial class EcsAnalyzerTest
         }
 
         [TestMethod]
-        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Get<Velocity>().X = 1;", ComponentMembershipDiagnostic, DisplayName = "reservation Get")]
-        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Set(new Velocity());", ComponentMembershipDiagnostic, DisplayName = "reservation inferred Set")]
-        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.HasTag<Other>();", TagMembershipDiagnostic, DisplayName = "reservation HasTag")]
-        [DataRow("var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.Set(new Velocity());", ComponentMembershipDiagnostic, DisplayName = "buffered inferred Set")]
-        [DataRow("var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.SetTag<Other>();", TagMembershipDiagnostic, DisplayName = "buffered SetTag")]
+        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Get<Velocity>().X = 1; reservation.Commit();", ComponentMembershipDiagnostic, DisplayName = "reservation Get")]
+        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); reservation.Set(new Velocity()); reservation.Commit();", ComponentMembershipDiagnostic, DisplayName = "reservation inferred Set")]
+        [DataRow("var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.HasTag<Other>(); reservation.Commit();", TagMembershipDiagnostic, DisplayName = "reservation HasTag")]
+        [DataRow("var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.Set(new Velocity()); spawn.Commit();", ComponentMembershipDiagnostic, DisplayName = "buffered inferred Set")]
+        [DataRow("var spawn = Ecs.SpawnBuffered<TWorld, Ship>(); spawn.SetTag<Other>(); spawn.Commit();", TagMembershipDiagnostic, DisplayName = "buffered SetTag")]
         public void Analyze_SpawnAccessTheArchetypeLacks_ReportsMembership(string body, string diagnostic)
         {
             var result = GeneratorTestHost.Run(SpawnSnippet(body));
@@ -60,7 +60,7 @@ public partial class EcsAnalyzerTest
         [TestMethod]
         public void Analyze_ReservationGetOfAColumnarComponent_ReportsSecs018()
         {
-            var result = GeneratorTestHost.Run(SpawnSnippet("var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.Get<Body>();"));
+            var result = GeneratorTestHost.Run(SpawnSnippet("var reservation = Ecs.Spawn<TWorld, Ship>(); _ = reservation.Get<Body>(); reservation.Commit();"));
 
             Assert.AreEqual("SECS018", result.AnalyzerDiagnostics.Single().Id);
         }

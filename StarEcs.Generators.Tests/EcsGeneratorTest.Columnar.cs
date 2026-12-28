@@ -135,7 +135,6 @@ public partial class EcsGeneratorTest
         [DataRow("[Component(Layout = ComponentLayout.Columns)] public partial struct Body { public double X; }", "Body.Columns.g.cs", DisplayName = "global namespace")]
         [DataRow("namespace Game; public static partial class Outer { [Component(Layout = ComponentLayout.Columns)] public partial struct Body { public double X; } }",
             "Game.Outer+Body.Columns.g.cs", DisplayName = "nested")]
-        [DataRow("[Component(Layout = ComponentLayout.Columns)] public partial struct Body;", "Body.Columns.g.cs", DisplayName = "no fields, which the runtime reports")]
         public void Generate_ColumnarComponentDeclaredElsewhere_EmitsViewsThatCompile(string declaration, string hintName)
         {
             var result = GeneratorTestHost.Run("using StarEcs;\n" + declaration);
@@ -143,6 +142,15 @@ public partial class EcsGeneratorTest
             GeneratorAssert.NoStarEcsDiagnostics(result);
             GeneratorAssert.NoCompilationErrors(result);
             Assert.Contains(hintName, result.HintNames.ToArray());
+        }
+
+        [TestMethod]
+        public void Generate_ColumnarComponentWithoutFields_EmitsViewsThatCompile()
+        {
+            var result = GeneratorTestHost.Run("using StarEcs;\n[Component(Layout = ComponentLayout.Columns)] public partial struct Body;");
+
+            GeneratorAssert.NoCompilationErrors(result);
+            Assert.Contains("Body.Columns.g.cs", result.HintNames.ToArray());
         }
 
         [TestMethod]

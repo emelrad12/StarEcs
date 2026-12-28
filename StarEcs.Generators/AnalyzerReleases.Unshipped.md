@@ -18,3 +18,12 @@ SECS016 | StarEcs.Schema | Error | Invalid tag filter
 SECS017 | StarEcs.Schema | Error | Columnar component is not partial
 SECS018 | StarEcs.Schema | Error | Columnar component used as a struct
 SECS019 | StarEcs.Schema | Error | Columnar view in the wrong query form
+SECS020 | StarEcs.Schema | Error | Invalid schema declaration
+SECS021 | StarEcs.Schema | Error | Member reaches archetype more than once
+SECS022 | StarEcs.Schema | Error | Type accessed in the wrong role
+SECS023 | StarEcs.Schema | Error | Spawn is not committed
+SECS024 | StarEcs.Schema | Error | Query handle is dropped
+SECS025 | StarEcs.Schema | Error | Direct structural change in a query callback
+SECS026 | StarEcs.Schema | Error | Invalid manager
+SECS027 | StarEcs.Schema | Error | Invalid update method
+SECS028 | StarEcs.Schema | Error | Undeclared manager dependency
