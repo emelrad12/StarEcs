@@ -57,14 +57,14 @@ internal static class LivenessPromises
     internal static IEnumerable<IMethodSymbol> FindBaseMethods(IMethodSymbol method)
     {
         for (var overridden = method.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod) yield return overridden.OriginalDefinition;
-        if (method.ContainingType is not { } type) yield break;
+        if (method is not { MethodKind: MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation, ContainingType: { } type }) yield break;
         foreach (var implemented in type.AllInterfaces.SelectMany(static candidate => candidate.GetMembers().OfType<IMethodSymbol>())
             .Where(candidate => (candidate.Name == method.Name || !method.ExplicitInterfaceImplementations.IsEmpty) &&
                 SymbolEqualityComparer.Default.Equals(type.FindImplementationForInterfaceMember(candidate), method)))
             yield return implemented.OriginalDefinition;
     }
 
-    private static IEnumerable<IParameterSymbol> FindBaseParameters(IParameterSymbol parameter) => parameter.ContainingSymbol is IMethodSymbol { MethodKind: not MethodKind.Constructor } method
+    private static IEnumerable<IParameterSymbol> FindBaseParameters(IParameterSymbol parameter) => parameter.ContainingSymbol is IMethodSymbol method
         ? FindBaseMethods(method).Where(inherited => inherited.Parameters.Length > parameter.Ordinal).Select(inherited => inherited.Parameters[parameter.Ordinal])
         : [];
 

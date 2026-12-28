@@ -9,6 +9,9 @@ internal struct BodyEntry
 {
     public Entity Entity;
 
+    /// <summary><see cref="Entity"/> for the phase that built this entry. Nothing destroys a body until that phase is over; afterwards ask for <see cref="Entity"/>.</summary>
+    [Alive] public readonly Entity EntityInItsPhase => Entity;
+
     /// <summary>Where the body was when the tick began.</summary>
     public double StartX, StartY, StartZ;
 
@@ -307,7 +310,7 @@ public sealed class PhysicsSpace
     /// direction that is not a unit vector, a number that is not finite, or a negative length or radius, and <see cref="ArgumentOutOfRangeException"/> for a
     /// ray longer than <see cref="MaxRayLength"/>.
     /// </summary>
-    public bool RayCast(in Ray ray, out RayHit hit)
+    public bool RayCast(in Ray ray, [Alive] out RayHit hit)
     {
         if (!RayChecks.IsValid(ray)) throw RayChecks.Describe(ray, "The ray", nameof(ray));
         EnsureQueryable(nameof(RayCast));
@@ -368,8 +371,8 @@ public sealed class PhysicsSpace
         }
     }
 
-    /// <summary>Casts one valid ray.</summary>
-    internal bool Cast(in Ray ray, out RayHit hit)
+    /// <summary>Casts one valid ray. It passes over bodies that are gone, so what it hits is alive.</summary>
+    internal bool Cast(in Ray ray, [Alive] out RayHit hit)
     {
         var origin = new Double3(ray.OriginX, ray.OriginY, ray.OriginZ);
         Double3 path = Double3.Of(ray.Direction) * ray.Length;
@@ -668,11 +671,12 @@ public sealed class PhysicsSpace
         for (int index = 0; index < _touchedCount; index++)
         {
             ref readonly BodyEntry body = ref Bodies[_touched[index]];
-            PositionComponent.Ref position = PositionComponent.Of(body.Entity);
+            Entity entity = body.EntityInItsPhase;
+            PositionComponent.Ref position = PositionComponent.Of(entity);
             (position.X, position.Y, position.Z) = (body.StartX + body.Path.X, body.StartY + body.Path.Y, body.StartZ + body.Path.Z);
-            WriteVelocities(body);
+            WriteVelocities(entity, body);
             if (body.Pile < 0) continue;
-            RotationComponent.Ref rotation = RotationComponent.Of(body.Entity);
+            RotationComponent.Ref rotation = RotationComponent.Of(entity);
             (rotation.X, rotation.Y, rotation.Z, rotation.W) = (body.EndRotation.X, body.EndRotation.Y, body.EndRotation.Z, body.EndRotation.W);
         }
 
@@ -925,7 +929,7 @@ public sealed class PhysicsSpace
         for (int index = 0; index < _touchedCount; index++)
         {
             ref readonly BodyEntry body = ref Bodies[_touched[index]];
-            if (body.Entity.IsAlive) WriteVelocities(body);
+            if (body.Entity.IsAlive) WriteVelocities(body.Entity, body);
         }
 
         // Only interceptors hit targets, so in the particle phase this list is empty.
@@ -947,11 +951,11 @@ public sealed class PhysicsSpace
         _touched[_touchedCount++] = entry;
     }
 
-    private static void WriteVelocities(in BodyEntry body)
+    private static void WriteVelocities(Entity entity, in BodyEntry body)
     {
-        LinearVelocityComponent.Ref linear = LinearVelocityComponent.Of(body.Entity);
+        LinearVelocityComponent.Ref linear = LinearVelocityComponent.Of(entity);
         (linear.X, linear.Y, linear.Z) = (body.Linear.X, body.Linear.Y, body.Linear.Z);
-        AngularVelocityComponent.Ref angular = AngularVelocityComponent.Of(body.Entity);
+        AngularVelocityComponent.Ref angular = AngularVelocityComponent.Of(entity);
         (angular.X, angular.Y, angular.Z) = (body.Angular.X, body.Angular.Y, body.Angular.Z);
     }
 }

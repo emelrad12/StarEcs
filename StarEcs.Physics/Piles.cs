@@ -184,7 +184,7 @@ internal sealed class PileSolver(PhysicsSpace space)
     internal float LightestIn(int pile) => _piles[pile].LightestInverseMass;
 
     /// <summary>What the pair kept from the previous tick, if it was solved then, and whether its bodies were the other way round.</summary>
-    internal PairMemory Recall(Entity a, Entity b, out bool flipped)
+    internal PairMemory Recall([MaybeDead] Entity a, [MaybeDead] Entity b, out bool flipped)
     {
         flipped = false;
         if (_remembered.TryGetValue(new PairKey(a, b), out PairMemory memory)) return memory;

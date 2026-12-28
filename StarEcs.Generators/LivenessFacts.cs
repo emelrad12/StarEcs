@@ -86,13 +86,15 @@ internal readonly struct LivenessPlace(object root, string members = "") : IEqua
 /// </summary>
 internal sealed class LivenessState
 {
-    private readonly Dictionary<LivenessPlace, LivenessFact> _facts;
+    private Dictionary<LivenessPlace, LivenessFact> _facts;
 
     internal LivenessState() => _facts = [];
 
     private LivenessState(Dictionary<LivenessPlace, LivenessFact> facts) => _facts = facts;
 
-    internal LivenessState Copy() => new(new Dictionary<LivenessPlace, LivenessFact>(_facts));
+    internal LivenessState Copy() => new(new(_facts));
+
+    internal void Replace(LivenessState other) => _facts = new(other._facts);
 
     internal LivenessFact? Find(LivenessPlace place) => _facts.TryGetValue(place, out var fact) ? fact : null;
 

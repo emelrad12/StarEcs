@@ -43,6 +43,8 @@ public partial class EcsAnalyzerTest
         [DataRow("Entity<MainWorld>[] both = [.. crew, other]; both[0].Get<Position>().X = 1;", DisplayName = "collected")]
         [DataRow("var both = new List<Entity<MainWorld>>(crew); both.Add(other); both[0].Get<Position>().X = 1;", DisplayName = "added")]
         [DataRow("var byName = new Dictionary<string, Entity<MainWorld>> { [\"a\"] = other }; if (byName.TryGetValue(\"a\", out var one)) one.Get<Position>().X = 1;", DisplayName = "found in a dictionary")]
+        [DataRow("var both = new Entity<MainWorld>[2]; for (var i = 0; i < 2; i++) both[i] = other; both[0].Get<Position>().X = 1;", DisplayName = "in a new array that was filled")]
+        [DataRow("var both = new[] { other }; Array.Resize(ref both, 2); both[0].Get<Position>().X = 1;", DisplayName = "in an array that grew")]
         [DataRow("var pair = (Ship: other, Count: 1); pair.Ship.Get<Position>().X = 1;", DisplayName = "in a tuple")]
         [DataRow("var pairs = crew.Select(one => (one, 1)).ToArray(); foreach (var (one, count) in pairs) one.Get<Position>().X = count;", DisplayName = "deconstructed")]
         [DataRow("Entity<MainWorld>? maybe = flag ? other : null; if (maybe is { } some) some.Get<Position>().X = 1;", DisplayName = "nullable")]
@@ -65,6 +67,14 @@ public partial class EcsAnalyzerTest
         [DataRow("Inner(); void Inner() => other.Get<Position>().X = 1;", DisplayName = "captured by a local function")]
         [DataRow("var target = link.Target; if (!target.IsAlive) return; Inner(target); void Inner(Entity<MainWorld> one) => one.Get<Position>().X = target.Get<Position>().X;", DisplayName = "captured after a check")]
         [DataRow("Action<Entity<MainWorld>> use = one => one.SetTag<Docked>(); use(other);", DisplayName = "in a delegate")]
+        [DataRow("try { Action<Entity<MainWorld>> use = one => one.SetTag<Docked>(); use(other); } finally { other.SetTag<Docked>(); }", DisplayName = "in a delegate made in a try block")]
+        [DataRow("var target = link.Target; if (!target.IsAlive) return; crew.ToList().ForEach(one => target.Get<Position>().X = 1);", DisplayName = "used in a lambda that runs at once")]
+        [DataRow("var found = new List<Entity<MainWorld>>(); crew.ToList().ForEach(one => found.Add(one)); found[0].SetTag<Docked>();", DisplayName = "added by a lambda")]
+        [DataRow("var found = new List<Entity<MainWorld>> { other }; Count(found); found[0].SetTag<Docked>();", DisplayName = "in a list that another method only reads")]
+        [DataRow("var found = new List<Entity<MainWorld>> { other }; Fill(found); found[0].SetTag<Docked>();", DisplayName = "in a list that another method keeps living")]
+        [DataRow("Entity<MainWorld>[] sorted = [.. crew]; Array.Sort(sorted, (a, b) => a.Read<Position>().X.CompareTo(b.Read<Position>().X)); sorted[0].SetTag<Docked>();", DisplayName = "sorted")]
+        [DataRow("var made = new Link { Owner = other, Target = other, Pad = other }; made.Target.SetTag<Docked>(); Entity<MainWorld>[] all = [made.Target];", DisplayName = "initialized")]
+        [DataRow("Func<Entity<MainWorld>> find = () => other.IsAlive ? other : throw new InvalidOperationException(); find().SetTag<Docked>();", DisplayName = "returned by a lambda that checks")]
         [DataRow("var next = link.Target; next = other; next.Get<Position>().X = 1;", DisplayName = "overwritten by a living one")]
         [DataRow("var copy = link; if (copy.Target.IsAlive) { var again = copy; again.Target.Get<Position>().X = 1; }", DisplayName = "checked before its holder was copied")]
         public void Analyze_ProvenEntity_ReportsNothing(string body)
@@ -97,12 +107,26 @@ public partial class EcsAnalyzerTest
         [DataRow("var targets = crew.Select(one => one.Read<Link>().Target).ToList(); targets[0].Get<Position>().X = 1;", "targets[0]", DisplayName = "selected")]
         [DataRow("Entity<MainWorld>[] both = [.. crew, link.Target]; both[0].Get<Position>().X = 1;", "both[0]", DisplayName = "collected")]
         [DataRow("var both = new List<Entity<MainWorld>>(crew); both.Add(link.Target); both[0].Get<Position>().X = 1;", "both[0]", DisplayName = "added")]
+        [DataRow("var both = new Entity<MainWorld>[2]; both[0] = link.Target; both[0].Get<Position>().X = 1;", "both[0]", DisplayName = "put into a new array")]
+        [DataRow("var both = new[] { other }; both[0] = default; both[0].Get<Position>().X = 1;", "both[0]", DisplayName = "none put into an array")]
+        [DataRow("Func<Entity<MainWorld>> find = () => default; find().Get<Position>().X = 1;", "find()", DisplayName = "returned by a delegate")]
         [DataRow("var pair = (Ship: link.Target, Count: 1); pair.Ship.Get<Position>().X = 1;", "pair.Ship", DisplayName = "in a tuple")]
         [DataRow("Ecs.Destroy(ship); other.Get<Position>().X = 1;", "other", DisplayName = "after a destroy")]
         [DataRow("if (link.Target.IsAlive) { Ecs.Replay<MainWorld>(); link.Target.Get<Position>().X = 1; }", "link.Target", DisplayName = "after a replay")]
         [DataRow("Clear(); other.Get<Position>().X = 1;", "other", DisplayName = "after a method that destroys")]
         [DataRow("ClearAll(); other.Get<Position>().X = 1;", "other", DisplayName = "after a method that calls one that destroys")]
         [DataRow("for (var i = 0; i < 3; i++) { other.SetTag<Docked>(); Ecs.Replay<MainWorld>(); }", "other", DisplayName = "in the next round of a loop")]
+        [DataRow("try { Ecs.Replay<MainWorld>(); } finally { other.SetTag<Docked>(); }", "other", DisplayName = "in a finally block after a replay")]
+        [DataRow("try { Ecs.Replay<MainWorld>(); } catch (Exception) { other.SetTag<Docked>(); }", "other", DisplayName = "in a catch block after a replay")]
+        [DataRow("var found = new List<Entity<MainWorld>>(); foreach (var one in list) found.Add(one); found[0].SetTag<Docked>();", "found[0]", DisplayName = "added in a loop")]
+        [DataRow("var found = new List<Entity<MainWorld>>(); list.ToList().ForEach(one => found.Add(one)); found[0].SetTag<Docked>();", "found[0]", DisplayName = "added by a lambda")]
+        [DataRow("var found = new List<Entity<MainWorld>>(); Find(); found[0].SetTag<Docked>(); void Find() => found.Add(list[0]);", "found[0]", DisplayName = "added by a local function")]
+        [DataRow("var found = new List<Entity<MainWorld>>(); Collect(found); found[0].SetTag<Docked>();", "found[0]", DisplayName = "added by another method")]
+        [DataRow("crew.ToList().ForEach(one => { other.SetTag<Docked>(); Ecs.Replay<MainWorld>(); });", "other", DisplayName = "in the next run of a lambda that destroys")]
+        [DataRow("var next = other; crew.ToList().ForEach(one => next = list[0]); next.SetTag<Docked>();", "next", DisplayName = "overwritten by a lambda")]
+        [DataRow("var next = other; Swap(); next.SetTag<Docked>(); void Swap() => next = list[0];", "next", DisplayName = "overwritten by a local function")]
+        [DataRow("var later = new List<Action>(); later.Add(() => other.SetTag<Docked>());", "other", DisplayName = "captured by a lambda put into a list")]
+        [DataRow("_ = new Lazy<bool>(() => other.HasTag<Docked>());", "other", DisplayName = "captured by a lambda given to a new object")]
         [DataRow("if (link.Target.TryAs(out Entity<MainWorld, Ship> typed)) typed.Get<Position>().X = 1;", "typed", DisplayName = "narrowed if it fits")]
         [DataRow("if (link.Pad.TryAs(out Entity<MainWorld, Ship> typed)) typed.Get<Position>().X = 1;", "typed", DisplayName = "none narrowed")]
         [DataRow("link.Target.As<Ship>().Get<Position>().X = 1;", "link.Target.As<Ship>()", DisplayName = "narrowed")]
@@ -137,10 +161,14 @@ public partial class EcsAnalyzerTest
         [DataRow("public Entity<MainWorld>? Find(in Link link) => link.Target.IsAlive ? link.Target : null;", DisplayName = "a returned nullable")]
         [DataRow("public bool TryFind(in Link link, out Entity<MainWorld> found) { found = link.Target; return found.IsAlive; }", DisplayName = "found when it is alive")]
         [DataRow("public bool TryFind(in Link link, out Entity<MainWorld> found) { found = default; if (!link.Target.IsAlive) return false; found = link.Target; return true; }", DisplayName = "found after a check")]
+        [DataRow("public bool TryFind(in Link link, [Alive] out Entity<MainWorld> found) { found = link.Target; return true; }", DisplayName = "found by the author's word")]
+        [DataRow("private static bool TryFind([Alive] out Link found) { found = default; return false; } public void Run() { if (TryFind(out var found)) found.Target.SetTag<Docked>(); }", DisplayName = "in what is found")]
         [DataRow("public bool TryFind(in Link link, out Entity<MainWorld, Ship> found) => link.Owner.TryAs(out found);", DisplayName = "found by another method")]
         [DataRow("[Alive] private readonly Entity<MainWorld> _ship = Ecs.Spawn<MainWorld, Ship>().Commit(); public void Run() => _ship.SetTag<Docked>();", DisplayName = "a field of a class")]
         [DataRow("[Alive] public Entity<MainWorld> Ship { get; set; } public void Run(Entity<MainWorld> ship) { Ship = ship; Ship.SetTag<Docked>(); }", DisplayName = "a property")]
         [DataRow("[Alive] private readonly List<Entity<MainWorld>> _ships = []; public void Run(Entity<MainWorld> ship) { _ships.Add(ship); _ships[0].SetTag<Docked>(); }", DisplayName = "a list")]
+        [DataRow("[Alive] private readonly Func<Entity<MainWorld>> _find = Find; private static Entity<MainWorld> Find() => Ecs.Spawn<MainWorld, Ship>().Commit(); public Entity<MainWorld> Run() => _find();", DisplayName = "a function that finds one")]
+        [DataRow("[Alive] private readonly Dictionary<int, Func<Entity<MainWorld>>> _find = new() { [0] = () => Ecs.Spawn<MainWorld, Ship>().Commit() }; public Entity<MainWorld> Run() => _find[0]();", DisplayName = "functions that find one")]
         [DataRow("[Alive(OrNone = true)] private readonly Entity<MainWorld>[] _pads = new Entity<MainWorld>[4]; public void Run(Entity<MainWorld> ship) { _pads[0] = ship; _pads[1] = default; }", DisplayName = "an array with empty places")]
         [DataRow("private readonly record struct Berth([property: Alive] Entity<MainWorld> Craft, int Pad); private static void Run(Berth berth) => berth.Craft.SetTag<Docked>();", DisplayName = "a record's property")]
         [DataRow("private readonly record struct Berth(Entity<MainWorld> Craft, int Pad); private static Berth Run(in Link link) => new(link.Target, 1);", DisplayName = "a record without a promise")]
@@ -165,6 +193,8 @@ public partial class EcsAnalyzerTest
         [DataRow("private Link _link; private readonly Position _start; public Holder() => _start = _link.Target.Read<Position>();", DisplayName = "in a constructor")]
         [DataRow("private static readonly Link Default; private readonly Position _start = Default.Target.Read<Position>();", DisplayName = "in a field initializer")]
         [DataRow("[Alive] private readonly List<Entity<MainWorld>> _ships = []; public void Run(in Link link) => _ships.Add(link.Target);", DisplayName = "added to a list that promises it")]
+        [DataRow("public void Run() { var all = new List<Entity<MainWorld>>(); _kept = all; Fill(); all[0].SetTag<Docked>(); } private List<Entity<MainWorld>> _kept; private void Fill() => _kept.Add(default);", DisplayName = "in a list that was kept elsewhere")]
+        [DataRow("[Alive] private Func<Entity<MainWorld>> _find; public void Run() => _find = () => default;", DisplayName = "a function that finds none")]
         [DataRow("[Alive] private readonly Entity<MainWorld>[] _ships = []; public void Run(in Link link) => _ships[0] = link.Target;", DisplayName = "put into an array that promises it")]
         [DataRow("private readonly record struct Berth([property: Alive] Entity<MainWorld> Craft, int Pad); private static Berth Run(in Link link) => new(link.Target, 1);", DisplayName = "given to a record that promises it")]
         [DataRow("[Query(typeof(Ship))] private static void Move<TWorld>(in Link link) where TWorld : struct, IWorld => link.Target.SetTag<Docked>();", DisplayName = "in a query")]
@@ -264,6 +294,12 @@ public partial class EcsAnalyzerTest
                 private static void UseAny<TEntity>(TEntity one) where TEntity : struct, IEntity => one.SetTag<Docked>();
 
                 private static void Check([MaybeDead] Entity<MainWorld> one) { if (one.IsAlive) one.SetTag<Docked>(); }
+
+                private static int Count(IReadOnlyList<Entity<MainWorld>> all) => all.Count;
+
+                private static void Fill([Alive] List<Entity<MainWorld>> all) => all.Add(Find());
+
+                private static void Collect(List<Entity<MainWorld>> all) => all.Add(FindAny());
 
                 private static bool IsDocked(Entity<MainWorld> one) => one.HasTag<Docked>();
 

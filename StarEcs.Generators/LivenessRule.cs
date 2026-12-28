@@ -36,7 +36,8 @@ internal sealed class LivenessRule
     // The one value of each temporary that is written once. Another temporary holds what the paths before it chose.
     private readonly Dictionary<CaptureId, IOperation> _captured = [];
 
-    // Variables that a lambda or local function writes, while another function declares them. When that happens is not known, so neither is what they hold.
+    // Variables that a local function or a stored lambda writes or adds to, while another function declares them. When that happens is not known, so neither is
+    // what they hold.
     private readonly HashSet<ISymbol> _writtenElsewhere = new(SymbolEqualityComparer.Default);
 
     private LivenessRule(DestroyIndex destroys, System.Action<Diagnostic> report, CancellationToken cancellation) => (_destroys, _report, _cancellation) = (destroys, report, cancellation);
@@ -50,46 +51,62 @@ internal sealed class LivenessRule
             var graph = context.GetControlFlowGraph(block);
             if (!analyzed.Add(graph.OriginalOperation)) continue;
             var rule = new LivenessRule(destroys, context.ReportDiagnostic, context.CancellationToken);
-            rule.FindVariablesWrittenElsewhere(graph.OriginalOperation, context.OwningSymbol);
+            rule.FindVariablesWrittenElsewhere(graph.OriginalOperation);
             var method = context.OwningSymbol as IMethodSymbol;
-            rule.AnalyzeFunction(graph, method, CreateEntry(new LivenessState(), method), isReporting: true);
+            rule.AnalyzeFunction(graph, method, rule.CreateEntry(new LivenessState(), method), isReporting: true);
         }
     }
 
     /// <summary>What a function is entered with: what is known where it runs, and what its parameters promise.</summary>
-    private static LivenessState CreateEntry(LivenessState outer, IMethodSymbol? method)
+    private LivenessState CreateEntry(LivenessState outer, IMethodSymbol? method)
     {
         var entry = outer.Copy();
         foreach (var parameter in method?.Parameters ?? [])
         {
-            if (parameter.RefKind == RefKind.Out) continue;
+            if (parameter.RefKind == RefKind.Out || _writtenElsewhere.Contains(parameter)) continue;
             if (LivenessPromises.FindRequired(parameter) is { } promised) entry.Write(new(parameter), new(promised, LivenessCause.Parameter, parameter), null);
         }
 
         return entry;
     }
 
-    private void FindVariablesWrittenElsewhere(IOperation body, ISymbol owner)
+    private void FindVariablesWrittenElsewhere(IOperation body)
     {
-        foreach (var function in body.DescendantsAndSelf())
+        foreach (var function in body.Descendants())
         {
-            var symbol = function switch { IAnonymousFunctionOperation lambda => lambda.Symbol, ILocalFunctionOperation local => local.Symbol, _ => null };
+            var symbol = function switch { IAnonymousFunctionOperation lambda when IsStored(lambda) => lambda.Symbol, ILocalFunctionOperation local => local.Symbol, _ => null };
             if (symbol is null) continue;
-            foreach (var operation in function.Descendants())
+            foreach (var written in function.Descendants().SelectMany(static operation => operation switch
             {
-                var target = operation switch
-                {
-                    IAssignmentOperation assignment => assignment.Target,
-                    IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } argument => argument.Value,
-                    _ => null,
-                };
-                foreach (var written in target?.DescendantsAndSelf() ?? [])
-                {
-                    ISymbol? variable = written switch { ILocalReferenceOperation local => local.Local, IParameterReferenceOperation parameter => parameter.Parameter, _ => null };
-                    if (variable is not null && !IsDeclaredIn(variable, symbol) && (IsDeclaredIn(variable, owner) || variable is ILocalSymbol)) _writtenElsewhere.Add(variable);
-                }
-            }
+                IAssignmentOperation { Target: ITupleOperation tuple } => tuple.Descendants(),
+                IAssignmentOperation assignment => [assignment.Target],
+                IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } argument => [argument.Value],
+                IInvocationOperation { Instance: { } instance } call when !LookUps.Contains(call.TargetMethod.Name) && LivenessTypes.IsFillable(instance.Type) => [instance],
+                _ => Enumerable.Empty<IOperation>(),
+            }))
+                if (FindVariable(written) is { } variable && !IsDeclaredIn(variable, symbol)) _writtenElsewhere.Add(variable);
         }
+    }
+
+    /// <summary>The variable that holds the place, or null when it is reached through a call or an object that is no variable.</summary>
+    private static ISymbol? FindVariable(IOperation? place) => place switch
+    {
+        ILocalReferenceOperation local => local.Local,
+        IParameterReferenceOperation parameter => parameter.Parameter,
+        IMemberReferenceOperation member => FindVariable(member.Instance),
+        IArrayElementReferenceOperation element => FindVariable(element.ArrayReference),
+        _ => null,
+    };
+
+    /// <summary>
+    /// Whether the lambda is kept, so that nothing shows when it runs: it is put into a variable, a collection or a new object. One that is passed to another method
+    /// is taken to run during that call.
+    /// </summary>
+    private static bool IsStored(IOperation lambda)
+    {
+        var value = lambda;
+        while (value.Parent is IDelegateCreationOperation or IConversionOperation) value = value.Parent;
+        return value.Parent is not IArgumentOperation { Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: not null }, Parent: IInvocationOperation };
     }
 
     /// <summary>Whether the function, or one written inside it, declares the variable.</summary>
@@ -102,8 +119,9 @@ internal sealed class LivenessRule
 
     /// <param name="Returned">Every value it can return.</param>
     /// <param name="WhenTrue">What is known where it returns true, or null when it never does.</param>
+    /// <param name="End">What is known when it is done, or null when it never is.</param>
     /// <param name="Destroys">Whether it can destroy entities.</param>
-    private readonly record struct FunctionResult(LivenessFact Returned, LivenessState? WhenTrue, bool Destroys);
+    private readonly record struct FunctionResult(LivenessFact Returned, LivenessState? WhenTrue, LivenessState? End, bool Destroys);
 
     /// <summary>
     /// Follows the function from its entry until nothing new is learned, then looks at each block once more with all that is known there, and reports. The local
@@ -127,7 +145,7 @@ internal sealed class LivenessRule
             Follow(block.ConditionalSuccessor, block, state, block.ConditionKind == ControlFlowConditionKind.WhenTrue);
         }
 
-        var result = new FunctionResult(new(Liveness.Nothing), null, destroys);
+        var result = new FunctionResult(new(Liveness.Nothing), null, states[states.Length - 1], destroys);
         var ends = new LivenessState?[graph.Blocks.Length];
         foreach (var block in graph.Blocks.Where(block => states[block.Ordinal] is not null))
         {
@@ -168,7 +186,8 @@ internal sealed class LivenessRule
     /// <summary>The first blocks of the catch, filter and finally regions that an exception in the block can lead to.</summary>
     private static IEnumerable<int> FindHandlers(ControlFlowGraph graph, BasicBlock block)
     {
-        for (var region = block.EnclosingRegion; region is not null; region = region.EnclosingRegion)
+        // The regions around a lambda's own are those of the function it is written in.
+        for (var region = block.EnclosingRegion; region != graph.Root; region = region.EnclosingRegion!)
         {
             if (region.Kind != ControlFlowRegionKind.Try) continue;
             foreach (var handler in region.EnclosingRegion!.NestedRegions.Where(nested => nested.FirstBlockOrdinal != region.FirstBlockOrdinal)) yield return handler.FirstBlockOrdinal;
@@ -242,9 +261,9 @@ internal sealed class LivenessRule
                 case IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } function }:
                     NoteCall(function);
                     break;
-                case IDelegateCreationOperation { Target: IFlowAnonymousFunctionOperation lambda, Type: INamedTypeSymbol type } when FindArgument(operation) is null:
-                    // Nothing shows when it runs, so it counts on nothing but what its delegate promises.
-                    AnalyzeLambda(lambda, type.DelegateInvokeMethod?.Parameters.Select(GetDelegatePromise) ?? [], new LivenessState());
+                case IDelegateCreationOperation { Target: IFlowAnonymousFunctionOperation lambda, Type: INamedTypeSymbol type } when IsStored(lambda):
+                    // It counts on nothing but what its parameters promise.
+                    AnalyzeLambda(lambda, type.DelegateInvokeMethod?.Parameters.Select(FindStatedFact) ?? [], new LivenessState());
                     break;
                 case IInvocationOperation call:
                     if (call.Instance is { } receiver && IsAccess(call.TargetMethod)) Require(receiver, Liveness.Alive);
@@ -276,9 +295,12 @@ internal sealed class LivenessRule
             {
                 if (argument.Parameter is not { RefKind: not RefKind.Out } parameter || argument.ArgumentKind == ArgumentKind.DefaultValue) continue;
                 if (argument.Value.Type?.TypeKind == TypeKind.Delegate) isDestroying |= VisitDelegate(argument, parameter, instance, arguments);
-                else if (GetRequired(method, parameter) is { } required) Require(argument.Value, required);
+                var required = GetRequired(method, parameter);
+                if (required is { } needed) Require(argument.Value, needed);
                 if (parameter.RefKind == RefKind.Ref && FindPlace(argument.Value) is { } written)
-                    Write(written, LivenessFact.Unknown(LivenessCause.Parameter, parameter), null);
+                    Write(written, FindSource(parameter.OriginalDefinition.Type, null, arguments) ?? LivenessFact.Unknown(LivenessCause.Parameter, parameter), null);
+                // A library method that is written for any element only passes them on, unless it takes the collection as a whole and keeps it.
+                else if (required is null && parameter.OriginalDefinition.Type is var taken && (taken is ITypeParameterSymbol || !LivenessTypes.MentionsTypeParameter(taken))) Share(argument.Value, parameter.Type);
             }
 
             if (instance is not null) Keep(method, instance, arguments);
@@ -291,8 +313,11 @@ internal sealed class LivenessRule
         private static Liveness? GetRequired(IMethodSymbol method, IParameterSymbol parameter) =>
             method.MethodKind == MethodKind.DelegateInvoke ? GetDelegatePromise(parameter)?.Liveness : LivenessPromises.FindRequired(parameter);
 
-        private static LivenessFact? GetDelegatePromise(IParameterSymbol parameter) => LivenessPromises.FindStated(parameter.OriginalDefinition) is { } stated ? new(stated, LivenessCause.Parameter, parameter)
-            : LivenessPromises.IsHandle(parameter.Type) && parameter.RefKind != RefKind.Ref ? new(Liveness.Alive) : null;
+        private static LivenessFact? GetDelegatePromise(IParameterSymbol parameter) =>
+            FindStatedFact(parameter) ?? (LivenessPromises.IsHandle(parameter.Type) && parameter.RefKind != RefKind.Ref ? new(Liveness.Alive) : null);
+
+        private static LivenessFact? FindStatedFact(IParameterSymbol parameter) =>
+            LivenessPromises.FindStated(parameter.OriginalDefinition) is { } stated ? new(stated, LivenessCause.Parameter, parameter) : null;
 
         /// <summary>
         /// Follows a lambda that is passed to a call, with what the call gives it: a library method passes on elements of its other arguments. Any other delegate
@@ -300,14 +325,9 @@ internal sealed class LivenessRule
         /// </summary>
         private bool VisitDelegate(IArgumentOperation argument, IParameterSymbol parameter, IOperation? instance, ImmutableArray<IArgumentOperation> arguments)
         {
-            // A lambda that is converted to an expression tree is data.
             if (parameter.OriginalDefinition.Type is not INamedTypeSymbol { DelegateInvokeMethod: { } invoke }) return false;
-            var given = invoke.Parameters.Select(taken => LivenessTypes.MentionsTypeParameter(taken.Type) ? FindSource(taken.Type, instance, arguments) : GetDelegatePromise(taken)).ToArray();
-            if (FindLambda(argument.Value) is { } lambda)
-            {
-                var result = AnalyzeLambda(lambda, given, state.Copy());
-                return result.Destroys;
-            }
+            var given = invoke.Parameters.Select(taken => LivenessTypes.MentionsTypeParameter(taken.Type) ? FindSource(taken.Type, instance, arguments) : FindStatedFact(taken)).ToArray();
+            if (FindLambda(argument.Value) is { } lambda) return !IsStored(lambda) && AnalyzeCalledLambda(lambda, given);
 
             var target = (argument.Value as IDelegateCreationOperation)?.Target as IMethodReferenceOperation;
             var taken = target?.Method.Parameters ?? ((INamedTypeSymbol)argument.Value.Type!).DelegateInvokeMethod?.Parameters ?? [];
@@ -320,8 +340,24 @@ internal sealed class LivenessRule
             return target is not null && rule._destroys.Destroys(target.Method);
         }
 
-        private FunctionResult AnalyzeLambda(IFlowAnonymousFunctionOperation lambda, IEnumerable<LivenessFact?> given, LivenessState entry)
+        /// <summary>Follows a lambda that the call may run any number of times. What it does to the variables around it is known afterwards.</summary>
+        private bool AnalyzeCalledLambda(IFlowAnonymousFunctionOperation lambda, LivenessFact?[] given)
         {
+            while (true)
+            {
+                var result = AnalyzeLambda(lambda, given, state, isReporting: false);
+                if (result.End is null || LivenessState.Join(state, result.End) is var after && after.KnowsTheSame(state)) break;
+                state.Replace(after);
+            }
+
+            return AnalyzeLambda(lambda, given, state, isReporting).Destroys;
+        }
+
+        private void AnalyzeLambda(IFlowAnonymousFunctionOperation lambda, IEnumerable<LivenessFact?> given, LivenessState outer) => AnalyzeLambda(lambda, given, outer, isReporting);
+
+        private FunctionResult AnalyzeLambda(IFlowAnonymousFunctionOperation lambda, IEnumerable<LivenessFact?> given, LivenessState outer, bool isReporting)
+        {
+            var entry = rule.CreateEntry(outer, lambda.Symbol);
             foreach (var (parameter, fact) in lambda.Symbol.Parameters.Zip(given, static (parameter, fact) => (parameter, fact)))
                 if (fact is { } known) entry.Write(new(parameter), known, null);
             return rule._lambdas[lambda] = rule.AnalyzeFunction(graph.GetAnonymousFunctionControlFlowGraph(lambda, rule._cancellation), lambda.Symbol, entry, isReporting);
@@ -332,13 +368,6 @@ internal sealed class LivenessRule
             IDelegateCreationOperation creation => creation.Target as IFlowAnonymousFunctionOperation,
             IConversionOperation conversion => FindLambda(conversion.Operand),
             IFlowAnonymousFunctionOperation lambda => lambda,
-            _ => null,
-        };
-
-        private static IArgumentOperation? FindArgument(IOperation value) => value.Parent switch
-        {
-            IArgumentOperation argument => argument,
-            IConversionOperation conversion => FindArgument(conversion),
             _ => null,
         };
 
@@ -356,7 +385,7 @@ internal sealed class LivenessRule
                 {
                     if (parameter.OriginalDefinition.Type is INamedTypeSymbol { DelegateInvokeMethod: { ReturnsVoid: false } invoke } && LivenessTypes.SharesTypeParameter(invoke.ReturnType, type) &&
                         LivenessTypes.HoldsHandles(((INamedTypeSymbol)argument.Value.Type).DelegateInvokeMethod?.ReturnType))
-                        Add(isReturned && FindLambda(argument.Value) is { } lambda && rule._lambdas.TryGetValue(lambda, out var result) ? result.Returned : LivenessFact.Unknown(LivenessCause.Unproven));
+                        Add(isReturned ? Evaluate(argument.Value) : LivenessFact.Unknown(LivenessCause.Unproven));
                 }
                 else if (LivenessTypes.HoldsHandles(argument.Value.Type)) Add(Evaluate(argument.Value));
             }
@@ -382,6 +411,13 @@ internal sealed class LivenessRule
             else if (FindPlace(collection) is { } place && state.Find(place) is { } known) state.Learn(place, known.Or(Evaluate(value)));
         }
 
+        /// <summary>Whoever else has the collection from now on may put any handle into it.</summary>
+        private void Share(IOperation collection, ITypeSymbol? sharedAs)
+        {
+            if (!LivenessTypes.IsFillable(sharedAs) || FindPlace(collection) is not { } place || state.Find(place) is not { } known) return;
+            state.Learn(place, known.Or(LivenessFact.Unknown(LivenessCause.Collection)));
+        }
+
         private void NoteCall(IMethodSymbol function)
         {
             var entry = rule._localFunctions.TryGetValue(function, out var known) ? LivenessState.Join(known, state) : state.Copy();
@@ -404,6 +440,7 @@ internal sealed class LivenessRule
             }
 
             if (FindTargetPromise(target) is { } promised) Require(value, promised);
+            else if (target is IMemberReferenceOperation) Share(value, value.Type);
             if (FindPlace(target) is { } place) Write(place, Evaluate(value), FindPlace(value));
         }
 
@@ -582,27 +619,32 @@ internal sealed class LivenessRule
                 IArrayElementReferenceOperation or IImplicitIndexerReferenceOperation or IInlineArrayAccessOperation => FindContainer(value) is { } collection
                     ? AsElement(Evaluate(collection)) : LivenessFact.Unknown(LivenessCause.Collection),
                 IInvocationOperation call => EvaluateCall(call),
-                IObjectCreationOperation creation => EvaluateParts(creation.Arguments.Select(static argument => argument.Value), creation.Type),
-                IArrayCreationOperation creation => EvaluateParts(creation.Initializer?.ElementValues ?? [], ((IArrayTypeSymbol?)creation.Type)?.ElementType),
-                ICollectionExpressionOperation collection => EvaluateParts(collection.Elements.Select(static element => element is ISpreadOperation spread ? spread.Operand : element), null),
-                ITupleOperation tuple => EvaluateParts(tuple.Elements, null),
-                IAnonymousObjectCreationOperation anonymous => EvaluateParts(anonymous.Initializers.Select(static part => part is ISimpleAssignmentOperation assignment ? assignment.Value : part), null),
+                IObjectCreationOperation { Type.IsValueType: true, Arguments.IsEmpty: true } creation => new(LivenessTypes.LeavesDefaults(creation) ? Liveness.None : Liveness.Nothing),
+                IObjectCreationOperation creation => EvaluateParts(creation.Arguments.Select(static argument => argument.Value)),
+                IDelegateCreationOperation creation => EvaluateDelegate(creation.Target),
+                // A new array counts as empty until it is filled, as one of strings that may not be null does.
+                IArrayCreationOperation creation => EvaluateParts(creation.Initializer?.ElementValues ?? []),
+                ICollectionExpressionOperation collection => EvaluateParts(collection.Elements.Select(static element => element is ISpreadOperation spread ? spread.Operand : element)),
+                ITupleOperation tuple => EvaluateParts(tuple.Elements),
+                IAnonymousObjectCreationOperation anonymous => EvaluateParts(anonymous.Initializers.Select(static part => part is ISimpleAssignmentOperation assignment ? assignment.Value : part)),
                 _ => LivenessFact.Unknown(LivenessCause.Unproven),
             };
         }
 
-        /// <summary>What something made of several values holds. Without any it holds nothing, or, for a struct or an array of them, defaults.</summary>
-        private LivenessFact EvaluateParts(IEnumerable<IOperation> parts, ITypeSymbol? defaults)
-        {
-            LivenessFact? all = null;
-            foreach (var part in parts.Where(static part => LivenessTypes.HoldsHandles(part.Type)))
-            {
-                var fact = Evaluate(part);
-                all = all?.Or(fact) ?? fact;
-            }
+        /// <summary>What something made of several values holds. Without any it holds nothing.</summary>
+        private LivenessFact EvaluateParts(IEnumerable<IOperation> parts) =>
+            parts.Where(static part => LivenessTypes.HoldsHandles(part.Type)).Aggregate(new LivenessFact(Liveness.Nothing), (all, part) => all.Or(Evaluate(part)));
 
-            return all ?? new(defaults is { IsValueType: true } ? Liveness.None : Liveness.Nothing);
-        }
+        /// <summary>What a delegate gives each time it is called.</summary>
+        private LivenessFact EvaluateDelegate(IOperation target) => target switch
+        {
+            IFlowAnonymousFunctionOperation lambda when rule._lambdas.TryGetValue(lambda, out var result) => result.Returned,
+            IMethodReferenceOperation { Method: var method } => FindReturnPromise(method) ?? LivenessFact.Unknown(LivenessCause.Returned, method),
+            _ => LivenessFact.Unknown(LivenessCause.Unproven),
+        };
+
+        private static LivenessFact? FindReturnPromise(IMethodSymbol method) => LivenessPromises.FindStatedReturn(method) is { } stated ? new(stated, LivenessCause.Returned, method)
+            : LivenessPromises.PromisesReturn(method) && method.OriginalDefinition.ReturnType is not ITypeParameterSymbol ? new(Liveness.Alive) : null;
 
         private LivenessFact EvaluateMember(ISymbol member, IOperation? holder) => LivenessPromises.FindStated(member) is { } stated ? new(stated, LivenessCause.Member, member)
             : holder is null ? LivenessFact.Unknown(LivenessCause.Member, member)
@@ -631,8 +673,10 @@ internal sealed class LivenessRule
             var method = call.TargetMethod;
             // Narrowing keeps the entity.
             if (call.Instance is { } handle && method.Name == "As" && LivenessPromises.IsHandle(method.ContainingType)) return Evaluate(handle);
-            if (LivenessPromises.FindStatedReturn(method) is { } stated) return new(stated, LivenessCause.Returned, method);
-            if (LivenessPromises.PromisesReturn(method) && method.OriginalDefinition.ReturnType is not ITypeParameterSymbol) return new(Liveness.Alive);
+            // Nothing holds a lambda to what its delegate returns, so what counts is where the delegate comes from.
+            if (method.MethodKind == MethodKind.DelegateInvoke && LivenessPromises.FindStatedReturn(method) is null)
+                return Evaluate(call.Instance!) is { Liveness: not Liveness.Unknown } known ? known : LivenessFact.Unknown(LivenessCause.Returned, method);
+            if (FindReturnPromise(method) is { } promised) return promised;
             var type = method.OriginalDefinition.ReturnType;
             var source = method.Name == "GetEnumerator" ? Evaluate(call.Instance ?? call.Arguments[0].Value) : LivenessTypes.MentionsTypeParameter(type)
                 ? FindSource(type, call.Instance, call.Arguments, isReturned: true) : null;
@@ -732,8 +776,9 @@ internal sealed class LivenessRule
             if (isAsked && success is not null) result = result with { WhenTrue = result.WhenTrue is { } known ? LivenessState.Join(known, success) : success };
             foreach (var parameter in method?.Parameters.Where(static parameter => parameter.RefKind == RefKind.Out) ?? [])
             {
-                if (LivenessPromises.FindRequired(parameter) is not { } promised || success?.Find(new(parameter)) is not { } known) continue;
-                Report(parameter.Locations.FirstOrDefault() ?? Location.None, parameter.Name, known, promised);
+                // What an attribute states is the author's word.
+                if (LivenessPromises.FindStated(parameter) is not null || !LivenessPromises.IsHandle(parameter.Type) || success?.Find(new(parameter)) is not { } known) continue;
+                Report(parameter.Locations.FirstOrDefault() ?? Location.None, parameter.Name, known, Liveness.Alive);
             }
 
             return result;
