@@ -49,34 +49,68 @@ internal sealed class MembershipIndex(Compilation compilation)
         return (isTag ? expansion.Tags : expansion.Components).Contains(member) ? null : createUnproven();
     }
 
+    /// <summary>
+    /// The components and tags that declarations and groups bring to the archetype, or to the group itself, each once. Members that only their own
+    /// <c>[PartOf]</c> brings are left out, and so are types in the wrong role. A group cycle leaves the expansion unknown, so nothing is returned.
+    /// </summary>
+    internal ImmutableArray<INamedTypeSymbol> GetContributedMembers(INamedTypeSymbol archetype)
+    {
+        lock (_sync)
+        {
+            var expansion = Expand(archetype);
+            return expansion.Cycle is not null
+                ? ImmutableArray<INamedTypeSymbol>.Empty
+                : expansion.Contributions.Select(static contribution => contribution.Member).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToImmutableArray();
+        }
+    }
+
+    /// <summary>A description of every path by which the member reaches the archetype: a declaration, a chain of groups or a <c>[PartOf]</c>.</summary>
+    internal ImmutableArray<string> GetPaths(INamedTypeSymbol archetype, INamedTypeSymbol member)
+    {
+        var own = member.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
+            .Where(target => SymbolEqualityComparer.Default.Equals(target, archetype)).Select(static _ => "its [PartOf]");
+        lock (_sync)
+        {
+            return Expand(archetype).Contributions.Where(contribution => SymbolEqualityComparer.Default.Equals(contribution.Member, member))
+                .Select(static contribution => contribution.Path ?? "its own declaration").Concat(own).ToImmutableArray();
+        }
+    }
+
     private Expansion Expand(INamedTypeSymbol archetype)
     {
         if (_expansions.TryGetValue(archetype, out var cached)) return cached;
 
         var expansion = new Expansion();
         var path = new List<INamedTypeSymbol>();
-        AddDeclaration(archetype, expansion, path);
+        AddDeclaration(archetype, expansion, path, description: null);
         if (GetGroupsByTarget().TryGetValue(StarEcsSymbols.GetFullMetadataName(archetype), out var groups))
-            foreach (var group in groups) AddGroup(group, expansion, path);
+            foreach (var group in groups) AddGroup(group, expansion, path, $"group {group.ToDisplayString()}'s [PartOf]");
 
         _expansions.Add(archetype, expansion);
         return expansion;
     }
 
-    private static void AddDeclaration(INamedTypeSymbol owner, Expansion expansion, List<INamedTypeSymbol> path)
+    /// <summary>
+    /// Adds what the owner declares. <paramref name="path"/> holds the groups being expanded, and <paramref name="description"/> says how the owner was reached,
+    /// or is null for the archetype itself.
+    /// </summary>
+    private static void AddDeclaration(INamedTypeSymbol owner, Expansion expansion, List<INamedTypeSymbol> path, string? description)
     {
         foreach (var attribute in owner.GetAttributes())
         {
             if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithComponentAttribute"))
-                foreach (var component in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.Components.Add(component);
+                foreach (var component in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.AddComponent(component, description);
             else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithTagAttribute"))
-                foreach (var tag in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.Tags.Add(tag);
+                foreach (var tag in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) expansion.AddTag(tag, description);
             else if (StarEcsSymbols.IsStarEcsAttribute(attribute, "WithGroupAttribute"))
-                foreach (var group in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>()) AddGroup(group, expansion, path);
+            {
+                foreach (var group in StarEcsSymbols.GetTypeArguments(attribute).OfType<INamedTypeSymbol>())
+                    AddGroup(group, expansion, path, (description is null ? "group " : description + " via group ") + group.ToDisplayString());
+            }
         }
     }
 
-    private static void AddGroup(INamedTypeSymbol group, Expansion expansion, List<INamedTypeSymbol> path)
+    private static void AddGroup(INamedTypeSymbol group, Expansion expansion, List<INamedTypeSymbol> path, string description)
     {
         var start = path.FindIndex(candidate => SymbolEqualityComparer.Default.Equals(candidate, group));
         if (start >= 0)
@@ -86,7 +120,7 @@ internal sealed class MembershipIndex(Compilation compilation)
         }
 
         path.Add(group);
-        AddDeclaration(group, expansion, path);
+        AddDeclaration(group, expansion, path, description);
         path.RemoveAt(path.Count - 1);
     }
 
@@ -160,6 +194,24 @@ internal sealed class MembershipIndex(Compilation compilation)
 
         internal HashSet<INamedTypeSymbol> Tags { get; } = new(SymbolEqualityComparer.Default);
 
+        /// <summary>
+        /// Every path to every member, so a member reached twice is here twice. The path is null for the owner's own declaration. A type named in the wrong role
+        /// contributes nothing.
+        /// </summary>
+        internal List<(INamedTypeSymbol Member, string? Path)> Contributions { get; } = [];
+
         internal string? Cycle { get; set; }
+
+        internal void AddComponent(INamedTypeSymbol component, string? path)
+        {
+            Components.Add(component);
+            if (StarEcsSymbols.IsComponent(component)) Contributions.Add((component, path));
+        }
+
+        internal void AddTag(INamedTypeSymbol tag, string? path)
+        {
+            Tags.Add(tag);
+            if (StarEcsSymbols.IsTag(tag)) Contributions.Add((tag, path));
+        }
     }
 }

@@ -30,7 +30,7 @@ public sealed partial class EcsTest
             var runs = new int[Count];
 
             var job = new HeldUntilClosedJob(runs, Environment.CurrentManagedThreadId, WorldState<DisposedWorld>.Jobs);
-            global::StarEcs.Ecs.ScheduleRange<DisposedWorld, HeldUntilClosedJob>(job, Count, JobWeightHint.Huge);
+            _ = global::StarEcs.Ecs.ScheduleRange<DisposedWorld, HeldUntilClosedJob>(job, Count, JobWeightHint.Huge);
             world.Dispose();
             int[] done = [.. runs];
 

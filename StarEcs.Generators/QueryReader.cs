@@ -180,16 +180,17 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
     }
 
     /// <summary>
-    /// A per-entity query's one entity: <c>Entity&lt;TWorld, TArchetype&gt;</c> for one archetype and <c>Entity&lt;TWorld&gt;</c> otherwise. Null after reporting a
-    /// violation.
+    /// A per-entity query's one entity: <c>Entity&lt;TWorld, TArchetype&gt;</c> for one archetype and <c>Entity&lt;TWorld&gt;</c> otherwise, where the world is the
+    /// callback's type parameter or, in a callback without one, the only world the query runs in. Null after reporting a violation.
     /// </summary>
     private QueryParameterDeclaration? ReadEntity(QueryContext query, IParameterSymbol parameter)
     {
         if (query.Vectorized) return Reject(query, parameter, "a vectorized query gets entity handles from its QueryBatch");
 
         var entity = (INamedTypeSymbol)parameter.Type;
-        var valid = !query.HasEntity && parameter.RefKind == RefKind.None && query.Method.Arity == 1 &&
-            SymbolEqualityComparer.Default.Equals(entity.TypeArguments[0], query.Method.TypeParameters[0]) &&
+        if (GetWorldViolation(query.Method, entity.TypeArguments[0]) is { } violation) return Reject(query, parameter, violation);
+
+        var valid = !query.HasEntity && parameter.RefKind == RefKind.None &&
             (query.Archetypes.Length == 1
                 ? StarEcsSymbols.IsTypedEntity(entity) && SymbolEqualityComparer.Default.Equals(entity.TypeArguments[1], query.Archetypes[0])
                 : StarEcsSymbols.IsWorldEntity(entity));
@@ -212,17 +213,27 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         return ReadComponent(query, parameter, parameter.Type, parameter.RefKind == RefKind.In ? QueryParameterKind.Read : QueryParameterKind.Write);
     }
 
-    /// <summary>A by-value argument that every callback of the query receives. Null after reporting a violation.</summary>
+    /// <summary>
+    /// A by-value argument that every callback of the query receives. A component is none, because a component taken by value is one whose <c>in</c> or
+    /// <c>ref</c> was forgotten. Null after reporting a violation.
+    /// </summary>
     private QueryParameterDeclaration? ReadUniform(QueryContext query, IParameterSymbol parameter)
     {
         if (parameter.RefKind != RefKind.None) return Reject(query, parameter, "only by-value uniform, in component, and ref component parameters are supported");
+        if (IsColumnarStructWay(parameter, parameter.Type)) return null;
+        if (StarEcsSymbols.IsComponent(parameter.Type))
+        {
+            return Reject(query, parameter, $"component '{parameter.Type.ToDisplayString()}' is taken by value, which would pass one value to every call; take it as " +
+                (query.Vectorized ? $"Span<{parameter.Type.Name}> or ReadOnlySpan<{parameter.Type.Name}>" : "in or ref"));
+        }
+
         if (parameter.Type.IsRefLikeType || parameter.Type.TypeKind is TypeKind.Pointer or TypeKind.FunctionPointer ||
             query.Method.Arity == 1 && ContainsTypeParameter(parameter.Type, query.Method.TypeParameters[0]))
             return Reject(query, parameter, "uniform arguments must be storable independently of the query world");
         return new(parameter, QueryParameterKind.Uniform);
     }
 
-    /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c> or a span, which has no struct to bind.</summary>
+    /// <summary>Reports a columnar component taken as <c>in</c>, <c>ref</c>, a value or a span, which has no struct to bind.</summary>
     private bool IsColumnarStructWay(IParameterSymbol parameter, ITypeSymbol component)
     {
         if (!StarEcsSymbols.IsColumnar(component)) return false;
@@ -260,7 +271,8 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
 
     /// <summary>
     /// A vectorized query's one <c>QueryBatch</c>, mirroring the entity parameter: <c>QueryBatch&lt;TWorld, TArchetype&gt;</c> for one
-    /// archetype, <c>QueryBatch&lt;TWorld&gt;</c> otherwise, or the plain <c>QueryBatch</c> for either. Null after reporting a violation.
+    /// archetype, <c>QueryBatch&lt;TWorld&gt;</c> otherwise, or the plain <c>QueryBatch</c> for either. Its world is named as the entity's is. Null after
+    /// reporting a violation.
     /// </summary>
     private QueryParameterDeclaration? ReadBatch(QueryContext query, IParameterSymbol parameter)
     {
@@ -271,7 +283,9 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
         var batch = (INamedTypeSymbol)parameter.Type;
         if (parameter.RefKind == RefKind.None && batch.Arity == 0) return new(parameter, QueryParameterKind.Batch);
 
-        var valid = parameter.RefKind == RefKind.None && query.Method.Arity == 1 && SymbolEqualityComparer.Default.Equals(batch.TypeArguments[0], query.Method.TypeParameters[0]) &&
+        if (GetWorldViolation(query.Method, batch.TypeArguments[0]) is { } violation) return Reject(query, parameter, violation);
+
+        var valid = parameter.RefKind == RefKind.None &&
             (query.Archetypes.Length == 1 ? batch.Arity == 2 && SymbolEqualityComparer.Default.Equals(batch.TypeArguments[1], query.Archetypes[0]) : batch.Arity == 1);
         if (!valid)
         {
@@ -465,6 +479,11 @@ internal sealed class QueryReader(Action<Diagnostic>? report, MembershipIndex? m
             return "it must not share its name with another query callback in this type";
         return null;
     }
+
+    /// <summary>Why the callback's handle or batch may not name the world, or null. A callback generic over its world runs in the one each call names.</summary>
+    private static string? GetWorldViolation(IMethodSymbol method, ITypeSymbol world) =>
+        method.Arity == 0 || SymbolEqualityComparer.Default.Equals(world, method.TypeParameters[0]) ? null
+            : $"it names world '{world.ToDisplayString()}', but the callback is generic over its world; drop the type parameter '{method.TypeParameters[0].Name}' or name it here";
 
     private static bool IsWorldConstrained(ITypeParameterSymbol parameter) => parameter.HasValueTypeConstraint && !parameter.HasUnmanagedTypeConstraint &&
         !parameter.HasConstructorConstraint && !parameter.HasNotNullConstraint && !parameter.HasReferenceTypeConstraint && !parameter.AllowsRefLikeType &&

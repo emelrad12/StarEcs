@@ -1,6 +1,6 @@
 # Schema
 
-The schema is the set of archetypes, components, tags, groups and worlds that a program declares before it starts. Declarations are attributes on structs; `Ecs.Initialize` reads them from the listed assemblies, validates them together, and closes the schema. Once closed, the schema never changes for the life of the program. This document owns the declaration rules. Storage layout is in [storage.md](storage.md), entity handles and tags in [entities.md](entities.md), and query declarations in [queries.md](queries.md).
+The schema is the set of archetypes, components, tags, groups and worlds that a program declares before it starts. Declarations are attributes on structs. The analyzer checks them as each assembly compiles, and `Ecs.Initialize` reads them from the listed assemblies, validates them together, and closes the schema. Once closed, the schema never changes for the life of the program. This document owns the declaration rules. Storage layout is in [storage.md](storage.md), entity handles and tags in [entities.md](entities.md), and query declarations in [queries.md](queries.md).
 
 ## Roles
 
@@ -51,7 +51,7 @@ Components may be declared with one of two layouts:
 public partial struct Body { public double X, Y, Z, VX, VY, VZ; }
 ```
 
-Rules for a columnar component (checked by the runtime at `Initialize`, and `partial` by the analyzer as `SECS017`):
+Rules for a columnar component (`SECS017` for `partial`, `SECS020` for the rest, and all of them again at `Initialize`):
 
 - It needs at least one instance field, and every instance field is public and mutable.
 - A field may not be `readonly`, an auto-property, a pointer or a fixed-size buffer.
@@ -105,8 +105,11 @@ Diagnostics come from two places, and the split matters when you change a rule:
 
 | Check | Where | Reported as |
 |---|---|---|
-| Role markers, `PartOf` paths, group cycles, component and tag validity, destructor and spawn hook forms, duplicate full names | `RuntimeSchema` at `Initialize` | One `InvalidOperationException` |
-| Query declaration shape, repeated types in `[Query]` or `[Without]`, membership proofs, columnar `partial` | `EcsAnalyzer` at compile time | `SECS0xx` diagnostics that fail the build |
+| Roles, shapes, what the attributes name, group cycles, repeated paths, columnar fields, destructor and spawn hook forms | `EcsAnalyzer` at compile time, and `RuntimeSchema` at `Initialize` | `SECS017`, `SECS020` and `SECS021`, and one `InvalidOperationException` |
+| Duplicate full names, `[PartOf]` naming an archetype outside the listed assemblies | `RuntimeSchema` at `Initialize` | The same `InvalidOperationException` |
+| Query declaration shape, repeated types in `[Query]` or `[Without]`, membership proofs, the role of a type in component and tag access | `EcsAnalyzer` at compile time | The other `SECS0xx` diagnostics, which fail the build |
+
+The declaration rules are checked twice because each check sees something the other cannot. The analyzer reports a mistake at the line that makes it, but it knows only the compiling assembly and its references. The runtime sees every listed assembly, so it finds what two mods that do not reference each other do together, such as both adding one component to an archetype, and it also covers an assembly built without the analyzer. A change to a declaration rule changes `SchemaRules` and `RuntimeSchema` together.
 
 The generator reports nothing itself; it emits code.
 
@@ -132,9 +135,9 @@ public struct MainWorld : IWorld;
 ```
 
 - Every world type parameter in StarEcs is constrained `where TWorld : struct, IWorld`. Passing anything else does not compile.
-- A world is a non-generic, non-byref-like struct. Unlike an archetype, it may be private, nested or file-local, because no generated code names it. A private nested test world works.
+- A world is a non-generic, non-byref-like struct. Unlike an archetype, it may be private, nested or file-local. Generated code names a world only for a query whose handle names it, and that code is in the query's own type, which can see the world. A private nested test world works.
 - `Initialize` discovers worlds in the listed assemblies, validates them and gives each a dense runtime id, in ordinal order of its full name. The plain `Entity` handle carries that id.
-- There is no default world. Every spawn, destroy, query call and handle narrowing names its world.
+- There is no default world. Every spawn, destroy and handle narrowing names its world. A query's world is named by its callback's handle or else by each call (see [queries.md](queries.md#the-querys-world)).
 - Each world marker has at most one live lifetime. `Ecs.CreateWorld<TWorld>()` returns a `WorldLifetime<TWorld>` disposable token. Creating a second live lifetime throws "World ... is already active."
 - Creating a world requires an initialized program. A world outside the schema cannot be created or narrowed to: `CreateWorld` and `As<TWorld>()` throw, naming the world and `EcsSettings.Assemblies`.
 - Disposal completes the world's outstanding jobs, runs the destructors of its live entities, and then releases its storage. It throws and changes nothing if a registered mutation buffer still holds commands. After disposal the same marker may be created again, from clean per-world state. Storage and disposal mechanics are in [storage.md](storage.md) and [entities.md](entities.md).
@@ -145,7 +148,8 @@ public struct MainWorld : IWorld;
 - The schema is closed at `Initialize`: no component, tag or archetype can be added at runtime, and an entity never changes archetype. Runtime on/off state is a tag.
 - Every type has exactly one role marker, and every member reaches an archetype by exactly one path.
 - Attributes name types with `typeof`, never generic arguments.
-- Schema errors are collected and reported together, so a mod author sees every problem in one run.
+- Schema errors are collected and reported together, at compile time as at `Initialize`, so a mod author sees every problem in one run.
+- `SchemaRules` and `RuntimeSchema` state the same declaration rules. The runtime's are the complete set. When every assembly is listed, the analyzer rejects nothing that the runtime accepts.
 - Every assembly that declares archetypes, worlds, extensions, managers or stages is listed in `EcsSettings.Assemblies`.
 - Typed access relies on the analyzer's membership proof; analyzers stay enabled in every consumer.
 
@@ -157,6 +161,7 @@ public struct MainWorld : IWorld;
 - `StarEcs/Ecs/Ecs.cs`: `IWorld`, `Ecs.CreateWorld`, `WorldLifetime<TWorld>` and `WorldState<TWorld>`.
 - `StarEcs/Ecs/ComponentDestructor.cs`: `IComponentDestructor` and `IColumnarDestructor<TRef>`.
 - `StarEcs/Ecs/SpawnHooks.cs`: the component, columnar and archetype validator and spawned interfaces, and `SpawnHookLayout`, the rules `RuntimeSchema` checks for them.
+- `StarEcs.Generators/SchemaRules.cs`: the declaration rules as the analyzer checks them.
 - `StarEcs.Generators/EcsAnalyzer.cs`: the membership proof and the query diagnostics.
 - `StarEcs.Generators/Diagnostics.cs`: the `SECS` descriptors.
 - `StarEcs.Generators/MembershipIndex.cs`: the membership index the analyzer builds from the compiling assembly and its references.
@@ -166,7 +171,7 @@ public struct MainWorld : IWorld;
 - `StarEcs.Tests/Ecs/RuntimeSchemaTest.cs`, `RuntimeSchemaTest.Columnar.cs`, `RuntimeSchemaTest.Tags.cs` and `RuntimeSchemaTest.SpawnHooks.cs` cover the role, path, cycle, columnar and spawn hook rules, with fixtures in `RuntimeSchemaTest.Fixtures.cs`.
 - `StarEcs.Tests/Ecs/ArchetypeIdTest.cs` and `WorldIdTest.cs` cover id assignment. `WorldLifetimeTest.cs` and `IWorldTest.cs` cover world lifetimes and the marker constraint.
 - `StarEcs.Tests/Ecs/ColumnarSchema.cs` and `ColumnarAccessTest.cs` cover columnar declarations.
-- `StarEcs.Generators.Tests/EcsAnalyzerTest.cs` and `EcsAnalyzerTest.Tags.cs` cover the membership proof and the diagnostics.
+- `StarEcs.Generators.Tests/EcsAnalyzerTest.cs` and `EcsAnalyzerTest.Tags.cs` cover the membership proof and the diagnostics, and `EcsAnalyzerTest.Schema.cs` the declaration rules.
 
 ## Not built yet
 

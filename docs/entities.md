@@ -57,7 +57,9 @@ Entity<MainWorld, Ship> ship = reservation.Commit();
 - **Write.** The reservation has the typed handle's access members: `Get<T>()`, `Set<T>(in T)`, `Read<T>()`, `HasTag<T>()`, `SetTag<T>()` and `ClearTag<T>()`. They are unchecked and proven by the analyzer, as on `Entity<TWorld, TArchetype>`. `reservation.Entity` is the handle the entity will have. Its `IsAlive` is false until commit, but its component and tag access reaches the reserved slot, because no handle's access checks liveness. A parent and child being built together can therefore store each other's handles.
 - **Commit.** `Commit()` runs the archetype's validators (see Spawn hooks below). If every validator passes, the slot's generation is written, its alive bit is set and the active count rises. The entity's `OnSpawned` hooks then run, and `Commit` returns the live typed handle. If any validator fails, `Commit` throws `SpawnValidationException` listing every failure, and the entity never becomes alive. `Commit()` on a reservation that was already committed throws `InvalidOperationException`.
 
-A reservation is a `ref struct`, so it cannot be stored in a field, captured or kept past the method that opened it. It has no `Dispose` and nothing to undo: an exception between reserve and commit, a failed validation included, ends the supported path (see [architecture.md](architecture.md)). A reservation that is never committed is a bug; its slot stays reserved, and nothing reports it.
+A reservation is a `ref struct`, so it cannot be stored in a field, captured or kept past the method that opened it. It has no `Dispose` and nothing to undo: an exception between reserve and commit, a failed validation included, ends the supported path (see [architecture.md](architecture.md)). A reservation that is never committed is a bug: its slot stays reserved.
+
+The analyzer reports a spawn, direct or buffered, that can reach the end of its method uncommitted (SECS023). It follows every path through the method, so a `return` between the spawn and its commit is an error as well. A path that ends in an exception needs no commit. Passing the spawn to another method or returning it hands the commit on, and a method that gets one from a call has to commit it, but nothing checks a method that receives one as a parameter.
 
 Reservations may be nested: one may be opened, written and committed while another is open, which is how a parent's children are spawned before the parent commits. Reserving and committing are structural operations of the archetype, under the rules in Caller-managed synchronization below.
 
@@ -80,7 +82,7 @@ The access members are on `IEntity`, so every handle has them.
 - `SetTag<T>()` and `ClearTag<T>()` are `Interlocked.Or` and `Interlocked.And` on the word. Sixty-four neighbouring entities share a word, so jobs may change tags of the same or neighbouring entities concurrently, at the cost of contention on that word. These atomic operations are the only concurrent tag writes.
 - Every tag access is bounds-checked, unlike typed component access. None of them checks liveness.
 - A none handle throws. The typed handle's membership is proven by the analyzer (`SECS015`). The world and plain handles throw `InvalidOperationException` when the archetype lacks the tag.
-- `ArchetypeHasTag<T>()` asks whether the archetype declares the tag. It needs no proof, and a type that is no tag answers false.
+- `ArchetypeHasTag<T>()` asks whether the archetype declares the tag. It needs no proof. A type that is no tag is an error where it is written out (SECS022), and answers false where a generic helper passes it.
 
 Tags must not be read or written while their archetype spawns, destroys, grows, replays or clears. Growth copies the bit arrays, so a write to the old array is lost. Tags have no data, no initial values and no destructors. Query filters on tags are in [queries.md](queries.md).
 
@@ -249,7 +251,7 @@ A pending entity cannot be a destroy target, and no overload accepts one. A buff
 
 ## Caller-managed synchronization
 
-StarEcs has no runtime permission system and no conflict detection for queries, components, archetypes or buffers.
+StarEcs has no runtime permission system and no conflict detection for queries, components, archetypes or buffers. The analyzer reports the two mistakes that a single method shows: a direct `Ecs.Spawn` or `Ecs.Destroy` in a query callback (SECS025), and a query whose handle is ignored, so that nothing waits for it (SECS024).
 
 - Callers coordinate overlapping reads and writes of the same components. Bare `Get`, `Set` and `Read`, and query callbacks, depend on that coordination.
 - Callers exclude conflicting access while an archetype reserves, commits, destroys, grows, replays or clears. Completing its queries before a structural change is the usual ordering.
@@ -299,6 +301,7 @@ StarEcs does check world activity, handle validity on a direct destroy and durin
 - `StarEcs.Tests/Ecs/TagTest.cs`, `TagStorageTest.cs`: tag ids, bit-array sizing, growth and reset on destroy.
 - `StarEcs.Tests/Ecs/ColumnarDestructorTest.cs`, `DestroyContextTest.cs`: destructor order, queued destroys and disposal.
 - `StarEcs.Tests/Ecs/SpawnReservationTest.cs`: reserve, write and commit; the future handle; nested reservations; committing twice, also after the entity was destroyed or its slot reserved again; disposing a world with a reservation never committed.
+- `StarEcs.Generators.Tests/EcsAnalyzerTest.SpawnCommits.cs`: the paths on which a spawn is or is not committed.
 - `StarEcs.TestSupport/OffPathWorld.cs`: the scope a test uses when it leaves the supported path, which releases the world whatever state the test left it in.
 - `StarEcs.Tests/Ecs/SpawnHooksTest.cs`, `ColumnarSpawnHooksTest.cs`: validator and `OnSpawned` invocation for components, columnar components and archetypes; failure collection; the guard; hooks on direct and replayed spawns; a validator or `OnSpawned` hook throwing during replay; disposing the world from a hook.
 - `StarEcs.Tests/Ecs/BufferedSpawnTest.cs`: staged values (managed included), tags, last-write-wins, committing twice, a replay that reaches a spawn never committed, parallel staging and release of staged values at replay.

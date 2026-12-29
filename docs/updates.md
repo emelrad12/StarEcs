@@ -25,6 +25,8 @@ A manager is a concrete class marked `[IsManager]`. It needs exactly one constru
 
 An update method is a method on a manager marked `[UpdatesIn(typeof(Stage))]`. It must be an instance method, `void`, non-generic, not `async`, and take exactly one `UpdateContext` parameter. It may be private. The .NET rule that asks for a static method (CA1822) is silent on update methods, through a suppressor that ships with the generators. Annotated methods inherited from a base class are rejected, so an update method is always declared on the manager that runs it. The stage must be a registered stage.
 
+The analyzer reports a manager without a usable constructor or without `[IsManager]` (SECS026), an update method that has the wrong shape or names a type that is no stage (SECS027), and a constructor that gets an undeclared manager (SECS028). `UpdateRuntime.Create` checks these again, together with what only the whole program shows: whether each stage and manager is in a listed assembly, the lists in `[RequiresManager]`, inherited update methods, and the relations between stages.
+
 Update methods are synchronous. A method that starts ECS jobs must complete them before it returns (see [Scheduled invocation state](#scheduled-invocation-state) for why the runtime cannot do this for it).
 
 ## Profiles
@@ -135,6 +137,7 @@ Each tick writes a `TickStart` marker with the profile's name and the tick numbe
 - `StarEcs.Tests/Updates/StageCatalogTest.cs`: stage validation and profile compilation.
 - `StarEcs.Tests/Updates/UpdateContextTest.cs` and `UpdatesRulesTest.cs`: context keying, null rejection and concurrent replacement; rule snapshots and duplicate base stages.
 - `StarEcs.Tests/Updates/ManagerBagTest.cs`: manager construction, lookup and disposal.
+- `StarEcs.Generators.Tests/EcsAnalyzerTest.Managers.cs`: what the analyzer reports about managers and update methods.
 - `StarEcs.Tests/Updates/UpdateDeclarationsTest.cs`: where the stage and update attributes may be used.
 - `StarEcs.Tests/Updates/ImplicitUseAnnotationTest.cs`: the attributes' implicit-use annotations.
 - `StarEcs.Tests/ThreadUseTest.cs`: the scan that keeps update work off the .NET thread pool.

@@ -44,4 +44,33 @@ internal static class Diagnostics
 
     internal static readonly DiagnosticDescriptor ColumnarViewForm = new("SECS019", "Columnar view in the wrong query form",
         "Parameter '{1}' on query callback '{0}' takes {2}, which a {3} cannot pass; take {4}", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor InvalidSchemaDeclaration = new("SECS020", "Invalid schema declaration", "{0} '{1}' is invalid: {2}", Category,
+        DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor RepeatedMember = new("SECS021", "Member reaches archetype more than once",
+        "{0} '{1}' reaches archetype '{2}' more than once: {3}", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor MemberRole = new("SECS022", "Type accessed in the wrong role", "'{0}' cannot be used with '{1}' because it is {2}", Category,
+        DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor UncommittedSpawn = new("SECS023", "Spawn is not committed",
+        "This {0} is not committed on every path, so its entity may never be spawned; call Commit()", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor DroppedHandle = new("SECS024", "Query handle is dropped",
+        "The JobHandle of '{0}' is dropped, so nothing waits for its job; complete it, keep it, or assign it to _ to drop it on purpose", Category, DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor DirectChangeInQuery = new("SECS025", "Direct structural change in a query callback",
+        "Query callback '{0}' calls Ecs.{1}, which changes storage that running queries read; record the change with Ecs.{1}Buffered", Category, DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor InvalidManager = new("SECS026", "Invalid manager", "Manager '{0}' is invalid: {1}", Category, DiagnosticSeverity.Error,
+        isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor InvalidUpdateMethod = new("SECS027", "Invalid update method", "Update method '{0}' is invalid: {1}", Category,
+        DiagnosticSeverity.Error, isEnabledByDefault: true);
+
+    internal static readonly DiagnosticDescriptor UndeclaredManager = new("SECS028", "Undeclared manager dependency",
+        "Manager '{0}' gets '{1}' while it is constructed, but does not name it in [RequiresManager]", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

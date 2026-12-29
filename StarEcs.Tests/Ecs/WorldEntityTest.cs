@@ -87,7 +87,9 @@ public class WorldEntityTest
             using var world = global::StarEcs.Ecs.CreateWorld<NoComponentWorld>();
             Entity<NoComponentWorld> entity = global::StarEcs.Ecs.Spawn<NoComponentWorld, GameShip>().Commit();
 
+#pragma warning disable SECS022 // A generic helper can ask about any type, which only the runtime sees.
             Assert.IsFalse(entity.Has<Vector2>());
+#pragma warning restore SECS022
         }
 
         private readonly struct HasWorld : IWorld;
