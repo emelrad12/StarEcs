@@ -18,6 +18,8 @@ namespace StarEcs.Generators;
 /// <param name="TargetType">The declaring type, for static calls and the retained instance target.</param>
 /// <param name="DisplayName">The declaring type and method, as runtime query errors name the query.</param>
 /// <param name="Signature">The method's display signature, which orders the queries of one file.</param>
+/// <param name="HasWorldParameter">Whether the callback is generic over its world, which the generated code then passes on to it.</param>
+/// <param name="World">The one world the query runs in, which the callback's entity or batch names, or null when each call of the query names its world.</param>
 /// <param name="Weight">The <c>JobWeightHint</c> member the schedule call passes, from the attribute's <c>Weight</c>, or Huge.</param>
 /// <param name="VectorSize">The entities one callback call receives, from <c>[VectorizedQuery(VectorSize = …)]</c>, or 0 for a per-entity <c>[Query]</c>.</param>
 internal sealed record QueryModel(
@@ -30,6 +32,7 @@ internal sealed record QueryModel(
     string MethodName,
     bool IsStatic,
     bool HasWorldParameter,
+    string? World,
     EquatableArray<string> Archetypes,
     EquatableArray<string> Without,
     EquatableArray<string> IfTags,
@@ -43,6 +46,9 @@ internal sealed record QueryModel(
 
     /// <summary>Whether the query filters entities by tag. A query without filters emits no tag code.</summary>
     internal bool HasTagFilters => IfTags.Length != 0 || IfNotTags.Length != 0;
+
+    /// <summary>The world as the generated job and visitor name it: the query's one world, or their own type parameter.</summary>
+    internal string JobWorld => World ?? "TWorld";
 
     /// <summary>Whether the callback receives pieces of <see cref="VectorSize"/> entities instead of one entity per call.</summary>
     internal bool IsVectorized => VectorSize != 0;
@@ -74,6 +80,7 @@ internal sealed record QueryModel(
             method.Name,
             method.IsStatic,
             method.Arity == 1,
+            FindWorld(declaration),
             new(declaration.Archetypes.Select(FullyQualified).ToArray()),
             new(declaration.Without.Select(FullyQualified).ToArray()),
             new(declaration.IfTags.Select(FullyQualified).ToArray()),
@@ -83,6 +90,12 @@ internal sealed record QueryModel(
             GetWeight(method.GetAttributes().First(StarEcsSymbols.IsAnyQueryAttribute)),
             declaration.VectorSize);
     }
+
+    /// <summary>The world the callback's entity or batch names, or null when it names none or the callback's type parameter.</summary>
+    private static string? FindWorld(QueryDeclaration declaration) => declaration.Parameters
+        .Where(static parameter => parameter.Kind is QueryParameterKind.Entity or QueryParameterKind.WorldBatch or QueryParameterKind.TypedBatch)
+        .Select(static parameter => ((INamedTypeSymbol)parameter.Parameter.Type).TypeArguments[0])
+        .OfType<INamedTypeSymbol>().Select(FullyQualified).FirstOrDefault();
 
     /// <summary>The weight hint from the attribute's <c>Weight</c> property as a member access, or a cast for a value the enum does not name.</summary>
     private static string GetWeight(AttributeData attribute)

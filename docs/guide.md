@@ -58,7 +58,7 @@ world.Dispose();  // not in a using block: after an exception, report it and end
 Ecs.Dispose();
 ```
 
-`Assemblies` lists the game and mod assemblies. StarEcs discovers archetypes, worlds, managers and stages only in those assemblies. Every call names its world, because there is no default world.
+`Assemblies` lists the game and mod assemblies. StarEcs discovers archetypes, worlds, managers and stages only in those assemblies. There is no default world, so your code always says which one it means.
 
 ## Queries
 
@@ -71,9 +71,9 @@ public static partial class Flight
     [Query, IfNotTag(typeof(Docked))]
     private static void Move(ref Position position, in Velocity velocity, float deltaTime) => position.Value += velocity.Value * deltaTime;
 
-    // Ships only, with the entity's handle.
+    // Ships only, with the entity's handle, which also says that this query is for MainWorld.
     [Query(typeof(Ship))]
-    private static void Strand<TWorld>(Entity<TWorld, Ship> ship, in Fuel fuel) where TWorld : struct, IWorld
+    private static void Strand(Entity<MainWorld, Ship> ship, in Fuel fuel)
     {
         if (fuel.Value <= 0)
         {
@@ -85,7 +85,7 @@ public static partial class Flight
 
 ```csharp
 JobHandle move = Flight.MoveQuery<MainWorld>(deltaTime);
-JobHandle strand = Flight.StrandQuery<MainWorld>();   // touches different components, so both run at once
+JobHandle strand = Flight.StrandQuery();              // touches different components, so both run at once
 move.Complete();
 strand.Complete();
 Ecs.Replay<MainWorld>();                               // apply the queued destroys
@@ -93,6 +93,7 @@ Ecs.Replay<MainWorld>();                               // apply the queued destr
 
 - `[Query(typeof(A), typeof(B))]` runs over the named archetypes. `[Query]` with no arguments runs over every archetype that has the queried components, and `[Without(...)]` excludes some of them.
 - `[IfTag(...)]` and `[IfNotTag(...)]` filter entities by their tags.
+- A query whose handle names its world is called without one, and can't run in another. Every other query is called with its world. A library's query that needs handles in any world takes an `Entity<TWorld, Ship>` in a callback with a `TWorld` parameter, constrained `where TWorld : struct, IWorld`.
 - `Weight = JobWeightHint.Tiny` through `Huge` tells the scheduler how long the whole query takes on one thread, from about 0.5 µs (`Tiny`) to 5 ms (`Huge`). The scheduler uses it to decide how many threads share the query; a `Tiny` query runs on the calling thread. Without a weight, a query is treated as `Huge` and spread over every thread, so declare quick queries.
 - Instance methods on classes work too: `manager.MoveQuery<MainWorld>(dt)`.
 - If a callback throws, `Complete()` reports the exception in an `AggregateException`. StarEcs supports one path: after any exception the world's state is unspecified, and the program is expected to end.
@@ -123,7 +124,7 @@ private static void Cool(QueryBatch batch, Span<Heat> heat, ReadOnlySpan<Cooling
 }
 ```
 
-To get entity handles in a vectorized query, take `QueryBatch<TWorld, TArchetype>` and call `batch.GetEntity(index)`.
+To get entity handles in a vectorized query, take a `QueryBatch<MainWorld, Reactor>` and call `batch.GetEntity(index)`.
 
 ## Mutation
 

@@ -135,9 +135,9 @@ public struct MainWorld : IWorld;
 ```
 
 - Every world type parameter in StarEcs is constrained `where TWorld : struct, IWorld`. Passing anything else does not compile.
-- A world is a non-generic, non-byref-like struct. Unlike an archetype, it may be private, nested or file-local, because no generated code names it. A private nested test world works.
+- A world is a non-generic, non-byref-like struct. Unlike an archetype, it may be private, nested or file-local. Generated code names a world only for a query whose handle names it, and that code is in the query's own type, which can see the world. A private nested test world works.
 - `Initialize` discovers worlds in the listed assemblies, validates them and gives each a dense runtime id, in ordinal order of its full name. The plain `Entity` handle carries that id.
-- There is no default world. Every spawn, destroy, query call and handle narrowing names its world.
+- There is no default world. Every spawn, destroy and handle narrowing names its world. A query's world is named by its callback's handle or else by each call (see [queries.md](queries.md#the-querys-world)).
 - Each world marker has at most one live lifetime. `Ecs.CreateWorld<TWorld>()` returns a `WorldLifetime<TWorld>` disposable token. Creating a second live lifetime throws "World ... is already active."
 - Creating a world requires an initialized program. A world outside the schema cannot be created or narrowed to: `CreateWorld` and `As<TWorld>()` throw, naming the world and `EcsSettings.Assemblies`.
 - Disposal completes the world's outstanding jobs, runs the destructors of its live entities, and then releases its storage. It throws and changes nothing if a registered mutation buffer still holds commands. After disposal the same marker may be created again, from clean per-world state. Storage and disposal mechanics are in [storage.md](storage.md) and [entities.md](entities.md).
