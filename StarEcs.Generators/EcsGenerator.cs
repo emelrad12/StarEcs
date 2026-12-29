@@ -104,7 +104,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
         var jobInterface = query.HasSingleArchetype ? "global::StarEcs.Scheduling.IRangeJob" : "global::StarEcs.IArchetypeRangeJob";
         AppendLine(source, indent, "[global::StarEcs.Scheduling.JobName(\"" + JobName(query) + "\")]");
-        AppendLine(source, indent, "private readonly struct " + stateName + "<TWorld> : " + jobInterface + " where TWorld : struct, global::StarEcs.IWorld");
+        AppendLine(source, indent, JobTypeDeclaration(query, stateName, jobInterface));
         AppendLine(source, indent, "{");
         indent++;
         var fields = new List<(string Type, string Name)>();
@@ -123,19 +123,20 @@ public sealed class EcsGenerator : IIncrementalGenerator
         if (!query.IsStatic) visitorArguments.Add("_target");
         if (query.ReadsGenerations)
         {
-            visitorArguments.Add("global::StarEcs.GeneratedQuery.GetGenerations<TWorld, " + archetype + ">()");
+            visitorArguments.Add("global::StarEcs.GeneratedQuery.GetGenerations<" + query.JobWorld + ", " + archetype + ">()");
             if (!query.HasSingleArchetype) visitorArguments.Add("__starEcsArchetypeId");
         }
 
         visitorArguments.AddRange(components.Select(component =>
-            (component.IsColumnar ? "global::StarEcs.GeneratedColumns.GetColumns<TWorld, " : "global::StarEcs.GeneratedQuery.GetComponents<TWorld, ") + archetype + ", " + component.Type + ">()"));
+            (component.IsColumnar ? "global::StarEcs.GeneratedColumns.GetColumns<" : "global::StarEcs.GeneratedQuery.GetComponents<") + query.JobWorld + ", " + archetype + ", " +
+            component.Type + ">()"));
         visitorArguments.AddRange(uniforms.Select(static (_, index) => "_uniform" + index));
-        AppendLine(source, indent, "var __starEcsVisitor = new " + VisitorName(query) + "<TWorld>(" + string.Join(", ", visitorArguments) + ");");
+        AppendLine(source, indent, "var __starEcsVisitor = new " + WithWorld(query, VisitorName(query), "TWorld") + "(" + string.Join(", ", visitorArguments) + ");");
         AppendLine(source, indent, query.IsVectorized ? "global::StarEcs.GeneratedQuery.WalkBatches(" : "global::StarEcs.GeneratedQuery.WalkSlots(");
         AppendLine(source, indent + 1, "ref __starEcsVisitor,");
-        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.GetAliveWords<TWorld, " + archetype + ">(),");
-        AppendLine(source, indent + 1, TagWordsList(query.IfTags, archetype) + ",");
-        AppendLine(source, indent + 1, TagWordsList(query.IfNotTags, archetype) + ",");
+        AppendLine(source, indent + 1, "global::StarEcs.GeneratedQuery.GetAliveWords<" + query.JobWorld + ", " + archetype + ">(),");
+        AppendLine(source, indent + 1, TagWordsList(query.IfTags, query.JobWorld, archetype) + ",");
+        AppendLine(source, indent + 1, TagWordsList(query.IfNotTags, query.JobWorld, archetype) + ",");
         var slotsPerIndex = query.SlotsPerIndex == 1 ? string.Empty : " * " + query.SlotsPerIndex;
         AppendLine(source, indent + 1, "start" + slotsPerIndex + ",");
         AppendLine(source, indent + 1, "end" + slotsPerIndex + ");");
@@ -155,6 +156,13 @@ public sealed class EcsGenerator : IIncrementalGenerator
         return (arity < 0 ? typeName : typeName.Substring(0, arity)) + "." + query.MethodName;
     }
 
+    /// <summary>The declaration of a query's job or visitor. It is generic over the world unless the query runs in only one.</summary>
+    private static string JobTypeDeclaration(QueryModel query, string name, string implemented) =>
+        "private readonly struct " + WithWorld(query, name, "TWorld") + " : " + implemented + (query.World is null ? " where TWorld : struct, global::StarEcs.IWorld" : string.Empty);
+
+    /// <summary>The name of a query's generated type or method with <paramref name="world"/> as its type argument, or alone for a query that runs in only one world.</summary>
+    private static string WithWorld(QueryModel query, string name, string world) => query.World is null ? name + "<" + world + ">" : name;
+
     private static string VisitorName(QueryModel query) => "__StarEcs" + query.MethodName + "Visitor";
 
     /// <summary>A readonly <c>_name</c> field per entry, then a constructor taking each as <c>name</c>, each followed by a blank line; nothing without fields.</summary>
@@ -172,8 +180,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
     }
 
     /// <summary>The filter tags' words for the walk, as a collection expression; an excluded tag the archetype lacks reads its all-zero words.</summary>
-    private static string TagWordsList(EquatableArray<string> tags, string archetype) =>
-        "[" + string.Join(", ", tags.Select(tag => "global::StarEcs.GeneratedQuery.GetTagWords<TWorld, " + archetype + ", " + tag + ">()")) + "]";
+    private static string TagWordsList(EquatableArray<string> tags, string world, string archetype) =>
+        "[" + string.Join(", ", tags.Select(tag => "global::StarEcs.GeneratedQuery.GetTagWords<" + world + ", " + archetype + ", " + tag + ">()")) + "]";
 
     /// <summary>
     /// The work the walk calls: it holds the arrays and arguments one range needs and invokes the callback for each slot of a word, or for a vectorized query
@@ -196,7 +204,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
 
         var name = VisitorName(query);
         var visitorInterface = query.IsVectorized ? "global::StarEcs.IBatchVisitor" : "global::StarEcs.ISlotVisitor";
-        AppendLine(source, indent, "private readonly struct " + name + "<TWorld> : " + visitorInterface + " where TWorld : struct, global::StarEcs.IWorld");
+        AppendLine(source, indent, JobTypeDeclaration(query, name, visitorInterface));
         AppendLine(source, indent, "{");
         indent++;
         EmitFieldsAndConstructor(source, indent, name, fields);
@@ -304,8 +312,8 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var slot = "first + (int)(" + offset + ")";
         var generation = "global::System.Threading.Volatile.Read(ref global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsGenerationRef, " + offset + "))";
         var entity = archetype is null
-            ? "global::StarEcs.GeneratedQuery.CreateEntity<TWorld>(_archetypeId, " + slot + ", " + generation + ")"
-            : "global::StarEcs.GeneratedQuery.CreateEntity<TWorld, " + archetype + ">(" + slot + ", " + generation + ")";
+            ? "global::StarEcs.GeneratedQuery.CreateEntity<" + query.JobWorld + ">(_archetypeId, " + slot + ", " + generation + ")"
+            : "global::StarEcs.GeneratedQuery.CreateEntity<" + query.JobWorld + ", " + archetype + ">(" + slot + ", " + generation + ")";
         EmitCallbackInvocation(source, indent, query, entity, component => "global::System.Runtime.CompilerServices.Unsafe.Add(ref __starEcsRef" + component + ", " + offset + ")", offset);
     }
 
@@ -356,10 +364,10 @@ public sealed class EcsGenerator : IIncrementalGenerator
                     arguments.Add("batch");
                     break;
                 case QueryParameterKind.WorldBatch:
-                    arguments.Add("global::StarEcs.GeneratedQuery.CreateBatch<TWorld>(batch, _generations, _archetypeId)");
+                    arguments.Add("global::StarEcs.GeneratedQuery.CreateBatch<" + query.JobWorld + ">(batch, _generations, _archetypeId)");
                     break;
                 case QueryParameterKind.TypedBatch:
-                    arguments.Add("global::StarEcs.GeneratedQuery.CreateBatch<TWorld, " + archetype + ">(batch, _generations)");
+                    arguments.Add("global::StarEcs.GeneratedQuery.CreateBatch<" + query.JobWorld + ", " + archetype + ">(batch, _generations)");
                     break;
             }
         }
@@ -387,7 +395,7 @@ public sealed class EcsGenerator : IIncrementalGenerator
         var uniformDeclarations = uniforms.Select(static parameter => parameter.Type + " " + EscapeIdentifier(parameter.Name)).ToArray();
         var uniformArguments = uniforms.Select(static parameter => EscapeIdentifier(parameter.Name)).ToArray();
         var occupiedNames = new HashSet<string>(uniforms.Select(static parameter => parameter.Name), StringComparer.Ordinal);
-        var worldTypeName = GetGeneratedName("__StarEcsWorld", occupiedNames);
+        var worldTypeName = query.World ?? GetGeneratedName("__StarEcsWorld", occupiedNames);
         var indexCountName = GetGeneratedName("__starEcsIndexCount", occupiedNames);
         var stateVariableName = GetGeneratedName("__starEcsState", occupiedNames);
         var stateArguments = new List<string>();
@@ -395,11 +403,11 @@ public sealed class EcsGenerator : IIncrementalGenerator
         stateArguments.AddRange(uniformArguments);
         if (!query.HasSingleArchetype) EmitQueryTypeLists(source, indent, query, stateName);
 
-        EmitQueryMethodDeclaration(source, indent, staticKeyword, methodName, worldTypeName, uniformDeclarations);
-        AppendLine(source, indent + 1, "where " + worldTypeName + " : struct, global::StarEcs.IWorld");
+        EmitQueryMethodDeclaration(source, indent, staticKeyword, WithWorld(query, methodName, worldTypeName), uniformDeclarations);
+        if (query.World is null) AppendLine(source, indent + 1, "where " + worldTypeName + " : struct, global::StarEcs.IWorld");
         AppendLine(source, indent, "{");
         indent++;
-        var state = stateName + "<" + worldTypeName + ">";
+        var state = WithWorld(query, stateName, worldTypeName);
         if (query.HasSingleArchetype)
         {
             var archetype = query.Archetypes[0];
@@ -466,15 +474,15 @@ public sealed class EcsGenerator : IIncrementalGenerator
         return preferredName;
     }
 
-    private static void EmitQueryMethodDeclaration(StringBuilder source, int indent, string staticKeyword, string methodName, string worldTypeName, IReadOnlyList<string> declarations)
+    private static void EmitQueryMethodDeclaration(StringBuilder source, int indent, string staticKeyword, string method, IReadOnlyList<string> declarations)
     {
         if (declarations.Count == 0)
         {
-            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "<" + worldTypeName + ">()");
+            AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + method + "()");
             return;
         }
 
-        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + methodName + "<" + worldTypeName + ">(");
+        AppendLine(source, indent, "public " + staticKeyword + "global::StarEcs.Scheduling.JobHandle " + method + "(");
         for (var index = 0; index < declarations.Count; index++) AppendLine(source, indent + 1, declarations[index] + (index == declarations.Count - 1 ? ")" : ","));
     }
 

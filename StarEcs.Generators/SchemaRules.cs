@@ -69,7 +69,7 @@ internal static class SchemaRules
         return type.IsRefLikeType ? "it must not be a ref struct" : null;
     }
 
-    /// <summary>Generated code names every schema type but the worlds, so it must be able to reach them.</summary>
+    /// <summary>Generated code names these types wherever a query uses them, so it must be able to reach them. Only a query that can see a world names it.</summary>
     private static string? GetStructViolation(INamedTypeSymbol type)
     {
         if (GetValueTypeViolation(type) is { } violation) return violation;
