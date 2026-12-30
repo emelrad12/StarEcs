@@ -64,7 +64,6 @@ StarEcs is a framework. A game consumes it, but the framework must never depend 
 
 - Inspect existing code, contracts, docs and architecture; clarify the user's intent and resolve conflicting requirements before planning or adding code.
 - Never invent requirements or silently choose between materially different behaviors. Stop and ask about ambiguity in requirements, ownership boundaries, lifecycle behavior, or architectural intent.
-- Work test-first: define testable scaffolding and tests before production behavior, and proceed only after the scaffolding and test intent have been reviewed and are sound.
 - Make small, focused changes and verify each stage before continuing.
 - Keep the docs true. A change to designed behavior updates the document in `docs/` that owns it as part of the same change. Docs describe the system as it is, in present tense, with the reasons for non-obvious choices folded into the text. They hold no dated specs, decision logs, decision IDs, status lines or history.
 - Comments stand on their own. Code comments, test messages and generated code never cite a document: no spec or document name, file path, section title, decision ID or criterion number. State the rule or the reason itself, so the comment stays true when a document moves or changes. At most, name a concept the docs explain, such as work donation or the generator contract. Diagnostic IDs such as `SECS005` are part of the product and may be named.
