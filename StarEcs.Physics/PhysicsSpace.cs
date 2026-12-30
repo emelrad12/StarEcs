@@ -31,7 +31,7 @@ internal struct BodyEntry
     public Vector3 InverseInertia;
     public float InverseMass;
     public int Shape;
-    public uint Layers, Mask, Group;
+    public CollisionFilter Filter;
 
     /// <summary>The pile the body was solved in, or -1.</summary>
     public int Pile;
@@ -101,7 +101,7 @@ internal struct TargetEntry
     public float Radius;
     public float InverseMass;
     public float Restitution, Friction;
-    public uint Layers, Mask, Group;
+    public CollisionFilter Filter;
     public bool Touched;
 }
 
@@ -393,7 +393,7 @@ public sealed class PhysicsSpace
             return cast.Found;
         }
 
-        var ball = new BodyCast(this, origin, path, 0, 1, ray.Radius, 0, ray.Mask, ray.Group, moving: false);
+        var ball = new BodyCast(this, origin, path, 0, 1, ray.Radius, new CollisionFilter(0, ray.Mask, ray.Group), moving: false);
         BodyTree.QueryRay(origin.X, origin.Y, origin.Z, path.X, path.Y, path.Z, ray.Radius, 1, ref ball);
         hit = ball.Found ? HitAt(ray, origin, path, ball.Entry, ball.Time, ball.Hit.Normal, ball.Hit.Point) : default;
         return ball.Found;
@@ -602,7 +602,7 @@ public sealed class PhysicsSpace
             ref readonly BodyEntry a = ref bodies[first];
             ref readonly BodyEntry b = ref bodies[second];
             if (second == first || (b.IsRigid && second < first)) return;
-            if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return;
+            if (!CollisionFilter.Allows(a.Filter, b.Filter)) return;
 
             ShapeTable table = space.Table;
             var offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ));
@@ -894,7 +894,7 @@ public sealed class PhysicsSpace
         out SweepHit hit)
     {
         hit = default;
-        if (!CollisionFilter.Allows(a.Layers, a.Mask, a.Group, b.Layers, b.Mask, b.Group)) return false;
+        if (!CollisionFilter.Allows(a.Filter, b.Filter)) return false;
 
         Vector3 atStart = b.OffsetAt(startTime);
         Vector3 offset = new Vector3((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ)) + atStart - from;
@@ -1033,8 +1033,7 @@ public sealed class PhysicsSpace
 /// from <paramref name="start"/>, in world metres, along <paramref name="path"/>, over the part of the tick from <paramref name="startTime"/> to
 /// <paramref name="endTime"/>; a hit's <see cref="Time"/> is the fraction of the leg, and its point is relative to where the leg is at that time.
 /// </summary>
-internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float startTime, float endTime, float radius, uint layers, uint mask, uint group, bool moving)
-    : IRayVisitor
+internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float startTime, float endTime, float radius, CollisionFilter filter, bool moving) : IRayVisitor
 {
     public bool Found;
     public int Entry;
@@ -1052,12 +1051,12 @@ internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float 
         double time;
         if (moving)
         {
-            if (!CollisionFilter.Allows(layers, mask, group, body.Layers, body.Mask, body.Group)) return latest;
+            if (!CollisionFilter.Allows(filter, body.Filter)) return latest;
             if (!SweepPieces(body, latest, out hit, out time)) return latest;
         }
         else
         {
-            if (!CollisionFilter.Sees(mask, group, body.Layers, body.Group)) return latest;
+            if (!CollisionFilter.Sees(filter.Mask, filter.Group, body.Filter.Layers, body.Filter.Group)) return latest;
             Double3 position = new Double3(body.StartX, body.StartY, body.StartZ) + body.Path;
             if (!SweepPiece(body, body.EndRotation, start - position, path, latest, out hit, out time)) return latest;
         }
@@ -1130,7 +1129,7 @@ internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float 
 /// The search of one interceptor's leg through the particles that stand still for it, as <see cref="BodyCast"/> searches the bodies. It keeps the first hit,
 /// as <see cref="HitOrder"/> orders them.
 /// </summary>
-internal struct TargetCast(PhysicsSpace space, Double3 start, Double3 path, float radius, uint layers, uint mask, uint group) : IRayVisitor
+internal struct TargetCast(PhysicsSpace space, Double3 start, Double3 path, float radius, CollisionFilter filter) : IRayVisitor
 {
     public bool Found;
     public int Entry;
@@ -1140,7 +1139,7 @@ internal struct TargetCast(PhysicsSpace space, Double3 start, Double3 path, floa
     public double Visit(int item, double latest)
     {
         ref readonly TargetEntry target = ref space.Targets[item];
-        if (!CollisionFilter.Allows(layers, mask, group, target.Layers, target.Mask, target.Group)) return latest;
+        if (!CollisionFilter.Allows(filter, target.Filter)) return latest;
         Double3 relativeStart = start - new Double3(target.X, target.Y, target.Z);
         if (!Reach.Clip(relativeStart, path, Reach.Of(target.Radius, radius), out double from, out double to) || from > latest) return latest;
 
@@ -1166,7 +1165,7 @@ internal ref struct BodyRange(PhysicsSpace space, RangeQuery query, Span<RangeHi
     public void Visit(int item)
     {
         ref readonly BodyEntry body = ref space.Bodies[item];
-        if (!CollisionFilter.Sees(query.Mask, query.Group, body.Layers, body.Group)) return;
+        if (!CollisionFilter.Sees(query.Mask, query.Group, body.Filter.Layers, body.Filter.Group)) return;
         double dx = body.StartX + body.Path.X - query.CentreX, dy = body.StartY + body.Path.Y - query.CentreY, dz = body.StartZ + body.Path.Z - query.CentreZ;
         ShapeTable table = space.Table;
         ref readonly ShapeData shape = ref table.Shapes[body.Shape];
@@ -1189,7 +1188,7 @@ internal ref struct TargetRange(PhysicsSpace space, RangeQuery query, Span<Range
     public void Visit(int item)
     {
         ref readonly TargetEntry target = ref space.Targets[item];
-        if (!CollisionFilter.Sees(query.Mask, query.Group, target.Layers, target.Group)) return;
+        if (!CollisionFilter.Sees(query.Mask, query.Group, target.Filter.Layers, target.Filter.Group)) return;
         double x = target.X - query.CentreX, y = target.Y - query.CentreY, z = target.Z - query.CentreZ;
         float distance = MathF.Max((float)Math.Sqrt(x * x + y * y + z * z) - target.Radius, 0);
         if (!(distance <= query.Radius) || !target.Entity.IsAlive) return;

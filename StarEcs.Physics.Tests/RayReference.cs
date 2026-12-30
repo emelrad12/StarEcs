@@ -51,7 +51,7 @@ internal static class RayReference
         for (int index = 0; index < space.BodyCount; index++)
         {
             ref readonly BodyEntry body = ref space.Bodies[index];
-            if (!CollisionFilter.Sees(ray.Mask, ray.Group, body.Layers, body.Group) || !body.Entity.IsAlive) continue;
+            if (!CollisionFilter.Sees(ray.Mask, ray.Group, body.Filter.Layers, body.Filter.Group) || !body.Entity.IsAlive) continue;
             double bound = space.Table.Shapes[body.Shape].BoundRadius, band = Band(space, body, ray);
             var position = new Vector3D(body.StartX + body.Path.X, body.StartY + body.Path.Y, body.StartZ + body.Path.Z);
             double nearest = Math.Clamp(DoubleGeometry.Along(position, origin, direction), 0, ray.Length);
