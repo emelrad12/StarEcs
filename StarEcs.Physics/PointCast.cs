@@ -26,7 +26,7 @@ internal struct PointCast(PhysicsSpace space, Double3 start, Double3 path, Vecto
     public double Visit(int item, double latest)
     {
         ref readonly BodyEntry body = ref space.Bodies[item];
-        if (!CollisionFilter.Sees(mask, group, body.Layers, body.Group)) return latest;
+        if (!CollisionFilter.Sees(mask, group, body.Filter.Layers, body.Filter.Group)) return latest;
         ShapeTable table = space.Table;
         ref readonly ShapeData shape = ref table.Shapes[body.Shape];
         Double3 relative = start - (new Double3(body.StartX, body.StartY, body.StartZ) + body.Path);

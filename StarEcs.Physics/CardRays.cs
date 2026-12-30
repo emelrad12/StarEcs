@@ -352,8 +352,8 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
                 {
                     At = new CardPosition(at),
                     Rotation = body.EndRotation,
-                    Layers = body.Layers,
-                    Group = body.Group,
+                    Layers = body.Filter.Layers,
+                    Group = body.Filter.Group,
                     FirstPiece = shape.First,
                     // A little more than the swept test's own tolerance at this size, so that whatever that would count as touching is asked for.
                     Touching = 1.1f * MathF.Max(0.01f, 8e-7f * shape.BoundRadius),

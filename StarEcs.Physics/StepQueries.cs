@@ -85,7 +85,7 @@ internal static partial class StepQueries
             body.InverseMass = (float)(1 / masses.Kilograms.Span[lane]);
             body.InverseInertia = Vector3.One / new Vector3(inertias.X.Span[lane], inertias.Y.Span[lane], inertias.Z.Span[lane]);
             body.IsRigid = true;
-            FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
+            FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], FilterOf(filters, lane));
         }
     }
 
@@ -147,16 +147,16 @@ internal static partial class StepQueries
             body.InverseMass = 0;
             body.IsRigid = false;
             if (!(PhysicsValidation.IsFinite(body.StartX, body.StartY, body.StartZ) && PhysicsValidation.IsFinite(body.StartRotation))) space.ReportNotFinite(body.Entity);
-            FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
+            FinishEntry(space, table, index, ref body, shapes.Id.Span[lane], FilterOf(filters, lane));
         }
     }
 
     /// <summary>Fills what rigid and immovable entries share, and records the entry's bounds. <see cref="CountShaped{TWorld}"/> has checked the shape id.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void FinishEntry(PhysicsSpace space, ShapeTable table, int index, ref BodyEntry body, int shape, uint layers, uint mask, uint group)
+    private static void FinishEntry(PhysicsSpace space, ShapeTable table, int index, ref BodyEntry body, int shape, in CollisionFilter filter)
     {
         body.Shape = shape;
-        (body.Layers, body.Mask, body.Group) = (layers, mask, group);
+        body.Filter = filter;
         body.ContactTime = float.PositiveInfinity;
         body.StopTime = 1;
         body.Push = Vector3.Zero;
@@ -201,7 +201,7 @@ internal static partial class StepQueries
             target.Linear = new Vector3(velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]);
             target.InverseMass = (float)(1 / masses.Kilograms.Span[lane]);
             (target.Radius, target.Restitution, target.Friction) = (particles.Radius.Span[lane], particles.Restitution.Span[lane], particles.Friction.Span[lane]);
-            (target.Layers, target.Mask, target.Group) = (filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
+            target.Filter = FilterOf(filters, lane);
             target.Touched = false;
             space.SetTargetBounds(index, target);
         }
@@ -308,15 +308,14 @@ internal static partial class StepQueries
                 continue;
             }
 
-            float radius = particles.Radius.Span[lane];
-            uint layers = filters.Layers.Span[lane], mask = filters.Mask.Span[lane], group = filters.Group.Span[lane];
-
-            if (!FindHit(space, start, path, 0, 1, radius, layers, mask, group, hitsParticles, out SweepHit hit, out double time, out int entryB, out bool hitParticle))
+            var firstLeg = new ParticleLeg(start, path, 0, 1, particles.Radius.Span[lane], FilterOf(filters, lane));
+            if (!FindHit(space, firstLeg, hitsParticles, out LegHit found))
             {
                 (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (end.X, end.Y, end.Z);
                 continue;
             }
 
+            (SweepHit hit, double time, int entryB, bool hitParticle) = found;
             // Where the particle is when it touches, and the contact point, in world metres.
             Double3 at = start + path * time, point = at + hit.Point;
             var particle = new ImpulseBody { Linear = velocity, Rotation = Quaternion.Identity, InverseMass = (float)(1 / masses.Kilograms.Span[lane]) };
@@ -348,8 +347,8 @@ internal static partial class StepQueries
             Double3 restart = at - hit.Normal * hit.Depth, leg = Double3.Of(particle.Linear * (float)(seconds * (1 - time)));
             Double3 moved = restart + leg;
             if (time < 1 && leg != default
-                && FindHit(space, restart, leg, (float)time, 1, radius, layers, mask, group, hitsParticles, out _, out double stop, out _, out _))
-                moved = restart + leg * stop;
+                && FindHit(space, firstLeg with { Start = restart, Path = leg, StartTime = (float)time }, hitsParticles, out LegHit second))
+                moved = restart + leg * second.Time;
 
             (positions.X.Span[lane], positions.Y.Span[lane], positions.Z.Span[lane]) = (moved.X, moved.Y, moved.Z);
             (velocities.X.Span[lane], velocities.Y.Span[lane], velocities.Z.Span[lane]) = (particle.Linear.X, particle.Linear.Y, particle.Linear.Z);
@@ -375,29 +374,46 @@ internal static partial class StepQueries
     }
 
     /// <summary>
-    /// The first thing a particle's leg meets: a body where it is at that moment, and, when <paramref name="hitsParticles"/>, a standing particle. The leg runs
-    /// from <paramref name="start"/>, in world metres, along <paramref name="leg"/>, over the part of the tick from <paramref name="startTime"/> to
-    /// <paramref name="endTime"/>; <paramref name="time"/> is the fraction of the leg at the hit, and the hit's point is relative to where the leg is then. A
-    /// body and a particle hit at the same time are ordered as <see cref="HitOrder"/> orders hits, deeper first, and on a full tie the body wins.
+    /// The first thing a particle's leg meets: a body where it is at that moment, and, when <paramref name="hitsParticles"/>, a standing particle. A body and a
+    /// particle hit at the same time are ordered as <see cref="HitOrder"/> orders hits, deeper first, and on a full tie the body wins.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool FindHit(PhysicsSpace space, Double3 start, Double3 leg, float startTime, float endTime, float radius, uint layers, uint mask, uint group,
-        bool hitsParticles, out SweepHit hit, out double time, out int entry, out bool hitParticle)
+    private static bool FindHit(PhysicsSpace space, in ParticleLeg leg, bool hitsParticles, out LegHit hit)
     {
-        var bodyCast = new BodyCast(space, start, leg, startTime, endTime, radius, layers, mask, group, moving: true);
-        space.BodyTree.QueryRay(start.X, start.Y, start.Z, leg.X, leg.Y, leg.Z, radius, 1, ref bodyCast);
-        (hit, time, entry, hitParticle) = (bodyCast.Hit, bodyCast.Time, bodyCast.Entry, false);
+        (Double3 start, Double3 path, float radius) = (leg.Start, leg.Path, leg.Radius);
+        var bodyCast = new BodyCast(space, start, path, leg.StartTime, leg.EndTime, radius, leg.Filter, moving: true);
+        space.BodyTree.QueryRay(start.X, start.Y, start.Z, path.X, path.Y, path.Z, radius, 1, ref bodyCast);
+        hit = new LegHit(bodyCast.Hit, bodyCast.Time, bodyCast.Entry, false);
         bool found = bodyCast.Found;
         if (!hitsParticles) return found;
 
-        var targetCast = new TargetCast(space, start, leg, radius, layers, mask, group);
-        space.TargetTree.QueryRay(start.X, start.Y, start.Z, leg.X, leg.Y, leg.Z, radius, found ? time : 1, ref targetCast);
-        if (targetCast.Found && (!found || targetCast.Time < time || (targetCast.Time == time && targetCast.Hit.Depth > hit.Depth)))
+        var targetCast = new TargetCast(space, start, path, radius, leg.Filter);
+        space.TargetTree.QueryRay(start.X, start.Y, start.Z, path.X, path.Y, path.Z, radius, found ? hit.Time : 1, ref targetCast);
+        if (targetCast.Found && (!found || targetCast.Time < hit.Time || (targetCast.Time == hit.Time && targetCast.Hit.Depth > hit.Hit.Depth)))
         {
-            (hit, time, entry, hitParticle) = (targetCast.Hit, targetCast.Time, targetCast.Entry, true);
+            hit = new LegHit(targetCast.Hit, targetCast.Time, targetCast.Entry, true);
             found = true;
         }
 
         return found;
     }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CollisionFilter FilterOf(CollisionFilterComponent.ReadOnlyColumns filters, int lane) => new(filters.Layers.Span[lane], filters.Mask.Span[lane], filters.Group.Span[lane]);
 }
+
+/// <summary>A stretch of a particle's way through the tick.</summary>
+/// <param name="Start">Where it begins, in world metres.</param>
+/// <param name="Path">From there to its end.</param>
+/// <param name="StartTime">When in the tick it begins, from 0 to 1.</param>
+/// <param name="EndTime">When in the tick it ends, from 0 to 1.</param>
+/// <param name="Radius">The particle's, in metres.</param>
+/// <param name="Filter">What the particle meets.</param>
+internal readonly record struct ParticleLeg(Double3 Start, Double3 Path, float StartTime, float EndTime, float Radius, CollisionFilter Filter);
+
+/// <summary>What a <see cref="ParticleLeg"/> meets first.</summary>
+/// <param name="Hit">The touch, with its point relative to where the leg is then.</param>
+/// <param name="Time">When it is, as a fraction of the leg.</param>
+/// <param name="Entry">The index of what was hit, among the particles that can be hit if <paramref name="IsParticle"/> and among the bodies otherwise.</param>
+/// <param name="IsParticle">Whether it is a particle.</param>
+internal readonly record struct LegHit(SweepHit Hit, double Time, int Entry, bool IsParticle);

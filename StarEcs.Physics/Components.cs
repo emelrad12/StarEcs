@@ -216,12 +216,11 @@ public partial struct CollisionFilterComponent
     public uint Group;
 }
 
-/// <summary>The filter rule of <see cref="CollisionFilterComponent"/>.</summary>
-internal static class CollisionFilter
+/// <summary>The values of a <see cref="CollisionFilterComponent"/> beside each other, and its filter rule.</summary>
+internal readonly record struct CollisionFilter(uint Layers, uint Mask, uint Group)
 {
     /// <summary>Whether two filters let their bodies collide: each mask meets the other's layers, and they share no nonzero group.</summary>
-    internal static bool Allows(uint layersA, uint maskA, uint groupA, uint layersB, uint maskB, uint groupB) =>
-        (maskA & layersB) != 0 && (maskB & layersA) != 0 && (groupA == 0 || groupA != groupB);
+    internal static bool Allows(in CollisionFilter a, in CollisionFilter b) => (a.Mask & b.Layers) != 0 && (b.Mask & a.Layers) != 0 && (a.Group == 0 || a.Group != b.Group);
 
     /// <summary>
     /// Whether a ray or range query with <paramref name="mask"/> and <paramref name="group"/> sees a body: its mask meets the body's layers, and the body is

@@ -222,7 +222,7 @@ file sealed class QueryScene
         for (int index = 0; index < space.BodyCount; index++)
         {
             ref readonly BodyEntry body = ref space.Bodies[index];
-            if (!CollisionFilter.Sees(query.Mask, query.Group, body.Layers, body.Group) || !body.Entity.IsAlive) continue;
+            if (!CollisionFilter.Sees(query.Mask, query.Group, body.Filter.Layers, body.Filter.Group) || !body.Entity.IsAlive) continue;
             var offset = new Vector3((float)(body.StartX + body.Path.X - query.CentreX), (float)(body.StartY + body.Path.Y - query.CentreY), (float)(body.StartZ + body.Path.Z - query.CentreZ));
             float distance = ShapeMath.DistanceToOrigin(table, table.Shapes[body.Shape], body.EndRotation, offset);
             if (distance <= query.Radius) found.Add(body.Entity, distance);
