@@ -7,12 +7,25 @@ public sealed class ManagerBag : IDisposable
     private readonly Dictionary<Type, object> _instances = new();
     private readonly Dictionary<Type, HashSet<Type>> _dependencies = new();
     private readonly List<object> _constructionOrder = [];
+    private readonly Hooks? _hooks;
     private Type? _constructing;
     private bool _disposed;
 
-    private ManagerBag() { }
+    private ManagerBag(Hooks? hooks) => _hooks = hooks;
 
-    public static ManagerBag Create(IEnumerable<Type> managerTypes)
+    /// <summary>
+    /// Builds the managers, each after those it requires. A manager may require <see cref="Hooks"/>, which is no manager: it gets the program's, <see cref="Ecs.Hooks"/>.
+    /// </summary>
+    public static ManagerBag Create(IEnumerable<Type> managerTypes) => Build(managerTypes, null);
+
+    /// <summary>Builds the managers with <paramref name="hooks"/> in place of the program's, so that a test keeps its listeners to itself.</summary>
+    public static ManagerBag Create(IEnumerable<Type> managerTypes, Hooks hooks)
+    {
+        ArgumentNullException.ThrowIfNull(hooks);
+        return Build(managerTypes, hooks);
+    }
+
+    private static ManagerBag Build(IEnumerable<Type> managerTypes, Hooks? hooks)
     {
         ArgumentNullException.ThrowIfNull(managerTypes);
         var types = managerTypes.ToArray();
@@ -30,7 +43,7 @@ public sealed class ManagerBag : IDisposable
             if (!constructors.TryAdd(type, constructor)) throw new InvalidOperationException($"Manager {type} is registered more than once.");
         }
 
-        var bag = new ManagerBag();
+        var bag = new ManagerBag(hooks);
         foreach (Type type in types)
         {
             var dependencies = new HashSet<Type>();
@@ -41,7 +54,7 @@ public sealed class ManagerBag : IDisposable
                 if (declared.Count == 0) throw new InvalidOperationException($"Manager {type} has a RequiresManager that names no managers.");
                 foreach (Type dependency in declared)
                 {
-                    if (!constructors.ContainsKey(dependency)) throw new InvalidOperationException($"Manager {type} requires missing manager {dependency}.");
+                    if (dependency != typeof(Hooks) && !constructors.ContainsKey(dependency)) throw new InvalidOperationException($"Manager {type} requires missing manager {dependency}.");
                     if (!dependencies.Add(dependency)) throw new InvalidOperationException($"Manager {type} repeats dependency {dependency}.");
                 }
             }
@@ -54,7 +67,8 @@ public sealed class ManagerBag : IDisposable
         var ordered = new List<Type>(types.Length);
         void Visit(Type type)
         {
-            if (visited.Contains(type)) return;
+            // Hooks are there before any manager is, and have no dependencies.
+            if (type == typeof(Hooks) || visited.Contains(type)) return;
             if (!visiting.Add(type)) throw new InvalidOperationException($"Manager dependency cycle includes {type}.");
             foreach (Type dependency in bag._dependencies[type]) Visit(dependency);
             visiting.Remove(type);
@@ -88,6 +102,7 @@ public sealed class ManagerBag : IDisposable
             throw new InvalidOperationException($"Manager {_constructing} did not declare dependency {type}.");
         }
 
+        if (type == typeof(Hooks)) return _hooks ?? Ecs.Hooks;
         if (!_instances.TryGetValue(type, out object? instance)) throw new InvalidOperationException($"Manager {type} is not constructed.");
         return instance;
     }
