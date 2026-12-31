@@ -21,13 +21,13 @@ The relation kinds mean:
 
 ## Declaring managers and update methods
 
-A manager is a concrete class marked `[IsManager]`. It needs exactly one constructor that takes a `ManagerBag`, and it may declare `[RequiresManager(...)]` attributes naming other managers it depends on. `ManagerBag` (`StarEcs/Updates/ManagerBag.cs`) constructs each manager once, in dependency order, and rejects a dependency cycle. A constructor can fetch only the managers it declared, and only while the bag is constructing it. Disposal runs in reverse construction order, and disposing the bag twice throws. A constructor that throws propagates at once, and the managers already built are not disposed. A `Dispose` that throws propagates at once, and the managers after it in disposal order are not disposed. A failure at startup or shutdown is a bug the host stops on, so StarEcs adds no clean-up to make the half-built or half-disposed set consistent (see the error-handling rules in [architecture.md](architecture.md)).
+A manager is a concrete class marked `[IsManager]`. It names the managers it needs as the parameters of its constructor, and `ManagerBag` (`StarEcs/Updates/ManagerBag.cs`) constructs each manager once, after those it names. A parameter can also be the program's [`Hooks`](hooks.md), which is no manager. Exactly one constructor takes only these, or nothing; any other, such as one that a test calls with mocks, takes at least one thing that is neither. A missing manager and a circle of managers that need each other are refused before any is constructed. Disposal runs in reverse construction order, and disposing the bag twice throws. A constructor that throws propagates at once, and the managers already built are not disposed. A `Dispose` that throws propagates at once, and the managers after it in disposal order are not disposed. A failure at startup or shutdown is a bug the host stops on, so StarEcs adds no clean-up to make the half-built or half-disposed set consistent (see the error-handling rules in [architecture.md](architecture.md)).
 
-A manager may also require [`Hooks`](hooks.md), which is no manager: the bag hands out the program's one.
+A host can make managers itself and hand them to `UpdateRuntime.Create`. This is for what has to exist before StarEcs starts, such as the loaded mods, whose assemblies StarEcs needs. They are there before any other manager is constructed, and their update methods run like those of others. The bag neither constructs nor disposes them. `[IsManager(FromHost = true)]` marks a manager that only the host can make: it needs no constructor that takes managers, and leaving it out is refused at startup.
 
 An update method is a method on a manager marked `[UpdatesIn(typeof(Stage))]`. It must be an instance method, `void`, non-generic, not `async`, and take exactly one `UpdateContext` parameter. It may be private. The .NET rule that asks for a static method (CA1822) is silent on update methods, through a suppressor that ships with the generators. Annotated methods inherited from a base class are rejected, so an update method is always declared on the manager that runs it. The stage must be a registered stage.
 
-The analyzer reports a manager without a usable constructor or without `[IsManager]` (SECS026), an update method that has the wrong shape or names a type that is no stage (SECS027), and a constructor that gets an undeclared manager (SECS028). `UpdateRuntime.Create` checks these again, together with what only the whole program shows: whether each stage and manager is in a listed assembly, the lists in `[RequiresManager]`, inherited update methods, and the relations between stages.
+The analyzer reports a manager without a usable constructor or without `[IsManager]` (SECS026), and an update method that has the wrong shape or names a type that is no stage (SECS027). `UpdateRuntime.Create` checks these again, together with what only the whole program shows: whether each stage and manager is in a listed assembly, circles of managers, inherited update methods, and the relations between stages.
 
 Update methods are synchronous. A method that starts ECS jobs must complete them before it returns (see [Scheduled invocation state](#scheduled-invocation-state) for why the runtime cannot do this for it).
 
@@ -52,7 +52,7 @@ The runtime does not infer which components conflict. Stage relations are how a 
 
 ## UpdateRuntime and RunTick
 
-`UpdateRuntime.Create(params UpdatesRules[])` discovers stages and managers in the assemblies that `EcsSettings` lists, so StarEcs must be initialized first. It builds the managers, compiles each profile, creates one delegate per update method, and caches everything in an `UpdateTick` per profile.
+`UpdateRuntime.Create(params UpdatesRules[])` discovers stages and managers in the assemblies that `EcsSettings` lists, so StarEcs must be initialized first. A second overload first takes the managers that the host made itself. It builds the managers, compiles each profile, creates one delegate per update method, and caches everything in an `UpdateTick` per profile.
 
 `RunTick(rules, context)` runs one tick and returns when it has finished. The rules are checked against the registered profiles, and an unregistered one throws. Ticks run one at a time: the runtime is idle, running or disposed. A tick started while another is running throws, and so does one on a disposed runtime.
 
@@ -126,7 +126,7 @@ Each tick writes a `TickStart` marker with the profile's name and the tick numbe
 - `StarEcs/Updates/UpdateRuntime.cs`: `UpdateRuntime`: creation, discovery, `RunTick`, the tick state machine, disposal.
 - `StarEcs/Updates/UpdateTick.cs`: `UpdateTick`, `UpdateMethod`: the per-tick event graph walk, method queueing, failure stack.
 - `StarEcs/Updates/StagePlan.cs`: `StageCatalog`, `StagePlan`: stage validation, profile compilation, the event graph.
-- `StarEcs/Updates/UpdateDeclarations.cs`: `IsStageAttribute`, `IsStageThatUpdatesBeforeAttribute`, `IsStageThatUpdatesInAttribute`, `IsStageThatUpdatesAfterAttribute`, `IsManagerAttribute`, `RequiresManagerAttribute`, `UpdatesInAttribute`.
+- `StarEcs/Updates/UpdateDeclarations.cs`: `IsStageAttribute`, `IsStageThatUpdatesBeforeAttribute`, `IsStageThatUpdatesInAttribute`, `IsStageThatUpdatesAfterAttribute`, `IsManagerAttribute`, `UpdatesInAttribute`.
 - `StarEcs/Updates/UpdatesRules.cs`: `UpdatesRules`: a profile's base stages and profiler name.
 - `StarEcs/Updates/UpdateContext.cs`: `UpdateContext`: the per-tick value bag.
 - `StarEcs/Updates/ManagerBag.cs`: `ManagerBag`: manager construction in dependency order, lookup and disposal.
@@ -138,7 +138,7 @@ Each tick writes a `TickStart` marker with the profile's name and the tick numbe
 - `StarEcs.Tests/Updates/UpdateRuntimeTest.cs`: stage phase order, one-thread and worker placement, failure aggregation, the steady-state allocation check, startup rejections (cycles, missing and duplicate relations, invalid signatures, inherited methods, null stages), discovery across assemblies, and profiler capture of ticks.
 - `StarEcs.Tests/Updates/StageCatalogTest.cs`: stage validation and profile compilation.
 - `StarEcs.Tests/Updates/UpdateContextTest.cs` and `UpdatesRulesTest.cs`: context keying, null rejection and concurrent replacement; rule snapshots and duplicate base stages.
-- `StarEcs.Tests/Updates/ManagerBagTest.cs`: manager construction, lookup and disposal.
+- `StarEcs.Tests/Updates/ManagerBagTest.cs`: which constructor is used, managers from the host, lookup and disposal.
 - `StarEcs.Generators.Tests/EcsAnalyzerTest.Managers.cs`: what the analyzer reports about managers and update methods.
 - `StarEcs.Tests/Updates/UpdateDeclarationsTest.cs`: where the stage and update attributes may be used.
 - `StarEcs.Tests/Updates/ImplicitUseAnnotationTest.cs`: the attributes' implicit-use annotations.

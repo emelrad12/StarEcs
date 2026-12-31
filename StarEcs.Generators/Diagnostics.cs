@@ -70,7 +70,4 @@ internal static class Diagnostics
 
     internal static readonly DiagnosticDescriptor InvalidUpdateMethod = new("SECS027", "Invalid update method", "Update method '{0}' is invalid: {1}", Category,
         DiagnosticSeverity.Error, isEnabledByDefault: true);
-
-    internal static readonly DiagnosticDescriptor UndeclaredManager = new("SECS028", "Undeclared manager dependency",
-        "Manager '{0}' gets '{1}' while it is constructed, but does not name it in [RequiresManager]", Category, DiagnosticSeverity.Error, isEnabledByDefault: true);
 }

@@ -20,7 +20,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         using var runtime = UpdateRuntime.CreateFromTypes(
-            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseManager)], rules);
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseManager)], [], rules);
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<string>());
 
@@ -33,7 +33,7 @@ public sealed class UpdateRuntimeTest
     public async Task Methods_in_one_stage_run_concurrently()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], [], rules);
         using var gate = new UpdateGate(2);
         var context = new UpdateContext();
         context.Set(gate);
@@ -48,7 +48,7 @@ public sealed class UpdateRuntimeTest
     public async Task Independent_base_stages_run_concurrently()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage), typeof(OtherConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage), typeof(OtherConcurrentStage)], [typeof(IndependentStageManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage), typeof(OtherConcurrentStage)], [typeof(IndependentStageManager)], [], rules);
         using var gate = new UpdateGate(2);
         var context = new UpdateContext();
         context.Set(gate);
@@ -63,7 +63,7 @@ public sealed class UpdateRuntimeTest
     public void RunTick_OneStage_RunsMethodOnCallingThread()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ThreadRecordingManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ThreadRecordingManager)], [], rules);
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<int>());
 
@@ -77,7 +77,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         using var runtime = UpdateRuntime.CreateFromTypes(
-            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseThreadManager)], rules);
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseThreadManager)], [], rules);
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<int>());
 
@@ -91,7 +91,7 @@ public sealed class UpdateRuntimeTest
     public async Task RunTick_TwoMethodsInOneStage_CallingThreadRunsOneAndAWorkerRunsTheOther()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], [], rules);
         using var gate = new UpdateGate(2);
         var context = new UpdateContext();
         context.Set(gate);
@@ -117,7 +117,7 @@ public sealed class UpdateRuntimeTest
     public void RunTick_WideStage_NoMethodRunsOnAThreadPoolThread()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(WideRecordingManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(WideRecordingManager)], [], rules);
         var context = new UpdateContext();
         var poolThreads = new ConcurrentQueue<bool>();
         context.Set(poolThreads);
@@ -135,7 +135,7 @@ public sealed class UpdateRuntimeTest
     public void RunTick_MethodWaitsForAQueryWhileOtherMethodsAreQueued_Completes()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(QueryWaitingManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(QueryWaitingManager)], [], rules);
         var context = new UpdateContext();
         var counter = new QueryCounter();
         context.Set(counter);
@@ -153,7 +153,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         using var runtime = UpdateRuntime.CreateFromTypes(
-            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(EmptyPhaseManager)], rules);
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(EmptyPhaseManager)], [], rules);
         var context = new UpdateContext();
         for (int tick = 0; tick < 100; tick++) runtime.RunTick(rules, context);
 
@@ -167,7 +167,7 @@ public sealed class UpdateRuntimeTest
     public async Task RunTick_TwoMethodsFail_ThrowsBothFailures()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(TwoFailuresManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(TwoFailuresManager)], [], rules);
         using var gate = new UpdateGate(2);
         var context = new UpdateContext();
         context.Set(gate);
@@ -185,7 +185,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         using var runtime = UpdateRuntime.CreateFromTypes(
-            [typeof(BaseStage), typeof(BeforeStage), typeof(AfterBeforeStage)], [typeof(OverlapManager)], rules);
+            [typeof(BaseStage), typeof(BeforeStage), typeof(AfterBeforeStage)], [typeof(OverlapManager)], [], rules);
         using var gate = new UpdateGate(2);
         var context = new UpdateContext();
         context.Set(gate);
@@ -201,7 +201,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(JoinBaseA), typeof(JoinBaseB));
         using var runtime = UpdateRuntime.CreateFromTypes(
-            [typeof(JoinBaseA), typeof(JoinBaseB), typeof(JoinStage)], [typeof(JoinManager)], rules);
+            [typeof(JoinBaseA), typeof(JoinBaseB), typeof(JoinStage)], [typeof(JoinManager)], [], rules);
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<string>());
 
@@ -216,49 +216,49 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(JoinBaseA));
         Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes(
-            [typeof(JoinBaseA), typeof(JoinBaseB), typeof(JoinStage)], [typeof(JoinManager)], rules));
+            [typeof(JoinBaseA), typeof(JoinBaseB), typeof(JoinStage)], [typeof(JoinManager)], [], rules));
     }
 
     [TestMethod]
     public void Related_stage_cannot_be_requested_as_a_base()
     {
         var rules = new UpdatesRules(typeof(BeforeStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(BeforeStage)], [], rules));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(BeforeStage)], [], [], rules));
     }
 
     [TestMethod]
     public void Missing_relation_target_is_rejected_at_startup()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(OrphanStage)], [], rules));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(OrphanStage)], [], [], rules));
     }
 
     [TestMethod]
     public void Relation_cycle_is_rejected_at_startup()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(CycleA), typeof(CycleB)], [], rules));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(CycleA), typeof(CycleB)], [], [], rules));
     }
 
     [TestMethod]
     public void Duplicate_relation_is_rejected_at_startup()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(DuplicateRelationStage)], [], rules));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(DuplicateRelationStage)], [], [], rules));
     }
 
     [TestMethod]
     public void Invalid_update_signature_is_rejected_at_startup()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(InvalidSignatureManager)], rules));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(InvalidSignatureManager)], [], rules));
     }
 
     [TestMethod]
     public void Update_method_targeting_an_undeclared_stage_is_rejected_at_startup()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(MissingStageManager)], rules));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(MissingStageManager)], [], rules));
     }
 
     [TestMethod]
@@ -266,7 +266,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() =>
-            UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(NullStageManager)], rules));
+            UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(NullStageManager)], [], rules));
         Assert.Contains(nameof(NullStageManager), failure.Message);
     }
 
@@ -274,14 +274,14 @@ public sealed class UpdateRuntimeTest
     public void Inherited_update_method_is_rejected_at_startup()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(InheritedUpdateManager)], rules));
+        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage)], [typeof(InheritedUpdateManager)], [], rules));
     }
 
     [TestMethod]
     public async Task Overlapping_tick_is_rejected()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(BlockingManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(BlockingManager)], [], rules);
         using var gate = new UpdateGate(1);
         var context = new UpdateContext();
         context.Set(gate);
@@ -300,7 +300,7 @@ public sealed class UpdateRuntimeTest
     public async Task Runtime_cannot_be_disposed_during_a_tick()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(BlockingManager)], rules);
+        var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(BlockingManager)], [], rules);
         using var gate = new UpdateGate(1);
         var context = new UpdateContext();
         context.Set(gate);
@@ -317,9 +317,24 @@ public sealed class UpdateRuntimeTest
     }
 
     [TestMethod]
+    [DataRow(true, DisplayName = "discovered too")]
+    [DataRow(false, DisplayName = "in no listed assembly")]
+    public void RunTick_ManagerFromTheHost_ItsUpdateMethodRunsOnce(bool isDiscovered)
+    {
+        var rules = new UpdatesRules(typeof(BaseStage));
+        var fromHost = new CountingHostManager(10);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(BaseStage)], isDiscovered ? [typeof(CountingHostManager)] : [], [fromHost], rules);
+
+        runtime.RunTick(rules, new UpdateContext());
+
+        Assert.AreSame(fromHost, runtime.Managers.Get<CountingHostManager>());
+        Assert.AreEqual(11, fromHost.Count);
+    }
+
+    [TestMethod]
     public void Dispose_Twice_ThrowsNamingTheRuntime()
     {
-        var runtime = UpdateRuntime.CreateFromTypes([], []);
+        var runtime = UpdateRuntime.CreateFromTypes([], [], []);
         runtime.Dispose();
 
         var failure = Assert.ThrowsExactly<ObjectDisposedException>(runtime.Dispose);
@@ -331,7 +346,7 @@ public sealed class UpdateRuntimeTest
     public void RunTick_AfterDispose_ThrowsNamingTheRuntime()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [], rules);
+        var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [], [], rules);
         runtime.Dispose();
 
         var failure = Assert.ThrowsExactly<ObjectDisposedException>(() => runtime.RunTick(rules, new UpdateContext()));
@@ -343,7 +358,7 @@ public sealed class UpdateRuntimeTest
     public async Task Failure_finishes_started_work_and_skips_in_stage()
     {
         var rules = new UpdatesRules(typeof(FailureStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(FailureStage), typeof(FailureInStage)], [typeof(FailingManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(FailureStage), typeof(FailureInStage)], [typeof(FailingManager)], [], rules);
         using var gate = new UpdateGate(2);
         var context = new UpdateContext();
         context.Set(gate);
@@ -367,7 +382,6 @@ public sealed class UpdateRuntimeTest
             [IsStage] public sealed class S;
             public sealed class ForgottenAttrManager
             {
-                public ForgottenAttrManager(ManagerBag b) { }
                 [UpdatesIn(typeof(S))] private void Tick(UpdateContext c) { }
             }
             """);
@@ -376,7 +390,7 @@ public sealed class UpdateRuntimeTest
 
         Assert.ThrowsExactly<InvalidOperationException>(() =>
         {
-            using var runtime = UpdateRuntime.CreateFromTypes(discovered.Stages, discovered.Managers, new UpdatesRules(stageType));
+            using var runtime = UpdateRuntime.CreateFromTypes(discovered.Stages, discovered.Managers, [], new UpdatesRules(stageType));
         });
     }
 
@@ -392,7 +406,7 @@ public sealed class UpdateRuntimeTest
     public void Manager_from_another_assembly_runs_in_its_stage()
     {
         var rules = new UpdatesRules(typeof(ModStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ModStage)], [typeof(ModManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ModStage)], [typeof(ModManager)], [], rules);
         var context = new UpdateContext();
 
         runtime.RunTick(rules, context);
@@ -409,7 +423,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         using var runtime = UpdateRuntime.CreateFromTypes(
-            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseManager)], rules);
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseManager)], [], rules);
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<string>());
         var handle = SchedulerProfiler.CaptureTicks(rules.ProfilerName, 1, 10_000);
@@ -438,7 +452,7 @@ public sealed class UpdateRuntimeTest
     public async Task RunTick_WhileCaptured_RecordsTheUpdateMethodAWorkerRuns()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ConcurrentMethodManager)], [], rules);
         using var gate = new UpdateGate(2);
         var context = new UpdateContext();
         context.Set(gate);
@@ -464,7 +478,7 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         using var runtime = UpdateRuntime.CreateFromTypes(
-            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseThreadManager)], rules);
+            [typeof(BaseStage), typeof(BeforeStage), typeof(InStage), typeof(AfterStage)], [typeof(PhaseThreadManager)], [], rules);
         var context = new UpdateContext();
         context.Set(new ConcurrentQueue<int>());
 
@@ -478,7 +492,7 @@ public sealed class UpdateRuntimeTest
     public void RunTick_MainThreadWaitsForTheTicksOtherMethods_RecordsAWaitNamedAfterTheProfile()
     {
         var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(SlowOffMainManager)], rules);
+        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(SlowOffMainManager)], [], rules);
         string[] waits;
 
         // On a busy computer the other method may be finished before the main thread looks, which then has nothing to wait for.
@@ -544,10 +558,17 @@ public sealed class UpdateRuntimeTest
     [IsStage] private sealed class FailureStage;
     [IsStageThatUpdatesIn(typeof(FailureStage))] private sealed class FailureInStage;
 
+    [IsManager(FromHost = true)]
+    private sealed class CountingHostManager(int start)
+    {
+        public int Count { get; private set; } = start;
+
+        [UpdatesIn(typeof(BaseStage))] private void Update(UpdateContext context) => Count++;
+    }
+
     [IsManager]
     private sealed class PhaseManager
     {
-        public PhaseManager(ManagerBag managers) { }
         [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("before");
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("base");
         [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("in");
@@ -557,7 +578,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class PhaseThreadManager
     {
-        public PhaseThreadManager(ManagerBag managers) { }
         [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) => Record(context);
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => Record(context);
         [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) => Record(context);
@@ -568,7 +588,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class EmptyPhaseManager
     {
-        public EmptyPhaseManager(ManagerBag managers) { }
         [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) { }
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) { }
         [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) { }
@@ -578,15 +597,12 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class ThreadRecordingManager
     {
-        public ThreadRecordingManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void Update(UpdateContext context) => context.Get<ConcurrentQueue<int>>().Enqueue(Environment.CurrentManagedThreadId);
     }
 
     [IsManager]
     private sealed class TwoFailuresManager
     {
-        public TwoFailuresManager(ManagerBag managers) { }
-
         [UpdatesIn(typeof(ConcurrentStage))]
         private void First(UpdateContext context)
         {
@@ -605,7 +621,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class ConcurrentMethodManager
     {
-        public ConcurrentMethodManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
@@ -613,7 +628,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class SlowOffMainManager
     {
-        public SlowOffMainManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => Run(context);
         [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => Run(context);
 
@@ -635,7 +649,6 @@ public sealed class UpdateRuntimeTest
     private sealed class WideRecordingManager
     {
         public const int MethodCount = 8;
-        public WideRecordingManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void M0(UpdateContext context) => Record(context);
         [UpdatesIn(typeof(ConcurrentStage))] private void M1(UpdateContext context) => Record(context);
         [UpdatesIn(typeof(ConcurrentStage))] private void M2(UpdateContext context) => Record(context);
@@ -653,7 +666,6 @@ public sealed class UpdateRuntimeTest
     {
         public const int MethodCount = 8;
         public const int Indices = 256;
-        public QueryWaitingManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void M0(UpdateContext context) => Query(context);
         [UpdatesIn(typeof(ConcurrentStage))] private void M1(UpdateContext context) => Query(context);
         [UpdatesIn(typeof(ConcurrentStage))] private void M2(UpdateContext context) => Query(context);
@@ -678,7 +690,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class IndependentStageManager
     {
-        public IndependentStageManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(OtherConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
@@ -686,7 +697,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class OverlapManager
     {
-        public OverlapManager(ManagerBag managers) { }
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(AfterBeforeStage))] private void Tail(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
@@ -694,7 +704,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class JoinManager
     {
-        public JoinManager(ManagerBag managers) { }
         [UpdatesIn(typeof(JoinBaseA))] private void A(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("A");
         [UpdatesIn(typeof(JoinBaseB))] private void B(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("B");
         [UpdatesIn(typeof(JoinStage))] private void Join(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("join");
@@ -703,14 +712,12 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class BlockingManager
     {
-        public BlockingManager(ManagerBag managers) { }
         [UpdatesIn(typeof(ConcurrentStage))] private void Update(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
     [IsManager]
     private sealed class FailingManager
     {
-        public FailingManager(ManagerBag managers) { }
         [UpdatesIn(typeof(FailureStage))]
         private void Fail(UpdateContext context)
         {
@@ -734,21 +741,18 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class InvalidSignatureManager
     {
-        public InvalidSignatureManager(ManagerBag managers) { }
         [UpdatesIn(typeof(BaseStage))] private int Update(UpdateContext context) => 0;
     }
 
     [IsManager]
     private sealed class MissingStageManager
     {
-        public MissingStageManager(ManagerBag managers) { }
         [UpdatesIn(typeof(UnknownStage))] private void Update(UpdateContext context) { }
     }
 
     [IsManager]
     private sealed class NullStageManager
     {
-        public NullStageManager(ManagerBag managers) { }
         [UpdatesIn(null!)] private void Update(UpdateContext context) { }
     }
 
@@ -761,7 +765,6 @@ public sealed class UpdateRuntimeTest
     [IsManager]
     private sealed class InheritedUpdateManager : UpdateManagerBase
     {
-        public InheritedUpdateManager(ManagerBag managers) { }
     }
 
     private sealed class UpdateGate(int count) : IDisposable

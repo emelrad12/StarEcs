@@ -21,7 +21,7 @@ public sealed partial class EcsTest
                 try
                 {
                     Assert.ThrowsExactly<InvalidOperationException>(() => _ = global::StarEcs.Ecs.Hooks);
-                    // A bag needs the program only for a manager that requires its hooks.
+                    // A bag needs the program only for a manager that takes its hooks.
                     using (ManagerBag.Create([typeof(QuietManager)])) { }
                     Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(HookedManager)]));
                 }
@@ -37,16 +37,12 @@ public sealed partial class EcsTest
         }
 
         [IsManager]
-        private sealed class QuietManager
-        {
-            public QuietManager(ManagerBag managers) { }
-        }
+        private sealed class QuietManager;
 
         [IsManager]
-        [RequiresManager(typeof(global::StarEcs.Hooks))]
-        private sealed class HookedManager
+        private sealed class HookedManager(global::StarEcs.Hooks hooks)
         {
-            public HookedManager(ManagerBag managers) => managers.Get<global::StarEcs.Hooks>();
+            public global::StarEcs.Hooks Hooks { get; } = hooks;
         }
     }
 }

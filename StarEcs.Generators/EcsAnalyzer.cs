@@ -19,7 +19,7 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
         Diagnostics.InvalidQueryTarget, Diagnostics.InvalidQueryParameter, Diagnostics.DuplicateQueryComponent, Diagnostics.RepeatedAttributeType, Diagnostics.GroupCycle,
         Diagnostics.InvalidWithout, Diagnostics.TagMembership, Diagnostics.InvalidTagFilter, Diagnostics.ColumnarNotPartial, Diagnostics.ColumnarStructWay,
         Diagnostics.ColumnarViewForm, Diagnostics.InvalidSchemaDeclaration, Diagnostics.RepeatedMember, Diagnostics.MemberRole, Diagnostics.UncommittedSpawn,
-        Diagnostics.DroppedHandle, Diagnostics.DirectChangeInQuery, Diagnostics.InvalidManager, Diagnostics.InvalidUpdateMethod, Diagnostics.UndeclaredManager);
+        Diagnostics.DroppedHandle, Diagnostics.DirectChangeInQuery, Diagnostics.InvalidManager, Diagnostics.InvalidUpdateMethod);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -36,7 +36,6 @@ public sealed class EcsAnalyzer : DiagnosticAnalyzer
             start.RegisterSyntaxNodeAction(nodeContext => AnalyzeTypedAccess(nodeContext, memberships), SyntaxKind.GenericName, SyntaxKind.IdentifierName);
             start.RegisterOperationAction(AnalyzeMemberRole, OperationKind.Invocation, OperationKind.MethodReference);
             start.RegisterOperationAction(AnalyzeDirectChange, OperationKind.Invocation);
-            start.RegisterOperationAction(ManagerRules.AnalyzeGet, OperationKind.Invocation);
             start.RegisterOperationAction(AnalyzeDroppedHandle, OperationKind.ExpressionStatement);
             start.RegisterOperationBlockAction(SpawnCommitRule.Analyze);
         });
