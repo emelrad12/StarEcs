@@ -123,6 +123,39 @@ public sealed class ManagerBagTest
         Assert.IsEmpty(DisposalOrder);
     }
 
+    [TestMethod]
+    public void Create_ManagersRequireHooks_EachGetsTheProgramsOne()
+    {
+        using var bag = ManagerBag.Create([typeof(ListeningManager), typeof(SecondListeningManager), typeof(OtherManager)]);
+
+        Assert.AreSame(global::StarEcs.Ecs.Hooks, bag.Get<ListeningManager>().Hooks);
+        Assert.AreSame(global::StarEcs.Ecs.Hooks, bag.Get<SecondListeningManager>().Hooks);
+    }
+
+    [TestMethod]
+    public void Create_WithHooks_EachGetsThatOne()
+    {
+        var hooks = new Hooks();
+
+        using var bag = ManagerBag.Create([typeof(ListeningManager), typeof(SecondListeningManager), typeof(OtherManager)], hooks);
+
+        Assert.AreSame(hooks, bag.Get<ListeningManager>().Hooks);
+        Assert.AreSame(hooks, bag.Get<SecondListeningManager>().Hooks);
+        Assert.AreSame(hooks, bag.Get<Hooks>());
+    }
+
+    [TestMethod]
+    public void Create_ManagerTakesHooksWithoutRequiringThem_Throws()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(UndeclaredHooksManager)]));
+    }
+
+    [TestMethod]
+    public void Create_NullHooks_Throws()
+    {
+        Assert.ThrowsExactly<ArgumentNullException>(() => ManagerBag.Create([], null!));
+    }
+
     private static void ClearDisposalOrder()
     {
         while (DisposalOrder.TryDequeue(out _)) { }
@@ -199,6 +232,30 @@ public sealed class ManagerBagTest
     private sealed class UndeclaredLookupManager
     {
         public UndeclaredLookupManager(ManagerBag managers) => managers.Get<OtherManager>();
+    }
+
+    [IsManager]
+    private sealed class UndeclaredHooksManager
+    {
+        public UndeclaredHooksManager(ManagerBag managers) => managers.Get<Hooks>();
+    }
+
+    [IsManager]
+    [RequiresManager(typeof(Hooks))]
+    private sealed class ListeningManager
+    {
+        public ListeningManager(ManagerBag managers) => Hooks = managers.Get<Hooks>();
+
+        public Hooks Hooks { get; }
+    }
+
+    [IsManager]
+    [RequiresManager(typeof(OtherManager), typeof(Hooks))]
+    private sealed class SecondListeningManager
+    {
+        public SecondListeningManager(ManagerBag managers) => Hooks = managers.Get<Hooks>();
+
+        public Hooks Hooks { get; }
     }
 
     private sealed class NotAManager;

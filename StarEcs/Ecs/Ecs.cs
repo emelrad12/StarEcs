@@ -63,6 +63,12 @@ public static class Ecs
     /// </summary>
     public static Accelerator? Accelerator => ProgramState.Accelerator;
 
+    /// <summary>
+    /// The program's hooks, the same object from <see cref="Initialize(EcsSettings)"/> to <see cref="Dispose"/>. Hand it to whatever publishes or listens.
+    /// Throws while StarEcs is not initialized.
+    /// </summary>
+    public static Hooks Hooks => ProgramState.Hooks;
+
     /// <summary>Every archetype in the schema, in runtime id order: the ordinal order of their full names. Throws while StarEcs is not initialized.</summary>
     public static IReadOnlyList<Type> Archetypes => ProgramState.Schema.ArchetypeTypes;
 
@@ -145,6 +151,7 @@ internal static class ProgramState
     private static Assembly[]? _assemblies;
     private static RuntimeSchema? _schema;
     private static Accelerator? _accelerator;
+    private static Hooks? _hooks;
 
     /// <summary>
     /// The program's schema, read without locking on structural paths. Reading it while StarEcs is not initialized throws. Inlined, with the throw out of
@@ -182,6 +189,16 @@ internal static class ProgramState
         }
     }
 
+    /// <summary>The program's hooks. Reading them while StarEcs is not initialized throws.</summary>
+    internal static Hooks Hooks
+    {
+        get
+        {
+            _ = Schema;
+            return Volatile.Read(ref _hooks)!;
+        }
+    }
+
     internal static void ThrowIfInitialized()
     {
         lock (Sync)
@@ -201,6 +218,7 @@ internal static class ProgramState
             _ownerThreadId = Environment.CurrentManagedThreadId;
             _assemblies = assemblies;
             Volatile.Write(ref _accelerator, accelerator);
+            Volatile.Write(ref _hooks, new Hooks());
             Volatile.Write(ref _schema, schema);
         }
     }
@@ -234,6 +252,7 @@ internal static class ProgramState
             accelerator = _accelerator;
             Volatile.Write(ref _schema, null);
             Volatile.Write(ref _accelerator, null);
+            Volatile.Write(ref _hooks, null);
         }
 
         try

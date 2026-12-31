@@ -98,6 +98,8 @@ bool dead = entity.HasTag<Dead>();
 
 ## Spawn hooks
 
+These are static members of component and archetype types. They are not the [hooks](hooks.md) that code publishes and subscribes to.
+
 Code runs when an entity is committed, in two phases. Both component types and archetypes can take part:
 
 | Phase | Component | Columnar component | Archetype |

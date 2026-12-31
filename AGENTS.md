@@ -39,6 +39,7 @@ StarEcs is a framework. A game consumes it, but the framework must never depend 
 | [scheduler](docs/scheduler.md) | Jobs, workers, stealing, completion, weight hints, worker-only threading, the profiler. |
 | [accelerator](docs/accelerator.md) | The graphics card: switching it on, its building blocks, shaders, speed. |
 | [updates](docs/updates.md) | Staged updates, `UpdateRuntime` and ticks, scheduled invocation state. |
+| [hooks](docs/hooks.md) | Publishing and subscribing: the kinds of hook, the program's one instance, threads, one-shot hooks. |
 | [physics](docs/physics.md) | The optional physics library: body kinds, shapes, the three calls of a tick, contacts, ray casts and range queries, its limits. |
 | [benchmarks](docs/benchmarks.md) | The benchmark project, its jobs and how to run it. |
 

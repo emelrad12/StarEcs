@@ -231,6 +231,37 @@ updates.RunTick(rules, context);
 
 `RunTick` blocks until the tick has finished. The calling thread runs methods itself and hands the methods ready alongside them to the scheduler's workers, so a tick allocates nothing and a chain of stages never leaves one thread. While it waits, the calling thread runs queued work too, and so does a method waiting for an ECS job, which may then run another update method first. The methods in one stage run concurrently. Related stages run before, inside or after the stage they name, and stages unrelated to each other run in parallel. See [updates.md](updates.md).
 
+## Hooks
+
+A hook is a type that says something happened. Managers that care subscribe to it, and whoever knows publishes it:
+
+```csharp
+public readonly record struct ShipArrived(Entity<MainWorld, Ship> Ship) : IHookWithData;
+public readonly record struct FleetChanged : IOneShotEventHook;
+
+[IsManager, RequiresManager(typeof(Hooks))]
+public sealed class LogbookManager
+{
+    public LogbookManager(ManagerBag managers)
+    {
+        Hooks hooks = managers.Get<Hooks>();
+        hooks.Subscribe<ShipArrived>(hook => Note(hook.Ship));
+        hooks.Subscribe<FleetChanged>(Recount);
+    }
+
+    private void Note(Entity<MainWorld, Ship> ship) { /* ... */ }
+    private void Recount() { /* ... */ }
+}
+```
+
+```csharp
+Ecs.Hooks.Publish(new ShipArrived(ship));   // runs the listeners now, on this thread
+Ecs.Hooks.Publish<FleetChanged>();          // only marks it, however often and from any thread
+Ecs.Hooks.TriggerOneShot<FleetChanged>();   // runs the listeners once, on this thread
+```
+
+A program has one `Hooks`, and listeners run on the publisher's thread. See [hooks.md](hooks.md).
+
 ## Use the graphics card
 
 A program that switches the accelerator on lets StarEcs use the machine's graphics card where that is faster. Today that is physics' big batches of ray casts:
