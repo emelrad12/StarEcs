@@ -26,4 +26,3 @@ SECS024 | StarEcs.Schema | Error | Query handle is dropped
 SECS025 | StarEcs.Schema | Error | Direct structural change in a query callback
 SECS026 | StarEcs.Schema | Error | Invalid manager
 SECS027 | StarEcs.Schema | Error | Invalid update method
-SECS028 | StarEcs.Schema | Error | Undeclared manager dependency

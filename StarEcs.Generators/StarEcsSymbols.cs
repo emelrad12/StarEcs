@@ -25,9 +25,6 @@ internal static class StarEcsSymbols
     /// <summary>Whether the attribute is <c>[UpdatesIn]</c>, which marks a manager's update method.</summary>
     internal static bool IsUpdatesInAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "UpdatesInAttribute");
 
-    /// <summary>Whether the attribute is <c>[RequiresManager]</c>, which names the managers another one gets while it is constructed.</summary>
-    internal static bool IsRequiresManagerAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "RequiresManagerAttribute");
-
     /// <summary>Whether the attribute makes a class a stage: <c>[IsStage]</c>, or a relation to another stage.</summary>
     internal static bool IsStageAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "IsStageAttribute") ||
         IsStarEcsAttribute(attribute, "IsStageThatUpdatesBeforeAttribute") || IsStarEcsAttribute(attribute, "IsStageThatUpdatesInAttribute") ||

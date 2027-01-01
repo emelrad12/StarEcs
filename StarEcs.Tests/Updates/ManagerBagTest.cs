@@ -19,35 +19,26 @@ public sealed class ManagerBagTest
     }
 
     [TestMethod]
-    public void Constructor_cannot_read_an_undeclared_manager_even_when_it_is_ready()
-    {
-        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(UndeclaredLookupManager), typeof(RootManager), typeof(OtherManager)]));
-    }
-
-    [TestMethod]
     public void Missing_dependency_is_rejected()
     {
         Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(MissingDependencyManager)]));
     }
 
     [TestMethod]
-    public void Create_RequiresManagerNamingTwo_ProvidesBoth()
+    public void Create_ConstructorTakesTwoManagers_ProvidesBoth()
     {
-        using var bag = ManagerBag.Create([typeof(ListDependentManager), typeof(RootManager), typeof(OtherManager)]);
+        using var bag = ManagerBag.Create([typeof(TwoDependenciesManager), typeof(RootManager), typeof(OtherManager)]);
 
-        Assert.AreSame(bag.Get<RootManager>(), bag.Get<ListDependentManager>().Root);
-        Assert.AreSame(bag.Get<OtherManager>(), bag.Get<ListDependentManager>().Other);
+        Assert.AreSame(bag.Get<RootManager>(), bag.Get<TwoDependenciesManager>().Root);
+        Assert.AreSame(bag.Get<OtherManager>(), bag.Get<TwoDependenciesManager>().Other);
     }
 
     [TestMethod]
-    [DataRow(typeof(EmptyDependencyManager), DisplayName = "empty list")]
-    [DataRow(typeof(NullDependencyListManager), DisplayName = "null list")]
-    [DataRow(typeof(NullDependencyEntryManager), DisplayName = "null entry")]
-    [DataRow(typeof(RepeatedDependencyEntryManager), DisplayName = "repeated entry")]
-    public void Create_InvalidDependencyList_ThrowsNamingTheManager(Type manager)
+    public void Create_AnotherConstructorTakesSomethingElse_UsesTheOneThatTakesManagers()
     {
-        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([manager, typeof(OtherManager)]));
-        Assert.Contains(manager.Name, failure.Message);
+        using var bag = ManagerBag.Create([typeof(TwoConstructorsManager), typeof(OtherManager)]);
+
+        Assert.AreEqual("managers", bag.Get<TwoConstructorsManager>().MadeFrom);
     }
 
     [TestMethod]
@@ -69,15 +60,14 @@ public sealed class ManagerBagTest
     }
 
     [TestMethod]
-    public void Manager_without_bag_constructor_is_rejected()
+    [DataRow(typeof(ObjectConstructorManager), DisplayName = "takes an object")]
+    [DataRow(typeof(BagConstructorManager), DisplayName = "takes the bag")]
+    [DataRow(typeof(ReferenceConstructorManager), DisplayName = "takes a manager by reference")]
+    [DataRow(typeof(AmbiguousManager), DisplayName = "two constructors that take managers")]
+    public void Create_NotOneConstructorThatTakesOnlyManagers_ThrowsNamingTheManager(Type manager)
     {
-        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(NoBagConstructorManager)]));
-    }
-
-    [TestMethod]
-    public void Constructor_accepting_object_does_not_count_as_bag_constructor()
-    {
-        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(ObjectConstructorManager)]));
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([manager, typeof(OtherManager)]));
+        Assert.Contains(manager.Name, failure.Message);
     }
 
     [TestMethod]
@@ -124,12 +114,13 @@ public sealed class ManagerBagTest
     }
 
     [TestMethod]
-    public void Create_ManagersRequireHooks_EachGetsTheProgramsOne()
+    public void Create_ManagersTakeHooks_EachGetsTheProgramsOne()
     {
         using var bag = ManagerBag.Create([typeof(ListeningManager), typeof(SecondListeningManager), typeof(OtherManager)]);
 
         Assert.AreSame(global::StarEcs.Ecs.Hooks, bag.Get<ListeningManager>().Hooks);
         Assert.AreSame(global::StarEcs.Ecs.Hooks, bag.Get<SecondListeningManager>().Hooks);
+        Assert.AreSame(global::StarEcs.Ecs.Hooks, bag.Get<Hooks>());
     }
 
     [TestMethod]
@@ -145,15 +136,48 @@ public sealed class ManagerBagTest
     }
 
     [TestMethod]
-    public void Create_ManagerTakesHooksWithoutRequiringThem_Throws()
+    public void Create_ManagerFromTheHost_IsHandedToTheOthersAndNotDisposed()
     {
-        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(UndeclaredHooksManager)]));
+        ClearDisposalOrder();
+        var fromHost = new HostManager("made by the host");
+
+        var bag = ManagerBag.Create([typeof(HostDependentManager), typeof(HostManager)], fromHost);
+
+        Assert.AreSame(fromHost, bag.Get<HostManager>());
+        Assert.AreSame(fromHost, bag.Get<HostDependentManager>().Host);
+        bag.Dispose();
+        Assert.IsEmpty(DisposalOrder);
     }
 
     [TestMethod]
-    public void Create_NullHooks_Throws()
+    public void Create_HostHandsOverAManagerThatTheBagCouldBuild_BuildsNoOther()
     {
-        Assert.ThrowsExactly<ArgumentNullException>(() => ManagerBag.Create([], null!));
+        var fromHost = new OtherManager();
+
+        using var bag = ManagerBag.Create([typeof(RootManager), typeof(OtherManager)], fromHost);
+
+        Assert.AreSame(fromHost, bag.Get<RootManager>().Other);
+    }
+
+    [TestMethod]
+    public void Create_HostForgotItsManager_ThrowsNamingIt()
+    {
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(HostManager)]));
+        Assert.Contains(nameof(HostManager), failure.Message);
+    }
+
+    [TestMethod]
+    public void Create_HostHandsOverWhatIsNoManager_Throws()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([], new NotAManager()));
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([], [null!]));
+    }
+
+    [TestMethod]
+    public void Create_HostHandsOverATypeTwice_Throws()
+    {
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([], new OtherManager(), new OtherManager()));
+        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([], new Hooks(), new Hooks()));
     }
 
     private static void ClearDisposalOrder()
@@ -162,165 +186,141 @@ public sealed class ManagerBagTest
     }
 
     [IsManager]
-    private sealed class OtherManager
+    private sealed class OtherManager;
+
+    [IsManager]
+    private sealed class RootManager(OtherManager other)
     {
-        public OtherManager(ManagerBag managers) { }
+        public OtherManager Other { get; } = other;
     }
 
     [IsManager]
-    [RequiresManager(typeof(OtherManager))]
-    private sealed class RootManager
+    private sealed class DependentManager(RootManager root)
     {
-        public RootManager(ManagerBag managers) => managers.Get<OtherManager>();
+        public RootManager Root { get; } = root;
     }
 
     [IsManager]
-    [RequiresManager(typeof(RootManager))]
-    private sealed class DependentManager
+    private sealed class TwoDependenciesManager(RootManager root, OtherManager other)
     {
-        public RootManager Root { get; }
+        public RootManager Root { get; } = root;
 
-        public DependentManager(ManagerBag managers) => Root = managers.Get<RootManager>();
+        public OtherManager Other { get; } = other;
     }
 
     [IsManager]
-    [RequiresManager(typeof(RootManager), typeof(OtherManager))]
-    private sealed class ListDependentManager
+    private sealed class TwoConstructorsManager
     {
-        public RootManager Root { get; }
+        public TwoConstructorsManager(OtherManager other) : this(other, "managers") { }
 
-        public OtherManager Other { get; }
+        public TwoConstructorsManager(OtherManager other, string madeFrom) => MadeFrom = madeFrom;
 
-        public ListDependentManager(ManagerBag managers)
-        {
-            Root = managers.Get<RootManager>();
-            Other = managers.Get<OtherManager>();
-        }
+        public string MadeFrom { get; }
     }
 
     [IsManager]
-    [RequiresManager]
-    private sealed class EmptyDependencyManager
+    private sealed class ListeningManager(Hooks hooks)
     {
-        public EmptyDependencyManager(ManagerBag managers) { }
+        public Hooks Hooks { get; } = hooks;
     }
 
     [IsManager]
-    [RequiresManager(null!)]
-    private sealed class NullDependencyListManager
+    private sealed class SecondListeningManager(OtherManager other, Hooks hooks)
     {
-        public NullDependencyListManager(ManagerBag managers) { }
+        public OtherManager Other { get; } = other;
+
+        public Hooks Hooks { get; } = hooks;
+    }
+
+    [IsManager(FromHost = true)]
+    private sealed class HostManager(string name) : IDisposable
+    {
+        public void Dispose() => DisposalOrder.Enqueue(name);
     }
 
     [IsManager]
-    [RequiresManager(typeof(OtherManager), null!)]
-    private sealed class NullDependencyEntryManager
+    private sealed class HostDependentManager(HostManager host)
     {
-        public NullDependencyEntryManager(ManagerBag managers) { }
-    }
-
-    [IsManager]
-    [RequiresManager(typeof(OtherManager), typeof(OtherManager))]
-    private sealed class RepeatedDependencyEntryManager
-    {
-        public RepeatedDependencyEntryManager(ManagerBag managers) { }
-    }
-
-#pragma warning disable SECS026, SECS028 // The bag rejects these managers itself, for assemblies that were built without the analyzer.
-    [IsManager]
-    [RequiresManager(typeof(RootManager))]
-    private sealed class UndeclaredLookupManager
-    {
-        public UndeclaredLookupManager(ManagerBag managers) => managers.Get<OtherManager>();
-    }
-
-    [IsManager]
-    private sealed class UndeclaredHooksManager
-    {
-        public UndeclaredHooksManager(ManagerBag managers) => managers.Get<Hooks>();
-    }
-
-    [IsManager]
-    [RequiresManager(typeof(Hooks))]
-    private sealed class ListeningManager
-    {
-        public ListeningManager(ManagerBag managers) => Hooks = managers.Get<Hooks>();
-
-        public Hooks Hooks { get; }
-    }
-
-    [IsManager]
-    [RequiresManager(typeof(OtherManager), typeof(Hooks))]
-    private sealed class SecondListeningManager
-    {
-        public SecondListeningManager(ManagerBag managers) => Hooks = managers.Get<Hooks>();
-
-        public Hooks Hooks { get; }
+        public HostManager Host { get; } = host;
     }
 
     private sealed class NotAManager;
 
+#pragma warning disable SECS026 // The bag rejects these managers itself, for assemblies that were built without the analyzer.
     [IsManager]
-    private sealed class NoBagConstructorManager;
-
-    [IsManager]
-    private sealed class ObjectConstructorManager
+    private sealed class ObjectConstructorManager(object dependency)
     {
-        public ObjectConstructorManager(object dependency) { }
-    }
-#pragma warning restore SECS026, SECS028
-
-    [IsManager]
-    [RequiresManager(typeof(NotAManager))]
-    private sealed class MissingDependencyManager
-    {
-        public MissingDependencyManager(ManagerBag managers) { }
+        public object Dependency { get; } = dependency;
     }
 
     [IsManager]
-    [RequiresManager(typeof(CycleB))]
-    private sealed class CycleA
+    private sealed class BagConstructorManager(ManagerBag managers)
     {
-        public CycleA(ManagerBag managers) { }
+        public ManagerBag Managers { get; } = managers;
     }
 
     [IsManager]
-    [RequiresManager(typeof(CycleA))]
-    private sealed class CycleB
+    private sealed class ReferenceConstructorManager
     {
-        public CycleB(ManagerBag managers) { }
+        public ReferenceConstructorManager(in OtherManager other) => Other = other;
+
+        public OtherManager Other { get; }
+    }
+
+    [IsManager]
+    private sealed class AmbiguousManager
+    {
+        public AmbiguousManager() { }
+
+        public AmbiguousManager(OtherManager other) => Other = other;
+
+        public OtherManager? Other { get; }
+    }
+#pragma warning restore SECS026
+
+    [IsManager]
+    private sealed class MissingDependencyManager(OtherManager other)
+    {
+        public OtherManager Other { get; } = other;
+    }
+
+    [IsManager]
+    private sealed class CycleA(CycleB other)
+    {
+        public CycleB Other { get; } = other;
+    }
+
+    [IsManager]
+    private sealed class CycleB(CycleA other)
+    {
+        public CycleA Other { get; } = other;
     }
 
     [IsManager]
     private sealed class DisposableManager : IDisposable
     {
-        public DisposableManager(ManagerBag managers) { }
-
         public void Dispose() => DisposalOrder.Enqueue("root");
     }
 
     [IsManager]
-    [RequiresManager(typeof(DisposableManager))]
-    private sealed class DisposableDependentManager : IDisposable
+    private sealed class DisposableDependentManager(DisposableManager root) : IDisposable
     {
-        public DisposableDependentManager(ManagerBag managers) => managers.Get<DisposableManager>();
+        public DisposableManager Root { get; } = root;
 
         public void Dispose() => DisposalOrder.Enqueue("dependent");
     }
 
     [IsManager]
-    [RequiresManager(typeof(DisposableManager))]
-    private sealed class ThrowingDisposalManager : IDisposable
+    private sealed class ThrowingDisposalManager(DisposableManager root) : IDisposable
     {
-        public ThrowingDisposalManager(ManagerBag managers) => managers.Get<DisposableManager>();
+        public DisposableManager Root { get; } = root;
 
         public void Dispose() => throw new InvalidOperationException("disposal failed");
     }
 
     [IsManager]
-    [RequiresManager(typeof(DisposableManager))]
     private sealed class ThrowingConstructorManager
     {
-        public ThrowingConstructorManager(ManagerBag managers) => throw new InvalidOperationException("construction failed");
+        public ThrowingConstructorManager(DisposableManager root) => throw new InvalidOperationException($"construction with {root} failed");
     }
 }

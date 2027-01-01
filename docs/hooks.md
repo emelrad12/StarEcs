@@ -18,25 +18,24 @@ The hook is the type that the compiler sees where it is published or subscribed 
 
 `Ecs.Initialize` makes the program's `Hooks`, and `Ecs.Hooks` is it until `Ecs.Dispose`. Everything that publishes or subscribes gets that one, handed down from where the program is put together. A second one would separate listeners from publishers without any error, so only tests make their own, with `new Hooks()`.
 
-A manager requires it as it requires a manager, and subscribes in its constructor:
+A manager takes it as a parameter of its constructor, beside the managers it takes, and subscribes there:
 
 ```csharp
 public readonly record struct ShipArrived(Entity<MainWorld, Ship> Ship) : IHookWithData;
 public readonly record struct FleetChanged : IOneShotEventHook;
 
-[IsManager, RequiresManager(typeof(Hooks))]
+[IsManager]
 public sealed class LogbookManager
 {
-    public LogbookManager(ManagerBag managers)
+    public LogbookManager(Hooks hooks)
     {
-        Hooks hooks = managers.Get<Hooks>();
         hooks.Subscribe<ShipArrived>(hook => Note(hook.Ship));
         hooks.Subscribe<FleetChanged>(Recount);
     }
 }
 ```
 
-`Hooks` is no manager, though: a `ManagerBag` neither constructs nor disposes one. It hands out the program's, or the one passed to `ManagerBag.Create`, which is how a test keeps its listeners apart from those of the tests that run beside it.
+`Hooks` is no manager, though: a `ManagerBag` neither constructs nor disposes one. It hands out the program's, or the one that a test passes to `ManagerBag.Create` in the list of what the host made, to keep its listeners apart from those of the tests that run beside it.
 
 ## When listeners run
 

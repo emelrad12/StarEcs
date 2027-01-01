@@ -18,24 +18,31 @@ public sealed class UpdateRuntime : IDisposable
     public ManagerBag Managers { get; }
 
     /// <summary>Discovers stages and managers in the assemblies listed in <see cref="EcsSettings.Assemblies"/>, so StarEcs must be initialized.</summary>
-    public static UpdateRuntime Create(params UpdatesRules[] profiles)
+    public static UpdateRuntime Create(params UpdatesRules[] profiles) => Create([], profiles);
+
+    /// <summary>
+    /// Discovers stages and managers in the assemblies listed in <see cref="EcsSettings.Assemblies"/>, so StarEcs must be initialized. The managers in
+    /// <paramref name="fromHost"/>, which the host made itself, are there before any other is built, and are not disposed with the runtime.
+    /// </summary>
+    public static UpdateRuntime Create(IReadOnlyList<object> fromHost, params UpdatesRules[] profiles)
     {
         var declarations = Discover(ProgramState.Assemblies);
-        return CreateFromTypes(declarations.Stages, declarations.Managers, profiles);
+        return CreateFromTypes(declarations.Stages, declarations.Managers, fromHost, profiles);
     }
 
-    internal static UpdateRuntime CreateFromTypes(IEnumerable<Type> stageTypes, IEnumerable<Type> managerTypes, params UpdatesRules[] profiles)
+    internal static UpdateRuntime CreateFromTypes(IEnumerable<Type> stageTypes, IEnumerable<Type> managerTypes, IReadOnlyList<object> fromHost, params UpdatesRules[] profiles)
     {
         ArgumentNullException.ThrowIfNull(stageTypes);
         ArgumentNullException.ThrowIfNull(managerTypes);
+        ArgumentNullException.ThrowIfNull(fromHost);
         ArgumentNullException.ThrowIfNull(profiles);
         Type[] stages = stageTypes.ToArray();
         Type[] managers = managerTypes.ToArray();
         Dictionary<UpdatesRules, StagePlan> plans = CompileProfiles(StageCatalog.Create(stages), profiles);
-        List<UpdateMethodDeclaration> methods = ReadUpdateMethods(managers, stages.ToHashSet());
+        List<UpdateMethodDeclaration> methods = ReadUpdateMethods([.. managers.Union(fromHost.Select(static manager => manager.GetType()))], stages.ToHashSet());
 
         // A failure from here on propagates without disposing what was built: a failure at startup is a bug the host stops on.
-        ManagerBag bag = ManagerBag.Create(managers);
+        ManagerBag bag = ManagerBag.Create(managers, fromHost);
         ILookup<Type, Action<UpdateContext>> callbacks = methods.ToLookup(method => method.Stage,
             method => method.Method.CreateDelegate<Action<UpdateContext>>(bag.Get(method.Manager)));
         return new UpdateRuntime(bag, plans.ToDictionary(profile => profile.Key,
@@ -91,13 +98,13 @@ public sealed class UpdateRuntime : IDisposable
         method.GetParameters() is [{ ParameterType: var parameterType }] && parameterType == typeof(UpdateContext);
 
     /// <summary>
-    /// Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/>,
-    /// <see cref="RequiresManagerAttribute"/> or an <see cref="UpdatesInAttribute"/> method.
+    /// Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/> or an
+    /// <see cref="UpdatesInAttribute"/> method.
     /// </summary>
     internal static (Type[] Stages, Type[] Managers) Discover(IReadOnlyList<Assembly> assemblies) =>
         ([.. TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(IsStageAttribute), typeof(IsStageThatUpdatesBeforeAttribute), typeof(IsStageThatUpdatesInAttribute),
                 typeof(IsStageThatUpdatesAfterAttribute))],
-            [.. TypeHelper.GetTypesIn(assemblies).Where(static type => type.IsDefined(typeof(IsManagerAttribute), true) || type.IsDefined(typeof(RequiresManagerAttribute), true) ||
+            [.. TypeHelper.GetTypesIn(assemblies).Where(static type => type.IsDefined(typeof(IsManagerAttribute), true) ||
                 type.GetMethods(DeclaredMethods).Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
 
     /// <summary>

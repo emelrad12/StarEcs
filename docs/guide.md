@@ -205,19 +205,23 @@ The mod's assembly must be listed in `EcsSettings.Assemblies`. Ships then have `
 
 ## Staged updates
 
-Stages are marker classes, and managers declare the stage each of their update methods runs in. The runtime builds each manager once and runs a whole tick's stage graph:
+Stages are marker classes, and managers declare the stage each of their update methods runs in. A manager takes the managers it needs in its constructor. The runtime builds each manager once, after those it takes, and runs a whole tick's stage graph:
 
 ```csharp
 [IsStage] public sealed class SimulationStage;
 [IsStageThatUpdatesAfter(typeof(SimulationStage))] public sealed class RenderStage;
 
 [IsManager]
-public sealed class FlightManager
+public sealed class WindManager
 {
-    public FlightManager(ManagerBag managers) { }
+    public float Strength { get; set; } = 1;
+}
 
+[IsManager]
+public sealed class FlightManager(WindManager wind)
+{
     [UpdatesIn(typeof(SimulationStage))]
-    private void Advance(UpdateContext context) => Flight.MoveQuery<MainWorld>(context.Get<FrameTime>().Seconds).Complete();
+    private void Advance(UpdateContext context) => Flight.MoveQuery<MainWorld>(context.Get<FrameTime>().Seconds * wind.Strength).Complete();
 }
 ```
 
@@ -239,12 +243,11 @@ A hook is a type that says something happened. Managers that care subscribe to i
 public readonly record struct ShipArrived(Entity<MainWorld, Ship> Ship) : IHookWithData;
 public readonly record struct FleetChanged : IOneShotEventHook;
 
-[IsManager, RequiresManager(typeof(Hooks))]
+[IsManager]
 public sealed class LogbookManager
 {
-    public LogbookManager(ManagerBag managers)
+    public LogbookManager(Hooks hooks)
     {
-        Hooks hooks = managers.Get<Hooks>();
         hooks.Subscribe<ShipArrived>(hook => Note(hook.Ship));
         hooks.Subscribe<FleetChanged>(Recount);
     }
