@@ -41,7 +41,7 @@ A rigid body tumbles by Euler's equations. Angular drag only slows a spin and ne
 
 ## Shapes
 
-A shape is a set of spheres, capsules and boxes placed in the body's frame, registered once with the space's registry. A body names its shape by id in
+A shape is a set of spheres, capsules, boxes and convex hulls placed in the body's frame, registered once with the space's registry. A body names its shape by id in
 `ShapeComponent`. Restitution and friction belong to the shape. When two bodies touch, the larger restitution counts, and the friction is the square root of the product of both. Registration checks the definition and lists every problem in one exception.
 
 ```csharp
@@ -50,6 +50,12 @@ int hull = space.Shapes.Register(new ShapeDefinition(
     new[] { Primitive.Capsule(new Vector3(0, 0, -40), new Vector3(0, 0, 40), 12), Primitive.Box(new Vector3(0, 15, 0), Quaternion.Identity, new Vector3(10, 4, 20)) },
     Restitution: 0.2f, Friction: 0.5f));
 ```
+
+`Primitive.Hull` takes 4 to 64 points and is the smallest convex solid around them. Points inside it or in the middle of its faces change nothing. Points that all lie in one plane are
+refused. Registration works out the solid's faces and edges once, so list each hull once and share the shape between bodies.
+
+A shape with a hollow, such as a carrier with a hangar, is made of several pieces, because one hull closes over every hollow it spans. Shapes may have hundreds of pieces: one with more
+than 8 gets a tree of them at registration, so a body near it is tested only against the pieces it passes. A contact does not say which piece was hit.
 
 ## A tick
 

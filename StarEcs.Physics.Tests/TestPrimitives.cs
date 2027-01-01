@@ -16,11 +16,16 @@ internal static class TestPrimitives
 
     internal static WorldPrimitive Box(Vector3 centre, Quaternion rotation, Vector3 halfExtents) => Place(Primitive.Box(centre, rotation, halfExtents));
 
-    internal static WorldPrimitive Place(Primitive primitive)
+    internal static WorldPrimitive Hull(Vector3[] points) => Place(Primitive.Hull(points));
+
+    internal static WorldPrimitive Place(Primitive primitive) => Place(primitive, Vector3.Zero, Quaternion.Identity);
+
+    /// <summary>The primitive of a body at <paramref name="origin"/>, turned by <paramref name="rotation"/>.</summary>
+    internal static WorldPrimitive Place(Primitive primitive, Vector3 origin, Quaternion rotation)
     {
         var registry = new ShapeRegistry();
         int id = registry.Register(new ShapeDefinition(new[] { primitive }, 0, 0));
-        return WorldPrimitive.Place(registry.Table.PrimitivesOf(registry.Table.Shapes[id])[0], Vector3.Zero, Quaternion.Identity);
+        return WorldPrimitive.Place(registry.Table.PrimitivesOf(registry.Table.Shapes[id])[0], origin, rotation);
     }
 
     internal static WorldPrimitive Moved(this WorldPrimitive primitive, Vector3 by)
