@@ -185,7 +185,10 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         float reach = PhysicsSpace.NearReach(shapeA, shapeB);
         float friction = Response.CombineFriction(shapeA.Friction, shapeB.Friction), restitution = Response.CombineRestitution(shapeA.Restitution, shapeB.Restitution);
 
-        var finder = new PatchFinder(this, _solver.Patches.AsSpan(pair.FirstPatch), approach, met, reach) { BodyA = bodyA, BodyB = bodyB, PathA = a.Path, Friction = friction, Restitution = restitution };
+        var finder = new PatchFinder(this, _solver.Patches.AsSpan(pair.FirstPatch), approach, met, reach)
+        {
+            BodyA = bodyA, BodyB = bodyB, PathA = a.Path, Friction = friction, Restitution = restitution,
+        };
         ShapeMath.VisitPieces(table, shapeA, a.StartRotation, shapeB, b.StartRotation, approach.Offset, approach.Motion, reach, ref finder);
         pair.PatchCount = finder.Count;
     }

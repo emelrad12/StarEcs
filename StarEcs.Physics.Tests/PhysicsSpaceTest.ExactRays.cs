@@ -21,7 +21,9 @@ public partial class PhysicsSpaceTest
                 foreach (HullRay kind in Enum.GetValues<HullRay>())
                 {
                     int found = 0;
-                    foreach (Ray ray in scene.Rays(kind, 400))
+                    // The reference is slow with convex hulls, so they get fewer rays.
+                    int count = convex ? 100 : 400;
+                    foreach (Ray ray in scene.Rays(kind, count))
                     {
                         bool hits = space.RayCast(ray, out RayHit hit);
                         if (hits) found++;
@@ -31,7 +33,7 @@ public partial class PhysicsSpaceTest
                         RayReference.AssertMatches(space, ray, hits, hit, $"seed {seed}, convex {convex}, {kind} {ray}");
                     }
 
-                    Assert.IsGreaterThan(kind == HullRay.WithoutLength ? 40 : 200, found, $"seed {seed}, convex {convex}, {kind}: rays that hit something");
+                    Assert.IsGreaterThan(kind == HullRay.WithoutLength ? count / 10 : count / 2, found, $"seed {seed}, convex {convex}, {kind}: rays that hit something");
                 }
             }
         }
@@ -47,7 +49,8 @@ public partial class PhysicsSpaceTest
                 HullScene scene = HullScene.Build<SurfaceWorld>(space, seed, far, onlyBoxes: true, convex: convex);
 
                 int clear = 0;
-                foreach (Ray ray in scene.Rays(HullRay.Aimed, 1500))
+                int count = convex ? 300 : 1500;
+                foreach (Ray ray in scene.Rays(HullRay.Aimed, count))
                 {
                     if (RayReference.ClearSurface(space, ray) is not { } surface) continue;
                     clear++;
@@ -56,7 +59,7 @@ public partial class PhysicsSpaceTest
                     Assert.AreEqual(0, RayReference.FromSurface(space, hit), 1e-3, $"seed {seed}, convex {convex}, {ray}: the point is on the surface");
                 }
 
-                Assert.IsGreaterThan(700, clear, $"seed {seed}, convex {convex}: rays with a clear hit");
+                Assert.IsGreaterThan(count * 7 / 15, clear, $"seed {seed}, convex {convex}: rays with a clear hit");
             }
         }
 

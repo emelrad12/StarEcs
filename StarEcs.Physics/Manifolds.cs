@@ -145,7 +145,8 @@ internal struct Manifold
     [MethodImpl(MethodImplOptions.NoInlining), SkipLocalsInit]
     private static void FindSolids(in WorldPrimitive a, in WorldPrimitive b, float reach, ref Manifold manifold)
     {
-        if (!HullMath.TryMeasure(a, b, reach, new Approach(Vector3.Zero, 0, reach), out Separation nearest) || nearest.Distance > reach) return;
+        // Apart, the way between their nearest points is the direction. It is square to a face wherever the nearest point lies inside of one.
+        if (!HullMath.TryMeasure(a, b, PrimitiveMath.Tolerance(a, b), new Approach(Vector3.Zero, 0, reach), out Separation nearest) || nearest.Distance > reach) return;
 
         Vector3 normal = manifold.Normal = nearest.Normal;
         Span<Vector3> face = stackalloc Vector3[HullData.MaxPoints], polygon = stackalloc Vector3[2 * MaxHullCorners], next = stackalloc Vector3[2 * MaxHullCorners];

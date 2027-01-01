@@ -113,8 +113,8 @@ internal static class ShapeMath
         bool isOuterA = shapeB.Pieces is not null && shapeB.Count >= shapeA.Count;
         var search = new PieceSearch<TVisitor>
         {
-            Visitor = visitor, PiecesA = table.PrimitivesOf(shapeA), PiecesB = table.PrimitivesOf(shapeB), RotationA = rotationA, RotationB = rotationB, OffsetB = offsetB, Motion = motion, Reach = reach,
-            IsOuterA = isOuterA, InnerTree = (isOuterA ? shapeB : shapeA).Pieces!, InnerFrame = isOuterA ? BodyFrame.Of(rotationB, offsetB) : BodyFrame.Of(rotationA, Vector3.Zero),
+            Visitor = visitor, PiecesA = table.PrimitivesOf(shapeA), PiecesB = table.PrimitivesOf(shapeB), RotationA = rotationA, RotationB = rotationB, OffsetB = offsetB, Motion = motion,
+            Reach = reach, IsOuterA = isOuterA, InnerTree = (isOuterA ? shapeB : shapeA).Pieces!, InnerFrame = isOuterA ? BodyFrame.Of(rotationB, offsetB) : BodyFrame.Of(rotationA, Vector3.Zero),
             Slack = 0.011f + reach + 1e-6f * (offsetB.Length() + shapeA.BoundRadius + shapeB.BoundRadius + motion.Length()),
         };
 
