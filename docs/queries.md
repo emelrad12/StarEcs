@@ -105,7 +105,7 @@ All `SECS` diagnostics are reported by `EcsAnalyzer` (`StarEcs.Generators/EcsAna
 | SECS023 | Spawn is not committed | A direct or buffered spawn can reach the end of its method without a `Commit`. See [entities.md](entities.md). |
 | SECS024 | Query handle is dropped | A statement calls a query, or another method that returns a `JobHandle`, and ignores the handle. See Scheduling below. |
 | SECS025 | Direct structural change in a query callback | A `[Query]` or `[VectorizedQuery]` callback calls `Ecs.Spawn` or `Ecs.Destroy`. The buffered forms are allowed. See [entities.md](entities.md). |
-| SECS026 | Invalid manager | A manager is not a concrete, non-generic class, is not marked `[IsManager]`, or does not have exactly one constructor that takes only managers and `Hooks`. See [updates.md](updates.md). |
+| SECS026 | Invalid manager | A manager is not a concrete, non-generic class, or does not have exactly one constructor that takes only managers. Or a class with an update method does not derive from `Manager`. See [updates.md](updates.md). |
 | SECS027 | Invalid update method | An `[UpdatesIn]` method has the wrong shape, or names a type that is not a stage. |
 
 `SECS010` and `SECS012` are not defined. Roslyn's release tracking lists every diagnostic in `StarEcs.Generators/AnalyzerReleases.Unshipped.md`.

@@ -24,8 +24,7 @@ A manager takes it as a parameter of its constructor, beside the managers it tak
 public readonly record struct ShipArrived(Entity<MainWorld, Ship> Ship) : IHookWithData;
 public readonly record struct FleetChanged : IOneShotEventHook;
 
-[IsManager]
-public sealed class LogbookManager
+public sealed class LogbookManager : Manager
 {
     public LogbookManager(Hooks hooks)
     {
@@ -35,7 +34,7 @@ public sealed class LogbookManager
 }
 ```
 
-`Hooks` is no manager, though: a `ManagerBag` neither constructs nor disposes one. It hands out the program's, or the one that a test passes to `ManagerBag.Create` in the list of what the host made, to keep its listeners apart from those of the tests that run beside it.
+`Hooks` is a manager that StarEcs makes: a `ManagerBag` neither constructs nor disposes one. It hands out the program's, or the one that a test passes to `ManagerBag.Create` in the list of what the host made, to keep its listeners apart from those of the tests that run beside it.
 
 ## When listeners run
 

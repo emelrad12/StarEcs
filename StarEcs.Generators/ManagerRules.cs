@@ -10,17 +10,17 @@ namespace StarEcs.Generators;
 /// </summary>
 internal static class ManagerRules
 {
-    /// <summary>A type that has an update method is a manager, so a forgotten <c>[IsManager]</c> is reported as well.</summary>
+    /// <summary>A type that has an update method is a manager, so a forgotten base class is reported as well. An abstract class without one is only what managers have in common.</summary>
     internal static void AnalyzeManager(SymbolAnalysisContext context)
     {
         var type = (INamedTypeSymbol)context.Symbol;
-        var isMarked = IsMarked(type);
-        if (!isMarked && !type.GetMembers().OfType<IMethodSymbol>().Any(static method => method.GetAttributes().Any(StarEcsSymbols.IsUpdatesInAttribute))) return;
+        var isManager = IsManager(type);
+        if ((!isManager || type.IsAbstract) && !type.GetMembers().OfType<IMethodSymbol>().Any(static method => method.GetAttributes().Any(StarEcsSymbols.IsUpdatesInAttribute))) return;
 
         var violation = type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsStatic || StarEcsSymbols.IsInGenericType(type) ? "it must be a concrete, non-generic class"
-            : !isMarked ? "it must be marked [IsManager]"
-            : !IsFromHost(type) && type.InstanceConstructors.Count(static constructor => constructor.Parameters.All(IsManagerOrHooks)) != 1
-                ? "it needs one constructor that takes only managers and Hooks"
+            : !isManager ? "it must derive from Manager"
+            : !IsFromHost(type) && type.InstanceConstructors.Count(static constructor => constructor.Parameters.All(static parameter => parameter.RefKind == RefKind.None && IsManager(parameter.Type))) != 1
+                ? "it needs one constructor that takes only managers"
             : null;
         if (violation is not null) context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidManager, GetLocation(type), type.ToDisplayString(), violation));
     }
@@ -43,14 +43,17 @@ internal static class ManagerRules
         void Report(string violation, Location location) => context.ReportDiagnostic(Diagnostic.Create(Diagnostics.InvalidUpdateMethod, location, method.ToDisplayString(), violation));
     }
 
-    private static bool IsMarked(ITypeSymbol type) => type.GetAttributes().Any(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "IsManagerAttribute"));
+    private static bool IsManager(ITypeSymbol type) => DerivesFrom(type, "Manager");
 
-    /// <summary>Whether the type is marked <c>[IsManager(FromHost = true)]</c>. Only the host makes such a manager, so its constructor is the host's own matter.</summary>
-    private static bool IsFromHost(ITypeSymbol type) => type.GetAttributes().Any(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "IsManagerAttribute") &&
-        attribute.NamedArguments.Any(static argument => argument.Key == "FromHost" && argument.Value.Value is true));
+    /// <summary>Whether only the host makes the manager, so that its constructor is the host's own matter.</summary>
+    private static bool IsFromHost(ITypeSymbol type) => DerivesFrom(type, "HostManager");
 
-    private static bool IsManagerOrHooks(IParameterSymbol parameter) =>
-        parameter.RefKind == RefKind.None && (IsMarked(parameter.Type) || StarEcsSymbols.IsStarEcsType(parameter.Type, "Hooks", 0));
+    private static bool DerivesFrom(ITypeSymbol type, string name)
+    {
+        for (var parent = type.BaseType; parent is not null; parent = parent.BaseType)
+            if (StarEcsSymbols.IsStarEcsType(parent, name, 0)) return true;
+        return false;
+    }
 
     private static bool TakesOne(IMethodSymbol method, string type) =>
         method.Parameters.Length == 1 && method.Parameters[0].RefKind == RefKind.None && StarEcsSymbols.IsStarEcsType(method.Parameters[0].Type, type, 0);

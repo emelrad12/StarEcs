@@ -376,11 +376,11 @@ public sealed class UpdateRuntimeTest
     }
 
     [TestMethod]
-    public void Create_ClassWithUpdatesInMethodButMissingIsManager_ThrowsInvalidOperationException()
+    public void Create_ClassWithUpdatesInMethodThatIsNoManager_ThrowsInvalidOperationException()
     {
         Assembly[] assemblies = SchemaAssemblies.Load("""
             [IsStage] public sealed class S;
-            public sealed class ForgottenAttrManager
+            public sealed class ForgottenBaseManager
             {
                 [UpdatesIn(typeof(S))] private void Tick(UpdateContext c) { }
             }
@@ -558,16 +558,14 @@ public sealed class UpdateRuntimeTest
     [IsStage] private sealed class FailureStage;
     [IsStageThatUpdatesIn(typeof(FailureStage))] private sealed class FailureInStage;
 
-    [IsManager(FromHost = true)]
-    private sealed class CountingHostManager(int start)
+    private sealed class CountingHostManager(int start) : HostManager
     {
         public int Count { get; private set; } = start;
 
         [UpdatesIn(typeof(BaseStage))] private void Update(UpdateContext context) => Count++;
     }
 
-    [IsManager]
-    private sealed class PhaseManager
+    private sealed class PhaseManager : Manager
     {
         [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("before");
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("base");
@@ -575,8 +573,7 @@ public sealed class UpdateRuntimeTest
         [UpdatesIn(typeof(AfterStage))] private void After(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("after");
     }
 
-    [IsManager]
-    private sealed class PhaseThreadManager
+    private sealed class PhaseThreadManager : Manager
     {
         [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) => Record(context);
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => Record(context);
@@ -585,8 +582,7 @@ public sealed class UpdateRuntimeTest
         private static void Record(UpdateContext context) => context.Get<ConcurrentQueue<int>>().Enqueue(Environment.CurrentManagedThreadId);
     }
 
-    [IsManager]
-    private sealed class EmptyPhaseManager
+    private sealed class EmptyPhaseManager : Manager
     {
         [UpdatesIn(typeof(BeforeStage))] private void Before(UpdateContext context) { }
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) { }
@@ -594,14 +590,12 @@ public sealed class UpdateRuntimeTest
         [UpdatesIn(typeof(AfterStage))] private void After(UpdateContext context) { }
     }
 
-    [IsManager]
-    private sealed class ThreadRecordingManager
+    private sealed class ThreadRecordingManager : Manager
     {
         [UpdatesIn(typeof(ConcurrentStage))] private void Update(UpdateContext context) => context.Get<ConcurrentQueue<int>>().Enqueue(Environment.CurrentManagedThreadId);
     }
 
-    [IsManager]
-    private sealed class TwoFailuresManager
+    private sealed class TwoFailuresManager : Manager
     {
         [UpdatesIn(typeof(ConcurrentStage))]
         private void First(UpdateContext context)
@@ -618,15 +612,13 @@ public sealed class UpdateRuntimeTest
         }
     }
 
-    [IsManager]
-    private sealed class ConcurrentMethodManager
+    private sealed class ConcurrentMethodManager : Manager
     {
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
-    [IsManager]
-    private sealed class SlowOffMainManager
+    private sealed class SlowOffMainManager : Manager
     {
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => Run(context);
         [UpdatesIn(typeof(ConcurrentStage))] private void Second(UpdateContext context) => Run(context);
@@ -645,8 +637,7 @@ public sealed class UpdateRuntimeTest
         }
     }
 
-    [IsManager]
-    private sealed class WideRecordingManager
+    private sealed class WideRecordingManager : Manager
     {
         public const int MethodCount = 8;
         [UpdatesIn(typeof(ConcurrentStage))] private void M0(UpdateContext context) => Record(context);
@@ -661,8 +652,7 @@ public sealed class UpdateRuntimeTest
     }
 
     /// <summary>Every method runs a parallel loop and waits for it, so waiting methods may pick up the stage's other queued methods.</summary>
-    [IsManager]
-    private sealed class QueryWaitingManager
+    private sealed class QueryWaitingManager : Manager
     {
         public const int MethodCount = 8;
         public const int Indices = 256;
@@ -687,36 +677,31 @@ public sealed class UpdateRuntimeTest
         public long Visits;
     }
 
-    [IsManager]
-    private sealed class IndependentStageManager
+    private sealed class IndependentStageManager : Manager
     {
         [UpdatesIn(typeof(ConcurrentStage))] private void First(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(OtherConcurrentStage))] private void Second(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
-    [IsManager]
-    private sealed class OverlapManager
+    private sealed class OverlapManager : Manager
     {
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
         [UpdatesIn(typeof(AfterBeforeStage))] private void Tail(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
-    [IsManager]
-    private sealed class JoinManager
+    private sealed class JoinManager : Manager
     {
         [UpdatesIn(typeof(JoinBaseA))] private void A(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("A");
         [UpdatesIn(typeof(JoinBaseB))] private void B(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("B");
         [UpdatesIn(typeof(JoinStage))] private void Join(UpdateContext context) => context.Get<ConcurrentQueue<string>>().Enqueue("join");
     }
 
-    [IsManager]
-    private sealed class BlockingManager
+    private sealed class BlockingManager : Manager
     {
         [UpdatesIn(typeof(ConcurrentStage))] private void Update(UpdateContext context) => context.Get<UpdateGate>().EnterAndWait();
     }
 
-    [IsManager]
-    private sealed class FailingManager
+    private sealed class FailingManager : Manager
     {
         [UpdatesIn(typeof(FailureStage))]
         private void Fail(UpdateContext context)
@@ -738,31 +723,27 @@ public sealed class UpdateRuntimeTest
     }
 
 #pragma warning disable SECS026, SECS027 // The runtime rejects these managers itself, for assemblies that were built without the analyzer.
-    [IsManager]
-    private sealed class InvalidSignatureManager
+    private sealed class InvalidSignatureManager : Manager
     {
         [UpdatesIn(typeof(BaseStage))] private int Update(UpdateContext context) => 0;
     }
 
-    [IsManager]
-    private sealed class MissingStageManager
+    private sealed class MissingStageManager : Manager
     {
         [UpdatesIn(typeof(UnknownStage))] private void Update(UpdateContext context) { }
     }
 
-    [IsManager]
-    private sealed class NullStageManager
+    private sealed class NullStageManager : Manager
     {
         [UpdatesIn(null!)] private void Update(UpdateContext context) { }
     }
 
-    private class UpdateManagerBase
+    private abstract class UpdateManagerBase : Manager
     {
         [UpdatesIn(typeof(BaseStage))] protected void Update(UpdateContext context) { }
     }
 #pragma warning restore SECS026, SECS027
 
-    [IsManager]
     private sealed class InheritedUpdateManager : UpdateManagerBase
     {
     }

@@ -211,14 +211,12 @@ Stages are marker classes, and managers declare the stage each of their update m
 [IsStage] public sealed class SimulationStage;
 [IsStageThatUpdatesAfter(typeof(SimulationStage))] public sealed class RenderStage;
 
-[IsManager]
-public sealed class WindManager
+public sealed class WindManager : Manager
 {
     public float Strength { get; set; } = 1;
 }
 
-[IsManager]
-public sealed class FlightManager(WindManager wind)
+public sealed class FlightManager(WindManager wind) : Manager
 {
     [UpdatesIn(typeof(SimulationStage))]
     private void Advance(UpdateContext context) => Flight.MoveQuery<MainWorld>(context.Get<FrameTime>().Seconds * wind.Strength).Complete();
@@ -243,8 +241,7 @@ A hook is a type that says something happened. Managers that care subscribe to i
 public readonly record struct ShipArrived(Entity<MainWorld, Ship> Ship) : IHookWithData;
 public readonly record struct FleetChanged : IOneShotEventHook;
 
-[IsManager]
-public sealed class LogbookManager
+public sealed class LogbookManager : Manager
 {
     public LogbookManager(Hooks hooks)
     {

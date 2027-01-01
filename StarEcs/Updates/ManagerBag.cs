@@ -7,35 +7,35 @@ namespace StarEcs;
 public sealed class ManagerBag : IDisposable
 {
     // Hooks are in it only when the host handed them over.
-    private readonly Dictionary<Type, object> _instances = new();
-    private readonly List<object> _constructionOrder = [];
+    private readonly Dictionary<Type, Manager> _instances = new();
+    private readonly List<Manager> _constructionOrder = [];
     private bool _disposed;
 
     private ManagerBag() { }
 
     /// <summary>
-    /// Builds a manager of each type, after the managers that its constructor takes. That is the one constructor whose parameters are all managers or <see cref="Hooks"/>.
+    /// Builds a manager of each type, after the managers that its constructor takes. That is the one constructor whose parameters are all managers.
     /// </summary>
     /// <param name="managerTypes">The managers to build. Those in <paramref name="fromHost"/> are left out.</param>
     /// <param name="fromHost">
     /// Managers that the host made itself. They are there before any other is built, and the bag does not dispose them. A test hands over <see cref="Hooks"/> of its own here, in
     /// place of the program's <see cref="Ecs.Hooks"/>, to keep its listeners to itself.
     /// </param>
-    public static ManagerBag Create(IEnumerable<Type> managerTypes, params IReadOnlyList<object> fromHost)
+    public static ManagerBag Create(IEnumerable<Type> managerTypes, params IReadOnlyList<Manager> fromHost)
     {
         ArgumentNullException.ThrowIfNull(managerTypes);
         ArgumentNullException.ThrowIfNull(fromHost);
         var bag = new ManagerBag();
-        foreach (object manager in fromHost)
+        foreach (Manager manager in fromHost)
         {
-            if (manager is not Hooks && !IsManager(manager?.GetType())) throw new InvalidOperationException($"The host hands over {manager?.GetType().ToString() ?? "null"}, which is no manager.");
+            ArgumentNullException.ThrowIfNull(manager, nameof(fromHost));
             if (!bag._instances.TryAdd(manager.GetType(), manager)) throw new InvalidOperationException($"The host hands over {manager.GetType()} more than once.");
         }
 
         var constructors = new Dictionary<Type, ConstructorInfo>();
         foreach (Type type in managerTypes)
         {
-            if (!IsManager(type)) throw new InvalidOperationException($"{type} is not a concrete marked manager class.");
+            if (!IsManager(type)) throw new InvalidOperationException($"{type} is not a concrete class that derives from {nameof(Manager)}.");
             if (bag._instances.ContainsKey(type)) continue;
             if (!constructors.TryAdd(type, FindConstructor(type))) throw new InvalidOperationException($"Manager {type} is registered more than once.");
         }
@@ -44,7 +44,7 @@ public sealed class ManagerBag : IDisposable
         foreach (Type type in Order(constructors, bag._instances))
         {
             object[] arguments = Array.ConvertAll(constructors[type].GetParameters(), parameter => bag.Get(parameter.ParameterType));
-            object instance = constructors[type].Invoke(BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null);
+            var instance = (Manager)constructors[type].Invoke(BindingFlags.DoNotWrapExceptions, binder: null, arguments, culture: null);
             bag._instances.Add(type, instance);
             bag._constructionOrder.Add(instance);
         }
@@ -52,14 +52,17 @@ public sealed class ManagerBag : IDisposable
         return bag;
     }
 
-    public T Get<T>() where T : class => (T)Get(typeof(T));
+    /// <summary>Those that the bag built and those that the host handed over.</summary>
+    public IReadOnlyCollection<Manager> Managers => _instances.Values;
 
-    /// <summary>The manager of a type, or with that of <see cref="Hooks"/> those that the managers got.</summary>
-    public object Get(Type type)
+    public T Get<T>() where T : Manager => (T)Get(typeof(T));
+
+    /// <summary>The manager of a type. For <see cref="Hooks"/> it is the program's <see cref="Ecs.Hooks"/>, unless the host handed over others.</summary>
+    public Manager Get(Type type)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(type);
-        if (_instances.TryGetValue(type, out object? instance)) return instance;
+        if (_instances.TryGetValue(type, out Manager? instance)) return instance;
         return type == typeof(Hooks) ? Ecs.Hooks : throw new InvalidOperationException($"Manager {type} is not constructed.");
     }
 
@@ -76,21 +79,21 @@ public sealed class ManagerBag : IDisposable
     }
 
     private static bool IsManager([NotNullWhen(true)] Type? type) =>
-        type is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false } && type.IsDefined(typeof(IsManagerAttribute), false);
+        type is { IsAbstract: false, ContainsGenericParameters: false } && type.IsSubclassOf(typeof(Manager));
 
     private static ConstructorInfo FindConstructor(Type manager)
     {
-        if (manager.GetCustomAttribute<IsManagerAttribute>(false)!.FromHost) throw new InvalidOperationException($"Manager {manager} comes from the host, which did not hand it over.");
+        if (manager.IsSubclassOf(typeof(HostManager))) throw new InvalidOperationException($"Manager {manager} comes from the host, which did not hand it over.");
         ConstructorInfo[] usable =
         [
             .. manager.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .Where(static constructor => constructor.GetParameters().All(static parameter => parameter.ParameterType == typeof(Hooks) || IsManager(parameter.ParameterType))),
+                .Where(static constructor => constructor.GetParameters().All(static parameter => IsManager(parameter.ParameterType))),
         ];
-        return usable is [var constructor] ? constructor : throw new InvalidOperationException($"Manager {manager} needs one constructor that takes only managers and Hooks, but has {usable.Length}.");
+        return usable is [var constructor] ? constructor : throw new InvalidOperationException($"Manager {manager} needs one constructor that takes only managers, but has {usable.Length}.");
     }
 
     /// <summary>The managers to build, each after those it takes. A missing one and a cycle throw before any is built.</summary>
-    private static List<Type> Order(Dictionary<Type, ConstructorInfo> constructors, Dictionary<Type, object> ready)
+    private static List<Type> Order(Dictionary<Type, ConstructorInfo> constructors, Dictionary<Type, Manager> ready)
     {
         var visiting = new HashSet<Type>();
         var visited = new HashSet<Type>();
@@ -104,7 +107,7 @@ public sealed class ManagerBag : IDisposable
             if (!visiting.Add(type)) throw new InvalidOperationException($"Manager dependency cycle includes {type}.");
             foreach (Type dependency in constructors[type].GetParameters().Select(static parameter => parameter.ParameterType))
             {
-                // Hooks are there before any manager is, and need none.
+                // StarEcs makes the program's hooks itself, when it starts.
                 if (dependency == typeof(Hooks) || ready.ContainsKey(dependency)) continue;
                 if (!constructors.ContainsKey(dependency)) throw new InvalidOperationException($"Manager {type} requires missing manager {dependency}.");
                 Visit(dependency);

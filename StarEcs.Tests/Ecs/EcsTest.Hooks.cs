@@ -36,11 +36,9 @@ public sealed partial class EcsTest
             Assert.AreNotSame(before, global::StarEcs.Ecs.Hooks);
         }
 
-        [IsManager]
-        private sealed class QuietManager;
+        private sealed class QuietManager : Manager;
 
-        [IsManager]
-        private sealed class HookedManager(global::StarEcs.Hooks hooks)
+        private sealed class HookedManager(global::StarEcs.Hooks hooks) : Manager
         {
             public global::StarEcs.Hooks Hooks { get; } = hooks;
         }

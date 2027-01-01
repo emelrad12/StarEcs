@@ -5,8 +5,7 @@ public sealed class ModStage;
 
 public sealed class ModMarker;
 
-[IsManager]
-public sealed class ModManager
+public sealed class ModManager : Manager
 {
     [UpdatesIn(typeof(ModStage))]
     private void Update(UpdateContext context) => context.Set(new ModMarker());
