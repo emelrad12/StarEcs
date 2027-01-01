@@ -9,12 +9,26 @@ public class TypeHelperTest
     private static readonly Assembly[] TestAssembly = [typeof(TypeHelperTest).Assembly];
 
     [TestClass]
+    public class GetAllTypes
+    {
+        [TestMethod]
+        public void GetAllTypes_Assemblies_ReturnsTheTypesOfEachAndNoOthers()
+        {
+            List<Type> types = TypeHelper.GetAllTypes([typeof(TypeHelperTest).Assembly, typeof(TypeHelper).Assembly]);
+
+            Assert.Contains(typeof(Square), types);
+            Assert.Contains(typeof(TypeHelper), types);
+            Assert.DoesNotContain(type => type.Assembly != typeof(TypeHelperTest).Assembly && type.Assembly != typeof(TypeHelper).Assembly, types);
+        }
+    }
+
+    [TestClass]
     public class GetAllTypesWithAttribute
     {
         [TestMethod]
         public void GetAllTypesWithAttribute_MarkedTypes_ReturnsEveryMarkedTypeIncludingRepeatedDerivedAndInheritedMarks()
         {
-            List<Type> types = TypeHelper.GetAllTypesWithAttributeIn<MarkAttribute>(TestAssembly);
+            List<Type> types = TypeHelper.GetAllTypesWithAttribute<MarkAttribute>(TestAssembly);
 
             Assert.AreSequenceEqual(new[] { typeof(MarkedClass), typeof(MarkedStruct), typeof(TwiceMarked), typeof(DerivedMarked), typeof(MarkedBase), typeof(InheritsMark) }, types,
                 SequenceOrder.InAnyOrder);
@@ -23,7 +37,7 @@ public class TypeHelperTest
         [TestMethod]
         public void GetAllTypesWithAttribute_UnloadableAssembly_ThrowsNamingTheAssembly()
         {
-            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => TypeHelper.GetAllTypesWithAttributeIn<MarkAttribute>([new UnloadableAssembly()]));
+            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => TypeHelper.GetAllTypesWithAttribute<MarkAttribute>([new UnloadableAssembly()]));
 
             Assert.Contains(UnloadableAssembly.Name, failure.Message);
         }
@@ -36,7 +50,7 @@ public class TypeHelperTest
             try
             {
                 Type helper = context.LoadFromAssemblyPath(typeof(TypeHelper).Assembly.Location).GetType(typeof(TypeHelper).FullName!, throwOnError: true)!;
-                MethodInfo scan = helper.GetMethod(nameof(TypeHelper.GetAllTypesWithAttribute))!.MakeGenericMethod(typeof(ObsoleteAttribute));
+                MethodInfo scan = helper.GetMethod(nameof(TypeHelper.GetAllTypesWithAttribute), Type.EmptyTypes)!.MakeGenericMethod(typeof(ObsoleteAttribute));
 
                 var failure = Assert.ThrowsExactly<TargetInvocationException>(() => scan.Invoke(null, null));
                 Assert.IsInstanceOfType<InvalidOperationException>(failure.InnerException);
@@ -54,15 +68,15 @@ public class TypeHelperTest
         [TestMethod]
         public void GetAllTypesImplementing_Implementers_ReturnsClassesAndStructsButNotAbstractTypes()
         {
-            List<Type> types = TypeHelper.GetAllTypesImplementingIn<IShape>(TestAssembly);
+            List<Type> types = TypeHelper.GetAllTypesImplementing<IShape>(TestAssembly);
 
             Assert.AreSequenceEqual(new[] { typeof(Square), typeof(Dot) }, types, SequenceOrder.InAnyOrder);
         }
 
         [TestMethod]
-        public void GetAllTypesImplementingIn_AssemblyWithOpenGenericClass_ExcludesUninstantiableOpenGenericType()
+        public void GetAllTypesImplementing_AssemblyWithOpenGenericClass_ExcludesUninstantiableOpenGenericType()
         {
-            List<IDummyPlugin> instances = TypeHelper.InstantiateAllTypes<IDummyPlugin>(TypeHelper.GetAllTypesImplementingIn<IDummyPlugin>([typeof(TypeHelperTest).Assembly]));
+            List<IDummyPlugin> instances = TypeHelper.InstantiateAllTypes<IDummyPlugin>(TypeHelper.GetAllTypesImplementing<IDummyPlugin>([typeof(TypeHelperTest).Assembly]));
 
             Assert.IsEmpty(instances);
         }

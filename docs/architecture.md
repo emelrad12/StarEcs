@@ -71,7 +71,7 @@ Rules that follow from the assembly list:
 
 `RuntimeSchema.Build` collects every schema problem and throws one `InvalidOperationException` that begins "The StarEcs schema is invalid:" and lists each problem on its own line, so a mod author sees all errors in one run.
 
-`TypeHelper` (`StarEcs/Discovery/TypeHelper.cs`) performs the scans. Its public members read the listed assemblies from `ProgramState` and throw while StarEcs is not initialized. An assembly whose types cannot be loaded throws `InvalidOperationException` ("Cannot inspect assembly ..."), naming the assembly. `UpdateRuntime.Create` uses it to find stages and managers.
+`TypeHelper` (`StarEcs/Discovery/TypeHelper.cs`) performs the scans. `GetAllTypesWithAttribute` and `GetAllTypesImplementing` search the listed assemblies and throw while StarEcs is not initialized. Given a list of assemblies, as `GetAllTypes` always is, they search exactly those, also before StarEcs starts. An assembly whose types cannot be loaded throws `InvalidOperationException` ("Cannot inspect assembly ..."), naming the assembly. `UpdateRuntime.Create` uses it to find stages and managers.
 
 `Ecs.Initialize` is not reentrant: a second call throws "StarEcs is already initialized." `Ecs.Dispose()` throws while any world is active, and it must run on the thread that called `Initialize`, because the scheduler's owner thread is that one. Disposal then completes the program's job group, closes the graphics card and disposes the scheduler.
 
