@@ -9,10 +9,17 @@ public struct ModFuel
     public int Amount;
 }
 
-[Component]
+/// <summary>A mod component that needs another one, which no archetype and no group names.</summary>
+[Component, Needs(typeof(ModShieldCharge))]
 public struct ModShield
 {
     public int Strength;
+}
+
+[Component]
+public struct ModShieldCharge
+{
+    public int Seconds;
 }
 
 [Tag]

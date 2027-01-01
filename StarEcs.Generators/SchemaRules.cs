@@ -19,8 +19,9 @@ internal static class SchemaRules
     private static readonly string[] ColumnarForms = ["IColumnarValidator", "IColumnarSpawned"];
     private static readonly string[] ArchetypeForms = ["IArchetypeValidator", "IArchetypeSpawned"];
 
-    /// <summary>The attributes that name members or archetypes, with what each names.</summary>
-    private static readonly (string Attribute, string Kind)[] MemberLists = [("WithComponent", "component"), ("WithTag", "tag"), ("WithGroup", "group"), ("PartOf", "archetype")];
+    /// <summary>The attributes that name members or archetypes, with what each names. A member is a component, a group or a tag.</summary>
+    private static readonly (string Attribute, string Kind)[] MemberLists =
+        [("WithComponent", "component"), ("WithTag", "tag"), ("WithGroup", "group"), ("PartOf", "archetype"), ("Needs", "member")];
 
     internal static void Analyze(SymbolAnalysisContext context, MembershipIndex memberships)
     {
@@ -46,7 +47,7 @@ internal static class SchemaRules
     private static string Describe(INamedTypeSymbol type) =>
         StarEcsSymbols.IsArchetype(type) ? "Archetype" : StarEcsSymbols.IsComponentGroup(type) ? "Group" : StarEcsSymbols.IsTag(type) ? "Tag" : "Component";
 
-    /// <summary>A type carries exactly one role marker, <c>[PartOf]</c> stands beside one, and only archetypes and groups declare contents.</summary>
+    /// <summary>A type carries exactly one role marker, <c>[PartOf]</c> stands beside one, only archetypes and groups declare contents, and only components needs.</summary>
     private static string? GetRoleViolation(INamedTypeSymbol type)
     {
         var isArchetype = StarEcsSymbols.IsArchetype(type);
@@ -56,7 +57,8 @@ internal static class SchemaRules
         if (markers > 1) return "a type carries exactly one role marker: IArchetype, [Component], [ComponentGroup] or [Tag]";
         if (isArchetype && isPartOf) return "an archetype cannot carry [PartOf]";
         if (isPartOf && markers == 0) return "[PartOf] needs a role marker: mark a component [Component]";
-        return !isArchetype && !isGroup && DeclaresContents(type) ? "only archetypes and groups may use [WithComponent], [WithGroup] and [WithTag]" : null;
+        if (!isArchetype && !isGroup && DeclaresContents(type)) return "only archetypes and groups may use [WithComponent], [WithGroup] and [WithTag]";
+        return !StarEcsSymbols.IsComponent(type) && type.GetAttributes().Any(StarEcsSymbols.IsNeedsAttribute) ? "only components may use [Needs]" : null;
     }
 
     private static bool DeclaresContents(INamedTypeSymbol type) => type.GetAttributes().Any(static attribute => StarEcsSymbols.IsSchemaAttribute(attribute) &&
@@ -109,6 +111,8 @@ internal static class SchemaRules
         "component" => StarEcsSymbols.IsTag(member) ? "which is a tag; name it in [WithTag]" : StarEcsSymbols.IsComponent(member) ? null : "which is not marked [Component]",
         "tag" => StarEcsSymbols.IsTag(member) ? null : "which is not marked [Tag]",
         "group" => StarEcsSymbols.IsComponentGroup(member) ? null : "which is not marked [ComponentGroup]",
+        "member" => StarEcsSymbols.IsComponent(member) || StarEcsSymbols.IsComponentGroup(member) || StarEcsSymbols.IsTag(member) ? null
+            : "which is not marked [Component], [ComponentGroup] or [Tag]",
         _ => member is INamedTypeSymbol archetype && StarEcsSymbols.IsArchetype(archetype) ? null : "which is not an archetype",
     };
 

@@ -45,6 +45,10 @@ public partial class EcsAnalyzerTest
                 }
                 [Component] public struct Fuel;
                 [ComponentGroup, PartOf(typeof(Ship)), WithComponent(typeof(Fuel))] public struct Extras;
+                [Component] public struct Heat;
+                [Tag] public struct Burning;
+                [ComponentGroup, WithComponent(typeof(Heat)), WithTag(typeof(Burning))] public struct Burns;
+                [Component, PartOf(typeof(Ship)), Needs(typeof(Fuel), typeof(Burns), typeof(Dead))] public struct Engine;
                 public class Outer { private readonly struct Hidden : IWorld; }
                 file struct Local : IWorld;
                 """);
@@ -61,6 +65,10 @@ public partial class EcsAnalyzerTest
         [DataRow("[PartOf(typeof(Ship))] public struct Cargo;", "[PartOf] needs a role marker", DisplayName = "[PartOf] without a role")]
         [DataRow("[WithComponent(typeof(Position))] public struct Loose;", "only archetypes and groups", DisplayName = "components without a role")]
         [DataRow("[Component, WithTag(typeof(Dead))] public struct Loose;", "only archetypes and groups", DisplayName = "tags on a component")]
+        [DataRow("[Needs(typeof(Position))] public struct Station : IArchetype;", "Archetype 'Station' is invalid: only components may use [Needs]", DisplayName = "archetype with needs")]
+        [DataRow("[ComponentGroup, WithComponent(typeof(Position)), Needs(typeof(Dead))] public struct Body;", "only components may use [Needs]", DisplayName = "group with needs")]
+        [DataRow("[Tag, Needs(typeof(Position))] public struct Flag;", "only components may use [Needs]", DisplayName = "tag with needs")]
+        [DataRow("[Needs(typeof(Position))] public struct Loose;", "only components may use [Needs]", DisplayName = "needs without a role")]
         public void Analyze_InvalidRole_ReportsTheRule(string declaration, string rule) => AssertInvalid(declaration, rule);
 
         [TestMethod]
@@ -105,6 +113,10 @@ public partial class EcsAnalyzerTest
         [DataRow("[Component, PartOf] public struct Cargo;", "its [PartOf] names no archetypes", DisplayName = "empty archetype list")]
         [DataRow("[WithGroup(null)] public struct Station : IArchetype;", "its [WithGroup] names a null group", DisplayName = "null group list")]
         [DataRow("[WithComponent(typeof(Position), null)] public struct Station : IArchetype;", "its [WithComponent] names a null component", DisplayName = "null component entry")]
+        [DataRow("[Component, Needs(typeof(int))] public struct Gun;", "Component 'Gun' is invalid: its [Needs] names 'int', which is not marked [Component], [ComponentGroup] or [Tag]",
+            DisplayName = "need that is no member")]
+        [DataRow("[Component, Needs] public struct Gun;", "its [Needs] names no members", DisplayName = "empty list of needs")]
+        [DataRow("[Component, Needs(typeof(Position), null)] public struct Gun;", "its [Needs] names a null member", DisplayName = "null need")]
         [DataRow("[ComponentGroup] public struct Empty;", "Group 'Empty' is invalid: it names no components, tags or groups", DisplayName = "empty group")]
         public void Analyze_InvalidMemberList_ReportsTheRule(string declaration, string rule) => AssertInvalid(declaration, rule);
 

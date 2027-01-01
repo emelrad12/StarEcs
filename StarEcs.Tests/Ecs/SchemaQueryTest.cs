@@ -39,15 +39,15 @@ public class SchemaQueryTest
         public void GetComponents_ArchetypeWithEveryKindOfMembership_ListsThemAllInOrdinalOrder()
         {
             // GameHealth is direct, LibraryPosition and LibraryVelocity come through a group, GameCargo and ModFuel through their own PartOf, and ModShield
-            // through a mod group's PartOf.
-            Type[] expected = [typeof(GameCargo), typeof(GameHealth), typeof(LibraryPosition), typeof(LibraryVelocity), typeof(ModFuel), typeof(ModShield)];
+            // through a mod group's PartOf. ModShieldCharge is there because ModShield needs it.
+            Type[] expected = [typeof(GameCargo), typeof(GameHealth), typeof(LibraryPosition), typeof(LibraryVelocity), typeof(ModFuel), typeof(ModShield), typeof(ModShieldCharge)];
 
             Assert.AreSequenceEqual(expected, global::StarEcs.Ecs.GetComponents(typeof(GameShip)).ToArray());
         }
 
         [TestMethod]
         public void GetComponents_ArchetypeExtendedByAModGroup_ListsTheGroupsComponents() =>
-            Assert.AreSequenceEqual(new[] { typeof(LibraryPosition), typeof(ModShield) }, global::StarEcs.Ecs.GetComponents(typeof(GameWall)).ToArray());
+            Assert.AreSequenceEqual(new[] { typeof(LibraryPosition), typeof(ModShield), typeof(ModShieldCharge) }, global::StarEcs.Ecs.GetComponents(typeof(GameWall)).ToArray());
 
         [TestMethod]
         public void GetComponents_ArchetypeOutsideTheSchema_ThrowsArgument() =>
