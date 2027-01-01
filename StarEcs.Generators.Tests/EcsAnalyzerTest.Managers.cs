@@ -16,23 +16,23 @@ public partial class EcsAnalyzerTest
         public void Analyze_ValidManagers_ReportsNothing()
         {
             var result = Run("""
-                [IsManager] public sealed class Clock;
-                [IsManager] internal sealed class Radar { private Radar() { } }
-                [IsManager]
-                internal sealed class Mover(Clock clock, Radar radar, Hooks hooks)
+                public sealed class Clock : Manager;
+                internal sealed class Radar : Manager { private Radar() { } }
+                internal sealed class Mover(Clock clock, Radar radar, Hooks hooks) : Manager
                 {
                     public object[] Taken { get; } = [clock, radar, hooks];
                     [UpdatesIn(typeof(Moving))] private void Move(UpdateContext context) { }
                     [UpdatesIn(typeof(AfterMoving))] public void Finish(UpdateContext context) { }
                 }
-                [IsManager]
-                public sealed class TwoConstructors
+                public sealed class TwoConstructors : Manager
                 {
                     public TwoConstructors(Clock clock) : this(clock, 1) { }
                     public TwoConstructors(Clock clock, int count) { }
                 }
-                [IsManager(FromHost = true)] public sealed class Launch { public Launch(string name) { } }
-                [IsManager] public sealed class Launched { public Launched(Launch launch) { } }
+                public sealed class Launch : HostManager { public Launch(string name) { } }
+                public sealed class Launched : Manager { public Launched(Launch launch) { } }
+                public abstract class Shared(Clock clock, int count) : Manager { public Clock Clock => clock; public int Count => count; }
+                public sealed class Sharing(Clock clock) : Shared(clock, 1);
                 public sealed class NoManager { public NoManager(ManagerBag managers) => managers.Get<Clock>(); }
                 """);
 
@@ -41,20 +41,20 @@ public partial class EcsAnalyzerTest
         }
 
         [TestMethod]
-        [DataRow("[IsManager] public sealed class Mover { public Mover(object other) { } }", "Manager 'Mover' is invalid: it needs one constructor that takes only managers and Hooks",
+        [DataRow("public sealed class Mover : Manager { public Mover(object other) { } }", "Manager 'Mover' is invalid: it needs one constructor that takes only managers",
             DisplayName = "constructor taking an object")]
-        [DataRow("[IsManager] public sealed class Mover { public Mover(ManagerBag managers) { } }", "it needs one constructor that takes only managers and Hooks", DisplayName = "constructor taking the bag")]
-        [DataRow("[IsManager] public sealed class Mover { public Mover(Clock clock, int count) { } }", "it needs one constructor that takes only managers and Hooks",
+        [DataRow("public sealed class Mover : Manager { public Mover(ManagerBag managers) { } }", "it needs one constructor that takes only managers", DisplayName = "constructor taking the bag")]
+        [DataRow("public sealed class Mover : Manager { public Mover(Clock clock, int count) { } }", "it needs one constructor that takes only managers",
             DisplayName = "constructor taking more")]
-        [DataRow("[IsManager] public sealed class Mover { public Mover(in Clock clock) { } }", "it needs one constructor that takes only managers and Hooks", DisplayName = "manager by reference")]
-        [DataRow("[IsManager] public sealed class Mover { public Mover() { } public Mover(Clock clock) { } }", "it needs one constructor that takes only managers and Hooks",
+        [DataRow("public sealed class Mover : Manager { public Mover(in Clock clock) { } }", "it needs one constructor that takes only managers", DisplayName = "manager by reference")]
+        [DataRow("public sealed class Mover : Manager { public Mover() { } public Mover(Clock clock) { } }", "it needs one constructor that takes only managers",
             DisplayName = "two constructors taking managers")]
-        [DataRow("[IsManager(FromHost = false)] public sealed class Mover { public Mover(object other) { } }", "it needs one constructor that takes only managers and Hooks",
-            DisplayName = "not from the host")]
-        [DataRow("[IsManager] public abstract class Mover;", "it must be a concrete, non-generic class", DisplayName = "abstract")]
-        [DataRow("[IsManager] public static class Mover;", "it must be a concrete, non-generic class", DisplayName = "static")]
-        [DataRow("[IsManager] public sealed class Mover<T>;", "it must be a concrete, non-generic class", DisplayName = "generic")]
-        [DataRow("public sealed class Mover { [UpdatesIn(typeof(Moving))] private void Move(UpdateContext context) { } }", "it must be marked [IsManager]", DisplayName = "update method without the mark")]
+        [DataRow("public sealed class Mover(object other) : Manager { public object Other => other; }", "it needs one constructor that takes only managers",
+            DisplayName = "primary constructor taking an object")]
+        [DataRow("public abstract class Mover : Manager { [UpdatesIn(typeof(Moving))] private void Move(UpdateContext context) { } }", "it must be a concrete, non-generic class",
+            DisplayName = "abstract, with an update method")]
+        [DataRow("public sealed class Mover<T> : Manager;", "it must be a concrete, non-generic class", DisplayName = "generic")]
+        [DataRow("public sealed class Mover { [UpdatesIn(typeof(Moving))] private void Move(UpdateContext context) { } }", "it must derive from Manager", DisplayName = "update method in no manager")]
         public void Analyze_InvalidManager_ReportsTheRule(string manager, string rule) => AssertReported(manager, InvalidManagerDiagnostic, rule);
 
         [TestMethod]
@@ -66,7 +66,7 @@ public partial class EcsAnalyzerTest
         [DataRow("[UpdatesIn(typeof(Moving))] private void Move(object context) { }", DisplayName = "another parameter type")]
         [DataRow("[UpdatesIn(typeof(Moving))] private void Move<T>(UpdateContext context) { }", DisplayName = "generic")]
         [DataRow("[UpdatesIn(typeof(Moving))] private async void Move(UpdateContext context) => await System.Threading.Tasks.Task.Yield();", DisplayName = "async")]
-        public void Analyze_InvalidUpdateMethodShape_ReportsTheRule(string method) => AssertReported("[IsManager] public sealed class Mover { " + method + " }",
+        public void Analyze_InvalidUpdateMethodShape_ReportsTheRule(string method) => AssertReported("public sealed class Mover : Manager { " + method + " }",
             InvalidUpdateMethodDiagnostic, "it must be an instance, non-generic, non-async void method that takes one UpdateContext");
 
         [TestMethod]
@@ -74,14 +74,14 @@ public partial class EcsAnalyzerTest
         [DataRow("typeof(int)", "it updates in 'int', which is not a stage", DisplayName = "int")]
         [DataRow("null!", "it updates in a null stage", DisplayName = "null")]
         public void Analyze_UpdateMethodInAWrongStage_ReportsTheRule(string stage, string rule) => AssertReported(
-            "[IsManager] public sealed class Mover { [UpdatesIn(" + stage + ")] private void Move(UpdateContext context) { } }",
+            "public sealed class Mover : Manager { [UpdatesIn(" + stage + ")] private void Move(UpdateContext context) { } }",
             InvalidUpdateMethodDiagnostic, rule);
 
         private static void AssertReported(string manager, string id, string message)
         {
             var result = Run(manager + """
 
-                [IsManager] public sealed class Clock;
+                public sealed class Clock : Manager;
                 """);
 
             GeneratorAssert.NoCompilationErrors(result);

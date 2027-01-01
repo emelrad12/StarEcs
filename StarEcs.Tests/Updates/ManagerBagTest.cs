@@ -139,12 +139,13 @@ public sealed class ManagerBagTest
     public void Create_ManagerFromTheHost_IsHandedToTheOthersAndNotDisposed()
     {
         ClearDisposalOrder();
-        var fromHost = new HostManager("made by the host");
+        var fromHost = new HostMadeManager("made by the host");
 
-        var bag = ManagerBag.Create([typeof(HostDependentManager), typeof(HostManager)], fromHost);
+        var bag = ManagerBag.Create([typeof(HostDependentManager), typeof(HostMadeManager)], fromHost);
 
-        Assert.AreSame(fromHost, bag.Get<HostManager>());
+        Assert.AreSame(fromHost, bag.Get<HostMadeManager>());
         Assert.AreSame(fromHost, bag.Get<HostDependentManager>().Host);
+        Assert.AreEquivalent(new Manager[] { fromHost, bag.Get<HostDependentManager>() }, bag.Managers);
         bag.Dispose();
         Assert.IsEmpty(DisposalOrder);
     }
@@ -162,16 +163,12 @@ public sealed class ManagerBagTest
     [TestMethod]
     public void Create_HostForgotItsManager_ThrowsNamingIt()
     {
-        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(HostManager)]));
-        Assert.Contains(nameof(HostManager), failure.Message);
+        InvalidOperationException failure = Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(HostMadeManager)]));
+        Assert.Contains(nameof(HostMadeManager), failure.Message);
     }
 
     [TestMethod]
-    public void Create_HostHandsOverWhatIsNoManager_Throws()
-    {
-        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([], new NotAManager()));
-        Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([], [null!]));
-    }
+    public void Create_HostHandsOverNull_Throws() => Assert.ThrowsExactly<ArgumentNullException>(() => ManagerBag.Create([], [null!]));
 
     [TestMethod]
     public void Create_HostHandsOverATypeTwice_Throws()
@@ -185,31 +182,26 @@ public sealed class ManagerBagTest
         while (DisposalOrder.TryDequeue(out _)) { }
     }
 
-    [IsManager]
-    private sealed class OtherManager;
+    private sealed class OtherManager : Manager;
 
-    [IsManager]
-    private sealed class RootManager(OtherManager other)
+    private sealed class RootManager(OtherManager other) : Manager
     {
         public OtherManager Other { get; } = other;
     }
 
-    [IsManager]
-    private sealed class DependentManager(RootManager root)
+    private sealed class DependentManager(RootManager root) : Manager
     {
         public RootManager Root { get; } = root;
     }
 
-    [IsManager]
-    private sealed class TwoDependenciesManager(RootManager root, OtherManager other)
+    private sealed class TwoDependenciesManager(RootManager root, OtherManager other) : Manager
     {
         public RootManager Root { get; } = root;
 
         public OtherManager Other { get; } = other;
     }
 
-    [IsManager]
-    private sealed class TwoConstructorsManager
+    private sealed class TwoConstructorsManager : Manager
     {
         public TwoConstructorsManager(OtherManager other) : this(other, "managers") { }
 
@@ -218,57 +210,49 @@ public sealed class ManagerBagTest
         public string MadeFrom { get; }
     }
 
-    [IsManager]
-    private sealed class ListeningManager(Hooks hooks)
+    private sealed class ListeningManager(Hooks hooks) : Manager
     {
         public Hooks Hooks { get; } = hooks;
     }
 
-    [IsManager]
-    private sealed class SecondListeningManager(OtherManager other, Hooks hooks)
+    private sealed class SecondListeningManager(OtherManager other, Hooks hooks) : Manager
     {
         public OtherManager Other { get; } = other;
 
         public Hooks Hooks { get; } = hooks;
     }
 
-    [IsManager(FromHost = true)]
-    private sealed class HostManager(string name) : IDisposable
+    private sealed class HostMadeManager(string name) : HostManager, IDisposable
     {
         public void Dispose() => DisposalOrder.Enqueue(name);
     }
 
-    [IsManager]
-    private sealed class HostDependentManager(HostManager host)
+    private sealed class HostDependentManager(HostMadeManager host) : Manager
     {
-        public HostManager Host { get; } = host;
+        public HostMadeManager Host { get; } = host;
     }
 
     private sealed class NotAManager;
 
 #pragma warning disable SECS026 // The bag rejects these managers itself, for assemblies that were built without the analyzer.
-    [IsManager]
-    private sealed class ObjectConstructorManager(object dependency)
+    private sealed class ObjectConstructorManager(object dependency) : Manager
     {
         public object Dependency { get; } = dependency;
     }
 
-    [IsManager]
-    private sealed class BagConstructorManager(ManagerBag managers)
+    private sealed class BagConstructorManager(ManagerBag managers) : Manager
     {
         public ManagerBag Managers { get; } = managers;
     }
 
-    [IsManager]
-    private sealed class ReferenceConstructorManager
+    private sealed class ReferenceConstructorManager : Manager
     {
         public ReferenceConstructorManager(in OtherManager other) => Other = other;
 
         public OtherManager Other { get; }
     }
 
-    [IsManager]
-    private sealed class AmbiguousManager
+    private sealed class AmbiguousManager : Manager
     {
         public AmbiguousManager() { }
 
@@ -278,48 +262,41 @@ public sealed class ManagerBagTest
     }
 #pragma warning restore SECS026
 
-    [IsManager]
-    private sealed class MissingDependencyManager(OtherManager other)
+    private sealed class MissingDependencyManager(OtherManager other) : Manager
     {
         public OtherManager Other { get; } = other;
     }
 
-    [IsManager]
-    private sealed class CycleA(CycleB other)
+    private sealed class CycleA(CycleB other) : Manager
     {
         public CycleB Other { get; } = other;
     }
 
-    [IsManager]
-    private sealed class CycleB(CycleA other)
+    private sealed class CycleB(CycleA other) : Manager
     {
         public CycleA Other { get; } = other;
     }
 
-    [IsManager]
-    private sealed class DisposableManager : IDisposable
+    private sealed class DisposableManager : Manager, IDisposable
     {
         public void Dispose() => DisposalOrder.Enqueue("root");
     }
 
-    [IsManager]
-    private sealed class DisposableDependentManager(DisposableManager root) : IDisposable
+    private sealed class DisposableDependentManager(DisposableManager root) : Manager, IDisposable
     {
         public DisposableManager Root { get; } = root;
 
         public void Dispose() => DisposalOrder.Enqueue("dependent");
     }
 
-    [IsManager]
-    private sealed class ThrowingDisposalManager(DisposableManager root) : IDisposable
+    private sealed class ThrowingDisposalManager(DisposableManager root) : Manager, IDisposable
     {
         public DisposableManager Root { get; } = root;
 
         public void Dispose() => throw new InvalidOperationException("disposal failed");
     }
 
-    [IsManager]
-    private sealed class ThrowingConstructorManager
+    private sealed class ThrowingConstructorManager : Manager
     {
         public ThrowingConstructorManager(DisposableManager root) => throw new InvalidOperationException($"construction with {root} failed");
     }

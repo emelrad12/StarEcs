@@ -9,9 +9,9 @@ public sealed class ImplicitUseAnnotationTest
     private const string AnnotationName = "JetBrains.Annotations.MeansImplicitUseAttribute";
 
     [TestMethod]
-    public void Manager_marker_declares_fixed_constructor_use()
+    public void Manager_declares_fixed_constructor_use()
     {
-        CustomAttributeData? annotation = FindAnnotation(typeof(IsManagerAttribute));
+        CustomAttributeData? annotation = typeof(Manager).GetCustomAttributesData().SingleOrDefault(attribute => attribute.AttributeType.FullName == "JetBrains.Annotations.UsedImplicitlyAttribute");
         Assert.IsNotNull(annotation);
         Assert.AreEqual("InstantiatedWithFixedConstructorSignature", Enum.GetName(annotation.ConstructorArguments[0].ArgumentType, annotation.ConstructorArguments[0].Value!));
     }

@@ -27,17 +27,6 @@ public sealed class IsStageThatUpdatesAfterAttribute(params Type[] stages) : Att
     public IReadOnlyList<Type> Stages { get; } = stages;
 }
 
-[MeansImplicitUse(ImplicitUseKindFlags.InstantiatedWithFixedConstructorSignature)]
-[AttributeUsage(AttributeTargets.Class, Inherited = false)]
-public sealed class IsManagerAttribute : Attribute
-{
-    /// <summary>
-    /// Whether only the host can make the manager, because it holds what exists before StarEcs starts. It then needs no constructor that takes managers, and creating the managers
-    /// without it throws.
-    /// </summary>
-    public bool FromHost { get; init; }
-}
-
 [MeansImplicitUse]
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 public sealed class UpdatesInAttribute(Type stage) : Attribute

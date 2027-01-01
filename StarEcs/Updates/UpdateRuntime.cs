@@ -24,13 +24,13 @@ public sealed class UpdateRuntime : IDisposable
     /// Discovers stages and managers in the assemblies listed in <see cref="EcsSettings.Assemblies"/>, so StarEcs must be initialized. The managers in
     /// <paramref name="fromHost"/>, which the host made itself, are there before any other is built, and are not disposed with the runtime.
     /// </summary>
-    public static UpdateRuntime Create(IReadOnlyList<object> fromHost, params UpdatesRules[] profiles)
+    public static UpdateRuntime Create(IReadOnlyList<Manager> fromHost, params UpdatesRules[] profiles)
     {
         var declarations = Discover(ProgramState.Assemblies);
         return CreateFromTypes(declarations.Stages, declarations.Managers, fromHost, profiles);
     }
 
-    internal static UpdateRuntime CreateFromTypes(IEnumerable<Type> stageTypes, IEnumerable<Type> managerTypes, IReadOnlyList<object> fromHost, params UpdatesRules[] profiles)
+    internal static UpdateRuntime CreateFromTypes(IEnumerable<Type> stageTypes, IEnumerable<Type> managerTypes, IReadOnlyList<Manager> fromHost, params UpdatesRules[] profiles)
     {
         ArgumentNullException.ThrowIfNull(stageTypes);
         ArgumentNullException.ThrowIfNull(managerTypes);
@@ -98,13 +98,13 @@ public sealed class UpdateRuntime : IDisposable
         method.GetParameters() is [{ ParameterType: var parameterType }] && parameterType == typeof(UpdateContext);
 
     /// <summary>
-    /// Stages carry <see cref="IsStageAttribute"/> or a relation attribute, and managers carry <see cref="IsManagerAttribute"/> or an
-    /// <see cref="UpdatesInAttribute"/> method.
+    /// Stages carry <see cref="IsStageAttribute"/> or a relation attribute. Managers derive from <see cref="Manager"/>. A class that only has an <see cref="UpdatesInAttribute"/> method
+    /// is listed too, so that making the managers refuses it.
     /// </summary>
     internal static (Type[] Stages, Type[] Managers) Discover(IReadOnlyList<Assembly> assemblies) =>
         ([.. TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(IsStageAttribute), typeof(IsStageThatUpdatesBeforeAttribute), typeof(IsStageThatUpdatesInAttribute),
                 typeof(IsStageThatUpdatesAfterAttribute))],
-            [.. TypeHelper.GetTypesIn(assemblies).Where(static type => type.IsDefined(typeof(IsManagerAttribute), true) ||
+            [.. TypeHelper.GetTypesIn(assemblies).Where(static type => !type.IsAbstract && type.IsSubclassOf(typeof(Manager)) ||
                 type.GetMethods(DeclaredMethods).Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
 
     /// <summary>

@@ -17,7 +17,7 @@ public interface IOneShotEventHook : IHookWithoutData;
 /// it returns, in no promised order, so listeners of a hook that several threads publish guard their own state. A program has one, <see cref="Ecs.Hooks"/>;
 /// only a test makes its own.
 /// </summary>
-public sealed class Hooks
+public sealed class Hooks : HostManager
 {
     private static int _hookTypes;
 
