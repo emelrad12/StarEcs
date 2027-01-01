@@ -14,7 +14,8 @@ namespace StarEcs.Generators;
 /// <item>the component is marked <c>[Component]</c> and its own <c>[PartOf]</c> names the archetype;</item>
 /// <item>the archetype's own <c>[WithComponent]</c> declarations, or its <c>[WithGroup]</c> declarations expanded, include it;</item>
 /// <item>a group whose <c>[PartOf]</c> names the archetype includes it, where such groups are found in the compiling assembly and in every referenced
-/// assembly that uses StarEcs.</item>
+/// assembly that uses StarEcs;</item>
+/// <item>a component that the archetype has in one of these ways names it in <c>[Needs]</c>, directly, through a group or through another such component.</item>
 /// </list>
 /// When an expansion meets a group cycle, the proof reports the cycle instead of a result that a partial expansion could get wrong.
 /// </summary>
@@ -22,11 +23,11 @@ internal sealed class MembershipIndex(Compilation compilation)
 {
     // Referenced assemblies are summarized once, not once per snapshot. Roslyn reuses a metadata assembly symbol across snapshots while its reference
     // is unchanged, so an edit does not rescan it, and a changed reference brings a new symbol and a new summary. A summary holds only names.
-    private static readonly ConditionalWeakTable<IAssemblySymbol, AssemblyGroups> ReferencedGroups = new();
+    private static readonly ConditionalWeakTable<IAssemblySymbol, AssemblyExtensions> ReferencedExtensions = new();
 
     private readonly object _sync = new();
     private readonly Dictionary<INamedTypeSymbol, Expansion> _expansions = new(SymbolEqualityComparer.Default);
-    private Dictionary<string, List<INamedTypeSymbol>>? _groupsByTarget;
+    private Dictionary<string, List<INamedTypeSymbol>>? _extensionsByTarget;
 
     /// <summary>
     /// The diagnostic for a component or tag that the archetype does not provably have, or null when it has it: a group cycle's own diagnostic, otherwise the
@@ -83,8 +84,9 @@ internal sealed class MembershipIndex(Compilation compilation)
         var expansion = new Expansion();
         var path = new List<INamedTypeSymbol>();
         AddDeclaration(archetype, expansion, path, description: null);
-        if (GetGroupsByTarget().TryGetValue(StarEcsSymbols.GetFullMetadataName(archetype), out var groups))
-            foreach (var group in groups) AddGroup(group, expansion, path, $"group {group.ToDisplayString()}'s [PartOf]");
+        var extensions = GetExtensionsByTarget().TryGetValue(StarEcsSymbols.GetFullMetadataName(archetype), out var found) ? found : [];
+        foreach (var group in extensions.Where(StarEcsSymbols.IsComponentGroup)) AddGroup(group, expansion, path, $"group {group.ToDisplayString()}'s [PartOf]");
+        AddNeeds(expansion, extensions.Where(StarEcsSymbols.IsComponent));
 
         _expansions.Add(archetype, expansion);
         return expansion;
@@ -125,42 +127,66 @@ internal sealed class MembershipIndex(Compilation compilation)
     }
 
     /// <summary>
-    /// Groups whose <c>[PartOf]</c> names each archetype, keyed by the archetype's full metadata name. The compiling assembly is read on first use in this
-    /// snapshot; every referenced assembly that uses StarEcs comes from its cached summary, resolved through that assembly.
+    /// Adds what the components need, and what that needs in turn. A need only fills a gap, so it is no path by which a member reaches the archetype.
+    /// <paramref name="extensions"/> are the components that their own <c>[PartOf]</c> brings, which the expansion itself does not hold.
     /// </summary>
-    private Dictionary<string, List<INamedTypeSymbol>> GetGroupsByTarget()
+    private static void AddNeeds(Expansion expansion, IEnumerable<INamedTypeSymbol> extensions)
     {
-        if (_groupsByTarget is not null) return _groupsByTarget;
-
-        var groupsByTarget = new Dictionary<string, List<INamedTypeSymbol>>(StringComparer.Ordinal);
-        AddGroups(groupsByTarget, compilation.Assembly, ReadGroups(compilation.Assembly));
-        foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols.Where(UsesStarEcs))
-            AddGroups(groupsByTarget, assembly, ReferencedGroups.GetValue(assembly, ReadGroups));
-        return _groupsByTarget = groupsByTarget;
-    }
-
-    private static void AddGroups(Dictionary<string, List<INamedTypeSymbol>> groupsByTarget, IAssemblySymbol assembly, AssemblyGroups groups)
-    {
-        foreach (var (target, groupName) in groups.Entries)
+        var waiting = new Stack<INamedTypeSymbol>(expansion.Components.Concat(extensions));
+        while (waiting.Count > 0)
         {
-            // The name was read from this assembly, so it always resolves; a group that did not would only make proofs fail, never pass.
-            if (assembly.GetTypeByMetadataName(groupName) is not { } group) continue;
-            if (!groupsByTarget.TryGetValue(target, out var targetGroups)) groupsByTarget.Add(target, targetGroups = []);
-            targetGroups.Add(group);
+            foreach (var needed in waiting.Pop().GetAttributes().Where(StarEcsSymbols.IsNeedsAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
+                .OfType<INamedTypeSymbol>())
+            {
+                var members = new Expansion();
+                if (StarEcsSymbols.IsComponentGroup(needed)) AddGroup(needed, members, [], "its [Needs]");
+                else if (StarEcsSymbols.IsTag(needed)) members.AddTag(needed, null);
+                else members.AddComponent(needed, null);
+
+                expansion.Cycle ??= members.Cycle;
+                expansion.Tags.UnionWith(members.Tags);
+                foreach (var component in members.Components.Where(expansion.Components.Add)) waiting.Push(component);
+            }
         }
     }
 
-    /// <summary>Each of the assembly's component groups with each archetype its <c>[PartOf]</c> names, as full metadata names.</summary>
-    private static AssemblyGroups ReadGroups(IAssemblySymbol assembly)
+    /// <summary>
+    /// The groups, and the components with needs, whose <c>[PartOf]</c> names each archetype, keyed by the archetype's full metadata name. The compiling
+    /// assembly is read on first use in this snapshot; every referenced assembly that uses StarEcs comes from its cached summary, resolved through that assembly.
+    /// </summary>
+    private Dictionary<string, List<INamedTypeSymbol>> GetExtensionsByTarget()
     {
-        var entries = ImmutableArray.CreateBuilder<(string Target, string Group)>();
+        if (_extensionsByTarget is not null) return _extensionsByTarget;
+
+        var extensionsByTarget = new Dictionary<string, List<INamedTypeSymbol>>(StringComparer.Ordinal);
+        AddExtensions(extensionsByTarget, compilation.Assembly, ReadExtensions(compilation.Assembly));
+        foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols.Where(UsesStarEcs))
+            AddExtensions(extensionsByTarget, assembly, ReferencedExtensions.GetValue(assembly, ReadExtensions));
+        return _extensionsByTarget = extensionsByTarget;
+    }
+
+    private static void AddExtensions(Dictionary<string, List<INamedTypeSymbol>> extensionsByTarget, IAssemblySymbol assembly, AssemblyExtensions extensions)
+    {
+        foreach (var (target, extensionName) in extensions.Entries)
+        {
+            // The name was read from this assembly, so it always resolves; an extension that did not would only make proofs fail, never pass.
+            if (assembly.GetTypeByMetadataName(extensionName) is not { } extension) continue;
+            if (!extensionsByTarget.TryGetValue(target, out var targetExtensions)) extensionsByTarget.Add(target, targetExtensions = []);
+            targetExtensions.Add(extension);
+        }
+    }
+
+    /// <summary>Each of the assembly's component groups and components with needs, with each archetype its <c>[PartOf]</c> names, as full metadata names.</summary>
+    private static AssemblyExtensions ReadExtensions(IAssemblySymbol assembly)
+    {
+        var entries = ImmutableArray.CreateBuilder<(string Target, string Extension)>();
         foreach (var type in GetTypes(assembly.GlobalNamespace))
         {
-            if (!type.GetAttributes().Any(static attribute => StarEcsSymbols.IsStarEcsAttribute(attribute, "ComponentGroupAttribute"))) continue;
-            var group = StarEcsSymbols.GetFullMetadataName(type);
+            if (!StarEcsSymbols.IsComponentGroup(type) && !type.GetAttributes().Any(StarEcsSymbols.IsNeedsAttribute)) continue;
+            var extension = StarEcsSymbols.GetFullMetadataName(type);
             foreach (var target in type.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
                 .OfType<INamedTypeSymbol>())
-                entries.Add((StarEcsSymbols.GetFullMetadataName(target), group));
+                entries.Add((StarEcsSymbols.GetFullMetadataName(target), extension));
         }
 
         return new(entries.ToImmutable());
@@ -183,9 +209,9 @@ internal sealed class MembershipIndex(Compilation compilation)
         }
     }
 
-    private sealed class AssemblyGroups(ImmutableArray<(string Target, string Group)> entries)
+    private sealed class AssemblyExtensions(ImmutableArray<(string Target, string Extension)> entries)
     {
-        internal ImmutableArray<(string Target, string Group)> Entries { get; } = entries;
+        internal ImmutableArray<(string Target, string Extension)> Entries { get; } = entries;
     }
 
     private sealed class Expansion

@@ -39,7 +39,7 @@ public struct Asteroid : IArchetype;
 public struct MainWorld : IWorld;
 ```
 
-An entity keeps its archetype for life, so you cannot add or remove components at runtime. For state that turns on and off, use a tag. All declaration rules are in [schema.md](schema.md).
+An entity keeps its archetype for life, so you cannot add or remove components at runtime. For state that turns on and off, use a tag. A component that cannot work without others names them, as in `[Component, Needs(typeof(Velocity))]`, and every archetype with it then has them too. All declaration rules are in [schema.md](schema.md).
 
 ## Start up, create a world, spawn
 

@@ -18,8 +18,9 @@ public partial class RuntimeSchemaTest
         public void Build_ListedGameAndMod_GivesEachArchetypeComponentsFromEveryAssembly()
         {
             Assert.AreSequenceEqual(
-                new[] { typeof(GameCargo), typeof(GameHealth), typeof(LibraryPosition), typeof(LibraryVelocity), typeof(ModFuel), typeof(ModShield) }, ComponentsOf(typeof(GameShip)));
-            Assert.AreSequenceEqual(new[] { typeof(LibraryPosition), typeof(ModShield) }, ComponentsOf(typeof(GameWall)));
+                new[] { typeof(GameCargo), typeof(GameHealth), typeof(LibraryPosition), typeof(LibraryVelocity), typeof(ModFuel), typeof(ModShield), typeof(ModShieldCharge) },
+                ComponentsOf(typeof(GameShip)));
+            Assert.AreSequenceEqual(new[] { typeof(LibraryPosition), typeof(ModShield), typeof(ModShieldCharge) }, ComponentsOf(typeof(GameWall)));
         }
 
         [TestMethod]
@@ -40,11 +41,13 @@ public partial class RuntimeSchemaTest
             first.Get<GameCargo>().Units = 2;
             first.Get<ModFuel>().Amount = 3;
             first.Get<ModShield>().Strength = 4;
+            first.Get<ModShieldCharge>().Seconds = 5;
 
             Assert.AreEqual(1, first.Get<LibraryPosition>().X);
             Assert.AreEqual(2, first.Get<GameCargo>().Units);
             Assert.AreEqual(3, first.Get<ModFuel>().Amount);
             Assert.AreEqual(4, first.Get<ModShield>().Strength);
+            Assert.AreEqual(5, first.Get<ModShieldCharge>().Seconds);
             Assert.AreEqual(0, second.Get<ModShield>().Strength);
         }
 

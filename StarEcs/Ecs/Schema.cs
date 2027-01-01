@@ -53,6 +53,16 @@ public sealed class PartOfAttribute(params Type[] archetypes) : Attribute
 }
 
 /// <summary>
+/// Names the components, groups and tags that the component cannot work without. An archetype with the component gets each of them that it does not have
+/// already, and with them what they need in turn.
+/// </summary>
+[AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
+public sealed class NeedsAttribute(params Type[] members) : Attribute
+{
+    public IReadOnlyList<Type> Members { get; } = members;
+}
+
+/// <summary>
 /// Generates a query whose callback runs once per entity. Without arguments it runs over every archetype that has all of the queried components, however
 /// they arrived. With archetypes named, it runs over exactly those archetypes. Either form returns one job handle. The scheduler may cut its ranges at any
 /// entity, so even a few heavy entities spread over threads.

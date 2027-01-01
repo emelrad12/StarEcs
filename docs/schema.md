@@ -13,7 +13,7 @@ Every type in the schema carries exactly one role marker. A type with no marker,
 | `[ComponentGroup]` | struct | A reusable bundle of components, tags and groups. Named by `[WithGroup]`, or added by `[PartOf]`. |
 | `[Tag]` | struct | A per-entity on/off flag. Named by `[WithTag]`, or added by `[PartOf]`. See [entities.md](entities.md). |
 
-`[PartOf(...)]` is not a role. It sits beside a role marker and declares where the type is added. A `[PartOf]` alone, or on an archetype, is an error. `[WithComponent]`, `[WithGroup]` and `[WithTag]` are allowed only on archetypes and groups.
+`[PartOf(...)]` is not a role. It sits beside a role marker and declares where the type is added. A `[PartOf]` alone, or on an archetype, is an error. `[WithComponent]`, `[WithGroup]` and `[WithTag]` are allowed only on archetypes and groups, and [`[Needs]`](#needs) only on components.
 
 Attributes name types with `typeof(...)` arguments, never generic type arguments, so each concept has one attribute type.
 
@@ -90,6 +90,30 @@ Rules:
 - Every component reaches an archetype by exactly one path. The paths are a direct `[WithComponent]` or `[WithTag]`, one group (possibly nested), the component's own `[PartOf]`, and a group's `[PartOf]`. A second path is an error, and the error names both. This includes two groups sharing a member and a diamond of nested groups. Each archetype stores a member once, so a second path would make two entries for one member.
 - The assembly that declares an extension must be listed in `EcsSettings.Assemblies` (see [architecture.md](architecture.md)).
 
+## Needs
+
+A component that cannot work without others names them in `[Needs(...)]`. Every archetype with the component gets what it does not have already. So an archetype names only what sets it apart, and nobody has to know, or can forget, what else the component's queries ask for. That matters most for a mod, whose author did not write those queries: a query passes over an archetype that lacks one of its components, and says nothing.
+
+```csharp
+[Component, Needs(typeof(Aim), typeof(Shooting))]
+public struct Gun { public float Range; }
+
+[ComponentGroup, WithComponent(typeof(Ammo)), WithTag(typeof(Loaded))]
+public struct Shooting;
+
+[WithComponent(typeof(Gun))]
+public struct Cannon : IArchetype;   // has Gun, Aim, Ammo and Loaded
+```
+
+Rules:
+
+- `[Needs]` is repeatable, stands on a component, and names components, tags and groups.
+- It applies however the component reached the archetype: by the archetype's own declaration, by a group, by `[PartOf]`, or because another component needs it.
+- What is added brings its own needs. Two components may need each other.
+- A need only fills a gap. It is not a path by which a member reaches an archetype, so an archetype, a group or a `[PartOf]` may bring the same member, and several components may need it. Groups named in `[Needs]` may overlap for the same reason.
+- An archetype cannot have a component without its needs, so a component names only what it cannot work without.
+- Needs cost nothing at runtime. They are resolved when the schema is built, and `Ecs.GetComponents` lists what they added like everything else.
+
 ## The closed schema
 
 `Ecs.Initialize` builds the schema from every listed assembly, validates it and closes it.
@@ -118,7 +142,8 @@ The generator reports nothing itself; it emits code.
 Typed access (`Entity<TWorld, TArchetype>.Get<T>()`, the same members on `SpawnReservation<TWorld, TArchetype>`, `Read<T>()` on `ReadOnlyEntity<TWorld, TArchetype>`, `Set<T>()` on `BufferedSpawn<TWorld, TArchetype>`, generated query parameters and `Of` on a typed handle) reads or writes the component array directly, or stages a value for it. The analyzer proves that the archetype has the component before the code compiles. The proof counts:
 
 - the archetype's own `[WithComponent]` and `[WithTag]` declarations and its expanded `[WithGroup]` declarations;
-- every `[PartOf]` naming the archetype, in the compiling assembly and in every referenced assembly that uses StarEcs.
+- every `[PartOf]` naming the archetype, in the compiling assembly and in every referenced assembly that uses StarEcs;
+- what the components found so far name in `[Needs]`, and what that needs in turn.
 
 If the proof fails, the build fails (`SECS005` for a component, `SECS015` for a tag). A cycle in group expansion is reported as the cycle rather than as a membership result. An unresolved generic type parameter cannot be proven and fails the build as well. The analyzer must be on in every consumer. With it off, an invalid access compiles and reads an empty array.
 
@@ -146,7 +171,7 @@ public struct MainWorld : IWorld;
 ## Rules and invariants
 
 - The schema is closed at `Initialize`: no component, tag or archetype can be added at runtime, and an entity never changes archetype. Runtime on/off state is a tag.
-- Every type has exactly one role marker, and every member reaches an archetype by exactly one path.
+- Every type has exactly one role marker, and every member reaches an archetype by exactly one path. What a component needs is filled in where no path brings it.
 - Attributes name types with `typeof`, never generic arguments.
 - Schema errors are collected and reported together, at compile time as at `Initialize`, so a mod author sees every problem in one run.
 - `SchemaRules` and `RuntimeSchema` state the same declaration rules. The runtime's are the complete set. When every assembly is listed, the analyzer rejects nothing that the runtime accepts.
@@ -155,8 +180,8 @@ public struct MainWorld : IWorld;
 
 ## Code map
 
-- `StarEcs/Ecs/Schema.cs`: the attributes (`ComponentAttribute`, `ComponentGroupAttribute`, `WithComponentAttribute`, `WithGroupAttribute`, `PartOfAttribute`, `TagAttribute`, `WithTagAttribute`, `QueryAttribute`, `VectorizedQueryAttribute`, `WithoutAttribute`, `IfTagAttribute`, `IfNotTagAttribute`) and `IArchetype`.
-- `StarEcs/Ecs/RuntimeSchema.cs`: `RuntimeSchema.Build`, `Builder`, every validation rule, the path and cycle checks, and the id assignment.
+- `StarEcs/Ecs/Schema.cs`: the attributes (`ComponentAttribute`, `ComponentGroupAttribute`, `WithComponentAttribute`, `WithGroupAttribute`, `PartOfAttribute`, `NeedsAttribute`, `TagAttribute`, `WithTagAttribute`, `QueryAttribute`, `VectorizedQueryAttribute`, `WithoutAttribute`, `IfTagAttribute`, `IfNotTagAttribute`) and `IArchetype`.
+- `StarEcs/Ecs/RuntimeSchema.cs`: `RuntimeSchema.Build`, `Builder`, every validation rule, the path and cycle checks, the needs, and the id assignment.
 - `StarEcs/Ecs/Columns.cs`: `ComponentLayout`, `ColumnarLayout` (the field rules), `IColumnarComponent<TSelf>`, and `IColumnarView<TSelf>`, which the generated `Ref` and `ReadOnlyRef` implement so a columnar destructor or spawn hook can be given its view.
 - `StarEcs/Ecs/Ecs.cs`: `IWorld`, `Ecs.CreateWorld`, `WorldLifetime<TWorld>` and `WorldState<TWorld>`.
 - `StarEcs/Ecs/ComponentDestructor.cs`: `IComponentDestructor` and `IColumnarDestructor<TRef>`.
@@ -168,10 +193,10 @@ public struct MainWorld : IWorld;
 
 ## Testing
 
-- `StarEcs.Tests/Ecs/RuntimeSchemaTest.cs`, `RuntimeSchemaTest.Columnar.cs`, `RuntimeSchemaTest.Tags.cs` and `RuntimeSchemaTest.SpawnHooks.cs` cover the role, path, cycle, columnar and spawn hook rules, with fixtures in `RuntimeSchemaTest.Fixtures.cs`.
+- `StarEcs.Tests/Ecs/RuntimeSchemaTest.cs`, `RuntimeSchemaTest.Columnar.cs`, `RuntimeSchemaTest.Tags.cs`, `RuntimeSchemaTest.Needs.cs` and `RuntimeSchemaTest.SpawnHooks.cs` cover the role, path, cycle, columnar, need and spawn hook rules, with fixtures in `RuntimeSchemaTest.Fixtures.cs`.
 - `StarEcs.Tests/Ecs/ArchetypeIdTest.cs` and `WorldIdTest.cs` cover id assignment. `WorldLifetimeTest.cs` and `IWorldTest.cs` cover world lifetimes and the marker constraint.
 - `StarEcs.Tests/Ecs/ColumnarSchema.cs` and `ColumnarAccessTest.cs` cover columnar declarations.
-- `StarEcs.Generators.Tests/EcsAnalyzerTest.cs` and `EcsAnalyzerTest.Tags.cs` cover the membership proof and the diagnostics, and `EcsAnalyzerTest.Schema.cs` the declaration rules.
+- `StarEcs.Generators.Tests/EcsAnalyzerTest.cs`, `EcsAnalyzerTest.Tags.cs` and `EcsAnalyzerTest.Needs.cs` cover the membership proof and the diagnostics, and `EcsAnalyzerTest.Schema.cs` the declaration rules.
 
 ## Not built yet
 
