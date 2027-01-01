@@ -31,6 +31,9 @@ internal struct Manifold
     /// </summary>
     private const int MaxCorners = 16;
 
+    /// <summary>As above, for the face of a convex hull clipped to another's.</summary>
+    private const int MaxHullCorners = 2 * HullData.MaxPoints;
+
     /// <summary>How square to each other, as a cosine, the direction at a capsule's end must be to that at its nearest point for the end to touch the same surface.</summary>
     private const float SameSurface = 0.99f;
 
@@ -51,6 +54,7 @@ internal struct Manifold
     {
         manifold = default;
         if (a.Kind == PrimitiveKind.Box && b.Kind == PrimitiveKind.Box) FindBoxes(a, b, reach, ref manifold);
+        else if (a.Hull is not null && b.Hull is not null) FindSolids(a, b, reach, ref manifold);
         else FindRound(a, b, reach, ref manifold);
         return manifold.Count > 0;
     }
@@ -135,6 +139,43 @@ internal struct Manifold
     }
 
     /// <summary>
+    /// Two convex hulls, or one and a box, touch as two boxes do. Faces so nearly level that each lies square to the direction count as one, with the corners
+    /// around all of them.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining), SkipLocalsInit]
+    private static void FindSolids(in WorldPrimitive a, in WorldPrimitive b, float reach, ref Manifold manifold)
+    {
+        if (!HullMath.TryMeasure(a, b, reach, new Approach(Vector3.Zero, 0, reach), out Separation nearest) || nearest.Distance > reach) return;
+
+        Vector3 normal = manifold.Normal = nearest.Normal;
+        Span<Vector3> face = stackalloc Vector3[HullData.MaxPoints], polygon = stackalloc Vector3[2 * MaxHullCorners], next = stackalloc Vector3[2 * MaxHullCorners];
+        int sides = HullMath.Feature(a, normal, face);
+        bool isOnA = sides > 2;
+        if (!isOnA) sides = HullMath.Feature(b, -normal, face);
+        if (sides > 2)
+        {
+            int count = isOnA ? HullMath.FacingFace(b, -normal, polygon) : HullMath.FacingFace(a, normal, polygon);
+            Vector3 outward = isOnA ? normal : -normal, middle = Vector3.Zero;
+            for (int corner = 0; corner < sides; corner++) middle += face[corner] / sides;
+            for (int corner = 0; corner < sides; corner++)
+            {
+                Vector3 side = Vector3.Cross(face[corner + 1 == sides ? 0 : corner + 1] - face[corner], outward);
+                if (Vector3.Dot(side, face[corner] - middle) < 0) side = -side;
+                count = Clip(polygon, count, side, Vector3.Dot(side, face[corner]), next);
+                Span<Vector3> clipped = next;
+                next = polygon;
+                polygon = clipped;
+            }
+
+            // Nearly level faces do not lie in one plane. What counts is how far the piece reaches.
+            float surface = isOnA ? Vector3.Dot(a.Centre, outward) + HullMath.Reach(a, outward) : Vector3.Dot(b.Centre, outward) + HullMath.Reach(b, outward);
+            AddWithinReach(polygon[..count], outward, surface, reach, ref manifold);
+        }
+
+        if (manifold.Count == 0) manifold.Add(PrimitiveMath.ContactPoint(a, b, normal), nearest.Distance);
+    }
+
+    /// <summary>
     /// Clips the face of <paramref name="other"/> that looks most toward <paramref name="box"/> to the sides of the face of <paramref name="box"/> square to
     /// its axis <paramref name="axis"/>, whose outward direction is <paramref name="outward"/>, and keeps up to four of its corners within reach of that face.
     /// </summary>
@@ -156,13 +197,20 @@ internal struct Manifold
         count = Clip(polygon, count, sideV, v + halfV, next);
         count = Clip(next, count, -sideV, halfV - v, polygon);
 
-        float surface = Vector3.Dot(box.Centre, outward) + height;
-        Span<ManifoldPoint> points = stackalloc ManifoldPoint[MaxCorners];
+        AddWithinReach(polygon[..count], outward, Vector3.Dot(box.Centre, outward) + height, reach, ref manifold);
+    }
+
+    /// <summary>
+    /// Adds up to four corners of a clipped face that are within reach of the plane square to <paramref name="outward"/>, at <paramref name="surface"/> along it.
+    /// </summary>
+    private static void AddWithinReach(ReadOnlySpan<Vector3> polygon, Vector3 outward, float surface, float reach, ref Manifold manifold)
+    {
+        Span<ManifoldPoint> points = stackalloc ManifoldPoint[polygon.Length];
         int kept = 0;
-        for (int index = 0; index < count; index++)
+        foreach (Vector3 corner in polygon)
         {
-            float gap = Vector3.Dot(polygon[index], outward) - surface;
-            if (gap <= reach) points[kept++] = new ManifoldPoint { Position = polygon[index] - outward * (gap * 0.5f), Gap = gap };
+            float gap = Vector3.Dot(corner, outward) - surface;
+            if (gap <= reach) points[kept++] = new ManifoldPoint { Position = corner - outward * (gap * 0.5f), Gap = gap };
         }
 
         if (kept > MaxPoints) kept = KeepFour(points[..kept], outward);

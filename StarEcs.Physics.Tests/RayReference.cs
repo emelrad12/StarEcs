@@ -125,6 +125,24 @@ internal static class RayReference
         return Math.Abs(DoubleGeometry.Distance(space, body, new Vector3D(ray.OriginX, ray.OriginY, ray.OriginZ))) <= Band(space, body, ray);
     }
 
+    /// <summary>Whether a ray starts within the touching band of the surface of some body that it then never gets deeper into than that band.</summary>
+    public static bool OnlyGrazesItsStart(PhysicsSpace space, Ray ray)
+    {
+        var origin = new Vector3D(ray.OriginX, ray.OriginY, ray.OriginZ);
+        for (int index = 0; index < space.BodyCount; index++)
+        {
+            ref readonly BodyEntry body = ref space.Bodies[index];
+            double band = Band(space, body, ray);
+            if (Math.Abs(DoubleGeometry.Distance(space, body, origin)) > band) continue;
+            for (int piece = 0; piece < space.Table.Shapes[body.Shape].Count; piece++)
+                if (DoubleGeometry.EnterPiece(space, body, piece, origin, DoubleGeometry.Of(ray.Direction), 1e-3, 0, band) is not null
+                    && !DoubleGeometry.GoesDeeper(space, body, piece, origin, DoubleGeometry.Of(ray.Direction), ray.Length, band))
+                    return true;
+        }
+
+        return false;
+    }
+
     /// <summary>How far a hit's point is from the surface of the body it names: negative inside.</summary>
     public static double FromSurface(PhysicsSpace space, in RayHit hit) =>
         DoubleGeometry.Distance(space, space.Bodies[EntryOf(space, hit.Entity)], new Vector3D(hit.PointX, hit.PointY, hit.PointZ));

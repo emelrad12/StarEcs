@@ -31,8 +31,8 @@ internal enum HullRay
 }
 
 /// <summary>
-/// A seeded scene of immovable hulls made of up to forty pieces each: boxes in line with the hull, turned ones, spheres and capsules. Half of the hulls are turned
-/// themselves. It gives rays of every <see cref="HullRay"/> kind at them.
+/// A seeded scene of immovable hulls made of up to forty pieces each: boxes in line with the hull, turned ones, spheres and capsules. In a convex scene convex hulls
+/// take the place of the boxes, half of them with the corners cut off. Half of the hulls are turned themselves. It gives rays of every <see cref="HullRay"/> kind at them.
 /// </summary>
 internal sealed class HullScene
 {
@@ -49,7 +49,8 @@ internal sealed class HullScene
     /// <param name="spread">How far from the scene's middle the hulls lie along each axis, at most.</param>
     /// <param name="reach">How long the rays are, at most. They start up to half as far from the hull that they are aimed at.</param>
     /// <param name="filters">Whether the hulls are on different layers and in different groups. Otherwise every ray sees all of them.</param>
-    public static HullScene Build<TWorld>(PhysicsSpace space, int seed, double far, bool onlyBoxes = false, bool filters = false, int hulls = 60, float spread = 500, float reach = 3000)
+    public static HullScene Build<TWorld>(PhysicsSpace space, int seed, double far, bool onlyBoxes = false, bool filters = false, int hulls = 60, float spread = 500, float reach = 3000,
+        bool convex = false)
         where TWorld : struct, IWorld
     {
         var scene = new HullScene(seed, reach);
@@ -58,7 +59,7 @@ internal sealed class HullScene
             var pieces = new Primitive[1 + scene._random.Next(40)];
             for (int piece = 0; piece < pieces.Length; piece++) pieces[piece] = scene.Piece(turned: shape % 3 == 1 || (shape % 3 == 2 && scene._random.Next(2) == 0), onlyBoxes);
             scene._shapes.Add(pieces);
-            space.Shapes.Register(new ShapeDefinition(pieces, 0, 0));
+            space.Shapes.Register(new ShapeDefinition(convex ? [.. pieces.Select((piece, index) => piece.Kind == PrimitiveKind.Box ? Convex(piece, isCut: index % 2 == 1) : piece)] : pieces, 0, 0));
         }
 
         for (int index = 0; index < hulls; index++)
@@ -120,6 +121,14 @@ internal sealed class HullScene
         return new Ray(position.X + from.X, position.Y + from.Y, position.Z + from.Z, way, length, 0, TestBodies.AllLayers, 0);
 
         Vector3 Placed(Vector3 place) => Vector3.Transform(piece.Centre + Vector3.Transform(place, piece.Rotation), rotation);
+    }
+
+    /// <summary>A convex hull in the place of a box. If its corners are cut off, the middles of the box's faces are still on it.</summary>
+    private static Primitive Convex(Primitive box, bool isCut)
+    {
+        Vector3[] corners = TestHulls.BoxCorners(box.HalfExtents);
+        if (isCut) corners = [.. corners.SelectMany(corner => new[] { corner with { X = corner.X * 0.6f }, corner with { Y = corner.Y * 0.6f }, corner with { Z = corner.Z * 0.6f } })];
+        return Primitive.Hull(corners.Select(corner => box.Centre + Vector3.Transform(corner, box.Rotation)).ToArray());
     }
 
     /// <summary>A piece whose place and sizes are whole metres, so that faces of different pieces often lie in one plane.</summary>

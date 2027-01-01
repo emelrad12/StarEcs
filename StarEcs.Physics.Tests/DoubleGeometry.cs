@@ -36,6 +36,13 @@ internal static class DoubleGeometry
         return outside > Math.Max(level ?? band, band) + 1e-3 ? null : EnterPrimitive(solid, origin, direction, length, radius, band, level ?? band);
     }
 
+    /// <summary>Whether a ray gets deeper than <paramref name="depth"/> into a primitive of the body's shape.</summary>
+    public static bool GoesDeeper(PhysicsSpace space, in BodyEntry body, int piece, Vector3D origin, Vector3D direction, double length, double depth)
+    {
+        Solid solid = Placed(body, space.Table.PrimitivesOf(space.Table.Shapes[body.Shape])[piece]);
+        return solid.Distance(At(origin, direction, Nearest(solid, origin, direction, length))) < -depth;
+    }
+
     /// <summary>The signed distance from <paramref name="point"/> to the body's shape: negative inside.</summary>
     public static double Distance(PhysicsSpace space, in BodyEntry body, Vector3D point)
     {
@@ -78,23 +85,29 @@ internal static class DoubleGeometry
         if (start < -band) return 0;
         if (start <= band) return Along(Math.Min(length, 1e-4)) < start ? 0 : null;
 
-        // The distance to a convex shape is convex along a line: find its least value, then where it first falls to the level.
-        (double low, double high) = (0.0, length);
-        for (int step = 0; step < 300 && high - low > Near; step++)
-        {
-            double left = low + (high - low) / 3, right = high - (high - low) / 3;
-            if (Along(left) <= Along(right)) high = right;
-            else low = left;
-        }
-
-        double least = (low + high) / 2;
+        // Find its least distance, then where it first falls to the level.
+        double least = Nearest(solid, origin, direction, length);
         if (Along(least) > level) return null;
-        (low, high) = (0.0, least);
+        (double low, double high) = (0.0, least);
         for (int step = 0; step < 300 && high - low > Near; step++)
         {
             double middle = (low + high) / 2;
             if (Along(middle) > level) low = middle;
             else high = middle;
+        }
+
+        return (low + high) / 2;
+    }
+
+    /// <summary>How far along a line it is nearest to a solid, or deepest in it. The distance to a convex shape is convex along a line.</summary>
+    private static double Nearest(Solid solid, Vector3D origin, Vector3D direction, double length)
+    {
+        (double low, double high) = (0.0, length);
+        for (int step = 0; step < 300 && high - low > Near; step++)
+        {
+            double left = low + (high - low) / 3, right = high - (high - low) / 3;
+            if (solid.Distance(At(origin, direction, left)) <= solid.Distance(At(origin, direction, right))) high = right;
+            else low = left;
         }
 
         return (low + high) / 2;

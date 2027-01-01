@@ -135,6 +135,55 @@ public class ManifoldTest
         AssertPoints(backward, -0.03f, points);
     }
 
+    [TestMethod]
+    public void Find_ConvexHullsWithTheCornersOfBoxes_TouchWhereTheBoxesDo()
+    {
+        (WorldPrimitive A, WorldPrimitive B, string What)[] pairs =
+        [
+            (_slab, Box(new Vector3(1, 2, 2.05f), Vector3.One), "lying on it, just apart"),
+            (_slab, Box(new Vector3(1, 2, 1.95f), About(Vector3.UnitZ, 20), Vector3.One), "lying on it, pressed in"),
+            (_slab, Box(new Vector3(5.5f, 0, 2), Vector3.One), "overhanging"),
+            (_slab, Box(new Vector3(0, 0, 1 + MathF.Sqrt(2)), About(Vector3.UnitY, 44), Vector3.One), "tilted over a face"),
+            (Box(Vector3.Zero, About(Vector3.UnitX, 45), Vector3.One), Box(new Vector3(0.1f, 0.2f, 2 * MathF.Sqrt(2) + 0.02f), About(Vector3.UnitY, 45), Vector3.One), "edges crossing"),
+        ];
+        foreach ((WorldPrimitive a, WorldPrimitive b, string what) in pairs)
+        {
+            Manifold expected = Found(a, b, 0.1f);
+            WorldPrimitive hullA = HullOf(a), hullB = HullOf(b);
+            foreach (Manifold manifold in new[] { Found(hullA, hullB, 0.1f), Found(a, hullB, 0.1f), Found(hullA, b, 0.1f) })
+            {
+                AreNear(expected.Normal, manifold.Normal, 1e-4f, what);
+                Assert.AreEqual(expected.Count, manifold.Count, what);
+                foreach (ManifoldPoint point in Points(manifold))
+                {
+                    ManifoldPoint same = Points(expected).MinBy(other => Vector3.Distance(other.Position, point.Position));
+                    AreNear(same.Position, point.Position, 2e-3f, what);
+                    Assert.AreEqual(same.Gap, point.Gap, 1e-3f, what);
+                }
+            }
+        }
+    }
+
+    [TestMethod]
+    public void Find_ConvexHullOnSeveralNearlyLevelFaces_StandsOnItsCornersAndNotOnOneFace()
+    {
+        // The crown's two slopes meet under the middle of the box and count as one face.
+        Manifold manifold = Found(Hull(TestHulls.CrownedDeck(0.02f)), Box(new Vector3(0, 1.02f, 0), new Vector3(2, 1, 3)), 0.1f);
+
+        AreNear(Vector3.UnitY, manifold.Normal, 1e-3f, "normal");
+        AssertPoints(manifold, 0, new Vector3(-2, 0.02f, -3), new Vector3(2, 0.02f, -3), new Vector3(2, 0.02f, 3), new Vector3(-2, 0.02f, 3));
+    }
+
+    /// <summary>A convex hull with the corners of a placed box.</summary>
+    private static WorldPrimitive HullOf(WorldPrimitive box) => Hull([.. TestHulls.BoxCorners(box.HalfExtents).Select(corner => box.Centre + box.FromLocal(corner))]);
+
+    private static ManifoldPoint[] Points(Manifold manifold)
+    {
+        var points = new ManifoldPoint[manifold.Count];
+        for (int index = 0; index < points.Length; index++) points[index] = manifold.Points[index];
+        return points;
+    }
+
     private static Manifold Found(in WorldPrimitive a, in WorldPrimitive b, float reach)
     {
         Assert.IsTrue(Manifold.Find(a, b, reach, out Manifold manifold), "nothing was found");

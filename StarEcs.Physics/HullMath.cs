@@ -553,6 +553,36 @@ internal static class HullMath
         return count;
     }
 
+    /// <summary>How far a hull reaches from its centre along <paramref name="direction"/>.</summary>
+    internal static float Reach(in WorldPrimitive placed, Vector3 direction)
+    {
+        Vector3 local = placed.ToLocal(direction);
+        return Vector3.Dot(placed.Hull!.Corner(placed.Hull.Farthest(local)), local);
+    }
+
+    /// <summary>
+    /// The corners around the face of a hull that looks most along <paramref name="direction"/>, or around several nearly level ones that lie square to it.
+    /// Returns how many of <paramref name="points"/> it wrote.
+    /// </summary>
+    internal static int FacingFace(in WorldPrimitive placed, Vector3 direction, Span<Vector3> points)
+    {
+        HullData hull = placed.Hull!;
+        Vector3 local = placed.ToLocal(direction);
+        int level = 0, facing = 0;
+        float most = float.NegativeInfinity;
+        for (int face = 0; face < hull.FaceCount; face++)
+        {
+            float along = Vector3.Dot(hull.Face(face).Normal, local);
+            if (along > most) (most, facing) = (along, face);
+            if (IsSquare(hull, face, local)) level++;
+        }
+
+        if (level > 1) return Outline(placed, local, points);
+        ReadOnlySpan<byte> loop = hull.FaceCorners(facing);
+        for (int corner = 0; corner < loop.Length; corner++) points[corner] = placed.Centre + placed.FromLocal(hull.Corner(loop[corner]));
+        return loop.Length;
+    }
+
     /// <summary>Whether a face lies square to unit <paramref name="local"/>, a direction in the hull's frame, and on that side of the hull.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsSquare(HullData hull, int face, Vector3 local)
