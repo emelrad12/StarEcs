@@ -3,16 +3,38 @@ using System.Reflection;
 namespace StarEcs;
 
 /// <summary>
-/// Reflection helpers adapted from Industry-And-Magic's TypeHelper. Every scan covers exactly the assemblies listed in <see cref="EcsSettings.Assemblies"/>, so
-/// calling one while StarEcs is not initialized throws. Each public member delegates to an internal one that takes the assemblies explicitly.
+/// Reflection helpers adapted from Industry-And-Magic's TypeHelper. A scan covers the assemblies listed in <see cref="EcsSettings.Assemblies"/>, and throws while StarEcs is not
+/// initialized, or exactly the assemblies that it is given. Give them to find out which one a type is from, and before StarEcs starts.
 /// </summary>
 public static class TypeHelper
 {
+    /// <summary>Every type of the assemblies. An assembly whose types cannot be loaded throws.</summary>
+    public static List<Type> GetAllTypes(IReadOnlyList<Assembly> assemblies)
+    {
+        ArgumentNullException.ThrowIfNull(assemblies);
+        var types = new List<Type>();
+        foreach (Assembly assembly in assemblies)
+        {
+            try { types.AddRange(assembly.GetTypes()); }
+            catch (ReflectionTypeLoadException exception) { throw new InvalidOperationException($"Cannot inspect assembly {assembly.FullName}.", exception); }
+        }
+
+        return types;
+    }
+
     /// <summary>Every type carrying <typeparamref name="TAttribute"/>, including attributes derived from it and those a type inherits when the attribute allows it.</summary>
-    public static List<Type> GetAllTypesWithAttribute<TAttribute>() where TAttribute : Attribute => GetAllTypesWithAttributeIn<TAttribute>(ProgramState.Assemblies);
+    public static List<Type> GetAllTypesWithAttribute<TAttribute>() where TAttribute : Attribute => GetAllTypesWithAttribute<TAttribute>(ProgramState.Assemblies);
+
+    /// <inheritdoc cref="GetAllTypesWithAttribute{TAttribute}()"/>
+    public static List<Type> GetAllTypesWithAttribute<TAttribute>(IReadOnlyList<Assembly> assemblies) where TAttribute : Attribute =>
+        GetAllTypesWithAnyAttributeIn(assemblies, [typeof(TAttribute)]);
 
     /// <summary>Every non-abstract class or struct assignable to <typeparamref name="T"/>.</summary>
-    public static List<Type> GetAllTypesImplementing<T>() where T : class => GetAllTypesImplementingIn<T>(ProgramState.Assemblies);
+    public static List<Type> GetAllTypesImplementing<T>() where T : class => GetAllTypesImplementing<T>(ProgramState.Assemblies);
+
+    /// <inheritdoc cref="GetAllTypesImplementing{T}()"/>
+    public static List<Type> GetAllTypesImplementing<T>(IReadOnlyList<Assembly> assemblies) where T : class =>
+        GetAllTypes(assemblies).FindAll(static type => typeof(T).IsAssignableFrom(type) && type is { IsAbstract: false, ContainsGenericParameters: false } && (type.IsClass || type.IsValueType));
 
     /// <summary>
     /// The first generic argument of the nearest generic type in <paramref name="type"/>'s base chain, the type itself included. Without one, the first
@@ -56,35 +78,17 @@ public static class TypeHelper
         return instances;
     }
 
-    internal static List<Type> GetAllTypesWithAttributeIn<TAttribute>(IReadOnlyList<Assembly> assemblies) where TAttribute : Attribute =>
-        GetAllTypesWithAnyAttributeIn(assemblies, [typeof(TAttribute)]);
-
     internal static List<Type> GetAllTypesWithAnyAttributeIn(IReadOnlyList<Assembly> assemblies, params Type[] attributes) =>
-        GetTypesIn(assemblies).Where(type => attributes.Any(attribute => type.IsDefined(attribute, true))).ToList();
-
-    internal static List<Type> GetAllTypesImplementingIn<T>(IReadOnlyList<Assembly> assemblies) where T : class =>
-        GetTypesIn(assemblies).Where(type => typeof(T).IsAssignableFrom(type) && type is { IsAbstract: false, ContainsGenericParameters: false } && (type.IsClass || type.IsValueType)).ToList();
+        GetAllTypes(assemblies).FindAll(type => attributes.Any(attribute => type.IsDefined(attribute, true)));
 
     /// <summary>Every type assignable to <typeparamref name="T"/> except <typeparamref name="T"/> itself, abstract types and interfaces included, so a schema can reject them.</summary>
     internal static List<Type> GetAllTypesAssignableToIn<T>(IReadOnlyList<Assembly> assemblies) where T : class =>
-        GetTypesIn(assemblies).Where(type => type != typeof(T) && typeof(T).IsAssignableFrom(type)).ToList();
+        GetAllTypes(assemblies).FindAll(static type => type != typeof(T) && typeof(T).IsAssignableFrom(type));
 
     internal static List<T> InstantiateAllTypesAndGiveIdsIn<T>(IReadOnlyList<Assembly> assemblies, object?[]? args) where T : class, IHasId
     {
-        List<T> instances = InstantiateAllTypes<T>(GetAllTypesImplementingIn<T>(assemblies), args);
+        List<T> instances = InstantiateAllTypes<T>(GetAllTypesImplementing<T>(assemblies), args);
         for (var index = 0; index < instances.Count; index++) instances[index].Id = index;
         return instances;
-    }
-
-    internal static IEnumerable<Type> GetTypesIn(IReadOnlyList<Assembly> assemblies)
-    {
-        ArgumentNullException.ThrowIfNull(assemblies);
-        foreach (Assembly assembly in assemblies)
-        {
-            Type[] types;
-            try { types = assembly.GetTypes(); }
-            catch (ReflectionTypeLoadException exception) { throw new InvalidOperationException($"Cannot inspect assembly {assembly.FullName}.", exception); }
-            foreach (Type type in types) yield return type;
-        }
     }
 }

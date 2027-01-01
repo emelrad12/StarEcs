@@ -104,7 +104,7 @@ public sealed class UpdateRuntime : IDisposable
     internal static (Type[] Stages, Type[] Managers) Discover(IReadOnlyList<Assembly> assemblies) =>
         ([.. TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(IsStageAttribute), typeof(IsStageThatUpdatesBeforeAttribute), typeof(IsStageThatUpdatesInAttribute),
                 typeof(IsStageThatUpdatesAfterAttribute))],
-            [.. TypeHelper.GetTypesIn(assemblies).Where(static type => !type.IsAbstract && type.IsSubclassOf(typeof(Manager)) ||
+            [.. TypeHelper.GetAllTypes(assemblies).Where(static type => !type.IsAbstract && type.IsSubclassOf(typeof(Manager)) ||
                 type.GetMethods(DeclaredMethods).Any(static method => method.IsDefined(typeof(UpdatesInAttribute), false)))]);
 
     /// <summary>
