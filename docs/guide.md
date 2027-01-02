@@ -197,7 +197,7 @@ At commit, every validator of the entity's components and archetype runs first, 
 ## Extending archetypes from a mod
 
 ```csharp
-[PartOf(typeof(Ship))] public struct Cargo { public int Units; }
+[Component, PartOf(typeof(Ship))] public struct Cargo { public int Units; }
 [Tag, PartOf(typeof(Ship))] public struct Smuggler;
 ```
 
