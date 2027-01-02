@@ -20,6 +20,7 @@ public class WayOutTest
         AreNear(new Vector3(0.4f, 0, 0), Find([Cube(Vector3.Zero, 1)], [Cube(new Vector3(1.6f, 0.3f, 0.2f), 1)]), 1e-5f, "two boxes");
         AreNear(new Vector3(0, -0.5f, 0), Find([Primitive.Sphere(Vector3.Zero, 1)], [Primitive.Sphere(new Vector3(0, -1.5f, 0), 1)]), 1e-5f, "two spheres");
         AreNear(new Vector3(0, 0, 0.7f), Find([Primitive.Capsule(-Vector3.UnitX, Vector3.UnitX, 0.5f)], [Cube(new Vector3(0, 0, 0.8f), 1)]), 1e-5f, "a capsule and a box");
+        AreNear(new Vector3(0.4f, 0, 0), Find([TestHulls.BoxHull(Vector3.Zero, Vector3.One)], [TestHulls.BoxHull(new Vector3(1.6f, 0.3f, 0.2f), Vector3.One)]), 1e-5f, "two convex hulls");
     }
 
     [TestMethod]
@@ -107,6 +108,26 @@ public class WayOutTest
         }
     }
 
+    /// <remarks>Of convex hulls only a few directions are looked at, so the way out of them need not be the shortest.</remarks>
+    [TestMethod]
+    [DataRow(3)]
+    [DataRow(12)]
+    public void Find_TurnedShapesOfConvexHulls_EndsClearNoFartherThanTheShapesReach(int pieces)
+    {
+        for (int run = 0; run < 100; run++)
+        {
+            ShapeData a = Shape([.. Enumerable.Range(0, pieces).Select(_ => Wedge())]), b = Shape([.. Enumerable.Range(0, 2).Select(_ => Wedge()), AnyPiece(round: true)]);
+            Quaternion rotationA = TestBodies.Turn(_random), rotationB = TestBodies.Turn(_random);
+            Vector3 offset = Point(3);
+
+            Vector3 way = new WayOut(_shapes.Table, a, rotationA, b, rotationB, offset).Find(out _);
+
+            bool overlaps = ShapeMath.SweepShapes(_shapes.Table, a, rotationA, b, rotationB, offset + way, Vector3.Zero, out SweepHit hit);
+            Assert.IsLessThanOrEqualTo(Touching, overlaps ? hit.Depth : 0, $"run {run}: {way} ends clear");
+            Assert.IsLessThanOrEqualTo(a.BoundRadius + b.BoundRadius + offset.Length(), way.Length(), $"run {run}");
+        }
+    }
+
     /// <remarks>There are too many ways out of these to look at all, so the one found need not be the shortest.</remarks>
     [TestMethod]
     public void Find_ManyPiecesDeepInEachOther_EndsClearNoFartherThanTheShapesReach()
@@ -146,6 +167,15 @@ public class WayOutTest
         1 => Primitive.Sphere(Point(4), 1 + _random.NextSingle() * 2),
         _ => Primitive.Capsule(Point(4), TestBodies.Turn(_random), 1 + _random.NextSingle() * 3, 1),
     };
+
+    /// <summary>A convex hull that reaches much farther from its middle to one side than to the other.</summary>
+    private Primitive Wedge()
+    {
+        Vector3[] corners = [new(-3, -2, -1), new(-3, 2, -1), new(-3, 0, 2), new(2, -1, -1), new(2, 1, -1), new(3, 0, 0)];
+        Vector3 centre = Point(4);
+        Quaternion rotation = TestBodies.Turn(_random);
+        return Primitive.Hull(corners.Select(corner => centre + Vector3.Transform(corner, rotation)).ToArray());
+    }
 
     /// <summary>A point in a cube that reaches so far from the origin along each axis.</summary>
     private Vector3 Point(float reach) => (new Vector3(_random.NextSingle(), _random.NextSingle(), _random.NextSingle()) * 2 - Vector3.One) * reach;

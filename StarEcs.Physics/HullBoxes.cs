@@ -26,34 +26,37 @@ internal struct TurnedBoxLanes
 }
 
 /// <summary>
-/// The primitives of one shape, laid out for a ray without a radius: its boxes eight at a time, those along the hull's axes apart from the turned ones, and then
-/// the spheres and capsules, which are few.
+/// The primitives of one shape, laid out for a ray without a radius: its boxes eight at a time, those along the hull's axes apart from the turned ones, then the
+/// boxes around its convex hulls, and last the spheres and capsules, which are few.
 /// </summary>
 internal sealed class HullBoxes
 {
     internal readonly BoxLanes[] Straight;
     internal readonly TurnedBoxLanes[] Turned;
 
-    /// <summary>The primitives that are not boxes.</summary>
+    /// <summary>The boxes around the convex hulls, which lie along the body's axes.</summary>
+    internal readonly BoxLanes[] Convex;
+
+    /// <summary>The spheres and capsules.</summary>
     internal readonly int[] Round;
 
     internal HullBoxes(ReadOnlySpan<PrimitiveData> pieces)
     {
-        List<int> straight = [], turned = [], round = [];
+        List<int> straight = [], turned = [], convex = [], round = [];
         for (int piece = 0; piece < pieces.Length; piece++)
         {
             ref readonly PrimitiveData data = ref pieces[piece];
-            if (data.Kind != PrimitiveKind.Box) round.Add(piece);
+            if (data.Kind == PrimitiveKind.Hull) convex.Add(piece);
+            else if (data.Kind != PrimitiveKind.Box) round.Add(piece);
             else if (data.AxisX == Vector3.UnitX && data.AxisY == Vector3.UnitY && data.AxisZ == Vector3.UnitZ) straight.Add(piece);
             else turned.Add(piece);
         }
 
-        Straight = new BoxLanes[(straight.Count + 7) / 8];
+        Straight = Lanes(pieces, straight);
+        Convex = Lanes(pieces, convex);
         Turned = new TurnedBoxLanes[(turned.Count + 7) / 8];
         Round = [.. round];
-        foreach (ref BoxLanes lanes in Straight.AsSpan()) Empty(ref lanes);
         foreach (ref TurnedBoxLanes lanes in Turned.AsSpan()) Empty(ref lanes.Boxes);
-        for (int index = 0; index < straight.Count; index++) Set(ref Straight[index / 8], index % 8, straight[index], pieces[straight[index]]);
         for (int index = 0; index < turned.Count; index++)
         {
             ref TurnedBoxLanes lanes = ref Turned[index / 8];
@@ -64,6 +67,15 @@ internal sealed class HullBoxes
             Set(ref lanes.YX, ref lanes.YY, ref lanes.YZ, lane, data.AxisY);
             Set(ref lanes.ZX, ref lanes.ZY, ref lanes.ZZ, lane, data.AxisZ);
         }
+    }
+
+    /// <summary>The boxes of primitives whose axes are the body's.</summary>
+    private static BoxLanes[] Lanes(ReadOnlySpan<PrimitiveData> pieces, List<int> boxes)
+    {
+        var all = new BoxLanes[(boxes.Count + 7) / 8];
+        foreach (ref BoxLanes lanes in all.AsSpan()) Empty(ref lanes);
+        for (int index = 0; index < boxes.Count; index++) Set(ref all[index / 8], index % 8, boxes[index], pieces[boxes[index]]);
+        return all;
     }
 
     private static void Empty(ref BoxLanes lanes) => lanes.HalfX = lanes.HalfY = lanes.HalfZ = Vector256.Create(float.NegativeInfinity);

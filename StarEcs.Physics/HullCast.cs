@@ -10,6 +10,7 @@ namespace StarEcs.Physics;
 /// It keeps the first hit; of those at the start, where several primitives may hold the ray, the deepest; and of equal ones the primitive with the lower index.
 /// <para>
 /// A box is where the ray is between all three pairs of its faces at once. That is worked out for eight boxes together and gives the hit on the surface itself.
+/// A convex hull is where the ray is behind all its faces at once, worked out for eight faces together, if the ray meets the box around it at all.
 /// Two cases are left to the swept test of a point, whose rules say what counts as touching: a start within the touching tolerance of a surface, where the
 /// ray's direction decides, and a ray that comes within the tolerance of a box without reaching it.
 /// </para>
@@ -47,12 +48,15 @@ internal struct HullCast(Vector3 start, Vector3 direction, float length)
         float tolerance = MathF.Max(0.01f, 8e-7f * boundRadius);
         FindStraight(pieces, boxes.Straight, tolerance, ref latest);
         FindTurned(pieces, boxes.Turned, tolerance, ref latest);
+        FindConvex(pieces, boxes.Convex, tolerance, ref latest);
         foreach (int piece in boxes.Round)
             if (ShapeMath.MayTouch(pieces[piece].Centre - start, direction * -length, Share(latest), pieces[piece].BoundRadius))
                 Sweep(pieces, piece, ref latest);
 
         if (Piece < 0) return false;
-        if (!_swept) DescribeBox(pieces[Piece]);
+        if (_swept) return true;
+        if (pieces[Piece].Kind == PrimitiveKind.Hull) DescribeConvex(pieces[Piece]);
+        else DescribeBox(pieces[Piece]);
         return true;
     }
 
@@ -76,6 +80,67 @@ internal struct HullCast(Vector3 start, Vector3 direction, float length)
                 Inverse(Dot(wayX, wayY, wayZ, lanes.ZX, lanes.ZY, lanes.ZZ)), tolerance);
             Test(pieces, lanes.Boxes, Dot(x, y, z, lanes.XX, lanes.XY, lanes.XZ), Dot(x, y, z, lanes.YX, lanes.YY, lanes.YZ), Dot(x, y, z, lanes.ZX, lanes.ZY, lanes.ZZ), ray, ref latest);
         }
+    }
+
+    private void FindConvex(ReadOnlySpan<PrimitiveData> pieces, ReadOnlySpan<BoxLanes> convex, float tolerance, ref float latest)
+    {
+        if (convex.IsEmpty) return;
+        var ray = new RayLanes(Vector256.Create(Inverse(direction.X)), Vector256.Create(Inverse(direction.Y)), Vector256.Create(Inverse(direction.Z)), tolerance);
+        Vector256<float> x = Vector256.Create(start.X), y = Vector256.Create(start.Y), z = Vector256.Create(start.Z);
+        foreach (ref readonly BoxLanes boxes in convex)
+        {
+            // Where the ray is between the faces of every box, which is larger by the tolerance.
+            Vector256<float> middleX = (boxes.CentreX - x) * ray.InverseX, middleY = (boxes.CentreY - y) * ray.InverseY, middleZ = (boxes.CentreZ - z) * ray.InverseZ;
+            Vector256<float> halfX = boxes.HalfX * ray.PerMetreX + ray.SlackX, halfY = boxes.HalfY * ray.PerMetreY + ray.SlackY, halfZ = boxes.HalfZ * ray.PerMetreZ + ray.SlackZ;
+            Vector256<float> touches = Vector256.Max(Vector256.Max(middleX - halfX, middleY - halfY), middleZ - halfZ);
+            Vector256<float> parts = Vector256.Min(Vector256.Min(middleX + halfX, middleY + halfY), middleZ + halfZ);
+            Vector256<float> reached = Vector256.LessThanOrEqual(touches, parts) & Vector256.GreaterThanOrEqual(parts, Vector256<float>.Zero)
+                & Vector256.LessThanOrEqual(touches, Vector256.Create(latest));
+            for (uint hits = reached.ExtractMostSignificantBits(); hits != 0; hits = Bmi1.ResetLowestSetBit(hits))
+            {
+                int lane = BitOperations.TrailingZeroCount(hits);
+                if (touches.GetElement(lane) <= latest) TestConvex(pieces, boxes.Piece.GetElement(lane), tolerance, ref latest);
+            }
+        }
+    }
+
+    /// <summary>Tests one convex hull: the ray enters it where it has passed the last of the faces it comes from outside of, and leaves it by the first of the others.</summary>
+    private void TestConvex(ReadOnlySpan<PrimitiveData> pieces, int piece, float tolerance, ref float latest)
+    {
+        HullData hull = pieces[piece].Hull!;
+        Vector3 from = start - pieces[piece].Centre;
+        ref float faces = ref hull.Faces;
+        nuint stride = (nuint)hull.FaceStride;
+        Vector256<float> x = Vector256.Create(from.X), y = Vector256.Create(from.Y), z = Vector256.Create(from.Z);
+        Vector256<float> wayX = Vector256.Create(direction.X), wayY = Vector256.Create(direction.Y), wayZ = Vector256.Create(direction.Z), slack = Vector256.Create(tolerance);
+        Vector256<float> never = Vector256.Create(float.NegativeInfinity), always = Vector256.Create(float.PositiveInfinity);
+        Vector256<float> enters = never, touches = never, leaves = always, parts = always, highest = never;
+        for (nuint at = 0; at < stride; at += 8)
+        {
+            Vector256<float> height = HullData.Along(ref faces, stride, at, x, y, z) - Vector256.LoadUnsafe(ref faces, 3 * stride + at);
+            Vector256<float> inverse = Inverse(HullData.Along(ref faces, stride, at, wayX, wayY, wayZ));
+            Vector256<float> passes = -height * inverse, wider = slack * Vector256.Abs(inverse);
+            // The sign of the inverse says whether the ray goes in by the face or out.
+            enters = Vector256.Max(enters, Avx.BlendVariable(never, passes, inverse));
+            touches = Vector256.Max(touches, Avx.BlendVariable(never, passes - wider, inverse));
+            leaves = Vector256.Min(leaves, Avx.BlendVariable(passes, always, inverse));
+            parts = Vector256.Min(parts, Avx.BlendVariable(passes + wider, always, inverse));
+            highest = Vector256.Max(highest, height);
+        }
+
+        float touch = Greatest(touches), part = -Greatest(-parts), above = Greatest(highest);
+        if (touch > part || part < 0 || touch > latest) return;
+        float enter = Greatest(enters);
+        if (above < -tolerance) Keep(piece, 0, -above, ref latest);
+        else if (touch <= 0 || enter > -Greatest(-leaves)) Sweep(pieces, piece, ref latest);
+        else if (enter <= latest) Keep(piece, enter, 0, ref latest);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static float Greatest(Vector256<float> values)
+    {
+        HullData.LaneOfGreatest(values, out float greatest);
+        return greatest;
     }
 
     /// <summary>Tests eight boxes, given where the ray starts from each box's centre, along the box's axes.</summary>
@@ -147,6 +212,25 @@ internal struct HullCast(Vector3 start, Vector3 direction, float length)
         Vector3 toward = inside ? -from : way;
         (Vector3 axis, float sign) = rank.X >= rank.Y && rank.X >= rank.Z ? (box.AxisX, toward.X) : rank.Y >= rank.Z ? (box.AxisY, toward.Y) : (box.AxisZ, toward.Z);
         Normal = axis * (sign < 0 ? -1 : 1);
+        Point = inside ? Normal * (-0.5f * Depth) : Vector3.Zero;
+    }
+
+    /// <summary>As for a box: the normal and the point of a hit on a convex hull.</summary>
+    private void DescribeConvex(in PrimitiveData piece)
+    {
+        HullData hull = piece.Hull!;
+        Vector3 from = start - piece.Centre;
+        bool inside = Along == 0;
+        float best = float.NegativeInfinity;
+        for (int index = 0; index < hull.FaceCount; index++)
+        {
+            (Vector3 outward, float offset) = hull.Face(index);
+            float height = Vector3.Dot(outward, from) - offset, slope = Vector3.Dot(outward, direction);
+            if (!inside && slope >= 0) continue;
+            float rank = inside ? height : -height * Inverse(slope);
+            if (rank > best) (best, Normal) = (rank, -outward);
+        }
+
         Point = inside ? Normal * (-0.5f * Depth) : Vector3.Zero;
     }
 

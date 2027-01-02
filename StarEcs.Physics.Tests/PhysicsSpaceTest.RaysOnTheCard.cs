@@ -37,13 +37,15 @@ public partial class PhysicsSpaceTest
         [DataRow(11, 0.0, 500f, 3000f, DisplayName = "at the origin")]
         [DataRow(12, 1e11, 500f, 3000f, DisplayName = "100 million kilometres from it")]
         [DataRow(13, 0.0, 1_900_000f, 1_500_000f, DisplayName = "over all that the card covers")]
+        [DataRow(14, 0.0, 500f, 3000f, true, DisplayName = "at convex hulls")]
+        [DataRow(15, 0.0, 1_900_000f, 1_500_000f, true, DisplayName = "at convex hulls over all that the card covers")]
         [DoNotParallelize]
-        public void RayCast_BigBatchOfEveryKindOfRay_MatchesTheReference(int seed, double far, float spread, float reach)
+        public void RayCast_BigBatchOfEveryKindOfRay_MatchesTheReference(int seed, double far, float spread, float reach, bool convex = false)
         {
             NeedCard();
             using WorldLifetime<CardWorld> world = Ecs.CreateWorld<CardWorld>();
             var space = new PhysicsSpace();
-            HullScene scene = HullScene.Build<CardWorld>(space, seed, far, spread: spread, reach: reach);
+            HullScene scene = HullScene.Build<CardWorld>(space, seed, far, spread: spread, reach: reach, convex: convex);
             // The middle ray says where the card works from.
             Ray[] rays = [.. Enum.GetValues<HullRay>().SelectMany(kind => scene.Rays(kind, 3000))];
             rays[rays.Length / 2] = RayAlong(new Vector3D(far, 0, 0), Vector3.UnitX, 1);

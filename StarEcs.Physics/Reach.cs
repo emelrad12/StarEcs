@@ -20,6 +20,8 @@ internal readonly record struct Double3(double X, double Y, double Z)
 
     public static double Dot(Double3 a, Double3 b) => a.X * b.X + a.Y * b.Y + a.Z * b.Z;
 
+    public static Double3 Cross(Double3 a, Double3 b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+
     public Vector3 ToVector3() => new((float)X, (float)Y, (float)Z);
 }
 

@@ -9,11 +9,14 @@
 struct Position { int3 steps; uint parts; };
 static const float Step = 1.0 / 1024;
 static const uint Nothing = 0xFFFFFFFF, AskTheProcessor = 0xFFFFFFFE;
-static const int Box = 2;
+static const int Box = 2, Convex = 3;
 
 struct RayData { Position from; float3 way; float length; uint mask; uint group; };
 struct BodyData { Position at; float4 rotation; uint layers; uint group; int firstPiece; float touching; };
-struct Piece { float3 centre; float radius; float3 axisX; float halfLength; float3 axisY; int kind; float3 axisZ; float3 halfExtents; };
+struct Piece { float3 centre; float radius; float3 axisX; float halfLength; float3 axisY; int kind; float3 axisZ; float3 halfExtents; int firstFace; int faceCount; };
+
+// A face of a convex piece: its outward normal, and how far along it the face lies from the piece's centre.
+struct Face { float3 normal; float offset; };
 
 // A place on a ray, as the sum of two distances from its start: to where the ray is nearest to a body, and on from there. For a ray that starts inside a piece,
 // the sum is negative: how deep.
@@ -25,7 +28,8 @@ struct Values { uint count; };
 [[vk::binding(1)]] StructuredBuffer<RayData> rays;
 [[vk::binding(2)]] StructuredBuffer<BodyData> bodies;
 [[vk::binding(3)]] StructuredBuffer<Piece> pieces;
-[[vk::binding(4)]] RWStructuredBuffer<Hit> hits;
+[[vk::binding(4)]] StructuredBuffer<Face> faces;
+[[vk::binding(5)]] RWStructuredBuffer<Hit> hits;
 
 int3 Parts(Position place) { return int3(place.parts & 1023, (place.parts >> 10) & 1023, place.parts >> 20); }
 
@@ -88,6 +92,21 @@ bool Within(Piece piece, float3 from, float3 way, float margin, out float enter,
         return enter <= leave && all(piece.halfExtents + margin > 0);
     }
 
+    if (piece.kind == Convex)
+    {
+        enter = -1e30;
+        leave = 1e30;
+        for (int index = 0; index < piece.faceCount; index++)
+        {
+            Face face = faces[piece.firstFace + index];
+            float slope = dot(face.normal, way), passes = (face.offset + margin - dot(face.normal, from)) * Inverse(slope.xxx).x;
+            if (slope < 0) enter = max(enter, passes);
+            else leave = min(leave, passes);
+        }
+
+        return enter <= leave;
+    }
+
     float radius = piece.radius + margin, first, last;
     float3 end = float3(0, piece.halfLength, 0);
     enter = 1e30;
@@ -108,10 +127,32 @@ bool Within(Piece piece, float3 from, float3 way, float margin, out float enter,
     return enter <= leave;
 }
 
-// Out of the face of a box that is nearest to a place inside it, in the box's own frame.
-float3 NormalInside(Piece box, float3 place)
+// How deep inside a box or a convex piece a place is, in the piece's own frame; negative outside.
+float DepthOf(Piece piece, float3 place)
 {
-    float3 depth = box.halfExtents - abs(place);
+    float3 inside = piece.halfExtents - abs(place);
+    float depth = min(inside.x, min(inside.y, inside.z));
+    if (piece.kind == Convex)
+        for (int index = 0; index < piece.faceCount; index++) depth = min(depth, faces[piece.firstFace + index].offset - dot(faces[piece.firstFace + index].normal, place));
+    return depth;
+}
+
+// Out of the face of a box or a convex piece that is nearest to a place inside it, in the piece's own frame.
+float3 NormalInside(Piece piece, float3 place)
+{
+    if (piece.kind == Convex)
+    {
+        Face nearest = faces[piece.firstFace];
+        for (int index = 1; index < piece.faceCount; index++)
+        {
+            Face face = faces[piece.firstFace + index];
+            if (face.offset - dot(face.normal, place) < nearest.offset - dot(nearest.normal, place)) nearest = face;
+        }
+
+        return nearest.normal;
+    }
+
+    float3 depth = piece.halfExtents - abs(place);
     if (depth.x <= depth.y && depth.x <= depth.z) return float3(place.x < 0 ? -1 : 1, 0, 0);
     if (depth.y <= depth.z) return float3(0, place.y < 0 ? -1 : 1, 0);
     return float3(0, 0, place.z < 0 ? -1 : 1);
@@ -120,6 +161,24 @@ float3 NormalInside(Piece box, float3 place)
 // Out of the surface where a line enters a piece, in the piece's own frame.
 float3 NormalAt(Piece piece, float3 from, float3 way, float enter)
 {
+    if (piece.kind == Convex)
+    {
+        float3 normal = -way;
+        float last = -1e30;
+        for (int index = 0; index < piece.faceCount; index++)
+        {
+            Face face = faces[piece.firstFace + index];
+            float slope = dot(face.normal, way), passes = (face.offset - dot(face.normal, from)) * Inverse(slope.xxx).x;
+            if (slope < 0 && passes > last)
+            {
+                last = passes;
+                normal = face.normal;
+            }
+        }
+
+        return normal;
+    }
+
     if (piece.kind != Box)
     {
         float3 at = from + way * enter;
@@ -186,9 +245,9 @@ Hit Find(RayData ray)
         if (nearest + enter <= 0)
         {
             // Of the pieces that hold the start, the one it is deepest in is hit. Nothing further along the ray matters any more.
-            float3 inside = piece.halfExtents - abs(placed.from - placed.way * nearest);
-            float depth = piece.kind == Box ? min(inside.x, min(inside.y, inside.z)) : 0;
-            if (depth <= body.touching) unsureDepth = max(unsureDepth, piece.kind == Box ? body.touching : 1e30);
+            bool isRound = piece.kind != Box && piece.kind != Convex;
+            float depth = isRound ? 0 : DepthOf(piece, placed.from - placed.way * nearest);
+            if (depth <= body.touching) unsureDepth = max(unsureDepth, isRound ? 1e30 : body.touching);
             else if (depth > deepest)
             {
                 deepest = depth;

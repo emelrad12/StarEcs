@@ -28,10 +28,14 @@ public partial class PhysicsSpaceTest
             Entity<RangeKindsWorld> sphere = TestBodies.Rock<RangeKindsWorld>(space.Shapes.Sphere(2), layers: 1);
             Entity<RangeKindsWorld> capsule = TestBodies.Rock<RangeKindsWorld>(space.Shapes.Capsule(Vector3.UnitZ, 3, 1), new Vector3D(100, 0, 0), layers: 2);
             Entity<RangeKindsWorld> box = TestBodies.Rock<RangeKindsWorld>(space.Shapes.Box(Vector3.One), new Vector3D(200, 0, 0), layers: 4);
+            Entity<RangeKindsWorld> hull = TestBodies.Rock<RangeKindsWorld>(space.Shapes.Hull(TestHulls.BoxCorners(Vector3.One)), new Vector3D(300, 0, 0), layers: 8);
+            Entity<RangeKindsWorld> tube = TestBodies.Rock<RangeKindsWorld>(space.Shapes.Register(new ShapeDefinition(TestHulls.Tube(4, 5, 10, 12, 30), 0, 0)), new Vector3D(400, 0, 0),
+                layers: 16);
             space.StepBodies<RangeKindsWorld>(0.1);
             var cases = new (Entity Body, uint Layer, Vector3D Centre, float Distance)[]
             {
                 (sphere, 1, new Vector3D(5, 0, 0), 3), (capsule, 2, new Vector3D(100, 4, 2), 3), (box, 4, new Vector3D(203, 3, 0), MathF.Sqrt(8)),
+                (hull, 8, new Vector3D(303, 3, 0), MathF.Sqrt(8)), (tube, 16, new Vector3D(400, 0, 3), 10 / MathF.Sqrt(2)),
             };
 
             Span<RangeHit> hits = stackalloc RangeHit[4];
