@@ -221,16 +221,28 @@ internal struct HullCast(Vector3 start, Vector3 direction, float length)
         HullData hull = piece.Hull!;
         Vector3 from = start - piece.Centre;
         bool inside = Along == 0;
-        float best = float.NegativeInfinity;
-        for (int index = 0; index < hull.FaceCount; index++)
+        ref float faces = ref hull.Faces;
+        nuint stride = (nuint)hull.FaceStride;
+        Vector256<float> x = Vector256.Create(from.X), y = Vector256.Create(from.Y), z = Vector256.Create(from.Z);
+        Vector256<float> wayX = Vector256.Create(direction.X), wayY = Vector256.Create(direction.Y), wayZ = Vector256.Create(direction.Z);
+        Vector256<float> never = Vector256.Create(float.NegativeInfinity), best = never;
+        Vector256<int> bestAt = default;
+        for (nuint at = 0; at < stride; at += 8)
         {
-            (Vector3 outward, float offset) = hull.Face(index);
-            float height = Vector3.Dot(outward, from) - offset, slope = Vector3.Dot(outward, direction);
-            if (!inside && slope >= 0) continue;
-            float rank = inside ? height : -height * Inverse(slope);
-            if (rank > best) (best, Normal) = (rank, -outward);
+            Vector256<float> rank = HullData.Along(ref faces, stride, at, x, y, z) - Vector256.LoadUnsafe(ref faces, 3 * stride + at);
+            if (!inside)
+            {
+                // Of the faces that the ray comes from outside of, the one it passes last.
+                Vector256<float> inverse = Inverse(HullData.Along(ref faces, stride, at, wayX, wayY, wayZ));
+                rank = Avx.BlendVariable(never, -rank * inverse, inverse);
+            }
+
+            bestAt = Avx2.BlendVariable(bestAt, Vector256.Create((int)at), Avx.CompareGreaterThan(rank, best).AsInt32());
+            best = Avx.Max(rank, best);
         }
 
+        int lane = HullData.LaneOfGreatest(best, out _);
+        Normal = -hull.Face(bestAt.GetElement(lane) + lane).Normal;
         Point = inside ? Normal * (-0.5f * Depth) : Vector3.Zero;
     }
 

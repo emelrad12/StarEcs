@@ -174,6 +174,51 @@ public class ManifoldTest
         AssertPoints(manifold, 0, new Vector3(-2, 0.02f, -3), new Vector3(2, 0.02f, -3), new Vector3(2, 0.02f, 3), new Vector3(-2, 0.02f, 3));
     }
 
+    [TestMethod]
+    [DataRow("box", "box")]
+    [DataRow("box", "hull")]
+    [DataRow("hull", "hull")]
+    [DataRow("sphere", "hull")]
+    [DataRow("capsule", "box")]
+    public void Meet_RandomPath_TouchesWhereTheSweepEnds(string kindA, string kindB)
+    {
+        const float reach = 0.4f;
+        var random = new Random(11);
+        int met = 0, near = 0, missed = 0;
+        for (int round = 0; round < 600; round++)
+        {
+            WorldPrimitive a = Any(random, kindA), b = Any(random, kindB);
+            Vector3 from = TestHulls.Direction(random);
+            b = b.Moved(from * (round % 3 == 0 ? 4 : 2.2f));
+            Vector3 motion = (TestHulls.Direction(random) * 0.3f - from) * (round % 2 == 0 ? 4 : -1);
+
+            bool hits = PrimitiveMath.Sweep(a, b, motion, 1, reach, out SweepHit hit, out bool isNear);
+            Manifold expected = default;
+            bool touches = (hits || isNear) && Manifold.Find(a, b.Moved(motion * hit.Time), reach, out expected);
+
+            Assert.AreEqual(touches, Manifold.Meet(a, b, motion, reach, out Manifold actual, out SweepHit found, out _), $"round {round}");
+            if (hits) met++;
+            else if (isNear) near++;
+            else missed++;
+            if (!touches) continue;
+            Assert.AreEqual((hit.Time, hit.Depth, hit.Normal), (found.Time, found.Depth, found.Normal), $"round {round}: hit");
+            AreNear(expected.Normal, actual.Normal, 1e-4f, $"round {round}: normal");
+            Assert.AreSequenceEqual(Points(expected).Select(point => point.Position), Points(actual).Select(point => point.Position), $"round {round}: points");
+        }
+
+        Assert.IsGreaterThan(50, met);
+        Assert.IsGreaterThan(5, near);
+        Assert.IsGreaterThan(50, missed);
+    }
+
+    private static WorldPrimitive Any(Random random, string kind) => kind switch
+    {
+        "box" => Box(Vector3.Zero, TestHulls.Turn(random), new Vector3(1, 0.6f, 1.4f)),
+        "hull" => Hull(TestHulls.Cloud(random, 14, new Vector3(1, 1.3f, 0.8f), onSurface: true)),
+        "capsule" => Capsule(Vector3.Zero, TestHulls.Direction(random), 0.8f, 0.5f),
+        _ => Sphere(0, 0, 0, 1),
+    };
+
     /// <summary>A convex hull with the corners of a placed box.</summary>
     private static WorldPrimitive HullOf(WorldPrimitive box) => Hull([.. TestHulls.BoxCorners(box.HalfExtents).Select(corner => box.Centre + box.FromLocal(corner))]);
 

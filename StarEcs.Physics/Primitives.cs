@@ -223,63 +223,52 @@ internal static class PrimitiveMath
         reach = MathF.Max(reach, tolerance);
         if (a.Kind == PrimitiveKind.Box && b.Kind == PrimitiveKind.Box) return SweepBoxes(a, b, motion, latest, tolerance, reach, out hit, out near);
 
+        if (!Approaches(a, b, motion, latest, reach, tolerance, out hit, out _, out near)) return false;
+        WorldPrimitive then = b;
+        then.Centre += motion * hit.Time;
+        hit.Point = ContactPoint(a, then, hit.Normal);
+        return true;
+    }
+
+    /// <summary>
+    /// The sweep of a pair that is not two boxes, whose hit still lacks the contact point. <paramref name="separation"/> is how the two stand when they touch, or
+    /// at the start if they do not touch but are near.
+    /// </summary>
+    internal static bool Approaches(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float latest, float reach, float tolerance, out SweepHit hit, out Separation separation,
+        out bool near)
+    {
         // The first look goes as far as nearness does; after it only touching counts.
-        if (!TryMeasure(a, b, motion, latest, reach, tolerance, out Separation separation))
-        {
-            (hit, near) = (default, false);
-            return false;
-        }
+        (hit, near) = (default, false);
+        if (!TryMeasure(a, b, motion, latest, reach, tolerance, out separation)) return false;
 
         near = separation.Distance <= reach;
         float closing = -Vector3.Dot(motion, separation.Normal);
         if (separation.Distance <= tolerance)
         {
-            if (separation.Distance >= -tolerance && closing <= 0)
-            {
-                hit = default;
-                return false;
-            }
-
-            hit = new SweepHit { Time = 0, Normal = separation.Normal, Point = ContactPoint(a, b, separation.Normal), Depth = MathF.Max(-separation.Distance, 0) };
+            if (separation.Distance >= -tolerance && closing <= 0) return false;
+            hit = new SweepHit { Time = 0, Normal = separation.Normal, Depth = MathF.Max(-separation.Distance, 0) };
             return true;
         }
 
         // Conservative advancement: two convex shapes cannot meet before the gap is closed along the direction between their nearest points.
         WorldPrimitive moved = b;
+        Separation ahead = separation;
         float time = 0;
         for (int step = 0; step < MaxAdvanceSteps && closing > 0; step++)
         {
-            time += separation.Distance / closing;
-            if (!(time <= latest))
-            {
-                hit = default;
-                return false;
-            }
-
+            time += ahead.Distance / closing;
+            if (!(time <= latest)) return false;
             moved.Centre = b.Centre + motion * time;
-            if (!TryMeasure(a, moved, motion, latest - time, tolerance, tolerance, out separation))
-            {
-                hit = default;
-                return false;
-            }
-
-            if (separation.Distance <= tolerance)
-            {
-                hit = new SweepHit { Time = time, Normal = separation.Normal, Point = ContactPoint(a, moved, separation.Normal) };
-                return true;
-            }
-
-            closing = -Vector3.Dot(motion, separation.Normal);
+            if (!TryMeasure(a, moved, motion, latest - time, tolerance, tolerance, out ahead)) return false;
+            if (ahead.Distance <= tolerance) break;
+            closing = -Vector3.Dot(motion, ahead.Normal);
         }
 
-        if (closing <= 0)
-        {
-            hit = default;
-            return false;
-        }
+        if (ahead.Distance > tolerance && closing <= 0) return false;
 
         // Out of steps while still closing: report the hit here, never a miss, so nothing tunnels.
-        hit = new SweepHit { Time = time, Normal = separation.Normal, Point = ContactPoint(a, moved, separation.Normal) };
+        separation = ahead;
+        hit = new SweepHit { Time = time, Normal = ahead.Normal };
         return true;
     }
 
