@@ -150,9 +150,18 @@ internal static class HullMath
     private static bool HullHull(in WorldPrimitive a, in WorldPrimitive b, float tolerance, in Approach approach, out Separation separation)
     {
         Frame aInB = Frame.Of(a, b), bInA = Frame.Of(b, a);
-        float distance = AlongFaces(a, b, aInB, bInA, out Vector3 normal);
+        HullData hullA = a.Hull!, hullB = b.Hull!;
+        float distance = OverFaces(hullA, hullB, bInA, out int face), overB = OverFaces(hullB, hullA, aInB, out int faceB);
+        bool isFaceOfB = overB > distance;
+        if (isFaceOfB) (distance, face) = (overB, faceB);
+        Vector3 normal = isFaceOfB ? -b.FromLocal(hullB.Face(face).Normal) : a.FromLocal(hullA.Face(face).Normal);
         separation = default;
         if (approach.StaysApart(distance, normal)) return false;
+        if (distance > 0 && (isFaceOfB ? IsNearestToFace(b, a, face, -normal, distance, out separation) : IsNearestToFace(a, b, face, normal, distance, out separation)))
+        {
+            if (isFaceOfB) separation = separation.Flipped();
+            return true;
+        }
 
         // Solids that no axis separates overlap, and the axes say by how much. How far apart others are only the search knows.
         bool mayOverlap = distance <= 0;
@@ -164,7 +173,7 @@ internal static class HullMath
             if (!mayOverlap) AddEdges(a, b, aInB, bInA, ref distance, ref normal);
         }
 
-        Vector3 pointA = a.Centre + a.FromLocal(a.Hull!.Corner(a.Hull.Farthest(a.ToLocal(normal))));
+        Vector3 pointA = a.Centre + a.FromLocal(hullA.Corner(hullA.Farthest(a.ToLocal(normal))));
         separation = new Separation { Distance = distance, Normal = normal, PointA = pointA, PointB = pointA + normal * distance };
         return true;
     }
@@ -400,15 +409,15 @@ internal static class HullMath
     private const float ParallelEdges = 1e-4f;
 
     /// <summary>
-    /// How far apart two solids are along the normal of a face of either that separates them best, and that normal, from the first toward the second. It is
-    /// never more than their real distance, and negative when neither lies wholly above a face of the other.
+    /// Whether the corner of <paramref name="other"/> that is nearest to a face of <paramref name="solid"/>, <paramref name="distance"/> above it, lies over that
+    /// face. Then no other points of the two are nearer to each other, because all of the other solid is at least that far above the face.
     /// </summary>
-    private static float AlongFaces(in WorldPrimitive a, in WorldPrimitive b, in Frame aInB, in Frame bInA, out Vector3 normal)
+    private static bool IsNearestToFace(in WorldPrimitive solid, in WorldPrimitive other, int face, Vector3 normal, float distance, out Separation separation)
     {
-        HullData hullA = a.Hull!, hullB = b.Hull!;
-        float overA = OverFaces(hullA, hullB, bInA, out int faceA), overB = OverFaces(hullB, hullA, aInB, out int faceB);
-        normal = overB > overA ? -b.FromLocal(hullB.Face(faceB).Normal) : a.FromLocal(hullA.Face(faceA).Normal);
-        return MathF.Max(overA, overB);
+        HullData hull = solid.Hull!;
+        Vector3 corner = other.Centre + other.FromLocal(other.Hull!.Corner(other.Hull.Farthest(-other.ToLocal(normal))));
+        separation = new Separation { Distance = distance, Normal = normal, PointA = corner - normal * distance, PointB = corner };
+        return IsOver(hull, face, hull.Face(face).Normal, solid.ToLocal(corner - solid.Centre));
     }
 
     /// <summary>
@@ -585,11 +594,7 @@ internal static class HullMath
     {
         HullData hull = placed.Hull!;
         Vector3 local = placed.ToLocal(direction);
-        int level = 0, last = 0;
-        for (int face = 0; face < hull.FaceCount; face++)
-            if (IsSquare(hull, face, local))
-                (level, last) = (level + 1, face);
-
+        int level = CountSquare(hull, local, out int last);
         if (level > 1) return Outline(placed, local, points);
         if (level == 1)
         {
@@ -602,14 +607,20 @@ internal static class HullMath
         points[0] = placed.Centre + placed.FromLocal(farthest);
         float top = Vector3.Dot(farthest, local), highest = float.NegativeInfinity;
         int count = 1;
-        for (int index = 0; index < hull.EdgeCount; index++)
+        ref float edges = ref hull.Edges;
+        nuint stride = (nuint)hull.EdgeStride;
+        Vector256<float> x = Vector256.Create(local.X), y = Vector256.Create(local.Y), z = Vector256.Create(local.Z), slack = Vector256.Create(PrimitiveMath.FeatureSlack);
+        for (nuint at = 0; at < stride; at += 8)
         {
-            HullEdge edge = hull.Edge(index);
-            if (MathF.Abs(Vector3.Dot(edge.Direction, local)) > PrimitiveMath.FeatureSlack) continue;
-            Vector3 end = edge.Start + edge.Direction * edge.Length;
-            float middle = Vector3.Dot(edge.Start + end, local) * 0.5f;
-            if (middle < top - PrimitiveMath.FeatureSlack * edge.Length || middle <= highest) continue;
-            (points[0], points[1], highest, count) = (placed.Centre + placed.FromLocal(edge.Start), placed.Centre + placed.FromLocal(end), middle, 2);
+            Vector256<float> along = Vector256.Abs(HullData.Along(ref Unsafe.Add(ref edges, 3 * stride), stride, at, x, y, z));
+            for (uint lanes = Avx.CompareLessThanOrEqual(along, slack).ExtractMostSignificantBits(); lanes != 0; lanes = Bmi1.ResetLowestSetBit(lanes))
+            {
+                HullEdge edge = hull.Edge((int)at + (int)Bmi1.TrailingZeroCount(lanes));
+                Vector3 end = edge.Start + edge.Direction * edge.Length;
+                float middle = Vector3.Dot(edge.Start + end, local) * 0.5f;
+                if (middle < top - PrimitiveMath.FeatureSlack * edge.Length || middle <= highest) continue;
+                (points[0], points[1], highest, count) = (placed.Centre + placed.FromLocal(edge.Start), placed.Centre + placed.FromLocal(end), middle, 2);
+            }
         }
 
         return count;
@@ -630,19 +641,34 @@ internal static class HullMath
     {
         HullData hull = placed.Hull!;
         Vector3 local = placed.ToLocal(direction);
-        int level = 0, facing = 0;
-        float most = float.NegativeInfinity;
-        for (int face = 0; face < hull.FaceCount; face++)
-        {
-            float along = Vector3.Dot(hull.Face(face).Normal, local);
-            if (along > most) (most, facing) = (along, face);
-            if (IsSquare(hull, face, local)) level++;
-        }
-
-        if (level > 1) return Outline(placed, local, points);
-        ReadOnlySpan<byte> loop = hull.FaceCorners(facing);
+        if (CountSquare(hull, local, out _) > 1) return Outline(placed, local, points);
+        ReadOnlySpan<byte> loop = hull.FaceCorners(hull.FaceAlong(local));
         for (int corner = 0; corner < loop.Length; corner++) points[corner] = placed.Centre + placed.FromLocal(hull.Corner(loop[corner]));
         return loop.Length;
+    }
+
+    /// <summary>How many faces lie square to unit <paramref name="local"/>, a direction in the hull's frame, on that side of the hull, and the last of them.</summary>
+    private static int CountSquare(HullData hull, Vector3 local, out int last)
+    {
+        ref float faces = ref hull.Faces;
+        nuint stride = (nuint)hull.FaceStride;
+        Vector256<float> alongX = Vector256.Create(local.X), alongY = Vector256.Create(local.Y), alongZ = Vector256.Create(local.Z);
+        Vector256<float> slack = Vector256.Create(PrimitiveMath.FeatureSlack * PrimitiveMath.FeatureSlack);
+        int count = 0;
+        last = 0;
+        for (nuint at = 0; at < stride; at += 8)
+        {
+            Vector256<float> x = Vector256.LoadUnsafe(ref faces, at), y = Vector256.LoadUnsafe(ref faces, stride + at), z = Vector256.LoadUnsafe(ref faces, 2 * stride + at);
+            Vector256<float> crossX = Fma.MultiplySubtract(y, alongZ, z * alongY), crossY = Fma.MultiplySubtract(z, alongX, x * alongZ), crossZ = Fma.MultiplySubtract(x, alongY, y * alongX);
+            Vector256<float> squared = Fma.MultiplyAdd(crossX, crossX, Fma.MultiplyAdd(crossY, crossY, crossZ * crossZ));
+            Vector256<float> along = Fma.MultiplyAdd(x, alongX, Fma.MultiplyAdd(y, alongY, z * alongZ));
+            uint square = (Avx.CompareLessThanOrEqual(squared, slack) & Avx.CompareGreaterThan(along, Vector256<float>.Zero)).ExtractMostSignificantBits();
+            if (square == 0) continue;
+            count += BitOperations.PopCount(square);
+            last = (int)at + BitOperations.Log2(square);
+        }
+
+        return count;
     }
 
     /// <summary>Whether a face lies square to unit <paramref name="local"/>, a direction in the hull's frame, and on that side of the hull.</summary>

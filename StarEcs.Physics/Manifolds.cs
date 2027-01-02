@@ -52,10 +52,46 @@ internal struct Manifold
     /// </summary>
     internal static bool Find(in WorldPrimitive a, in WorldPrimitive b, float reach, out Manifold manifold)
     {
+        if (a.Kind != PrimitiveKind.Box || b.Kind != PrimitiveKind.Box) return Find(a, b, PrimitiveMath.Measure(a, b), reach, out manifold);
         manifold = default;
-        if (a.Kind == PrimitiveKind.Box && b.Kind == PrimitiveKind.Box) FindBoxes(a, b, reach, ref manifold);
-        else if (a.Hull is not null && b.Hull is not null) FindSolids(a, b, reach, ref manifold);
-        else FindRound(a, b, reach, ref manifold);
+        FindBoxes(a, b, reach, ref manifold);
+        return manifold.Count > 0;
+    }
+
+    /// <summary>
+    /// Whether two primitives are within <paramref name="reach"/> of each other as they stand, or meet as <paramref name="b"/> goes on by
+    /// <paramref name="motion"/> while <paramref name="a"/> rests, and where they then touch. <paramref name="hit"/> has no contact point, because the manifold
+    /// has better ones. <paramref name="tolerance"/> is how far apart they may be there and still count as touching.
+    /// </summary>
+    internal static bool Meet(in WorldPrimitive a, in WorldPrimitive b, Vector3 motion, float reach, out Manifold manifold, out SweepHit hit, out float tolerance)
+    {
+        bool areBoxes = a.Kind == PrimitiveKind.Box && b.Kind == PrimitiveKind.Box;
+        tolerance = PrimitiveMath.Tolerance(a, b);
+        Separation separation = default;
+        bool hits = areBoxes ? PrimitiveMath.Sweep(a, b, motion, 1, reach, out hit, out bool near)
+            : PrimitiveMath.Approaches(a, b, motion, 1, MathF.Max(reach, tolerance), tolerance, out hit, out separation, out near);
+        if (!hits && !near)
+        {
+            manifold = default;
+            return false;
+        }
+
+        WorldPrimitive then = b;
+        then.Centre += motion * hit.Time;
+        tolerance = PrimitiveMath.Tolerance(a, then);
+        reach = MathF.Max(reach, tolerance);
+        // The sweep of two boxes finds when they meet and not how they stand then. Any other has measured that as its last step.
+        return areBoxes ? Find(a, then, reach, out manifold) : Find(a, then, separation, reach, out manifold);
+    }
+
+    /// <summary>As the search above, for a pair that is not two boxes and whose separation is known already.</summary>
+    private static bool Find(in WorldPrimitive a, in WorldPrimitive b, in Separation nearest, float reach, out Manifold manifold)
+    {
+        manifold = default;
+        if (nearest.Distance > reach) return false;
+        manifold.Normal = nearest.Normal;
+        if (a.Hull is not null && b.Hull is not null) FindSolids(a, b, nearest, reach, ref manifold);
+        else FindRound(a, b, nearest, reach, ref manifold);
         return manifold.Count > 0;
     }
 
@@ -65,12 +101,8 @@ internal struct Manifold
     /// A pair with a sphere or a capsule in it touches at its nearest points. A capsule that lies along the other's surface touches at both its ends instead,
     /// so it does not rock.
     /// </summary>
-    private static void FindRound(in WorldPrimitive a, in WorldPrimitive b, float reach, ref Manifold manifold)
+    private static void FindRound(in WorldPrimitive a, in WorldPrimitive b, in Separation nearest, float reach, ref Manifold manifold)
     {
-        Separation nearest = PrimitiveMath.Measure(a, b);
-        if (nearest.Distance > reach) return;
-
-        manifold.Normal = nearest.Normal;
         if (a.Kind == PrimitiveKind.Capsule) AddEnds(a, b, reach, flipped: false, ref manifold);
         else if (b.Kind == PrimitiveKind.Capsule) AddEnds(b, a, reach, flipped: true, ref manifold);
         Vector3 point = (nearest.PointA + nearest.PointB) * 0.5f;
@@ -143,12 +175,10 @@ internal struct Manifold
     /// around all of them.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining), SkipLocalsInit]
-    private static void FindSolids(in WorldPrimitive a, in WorldPrimitive b, float reach, ref Manifold manifold)
+    private static void FindSolids(in WorldPrimitive a, in WorldPrimitive b, in Separation nearest, float reach, ref Manifold manifold)
     {
         // Apart, the way between their nearest points is the direction. It is square to a face wherever the nearest point lies inside of one.
-        if (!HullMath.TryMeasure(a, b, PrimitiveMath.Tolerance(a, b), new Approach(Vector3.Zero, 0, reach), out Separation nearest) || nearest.Distance > reach) return;
-
-        Vector3 normal = manifold.Normal = nearest.Normal;
+        Vector3 normal = nearest.Normal;
         Span<Vector3> face = stackalloc Vector3[HullData.MaxPoints], polygon = stackalloc Vector3[2 * MaxHullCorners], next = stackalloc Vector3[2 * MaxHullCorners];
         int sides = HullMath.Feature(a, normal, face);
         bool isOnA = sides > 2;

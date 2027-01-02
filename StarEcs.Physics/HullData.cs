@@ -212,6 +212,25 @@ internal sealed class HullData
         return bestAt.GetElement(lane) + lane;
     }
 
+    /// <summary>The face that looks most along <paramref name="direction"/>.</summary>
+    internal int FaceAlong(Vector3 direction)
+    {
+        ref float x = ref Faces;
+        nuint stride = (nuint)FaceStride;
+        Vector256<float> alongX = Vector256.Create(direction.X), alongY = Vector256.Create(direction.Y), alongZ = Vector256.Create(direction.Z);
+        Vector256<float> best = Vector256.Create(float.NegativeInfinity);
+        Vector256<int> bestAt = Vector256<int>.Zero;
+        for (nuint at = 0; at < stride; at += 8)
+        {
+            Vector256<float> along = Along(ref x, stride, at, alongX, alongY, alongZ);
+            bestAt = Avx2.BlendVariable(bestAt, Vector256.Create((int)at), Avx.CompareGreaterThan(along, best).AsInt32());
+            best = Avx.Max(along, best);
+        }
+
+        int lane = LaneOfGreatest(best, out _);
+        return bestAt.GetElement(lane) + lane;
+    }
+
     /// <summary>The products of eight vectors, whose X, Y and Z lie <paramref name="stride"/> apart, with one.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector256<float> Along(ref float x, nuint stride, nuint at, Vector256<float> alongX, Vector256<float> alongY, Vector256<float> alongZ) =>
