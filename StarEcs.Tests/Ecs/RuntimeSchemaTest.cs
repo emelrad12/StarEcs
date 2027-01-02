@@ -68,7 +68,7 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
-        [DataRow("[Component, PartOf(typeof(NotAnArchetype))]", "not an archetype in the schema", DisplayName = "non-archetype")]
+        [DataRow("[Component, PartOf(typeof(NotAnArchetype))]", "neither an archetype in the schema nor a component", DisplayName = "non-archetype")]
         [DataRow("[Component, PartOf(null)]", "null archetype", DisplayName = "null list")]
         [DataRow("[Component, PartOf(typeof(Ship), null)]", "null archetype", DisplayName = "null entry")]
         [DataRow("[Component, PartOf]", "names no archetypes", DisplayName = "empty list")]
@@ -89,7 +89,7 @@ public partial class RuntimeSchemaTest
 
             var failure = Assert.ThrowsExactly<InvalidOperationException>(() => RuntimeSchema.Build([assemblies[1]]));
             Assert.Contains("Mod.Fuel", failure.Message);
-            Assert.Contains("not an archetype in the schema", failure.Message);
+            Assert.Contains("neither an archetype in the schema nor a component", failure.Message);
         }
 
         [TestMethod]
@@ -238,7 +238,7 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
-        [DataRow("[ComponentGroup, PartOf(typeof(Plain)), WithComponent(typeof(Position))] public struct Extras; public struct Plain;", "not an archetype in the schema",
+        [DataRow("[ComponentGroup, PartOf(typeof(Plain)), WithComponent(typeof(Position))] public struct Extras; public struct Plain;", "neither an archetype in the schema nor a component",
             DisplayName = "group naming a non-archetype")]
         [DataRow("[WithComponent(typeof(Position))] public struct Ship : IArchetype; [ComponentGroup, PartOf(typeof(Ship)), WithComponent(typeof(Position))] public struct Extras;",
             "reaches archetype Ship more than once", DisplayName = "mod group repeating a component")]

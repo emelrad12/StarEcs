@@ -106,8 +106,8 @@ public partial class EcsAnalyzerTest
         [DataRow("[WithGroup(typeof(Position))] public struct Station : IArchetype;", "its [WithGroup] names 'Position', which is not marked [ComponentGroup]",
             DisplayName = "component as a group")]
         [DataRow("[ComponentGroup, WithComponent(typeof(int))] public struct Station;", "Group 'Station' is invalid: its [WithComponent] names 'int'", DisplayName = "group naming an int")]
-        [DataRow("[Component, PartOf(typeof(Position))] public struct Cargo;", "Component 'Cargo' is invalid: its [PartOf] names 'Position', which is not an archetype",
-            DisplayName = "[PartOf] naming a component")]
+        [DataRow("[Component, PartOf(typeof(Dead))] public struct Cargo;", "Component 'Cargo' is invalid: its [PartOf] names 'Dead', which is neither an archetype nor a component",
+            DisplayName = "[PartOf] naming a tag")]
         [DataRow("[WithComponent] public struct Station : IArchetype;", "its [WithComponent] names no components", DisplayName = "empty component list")]
         [DataRow("[WithTag] public struct Station : IArchetype;", "its [WithTag] names no tags", DisplayName = "empty tag list")]
         [DataRow("[Component, PartOf] public struct Cargo;", "its [PartOf] names no archetypes", DisplayName = "empty archetype list")]

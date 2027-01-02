@@ -97,12 +97,12 @@ public partial class RuntimeSchemaTest
         [TestMethod]
         [DataRow("[Tag, PartOf(typeof(Plain))] public struct Dead; public struct Plain;", DisplayName = "plain struct")]
         [DataRow("[Tag, PartOf(typeof(Dead))] public struct Dead;", DisplayName = "itself")]
-        public void Build_TagPartOfNamingANonArchetype_ReportsIt(string source)
+        public void Build_TagPartOfNamingNeitherArchetypeNorComponent_ReportsIt(string source)
         {
             string failure = SchemaAssemblies.BuildFailure(source);
 
             Assert.Contains("Tag Dead is part of", failure);
-            Assert.Contains("not an archetype in the schema", failure);
+            Assert.Contains("neither an archetype in the schema nor a component", failure);
         }
 
         [TestMethod]

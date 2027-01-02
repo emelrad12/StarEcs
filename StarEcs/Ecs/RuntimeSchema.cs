@@ -42,8 +42,8 @@ internal sealed class RuntimeSchema
     /// <summary>
     /// Builds the schema from the listed assemblies. An archetype's components come from its own <see cref="WithComponentAttribute"/> and
     /// <see cref="WithGroupAttribute"/> declarations, with groups expanded, from every listed component or group whose <see cref="PartOfAttribute"/>
-    /// names it, and from what these components name in <see cref="NeedsAttribute"/>. Groups and components that listed declarations reach in unlisted
-    /// assemblies are read and validated too.
+    /// names it or one of its components, and from what these components name in <see cref="NeedsAttribute"/>. Groups and components that listed declarations
+    /// reach in unlisted assemblies are read and validated too.
     /// </summary>
     internal static RuntimeSchema Build(IReadOnlyList<Assembly> assemblies) => new Builder(assemblies).Build();
 
@@ -91,11 +91,18 @@ internal sealed class RuntimeSchema
                 List<Contribution>? contents = isGroup ? ExpandGroup(declared) : (isTag ? IsValidTag(declared) : IsValidComponent(declared)) ? [new(declared)] : null;
 
                 // The [PartOf] list is checked even for an invalid type, so every problem is reported together; only a valid type contributes.
-                foreach (Type target in ReadTypes(declared, declared.GetCustomAttributes<PartOfAttribute>(false).Select(attribute => attribute.Archetypes), "PartOf", "archetype"))
+                foreach (Type target in ReadTypes(declared, declared.GetCustomAttributes<PartOfAttribute>(false).Select(attribute => attribute.Targets), "PartOf", "archetype"))
                 {
+                    if (target.IsDefined(typeof(ComponentAttribute), false))
+                    {
+                        // What is part of a component is one more of its needs, only written by somebody who cannot change the component.
+                        if (IsValidComponent(target) && contents is not null) GetNeeds(target).AddRange(contents.Select(contribution => contribution.Member));
+                        continue;
+                    }
+
                     if (!archetypeSet.Contains(target))
                     {
-                        Report($"{Describe(declared)} {declared} is part of {target}, which is not an archetype in the schema.");
+                        Report($"{Describe(declared)} {declared} is part of {target}, which is neither an archetype in the schema nor a component.");
                         continue;
                     }
 
@@ -216,7 +223,10 @@ internal sealed class RuntimeSchema
             return complete;
         }
 
-        /// <summary>The components and tags that a component names in <see cref="NeedsAttribute"/>, groups expanded. Each component's are read and reported once.</summary>
+        /// <summary>
+        /// The components and tags that a component names in <see cref="NeedsAttribute"/>, groups expanded, and once all declarations are read also those that name it in
+        /// <see cref="PartOfAttribute"/>. Each component's are read and reported once.
+        /// </summary>
         private List<Type> GetNeeds(Type component)
         {
             if (_needs.TryGetValue(component, out List<Type>? cached)) return cached;
