@@ -84,7 +84,7 @@ internal struct Manifold
         return areBoxes ? Find(a, then, reach, out manifold) : Find(a, then, separation, reach, out manifold);
     }
 
-    /// <summary>As the search above, for a pair that is not two boxes and whose separation is known already.</summary>
+    /// <summary>The points at which a pair that is not two boxes touches, when its separation is known already.</summary>
     private static bool Find(in WorldPrimitive a, in WorldPrimitive b, in Separation nearest, float reach, out Manifold manifold)
     {
         manifold = default;

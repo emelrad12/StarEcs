@@ -28,7 +28,8 @@ internal readonly record struct Approach(Vector3 Motion, float Latest, float Tou
 /// Distances between a convex hull and any other primitive. A point is measured against a hull's faces and edges, exactly. Any other pair is measured by the
 /// Gilbert-Johnson-Keerthi search for their nearest points, in doubles. Where they overlap, or two solids are about to touch, their nearest points say little
 /// about the way they meet; there the separating axes do, the normals of the faces of both and the directions square to an edge of each: the axis along which
-/// they are farthest apart, or overlap the least, gives the distance and a normal that is a face's own when a face takes part.
+/// they are farthest apart, or overlap the least, gives the distance and a normal that is a face's own when a face takes part. The search is the slow part, so
+/// two solids are tried along the normals of their faces first, which settles most pairs without it.
 /// </summary>
 internal static class HullMath
 {
