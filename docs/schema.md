@@ -70,7 +70,7 @@ A group is a compile-time bundle. It lists its own components, tags and other gr
 
 ## Mod extensions: `PartOf`
 
-`[PartOf(...)]` lets an assembly add a component, tag or whole group to archetypes it does not own. It is repeatable and names archetypes.
+`[PartOf(...)]` lets an assembly add a component, tag or whole group to archetypes it does not own. It is repeatable and names archetypes, or components of such archetypes.
 
 ```csharp
 [Component, PartOf(typeof(Host.Ship))]
@@ -86,9 +86,32 @@ public struct Smuggler;
 Rules:
 
 - An archetype never carries `[PartOf]`.
-- Every archetype named by `[PartOf]` must be an archetype in the schema.
+- Every type named by `[PartOf]` must be an archetype in the schema or a component.
 - Every component reaches an archetype by exactly one path. The paths are a direct `[WithComponent]` or `[WithTag]`, one group (possibly nested), the component's own `[PartOf]`, and a group's `[PartOf]`. A second path is an error, and the error names both. This includes two groups sharing a member and a diamond of nested groups. Each archetype stores a member once, so a second path would make two entries for one member.
 - The assembly that declares an extension must be listed in `EcsSettings.Assemblies` (see [architecture.md](architecture.md)).
+
+### Extending whatever has a component
+
+`[PartOf]` naming a component adds to every archetype that has the component, also to those of assemblies that the extension knows nothing of:
+
+```csharp
+// the host
+[Component, Needs(typeof(Body), typeof(Engines))]
+public struct Vessel;
+
+// one mod
+[Component, PartOf(typeof(Host.Vessel))]
+public struct Radar { public float Range; }
+
+// another mod, which does not know the first
+[WithComponent(typeof(Host.Vessel), typeof(Shield))]
+public struct ShieldedShip : IArchetype;   // has Vessel, Body, Engines, Shield and Radar
+```
+
+So a component can stand for a kind of thing, as `Vessel` does here. It is the list of what belongs to that kind, every mod can extend it, and whoever bases an archetype on it gets what all others have added. A group cannot do that, because nothing can ask an entity for a group.
+
+- It is as if the component named the extension in its own [`[Needs]`](#needs), and the same rules hold: it applies however the component reached the archetype, it brings its own needs and extensions, and it only fills a gap. So it is not a path, and an archetype may also name the extension itself.
+- A component that no archetype has can be named. That adds to nothing.
 
 ## Needs
 
@@ -133,7 +156,7 @@ Diagnostics come from two places, and the split matters when you change a rule:
 | Duplicate full names, `[PartOf]` naming an archetype outside the listed assemblies | `RuntimeSchema` at `Initialize` | The same `InvalidOperationException` |
 | Query declaration shape, repeated types in `[Query]` or `[Without]`, membership proofs, the role of a type in component and tag access | `EcsAnalyzer` at compile time | The other `SECS0xx` diagnostics, which fail the build |
 
-The declaration rules are checked twice because each check sees something the other cannot. The analyzer reports a mistake at the line that makes it, but it knows only the compiling assembly and its references. The runtime sees every listed assembly, so it finds what two mods that do not reference each other do together, such as both adding one component to an archetype, and it also covers an assembly built without the analyzer. A change to a declaration rule changes `SchemaRules` and `RuntimeSchema` together.
+The declaration rules are checked twice because each check sees something the other cannot. The analyzer reports a mistake at the line that makes it, but it knows only the compiling assembly and its references. The runtime sees every listed assembly, so it finds what two mods that do not reference each other do together, such as both adding one component to an archetype, it brings what one of them adds to a component to the archetypes of the other, and it also covers an assembly built without the analyzer. A change to a declaration rule changes `SchemaRules` and `RuntimeSchema` together.
 
 The generator reports nothing itself; it emits code.
 
@@ -143,7 +166,7 @@ Typed access (`Entity<TWorld, TArchetype>.Get<T>()`, the same members on `SpawnR
 
 - the archetype's own `[WithComponent]` and `[WithTag]` declarations and its expanded `[WithGroup]` declarations;
 - every `[PartOf]` naming the archetype, in the compiling assembly and in every referenced assembly that uses StarEcs;
-- what the components found so far name in `[Needs]`, and what that needs in turn.
+- what the components found so far name in `[Needs]`, and every `[PartOf]` naming one of them, and the same again for what that adds.
 
 If the proof fails, the build fails (`SECS005` for a component, `SECS015` for a tag). A cycle in group expansion is reported as the cycle rather than as a membership result. An unresolved generic type parameter cannot be proven and fails the build as well. The analyzer must be on in every consumer. With it off, an invalid access compiles and reads an empty array.
 
@@ -171,7 +194,7 @@ public struct MainWorld : IWorld;
 ## Rules and invariants
 
 - The schema is closed at `Initialize`: no component, tag or archetype can be added at runtime, and an entity never changes archetype. Runtime on/off state is a tag.
-- Every type has exactly one role marker, and every member reaches an archetype by exactly one path. What a component needs is filled in where no path brings it.
+- Every type has exactly one role marker, and every member reaches an archetype by exactly one path. What a component needs, and what is part of it, is filled in where no path brings it.
 - Attributes name types with `typeof`, never generic arguments.
 - Schema errors are collected and reported together, at compile time as at `Initialize`, so a mod author sees every problem in one run.
 - `SchemaRules` and `RuntimeSchema` state the same declaration rules. The runtime's are the complete set. When every assembly is listed, the analyzer rejects nothing that the runtime accepts.

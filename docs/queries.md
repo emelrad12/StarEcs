@@ -118,7 +118,7 @@ Analyzers must stay enabled. Running a consumer with analyzers disabled removes 
 
 ## Membership proofs
 
-The analyzer proves that a component or tag belongs to an archetype by counting that archetype's own `[WithComponent]` and `[WithTag]` declarations, its expanded `[WithGroup]` declarations, every `[PartOf]` that names the archetype, in the compiling assembly and in every referenced assembly that uses StarEcs, and what all these components [need](schema.md#needs). Group cycles are reported as SECS013 instead of a result. A query component that fails the proof is SECS008, and typed bare access that fails it is SECS005. The proof rules and the mod extension model are in [schema.md](schema.md). The analyzer summarizes each referenced assembly once and reuses it while that reference is unchanged (`MembershipIndex`).
+The analyzer proves that a component or tag belongs to an archetype by counting that archetype's own `[WithComponent]` and `[WithTag]` declarations, its expanded `[WithGroup]` declarations, every `[PartOf]` that names the archetype or one of its components, in the compiling assembly and in every referenced assembly that uses StarEcs, and what all these components [need](schema.md#needs). Group cycles are reported as SECS013 instead of a result. A query component that fails the proof is SECS008, and typed bare access that fails it is SECS005. The proof rules and the mod extension model are in [schema.md](schema.md). The analyzer summarizes each referenced assembly once and reuses it while that reference is unchanged (`MembershipIndex`).
 
 ## Filters and tags
 

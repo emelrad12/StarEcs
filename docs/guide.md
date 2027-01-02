@@ -203,6 +203,12 @@ At commit, every validator of the entity's components and archetype runs first, 
 
 The mod's assembly must be listed in `EcsSettings.Assemblies`. Ships then have `Cargo` and `Smuggler`, and typed handles and queries can use them like any other component or tag.
 
+`[PartOf]` can also name a component. That extends every archetype that has it, including those of other mods:
+
+```csharp
+[Component, PartOf(typeof(Hull))] public struct Scratches { public int Count; }
+```
+
 ## Staged updates
 
 Stages are marker classes, and managers declare the stage each of their update methods runs in. A manager takes the managers it needs in its constructor. The runtime builds each manager once, after those it takes, and runs a whole tick's stage graph:

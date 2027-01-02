@@ -15,7 +15,8 @@ namespace StarEcs.Generators;
 /// <item>the archetype's own <c>[WithComponent]</c> declarations, or its <c>[WithGroup]</c> declarations expanded, include it;</item>
 /// <item>a group whose <c>[PartOf]</c> names the archetype includes it, where such groups are found in the compiling assembly and in every referenced
 /// assembly that uses StarEcs;</item>
-/// <item>a component that the archetype has in one of these ways names it in <c>[Needs]</c>, directly, through a group or through another such component.</item>
+/// <item>a component that the archetype has in one of these ways names it in <c>[Needs]</c>, directly, through a group or through another such component;</item>
+/// <item>its own <c>[PartOf]</c>, or that of a group that includes it, names a component that the archetype has in one of these ways.</item>
 /// </list>
 /// When an expansion meets a group cycle, the proof reports the cycle instead of a result that a partial expansion could get wrong.
 /// </summary>
@@ -84,7 +85,7 @@ internal sealed class MembershipIndex(Compilation compilation)
         var expansion = new Expansion();
         var path = new List<INamedTypeSymbol>();
         AddDeclaration(archetype, expansion, path, description: null);
-        var extensions = GetExtensionsByTarget().TryGetValue(StarEcsSymbols.GetFullMetadataName(archetype), out var found) ? found : [];
+        var extensions = GetExtensions(archetype);
         foreach (var group in extensions.Where(StarEcsSymbols.IsComponentGroup)) AddGroup(group, expansion, path, $"group {group.ToDisplayString()}'s [PartOf]");
         AddNeeds(expansion, extensions.Where(StarEcsSymbols.IsComponent));
 
@@ -127,16 +128,17 @@ internal sealed class MembershipIndex(Compilation compilation)
     }
 
     /// <summary>
-    /// Adds what the components need, and what that needs in turn. A need only fills a gap, so it is no path by which a member reaches the archetype.
-    /// <paramref name="extensions"/> are the components that their own <c>[PartOf]</c> brings, which the expansion itself does not hold.
+    /// Adds what the components need and what is part of them, and the same for what that adds. It only fills gaps, so it is no path by which a member reaches the
+    /// archetype. <paramref name="extensions"/> are the components that their own <c>[PartOf]</c> brings, which the expansion itself does not hold.
     /// </summary>
-    private static void AddNeeds(Expansion expansion, IEnumerable<INamedTypeSymbol> extensions)
+    private void AddNeeds(Expansion expansion, IEnumerable<INamedTypeSymbol> extensions)
     {
         var waiting = new Stack<INamedTypeSymbol>(expansion.Components.Concat(extensions));
         while (waiting.Count > 0)
         {
-            foreach (var needed in waiting.Pop().GetAttributes().Where(StarEcsSymbols.IsNeedsAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
-                .OfType<INamedTypeSymbol>())
+            var owner = waiting.Pop();
+            foreach (var needed in owner.GetAttributes().Where(StarEcsSymbols.IsNeedsAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
+                .OfType<INamedTypeSymbol>().Concat(GetExtensions(owner)))
             {
                 var members = new Expansion();
                 if (StarEcsSymbols.IsComponentGroup(needed)) AddGroup(needed, members, [], "its [Needs]");
@@ -150,9 +152,13 @@ internal sealed class MembershipIndex(Compilation compilation)
         }
     }
 
+    /// <summary>The groups, components and tags whose <c>[PartOf]</c> names the archetype or component.</summary>
+    private List<INamedTypeSymbol> GetExtensions(INamedTypeSymbol target) =>
+        GetExtensionsByTarget().TryGetValue(StarEcsSymbols.GetFullMetadataName(target), out var extensions) ? extensions : [];
+
     /// <summary>
-    /// The groups, and the components with needs, whose <c>[PartOf]</c> names each archetype, keyed by the archetype's full metadata name. The compiling
-    /// assembly is read on first use in this snapshot; every referenced assembly that uses StarEcs comes from its cached summary, resolved through that assembly.
+    /// The groups, components and tags whose <c>[PartOf]</c> names each archetype or component, keyed by its full metadata name. The compiling assembly is
+    /// read on first use in this snapshot; every referenced assembly that uses StarEcs comes from its cached summary, resolved through that assembly.
     /// </summary>
     private Dictionary<string, List<INamedTypeSymbol>> GetExtensionsByTarget()
     {
@@ -176,13 +182,14 @@ internal sealed class MembershipIndex(Compilation compilation)
         }
     }
 
-    /// <summary>Each of the assembly's component groups and components with needs, with each archetype its <c>[PartOf]</c> names, as full metadata names.</summary>
+    /// <summary>Each of the assembly's groups, components and tags with each archetype or component that its <c>[PartOf]</c> names, as full metadata names.</summary>
     private static AssemblyExtensions ReadExtensions(IAssemblySymbol assembly)
     {
         var entries = ImmutableArray.CreateBuilder<(string Target, string Extension)>();
         foreach (var type in GetTypes(assembly.GlobalNamespace))
         {
-            if (!StarEcsSymbols.IsComponentGroup(type) && !type.GetAttributes().Any(StarEcsSymbols.IsNeedsAttribute)) continue;
+            // [PartOf] only declares membership, so without a role it adds nothing.
+            if (!StarEcsSymbols.IsComponentGroup(type) && !StarEcsSymbols.IsComponent(type) && !StarEcsSymbols.IsTag(type)) continue;
             var extension = StarEcsSymbols.GetFullMetadataName(type);
             foreach (var target in type.GetAttributes().Where(StarEcsSymbols.IsPartOfAttribute).SelectMany(static attribute => StarEcsSymbols.GetTypeArguments(attribute))
                 .OfType<INamedTypeSymbol>())

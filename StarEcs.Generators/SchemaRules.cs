@@ -113,7 +113,7 @@ internal static class SchemaRules
         "group" => StarEcsSymbols.IsComponentGroup(member) ? null : "which is not marked [ComponentGroup]",
         "member" => StarEcsSymbols.IsComponent(member) || StarEcsSymbols.IsComponentGroup(member) || StarEcsSymbols.IsTag(member) ? null
             : "which is not marked [Component], [ComponentGroup] or [Tag]",
-        _ => member is INamedTypeSymbol archetype && StarEcsSymbols.IsArchetype(archetype) ? null : "which is not an archetype",
+        _ => member is INamedTypeSymbol target && StarEcsSymbols.IsArchetype(target) || StarEcsSymbols.IsComponent(member) ? null : "which is neither an archetype nor a component",
     };
 
     /// <summary>The rules that hold for one role only: what a group contains, what a tag may not, and a component's or archetype's fields, destructor and hooks.</summary>

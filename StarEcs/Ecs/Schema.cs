@@ -42,14 +42,16 @@ public sealed class WithGroupAttribute(params Type[] groups) : Attribute
 }
 
 /// <summary>
-/// Adds the component, group or tag to each named archetype. It only declares membership: the type also carries its role marker,
+/// Adds the component, group or tag to each named archetype, and to every archetype that has a named component. To the latter it only adds what they do not
+/// have already, as if the component named it in <see cref="NeedsAttribute"/>. It only declares membership: the type also carries its role marker,
 /// <see cref="ComponentAttribute"/>, <see cref="ComponentGroupAttribute"/> or <see cref="TagAttribute"/>, and alone it is a schema error.
 /// </summary>
 [MeansImplicitUse(ImplicitUseKindFlags.Access)]
 [AttributeUsage(AttributeTargets.Struct, AllowMultiple = true, Inherited = false)]
-public sealed class PartOfAttribute(params Type[] archetypes) : Attribute
+public sealed class PartOfAttribute(params Type[] targets) : Attribute
 {
-    public IReadOnlyList<Type> Archetypes { get; } = archetypes;
+    /// <summary>The archetypes and components that it names.</summary>
+    public IReadOnlyList<Type> Targets { get; } = targets;
 }
 
 /// <summary>
