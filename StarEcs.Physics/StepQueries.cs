@@ -162,7 +162,7 @@ internal static partial class StepQueries
         body.Push = Vector3.Zero;
         body.TouchedIn = 0;
         body.Pile = -1;
-        space.SetBodyBounds(index, body, table.Shapes[shape].BoundRadius);
+        space.SetBodyBounds(index, body, table.Shapes[shape]);
     }
 
     /// <summary>Counts the interceptors into <see cref="PhysicsSpace.InterceptorCount"/> and gathers the layers their masks can hit.</summary>

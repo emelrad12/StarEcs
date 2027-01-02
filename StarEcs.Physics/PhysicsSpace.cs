@@ -560,15 +560,26 @@ public sealed class PhysicsSpace
     /// <summary>How far apart the surfaces of two bodies may be for the bodies to be near.</summary>
     internal static float NearReach(in ShapeData a, in ShapeData b) => NearShare * MathF.Min(a.BoundRadius, b.BoundRadius);
 
+    /// <summary>Records the bounds of body entry <paramref name="index"/> on its path, grown so that the bounds of near bodies overlap.</summary>
+    internal void SetBodyBounds(int index, in BodyEntry body, in ShapeData shape) => BodyBounds[index] = BoundsOf(body, shape, Vector3.Zero);
+
     /// <summary>
-    /// Records the bounds of body entry <paramref name="index"/>: its shape's bounding sphere at both ends of its path, grown so that the bounds of near bodies
-    /// overlap.
+    /// The box around a body from where it is at <paramref name="from"/>, relative to its start, to the end of its path. Contact tests see the body turned as it was
+    /// when the tick began, wherever it is on its way, and ray casts and range queries see it at the end, turned as the motion step left it; the box holds both. It
+    /// is grown by more than any touching tolerance, and by half the distance at which the body is near one that is no smaller.
     /// </summary>
-    internal void SetBodyBounds(int index, in BodyEntry body, float boundRadius)
+    private static Bounds BoundsOf(in BodyEntry body, in ShapeData shape, Vector3 from)
     {
-        boundRadius *= 1 + 0.5f * NearShare;
         var start = new Double3(body.StartX, body.StartY, body.StartZ);
-        BodyBounds[index] = Bounds.OfPath(start, start + body.Path, boundRadius);
+        float margin = 0.5f * NearShare * shape.BoundRadius + 0.02f;
+        if (shape.Extents is null) return Bounds.OfPath(start + from, start + body.Path, shape.BoundRadius + margin);
+
+        (Vector3 low, Vector3 high) = shape.Extents.Of(body.StartRotation);
+        (Vector3 endLow, Vector3 endHigh) = body.EndRotation == body.StartRotation ? (low, high) : shape.Extents.Of(body.EndRotation);
+        var grow = new Vector3(margin);
+        low = Vector3.Min(low + Vector3.Min(from, body.Path), endLow + body.Path) - grow;
+        high = Vector3.Max(high + Vector3.Max(from, body.Path), endHigh + body.Path) + grow;
+        return new Bounds(start + low, start + high);
     }
 
     /// <summary>Records the bounds of target entry <paramref name="index"/>: its sphere where it stands.</summary>
@@ -718,14 +729,14 @@ public sealed class PhysicsSpace
             ref BodyEntry body = ref Bodies[entry];
             if (body.ContactTime == 0)
             {
-                ExtendBounds(entry, body, body.Push, table.Shapes[body.Shape].BoundRadius);
+                ExtendBounds(entry, body, body.Push, table.Shapes[body.Shape]);
                 continue;
             }
 
             body.FirstPath = body.Path;
             Vector3 atContact = body.AtContact;
             body.Path = atContact + body.Linear * (seconds * (1 - body.ContactTime));
-            ExtendBounds(entry, body, atContact, table.Shapes[body.Shape].BoundRadius);
+            ExtendBounds(entry, body, atContact, table.Shapes[body.Shape]);
         }
 
         foreach (int entry in touched) SweepSecondLeg(entry, table);
@@ -745,12 +756,8 @@ public sealed class PhysicsSpace
         Contacts.Add(_resolved);
     }
 
-    /// <summary>Grows a body's box in the index to hold its second leg: its bounding sphere where the leg begins and where it ends.</summary>
-    private void ExtendBounds(int entry, in BodyEntry body, Vector3 from, float boundRadius)
-    {
-        var start = new Double3(body.StartX, body.StartY, body.StartZ);
-        BodyTree.Extend(entry, Bounds.OfPath(start + from, start + body.Path, boundRadius));
-    }
+    /// <summary>Grows a body's box in the index to hold its second leg, which begins at <paramref name="from"/> and goes to the end of its path.</summary>
+    private void ExtendBounds(int entry, in BodyEntry body, Vector3 from, in ShapeData shape) => BodyTree.Extend(entry, BoundsOf(body, shape, from));
 
     /// <summary>
     /// Sweeps the second leg of a body that had a contact against every body it may meet, with the filter and touching rule of the pair search. From the first
@@ -845,7 +852,7 @@ public sealed class PhysicsSpace
         }
 
         if (first >= 0) TakeAlong(entry, ref body, time + earliest * (1 - time), at + leg * earliest, Bodies[first], table);
-        else ExtendBounds(entry, body, at, table.Shapes[body.Shape].BoundRadius);
+        else ExtendBounds(entry, body, at, table.Shapes[body.Shape]);
     }
 
     /// <summary>Makes a light body that is at <paramref name="at"/> at <paramref name="time"/> move as <paramref name="heavy"/> does from then on.</summary>
@@ -853,7 +860,7 @@ public sealed class PhysicsSpace
     {
         Vector3 path = at + heavy.Path - heavy.OffsetAt(time), change = path - light.Path;
         (light.StopTime, light.AtStop, light.Path) = (time, at, path);
-        ExtendBounds(entry, light, at, table.Shapes[light.Shape].BoundRadius);
+        ExtendBounds(entry, light, at, table.Shapes[light.Shape]);
         Touch(entry, ref light);
         Shove(entry, light, time, change, table);
     }
@@ -885,7 +892,7 @@ public sealed class PhysicsSpace
                 _shoved.Add(next);
                 Vector3 at = light.OffsetAt(time);
                 (light.StopTime, light.AtStop, light.Path) = (time, at, light.Path + change);
-                ExtendBounds(next, light, at, table.Shapes[light.Shape].BoundRadius);
+                ExtendBounds(next, light, at, table.Shapes[light.Shape]);
                 Touch(next, ref light);
             }
         }
