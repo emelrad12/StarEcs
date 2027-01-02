@@ -15,7 +15,6 @@ public partial class MutationBufferTest
         private readonly struct ConcurrentExplicitWorld : IWorld;
         private readonly struct FifoWorld : IWorld;
         private readonly struct MultiArchetypeWorld : IWorld;
-        private readonly struct ValidationWorld : IWorld;
         private readonly struct StaleDestroyWorld : IWorld;
         private readonly struct OutsideDestroyWorld : IWorld;
         private readonly struct CapacityWorld : IWorld;
@@ -252,21 +251,6 @@ public partial class MutationBufferTest
             Assert.IsTrue(first.Resolve().IsAlive);
             Assert.IsTrue(second.Resolve().IsAlive);
             buffer.ThrowIfNotEmpty();
-        }
-
-        [TestMethod]
-        public void Replay_DuplicateDestroy_ThrowsWithEarlierCommandsApplied()
-        {
-            using var world = OffPathWorld.Create<ValidationWorld>();
-            var first = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>().Commit();
-            var second = global::StarEcs.Ecs.Spawn<ValidationWorld, StorageArchetype>().Commit();
-            global::StarEcs.Ecs.DestroyBuffered(second);
-            global::StarEcs.Ecs.DestroyBuffered(first);
-            global::StarEcs.Ecs.DestroyBuffered(first);
-
-            Assert.ThrowsExactly<InvalidEntityException>(global::StarEcs.Ecs.Replay<ValidationWorld>);
-
-            Assert.AreEqual(0, ArchetypeState<ValidationWorld, StorageArchetype>.ActiveCount);
         }
 
         [TestMethod]

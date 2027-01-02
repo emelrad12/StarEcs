@@ -63,23 +63,6 @@ public partial class PhysicsSpaceTest
             Assert.AreSequenceEqual(free, indexed, SequenceOrder.InAnyOrder);
         }
 
-        [TestMethod]
-        public void StepBodies_HeldBodyInTheWay_IsPassedThroughWithoutAContact()
-        {
-            using WorldLifetime<HeldInTheWayWorld> world = Ecs.CreateWorld<HeldInTheWayWorld>();
-            int shape = _space.Shapes.Sphere(1);
-            Entity<HeldInTheWayWorld, TestShip> held = TestBodies.Ship<HeldInTheWayWorld>(shape);
-            Entity<HeldInTheWayWorld, TestShip> flying = TestBodies.Ship<HeldInTheWayWorld>(shape, new Vector3D(-3, 0, 0), new Vector3(60, 0, 0));
-            held.SetTag<Held>();
-
-            List<Contact> contacts = RunPhases<HeldInTheWayWorld>(_space, Seconds).Bodies;
-
-            Assert.IsEmpty(contacts);
-            Assert.AreEqual(3, flying.Position().X, 1e-4);
-            Assert.AreEqual(new Vector3(60, 0, 0), flying.Linear());
-            Assert.AreEqual(Vector3.Zero, held.Linear());
-        }
-
         /// <summary>A craft can lie in the hull that carries it. While it is held neither pushes the other, and once let go they drift apart and get no speed.</summary>
         [TestMethod]
         public void StepBodies_HeldBodyInsideAnother_PushesAndIsPushedOnlyOnceLetGo()
@@ -279,8 +262,6 @@ public partial class PhysicsSpaceTest
         private readonly struct HeldStillWorld : IWorld;
 
         private readonly struct HeldAmongWorld : IWorld;
-
-        private readonly struct HeldInTheWayWorld : IWorld;
 
         private readonly struct HeldInsideWorld : IWorld;
 

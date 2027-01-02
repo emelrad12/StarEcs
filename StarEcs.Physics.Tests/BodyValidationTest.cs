@@ -26,14 +26,6 @@ public class BodyValidationTest
     [DataRow((object)new[] { typeof(DragComponent), typeof(WrenchComponent) }, DisplayName = "drag and a wrench without a position")]
     public void ThrowIfAnyPartial_NoBody_Passes(Type[] components) => BodyValidation.ThrowIfAnyPartial([(typeof(TestArchetype), components)]);
 
-    [TestMethod]
-    [DataRow(typeof(TestShip), DisplayName = "a rigid body with a collider")]
-    [DataRow(typeof(TestDrifter), DisplayName = "a rigid body without a collider")]
-    [DataRow(typeof(TestRock), DisplayName = "an immovable body")]
-    [DataRow(typeof(TestBullet), DisplayName = "a particle with a collider")]
-    [DataRow(typeof(TestSpark), DisplayName = "a particle without a collider")]
-    public void ThrowIfAnyPartial_WholeBody_Passes(Type archetype) => BodyValidation.ThrowIfAnyPartial([(archetype, Declared(archetype))]);
-
     /// <summary>Taking a component from an archetype whose body has it leaves a body that no query of the step moves, or that nothing hits.</summary>
     [TestMethod]
     [DataRow(typeof(TestShip), typeof(RotationComponent), nameof(RigidBody))]

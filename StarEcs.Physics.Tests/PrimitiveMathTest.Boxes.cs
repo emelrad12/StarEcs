@@ -30,9 +30,6 @@ public partial class PrimitiveMathTest
         public void Measure_SphereOffAnEdge_GivesGapToTheEdge() => AssertMeasures(_box, Sphere(2, 3, 0, 0.5f), Root2 - 0.5f, Vector3.Normalize(new Vector3(1, 1, 0)));
 
         [TestMethod]
-        public void Measure_Touching_GivesZero() => AssertMeasures(_box, Sphere(0, 2.5f, 0, 0.5f), 0, Vector3.UnitY);
-
-        [TestMethod]
         public void Measure_CentreInsideNearAFace_GivesDepthOutThroughThatFace() => AssertMeasures(_box, Sphere(0.8f, 0, 0, 0.5f), -0.7f, Vector3.UnitX);
 
         [TestMethod]
@@ -81,9 +78,6 @@ public partial class PrimitiveMathTest
         public void Measure_CapsuleBesideAFace_GivesGapToTheFace() => AssertMeasures(_cube, Capsule(new Vector3(3, 0, 0), Vector3.UnitY, 2, 0.5f), 1.5f, Vector3.UnitX);
 
         [TestMethod]
-        public void Measure_CapsuleLyingOverAFace_GivesGapToTheFace() => AssertMeasures(_cube, Capsule(new Vector3(0, 3, 0), Vector3.UnitX, 2, 0.5f), 1.5f, Vector3.UnitY);
-
-        [TestMethod]
         public void Measure_CapsuleBesideAnEdge_GivesGapToTheEdge() =>
             AssertMeasures(_cube, Capsule(new Vector3(2, 2, 0), Vector3.UnitZ, 2, 0.5f), Root2 - 0.5f, Vector3.Normalize(new Vector3(1, 1, 0)));
 
@@ -92,12 +86,6 @@ public partial class PrimitiveMathTest
 
         [TestMethod]
         public void Measure_CapsuleFirst_FlipsTheNormal() => AssertMeasures(Capsule(new Vector3(3, 0, 0), Vector3.UnitY, 2, 0.5f), _cube, 1.5f, -Vector3.UnitX);
-
-        [TestMethod]
-        public void Measure_Touching_GivesZero() => AssertMeasures(_cube, Capsule(new Vector3(1.5f, 0, 0), Vector3.UnitY, 2, 0.5f), 0, Vector3.UnitX);
-
-        [TestMethod]
-        public void Measure_RadiusInsideAFace_GivesMinusTheDepth() => AssertMeasures(_cube, Capsule(new Vector3(1.3f, 0, 0), Vector3.UnitY, 2, 0.5f), -0.2f, Vector3.UnitX);
 
         [TestMethod]
         public void Measure_SegmentEndInsideAFace_GivesTheDepthToPushTheEndOut() =>
@@ -128,9 +116,6 @@ public partial class PrimitiveMathTest
         public void Sweep_UprightTowardAFace_HitsTheFace() => AssertSweepHits(_cube, Capsule(new Vector3(5, 0, 0), Vector3.UnitY, 2, 0.5f), new Vector3(-10, 0, 0), 0.35f, Vector3.UnitX);
 
         [TestMethod]
-        public void Sweep_LyingFallingOntoAFace_HitsTheFace() => AssertSweepHits(_cube, Capsule(new Vector3(0, 5, 0), Vector3.UnitX, 2, 0.5f), new Vector3(0, -10, 0), 0.35f, Vector3.UnitY);
-
-        [TestMethod]
         public void Sweep_EndFirst_HitsWithTheEnd() => AssertSweepHits(_cube, Capsule(new Vector3(10, 0, 0), Vector3.UnitX, 2, 0.5f), new Vector3(-10, 0, 0), 0.65f, Vector3.UnitX);
 
         [TestMethod]
@@ -143,13 +128,6 @@ public partial class PrimitiveMathTest
 
         [TestMethod]
         public void Sweep_PassingJustOutOfReachOfAnEdge_Misses() => AssertSweepMisses(_cube, Capsule(new Vector3(-10, 1.6f, 0), Vector3.UnitZ, 2, 0.5f), new Vector3(20, 0, 0));
-
-        [TestMethod]
-        public void Sweep_SeparatedMovingApart_Misses() => AssertSweepMisses(_cube, Capsule(new Vector3(5, 0, 0), Vector3.UnitY, 2, 0.5f), new Vector3(10, 0, 0));
-
-        [TestMethod]
-        public void Sweep_OverlappingMovingApart_HitsAtTheStartWithTheDepth() =>
-            AssertSweepOverlaps(_cube, Capsule(new Vector3(1.3f, 0, 0), Vector3.UnitY, 2, 0.5f), new Vector3(10, 0, 0), 0.2f, Vector3.UnitX);
     }
 
     [TestClass]

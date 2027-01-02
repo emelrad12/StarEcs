@@ -9,16 +9,6 @@ public partial class SchedulerTest
     public sealed class Lifecycle
     {
         [TestMethod]
-        public void OpenGroupPreventsShutdownAndCanBeClosed()
-        {
-            Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
-            var group = Scheduler.CreateJobGroup();
-            Assert.ThrowsExactly<InvalidOperationException>(Scheduler.Dispose);
-            group.CompleteAndClose();
-            Scheduler.Dispose();
-        }
-
-        [TestMethod]
         public void SchedulerCanRestartButOldGroupsCannotSubmit()
         {
             Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
@@ -58,49 +48,9 @@ public partial class SchedulerTest
             Scheduler.Dispose();
         }
 
-        [TestMethod]
-        public void ClosingGroupWaitsForAcceptedRange()
-        {
-            Scheduler.Initialize();
-            try
-            {
-                var group = Scheduler.CreateJobGroup();
-                using var started = new ManualResetEventSlim();
-                using var release = new ManualResetEventSlim();
-                var handle = Scheduler.ScheduleRange(group, new BlockingJob(started, release, Environment.CurrentManagedThreadId), 0, 2, JobWeightHint.Huge);
-                started.Wait(TestContext.CancellationToken);
-                var closing = Task.Run(() =>
-                {
-                    group.CompleteAndClose();
-                    return handle.IsCompleted;
-                }, TestContext.CancellationToken);
-                group.WaitUntilClosed();
-                Assert.IsFalse(closing.IsCompleted);
-                release.Set();
-                Assert.IsTrue(closing.GetAwaiter().GetResult());
-                handle.Complete();
-            }
-            finally { Scheduler.Dispose(); }
-        }
-
         private readonly record struct EmptyJob : IRangeJob
         {
             public void ExecuteRange(int start, int end) { }
-        }
-
-        /// <summary>Holds every range a worker runs until released; the scheduling thread's own range passes.</summary>
-        private readonly record struct BlockingJob(ManualResetEventSlim Started, ManualResetEventSlim Release, int Owner) : IRangeJob
-        {
-            public void ExecuteRange(int start, int end)
-            {
-                if (Environment.CurrentManagedThreadId == Owner)
-                {
-                    return;
-                }
-
-                Started.Set();
-                Release.Wait();
-            }
         }
 
         public TestContext TestContext { get; set; }

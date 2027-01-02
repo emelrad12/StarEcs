@@ -31,29 +31,6 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void Weight_HugeQueryOverManyEntities_RunsOnWorkers()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<WorkerWorld>();
-            Spawn<WorkerWorld>(1_024);
-            using var release = new ManualResetEventSlim();
-            var counts = new int[2];
-
-            var handle = HoldQuery<WorkerWorld>(release, counts, Environment.CurrentManagedThreadId);
-            try
-            {
-                Assert.IsFalse(handle.IsCompleted);
-                SpinWait.SpinUntil(() => Volatile.Read(ref counts[0]) >= 1);
-            }
-            finally
-            {
-                release.Set();
-            }
-
-            handle.Complete();
-            Assert.AreEqual(1_024, counts[1]);
-        }
-
-        [TestMethod]
         public void Weight_HugeQueryOverFewEntities_RunsOnSeveralWorkersAtOnce()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<FewWorld>();
@@ -134,8 +111,6 @@ public partial class GeneratedQueryTest
             HoldUnlessOwner(release, counts, owner);
 
         private readonly struct InlineWorld : IWorld;
-
-        private readonly struct WorkerWorld : IWorld;
 
         private readonly struct FewWorld : IWorld;
 

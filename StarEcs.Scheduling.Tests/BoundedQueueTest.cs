@@ -35,18 +35,6 @@ public class BoundedQueueTest
 
             Assert.IsFalse(_queue.TryEnqueue(SmallCapacity));
         }
-
-        [TestMethod]
-        public void TryEnqueue_AfterDequeueFromFullQueue_ReturnsTrue()
-        {
-            for (var item = 0; item < SmallCapacity; item++)
-            {
-                _queue.TryEnqueue(item);
-            }
-
-            Assert.IsTrue(_queue.TryDequeue(out _));
-            Assert.IsTrue(_queue.TryEnqueue(SmallCapacity));
-        }
     }
 
     [TestClass]

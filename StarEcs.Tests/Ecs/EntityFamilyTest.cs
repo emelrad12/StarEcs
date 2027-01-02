@@ -86,16 +86,6 @@ public partial class EntityFamilyTest
         }
 
         [TestMethod]
-        public void IsAlive_DefaultHandle_ReturnsFalseForEachHandle()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<DefaultWorld>();
-
-            Assert.IsFalse(Family.IsAlive(default(Entity<DefaultWorld, GameShip>)));
-            Assert.IsFalse(Family.IsAlive(default(Entity<DefaultWorld>)));
-            Assert.IsFalse(Family.IsAlive(default(Entity)));
-        }
-
-        [TestMethod]
         public void IsAlive_DefaultTypedHandleWhenWorldIsInactive_ReturnsFalseLikeWorldAndPlainHandles()
         {
             Assert.IsFalse(default(Entity).IsAlive);

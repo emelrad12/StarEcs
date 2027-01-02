@@ -49,7 +49,8 @@ public class SchedulerProfilerTest
 
             var window = SchedulerProfiler.ReadLive(ProfileCursor.Start);
 
-            Assert.IsNotEmpty(EventsNamed(window, "Test.WorkerJob", ProfileEventKind.Range).ToArray());
+            // The last lane is the main thread's, the others are the workers'.
+            Assert.Contains(range => range.Lane < window.Lanes.Count - 1, EventsNamed(window, "Test.WorkerJob", ProfileEventKind.Range).ToArray());
         });
 
         [TestMethod]

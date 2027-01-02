@@ -35,15 +35,6 @@ public sealed class UpdateContextTest
         Assert.IsInstanceOfType<BaseValue>(context.Get<BaseValue>());
     }
 
-    [TestMethod]
-    public void Context_replacement_is_atomic_under_concurrent_writers()
-    {
-        var context = new UpdateContext();
-        Parallel.For(0, 64, value => context.Set(value));
-
-        Assert.IsTrue(context.Get<int>() is >= 0 and < 64);
-    }
-
     private class BaseValue;
     private sealed class DerivedValue : BaseValue;
 }

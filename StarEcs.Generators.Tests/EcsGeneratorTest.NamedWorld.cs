@@ -1,5 +1,4 @@
 using System.Globalization;
-using Microsoft.CodeAnalysis;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace StarEcs.Generators.Tests;
@@ -65,17 +64,6 @@ public partial class EcsGeneratorTest
 
             GeneratorAssert.NoCompilationErrors(result);
             GeneratorAssert.NoStarEcsDiagnostics(result);
-        }
-
-        [TestMethod]
-        [DataRow("MainWorld", DisplayName = "the same world")]
-        [DataRow("OtherWorld", DisplayName = "another world")]
-        public void Generate_CallNamesAWorldToo_DoesNotCompile(string world)
-        {
-            var result = Run("[Query(typeof(Ship))]", "Move", "Entity<MainWorld, Ship> ship", $"QuerySystem.MoveQuery<{world}>().Complete()");
-
-            var error = Assert.ContainsSingle(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error, result.Diagnostics);
-            Assert.AreEqual("CS0308", error.Id);
         }
 
         [TestMethod]

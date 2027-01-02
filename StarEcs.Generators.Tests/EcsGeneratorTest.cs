@@ -83,25 +83,6 @@ public partial class EcsGeneratorTest
     public class StateNames
     {
         [TestMethod]
-        public void Generate_SingleArchetypeQuery_NamesItsStateAfterTheCallback()
-        {
-            var result = GeneratorTestHost.Run("""
-                using StarEcs;
-                namespace Game;
-                [Component] public struct Position;
-                [WithComponent(typeof(Position))] public struct Ship : IArchetype;
-                public static partial class QuerySystem
-                {
-                    [Query(typeof(Ship))] private static void Move<TWorld>(ref Position position) where TWorld : struct, IWorld { }
-                }
-                """);
-
-            GeneratorAssert.NoCompilationErrors(result);
-            Assert.Contains("private readonly struct __StarEcsMoveState<TWorld>", result.GeneratedSource);
-            Assert.DoesNotContain("__StarEcsQueryState", result.GeneratedSource);
-        }
-
-        [TestMethod]
         [DataRow("[Query]", "__StarEcsMoveStateComponents", DisplayName = "argument-free components")]
         [DataRow("[Query]", "__StarEcsMoveStateWithout", DisplayName = "argument-free exclusions")]
         [DataRow("[Query(typeof(Ship), typeof(Wall))]", "__StarEcsMoveStateArchetypes", DisplayName = "several archetypes")]

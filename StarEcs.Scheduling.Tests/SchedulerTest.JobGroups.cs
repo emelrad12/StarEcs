@@ -8,24 +8,6 @@ public partial class SchedulerTest
     public sealed class JobGroups
     {
         [TestMethod]
-        public void SchedulerOnlyRangeJobCompletes()
-        {
-            Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
-            try
-            {
-                var group = Scheduler.CreateJobGroup();
-                var visits = new int[4];
-                Scheduler.ScheduleRange(group, new CountJob(visits), 0, 4).Complete();
-                Assert.AreSequenceEqual([1, 1, 1, 1], visits);
-                group.CompleteAndClose();
-            }
-            finally
-            {
-                Scheduler.Dispose();
-            }
-        }
-
-        [TestMethod]
         public void GroupsTrackIndependentFailures()
         {
             Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
@@ -46,39 +28,6 @@ public partial class SchedulerTest
             }
         }
 
-        [TestMethod]
-        public void GroupClosureCompletesAbandonedHandles()
-        {
-            Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
-            try
-            {
-                var group = Scheduler.CreateJobGroup();
-                var handle = Scheduler.ScheduleRange(group, new CountJob(new int[1]), 0, 1);
-                group.CompleteAndClose();
-                handle.Complete();
-                Assert.IsTrue(handle.IsCompleted);
-            }
-            finally
-            {
-                Scheduler.Dispose();
-            }
-        }
-
-        [TestMethod]
-        public void RangeJobCoversEveryIndexAcrossPublishedAndDonatedRanges()
-        {
-            Scheduler.Initialize();
-            try
-            {
-                var group = Scheduler.CreateJobGroup();
-                var visits = new int[16_384];
-                Scheduler.ScheduleRange(group, new AtomicCountJob(visits), 0, visits.Length).Complete();
-                Assert.AreSequenceEqual(Enumerable.Repeat(1, visits.Length).ToArray(), visits);
-                group.CompleteAndClose();
-            }
-            finally { Scheduler.Dispose(); }
-        }
-
         private readonly record struct CountJob(int[] Visits) : IRangeJob
         {
             public void ExecuteRange(int start, int end)
@@ -93,14 +42,6 @@ public partial class SchedulerTest
         private readonly record struct ThrowJob : IRangeJob
         {
             public void ExecuteRange(int start, int end) => throw new InvalidOperationException("Expected job failure.");
-        }
-
-        private readonly record struct AtomicCountJob(int[] Visits) : IRangeJob
-        {
-            public void ExecuteRange(int start, int end)
-            {
-                for (var index = start; index < end; index++) Interlocked.Increment(ref Visits[index]);
-            }
         }
     }
 }

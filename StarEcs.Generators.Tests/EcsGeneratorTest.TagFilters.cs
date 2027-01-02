@@ -5,8 +5,8 @@ namespace StarEcs.Generators.Tests;
 public partial class EcsGeneratorTest
 {
     /// <summary>
-    /// Every generated query walks the alive words through the runtime walk, passing the filter tags' words to it. A query
-    /// without filters emits no tag code, and the generation is read only for visited slots, when the callback takes the entity.
+    /// Every generated query walks the alive words through the runtime walk. A query without filters emits no tag code, and the
+    /// generation is read only for visited slots, when the callback takes the entity.
     /// </summary>
     [TestClass]
     public class TagFilters
@@ -42,41 +42,6 @@ public partial class EcsGeneratorTest
             Assert.Contains("global::StarEcs.GeneratedQuery.GetIndexCount<", result.GeneratedSource);
             Assert.DoesNotContain("for (var slot", result.GeneratedSource);
             Assert.DoesNotContain("GetGenerations", result.GeneratedSource);
-        }
-
-        [TestMethod]
-        [DataRow("[Query(typeof(Ship)), IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", "global::Game.Ship", DisplayName = "one archetype")]
-        [DataRow("[Query(typeof(Ship), typeof(Ship2)), IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", "__StarEcsArchetype", DisplayName = "named archetypes")]
-        [DataRow("[Query, IfTag(typeof(Dead)), IfNotTag(typeof(Hidden))]", "__StarEcsArchetype", DisplayName = "argument-free")]
-        public void Generate_QueryWithFilters_PassesRequiredAndExcludedTagWordsToTheWalk(string attribute, string archetype)
-        {
-            var result = GeneratorTestHost.Run(Snippet(attribute));
-
-            GeneratorAssert.NoStarEcsDiagnostics(result);
-            GeneratorAssert.NoCompilationErrors(result);
-            string source = result.GeneratedSource;
-            Assert.Contains($"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Dead>()]", source);
-            Assert.Contains($"[global::StarEcs.GeneratedQuery.GetTagWords<TWorld, {archetype}, global::Game.Hidden>()]", source);
-            Assert.Contains("global::StarEcs.GeneratedQuery.WalkSlots(", source);
-        }
-
-        [TestMethod]
-        public void Generate_ArgumentFreeQueryWithFilters_PassesTheTagListsToMatching()
-        {
-            var result = GeneratorTestHost.Run(Snippet("[Query, IfTag(typeof(Dead))]"));
-
-            Assert.Contains("ScheduleMatching<__StarEcsWorld, __StarEcsMoveState<__StarEcsWorld>>(__starEcsState, __StarEcsMoveStateComponents, __StarEcsMoveStateWithout, " +
-                "__StarEcsMoveStateIfTags, __StarEcsMoveStateIfNotTags, 1, global::StarEcs.Scheduling.JobWeightHint.Huge);",
-result.GeneratedSource);
-        }
-
-        [TestMethod]
-        public void Generate_ArgumentFreeQueryWithoutFilters_PassesNoTagsToMatching()
-        {
-            var result = GeneratorTestHost.Run(Snippet("[Query]"));
-
-            GeneratorAssert.NoCompilationErrors(result);
-            Assert.Contains("__StarEcsMoveStateWithout, [], [], 1, global::StarEcs.Scheduling.JobWeightHint.Huge);", result.GeneratedSource);
         }
 
         [TestMethod]

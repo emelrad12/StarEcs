@@ -49,6 +49,8 @@ public partial class GeneratedQueryTest
             first.SetTag<ModShieldsUp>();
             second.SetTag<ModShieldsUp>();
             second.SetTag<GameDocked>();
+            // Neither shielded nor docked, so only the required tag leaves it out.
+            global::StarEcs.Ecs.Spawn<BothWorld, GameShip>().Commit().Get<LibraryPosition>().X = 4;
 
             var totals = new int[1];
             SumShieldedUndockedQuery<BothWorld>(totals).Complete();

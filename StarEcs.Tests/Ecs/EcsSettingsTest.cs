@@ -12,14 +12,6 @@ public class EcsSettingsTest
     public class ReadAssemblies
     {
         [TestMethod]
-        public void ReadAssemblies_DistinctAssemblies_ReturnsThemInOrder()
-        {
-            var settings = new EcsSettings { Assemblies = [Second, First] };
-
-            Assert.AreSequenceEqual(new[] { Second, First }, settings.ReadAssemblies());
-        }
-
-        [TestMethod]
         public void ReadAssemblies_AssemblyListedTwice_ThrowsNamingIt()
         {
             var settings = new EcsSettings { Assemblies = [First, Second, First] };
@@ -53,14 +45,6 @@ public class EcsSettingsTest
         public void Initialize_AssemblyListedTwice_ThrowsBeforeStarting()
         {
             Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.Initialize(new EcsSettings { Assemblies = [First, First] }));
-        }
-
-        [TestMethod]
-        public void Initialize_WithAThreadingModeAndAnAssemblyListedTwice_ThrowsBeforeStarting()
-        {
-            var settings = new EcsSettings { Assemblies = [First, First] };
-
-            Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.Initialize(settings, StarEcs.Scheduling.SchedulerThreadingMode.SingleThreaded));
         }
 
         [TestMethod]

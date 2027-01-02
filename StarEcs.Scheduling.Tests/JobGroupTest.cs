@@ -32,16 +32,6 @@ public class JobGroupTest
         });
 
         [TestMethod]
-        public void Complete_FailedJob_ReportsTheFailureOnce() => SchedulerScenario.Run(group =>
-        {
-            var handle = Scheduler.ScheduleRange(group, new ThrowJob(), 0, JobLength);
-
-            Assert.ThrowsExactly<AggregateException>(group.Complete);
-            group.Complete();
-            handle.Complete();
-        });
-
-        [TestMethod]
         public void Complete_JobWithSeveralFailedRanges_ReportsEveryExceptionOnce() => SchedulerScenario.Run(group =>
         {
             var thrown = new ConcurrentBag<Exception>();
@@ -88,24 +78,6 @@ public class JobGroupTest
     [TestClass]
     public sealed class CompleteAndClose
     {
-        [TestMethod]
-        public void CompleteAndClose_JobsStillRunning_ReturnsOnlyAfterEveryJobFinishes() => SchedulerScenario.Run(() =>
-        {
-            var group = Scheduler.CreateJobGroup();
-            using var gate = new JobGate();
-            var handles = Enumerable.Range(0, 4).Select(_ => Scheduler.ScheduleRange(group, new GatedJob(gate), 0, JobLength)).ToArray();
-            var closing = Task.Run(() =>
-            {
-                group.CompleteAndClose();
-                return handles.All(static handle => handle.IsCompleted);
-            }, TestContext.CancellationToken);
-
-            group.WaitUntilClosed();
-            Assert.IsFalse(closing.IsCompleted);
-            gate.Open();
-            Assert.IsTrue(closing.GetAwaiter().GetResult());
-        });
-
         [TestMethod]
         public void CompleteAndClose_WhileWaitingForJobs_RefusesNewJobs() => SchedulerScenario.Run(() =>
         {

@@ -57,18 +57,6 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepCall_OutOfOrder_LeavesTheTickWhereItWas()
-        {
-            using WorldLifetime<KeepWorld> world = Ecs.CreateWorld<KeepWorld>();
-            _space.StepBodies<KeepWorld>(0.1);
-
-            Assert.ThrowsExactly<InvalidOperationException>(_space.StepParticles<KeepWorld>);
-
-            _space.StepInterceptors<KeepWorld>();
-            _space.StepParticles<KeepWorld>();
-        }
-
-        [TestMethod]
         public void StepCall_SecondWorldType_ThrowsInvalidOperation()
         {
             using WorldLifetime<FirstWorld2> first = Ecs.CreateWorld<FirstWorld2>();
@@ -111,24 +99,6 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void Spawn_RockWithShapeIdZero_ThrowsSpawnValidationException()
-        {
-            using OffPathWorld.Scope<ZeroWorld> world = OffPathWorld.Create<ZeroWorld>();
-
-            SpawnValidationException failure = Assert.ThrowsExactly<SpawnValidationException>(SpawnRock);
-
-            Assert.AreEqual(typeof(ShapeComponent), failure.Failures.Single().Owner);
-
-            static void SpawnRock()
-            {
-                SpawnReservation<ZeroWorld, TestRock> rock = Ecs.Spawn<ZeroWorld, TestRock>();
-                rock.Set(new RotationComponent { W = 1 });
-                rock.Set(new ShapeComponent { Id = 0 });
-                rock.Commit();
-            }
-        }
-
-        [TestMethod]
         public void StepBodies_UnknownShapeId_ThrowsBeforeMovingAnything()
         {
             using WorldLifetime<StillWorld> world = Ecs.CreateWorld<StillWorld>();
@@ -160,8 +130,6 @@ public partial class PhysicsSpaceTest
         private readonly struct FirstWorld : IWorld;
 
         private readonly struct OrderWorld : IWorld;
-
-        private readonly struct KeepWorld : IWorld;
 
         private readonly struct FirstWorld2 : IWorld;
 

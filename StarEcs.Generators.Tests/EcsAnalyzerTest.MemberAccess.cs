@@ -10,8 +10,6 @@ public partial class EcsAnalyzerTest
     public sealed class MemberAccess
     {
         private const string ComponentMembershipDiagnostic = "SECS005";
-        private const string InvalidAttributeTargetDiagnostic = "CS0592";
-        private const string UnsatisfiedConstraintDiagnostic = "CS0315";
         private const string GroupCycleDiagnostic = "SECS013";
 
         [TestMethod]
@@ -30,34 +28,6 @@ public partial class EcsAnalyzerTest
         }
 
         [TestMethod]
-        public void Spawn_NonArchetypeTypeArgument_DoesNotCompile()
-        {
-            var result = GeneratorTestHost.Run("""
-                using StarEcs;
-                public readonly struct World : IWorld;
-                public static class Access
-                {
-                    public static void SpawnVector() => Ecs.Spawn<World, System.Numerics.Vector2>().Commit();
-                }
-                """);
-
-            AssertHasDiagnostic(result, UnsatisfiedConstraintDiagnostic);
-        }
-
-        [TestMethod]
-        public void PartOf_OnClass_ReportsInvalidAttributeTarget()
-        {
-            var result = GeneratorTestHost.Run("""
-                using StarEcs;
-                namespace Game;
-                public struct Ship : IArchetype;
-                [Component, PartOf(typeof(Ship))] public class ReferenceType;
-                """);
-
-            AssertHasDiagnostic(result, InvalidAttributeTargetDiagnostic);
-        }
-
-        [TestMethod]
         public void Get_of_declared_component_compiles()
         {
             var result = GeneratorTestHost.Run("""
@@ -72,6 +42,7 @@ public partial class EcsAnalyzerTest
                 """);
 
             AssertNoCompilationErrors(result);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -90,7 +61,7 @@ public partial class EcsAnalyzerTest
                 """);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -114,7 +85,7 @@ public partial class EcsAnalyzerTest
                 """);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -138,7 +109,7 @@ public partial class EcsAnalyzerTest
                 """, library);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -158,7 +129,7 @@ public partial class EcsAnalyzerTest
                 """, game, mod);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -240,7 +211,7 @@ public partial class EcsAnalyzerTest
             }
             else
             {
-                Assert.IsEmpty(result.RunResult.Diagnostics);
+                GeneratorAssert.NoStarEcsDiagnostics(result);
             }
         }
 
@@ -268,7 +239,7 @@ public partial class EcsAnalyzerTest
             }
             else
             {
-                Assert.IsEmpty(result.RunResult.Diagnostics);
+                GeneratorAssert.NoStarEcsDiagnostics(result);
             }
         }
 

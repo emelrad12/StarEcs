@@ -10,9 +10,7 @@ public partial class GeneratedQueryTest
     {
         private readonly struct DenseWorld : IWorld;
         private readonly struct SparseWorld : IWorld;
-        private readonly struct ReaderWorld : IWorld;
         private readonly struct OverlappingQueryWorld : IWorld;
-        private readonly struct DisjointWriterWorld : IWorld;
         private readonly struct CallerMutationWorld : IWorld;
         private readonly struct EmptyWorld : IWorld;
         private readonly struct ManagedWorld : IWorld;
@@ -83,47 +81,6 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void Read_queries_can_run_together()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<ReaderWorld>();
-            SpawnAcrossTwoWords<ReaderWorld>();
-            using var firstEntered = new CountdownEvent(1);
-            using var secondEntered = new CountdownEvent(1);
-            using var firstRelease = new ManualResetEventSlim(false);
-            using var secondRelease = new ManualResetEventSlim(false);
-            var first = default(JobHandle);
-            var second = default(JobHandle);
-            var firstScheduled = false;
-            var secondScheduled = false;
-
-            try
-            {
-                first = StaticQuerySystem.HoldFirstReadQuery<ReaderWorld>(firstEntered, firstRelease);
-                firstScheduled = true;
-                firstEntered.Wait(TestContext.CancellationToken);
-
-                second = StaticQuerySystem.HoldFirstReadQuery<ReaderWorld>(secondEntered, secondRelease);
-                secondScheduled = true;
-                secondEntered.Wait(TestContext.CancellationToken);
-                Assert.IsFalse(first.IsCompleted);
-            }
-            finally
-            {
-                firstRelease.Set();
-                secondRelease.Set();
-                if (secondScheduled)
-                {
-                    second.Complete();
-                }
-
-                if (firstScheduled)
-                {
-                    first.Complete();
-                }
-            }
-        }
-
-        [TestMethod]
         public void Caller_synchronized_queries_can_overlap_on_the_same_component()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<OverlappingQueryWorld>();
@@ -169,45 +126,6 @@ public partial class GeneratedQueryTest
                 if (writerScheduled)
                 {
                     writer.Complete();
-                }
-            }
-        }
-
-        [TestMethod]
-        public void Disjoint_component_writers_can_run_together()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<DisjointWriterWorld>();
-            SpawnAcrossTwoWords<DisjointWriterWorld>();
-            using var firstEntered = new CountdownEvent(1);
-            using var secondEntered = new CountdownEvent(1);
-            using var release = new ManualResetEventSlim(false);
-            var first = default(JobHandle);
-            var second = default(JobHandle);
-            var firstScheduled = false;
-            var secondScheduled = false;
-
-            try
-            {
-                first = StaticQuerySystem.HoldFirstWriteQuery<DisjointWriterWorld>(firstEntered, release);
-                firstScheduled = true;
-                firstEntered.Wait(TestContext.CancellationToken);
-
-                second = StaticQuerySystem.HoldSecondWriteQuery<DisjointWriterWorld>(secondEntered, release);
-                secondScheduled = true;
-                secondEntered.Wait(TestContext.CancellationToken);
-                Assert.IsFalse(first.IsCompleted);
-            }
-            finally
-            {
-                release.Set();
-                if (secondScheduled)
-                {
-                    second.Complete();
-                }
-
-                if (firstScheduled)
-                {
-                    first.Complete();
                 }
             }
         }

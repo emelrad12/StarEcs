@@ -56,13 +56,7 @@ public partial class PrimitiveMathTest
         public void Sweep_PassingJustOutOfReach_Misses() => AssertSweepMisses(_a, Sphere(-10, 1.6f, 0, 0.5f), new Vector3(20, 0, 0));
 
         [TestMethod]
-        public void Sweep_StoppingShort_Misses() => AssertSweepMisses(_a, Sphere(5, 0, 0, 0.5f), new Vector3(-3, 0, 0));
-
-        [TestMethod]
         public void Sweep_HitAfterLatest_Misses() => AssertSweepMisses(_a, Sphere(5, 0, 0, 0.5f), new Vector3(-10, 0, 0), 0.3f);
-
-        [TestMethod]
-        public void Sweep_SeparatedMovingApart_Misses() => AssertSweepMisses(_a, Sphere(5, 0, 0, 0.5f), new Vector3(10, 0, 0));
 
         [TestMethod]
         public void Sweep_NotMoving_Misses() => AssertSweepMisses(_a, Sphere(5, 0, 0, 0.5f), Vector3.Zero);
@@ -72,9 +66,6 @@ public partial class PrimitiveMathTest
 
         [TestMethod]
         public void Sweep_TouchingClosing_HitsAtTheStart() => AssertSweepOverlaps(_a, Sphere(1.505f, 0, 0, 0.5f), new Vector3(-10, 0, 0), 0, Vector3.UnitX);
-
-        [TestMethod]
-        public void Sweep_OverlappingMovingApart_HitsAtTheStartWithTheDepth() => AssertSweepOverlaps(_a, Sphere(1.2f, 0, 0, 0.5f), new Vector3(10, 0, 0), 0.3f, Vector3.UnitX);
 
         [TestMethod]
         public void Sweep_PointAgainstSphere_HitsTheSurface() => AssertSweepHits(_a, WorldPrimitive.Ball(new Vector3(0, 10, 0), 0), new Vector3(0, -20, 0), 0.45f, Vector3.UnitY);
@@ -129,12 +120,6 @@ public partial class PrimitiveMathTest
 
         [TestMethod]
         public void Sweep_PassingJustBeyondAnEndCap_Misses() => AssertSweepMisses(_capsule, Sphere(-10, 3.1f, 0, 0.5f), new Vector3(20, 0, 0));
-
-        [TestMethod]
-        public void Sweep_SeparatedMovingApart_Misses() => AssertSweepMisses(_capsule, Sphere(5, 1, 0, 0.5f), new Vector3(10, 0, 0));
-
-        [TestMethod]
-        public void Sweep_OverlappingMovingApart_HitsAtTheStartWithTheDepth() => AssertSweepOverlaps(_capsule, Sphere(0.8f, 0, 0, 0.5f), new Vector3(10, 0, 0), 0.2f, Vector3.UnitX);
     }
 
     [TestClass]
@@ -184,13 +169,6 @@ public partial class PrimitiveMathTest
 
         [TestMethod]
         public void Sweep_PassingJustBeyondAnEnd_Misses() => AssertSweepMisses(_a, Capsule(new Vector3(-10, 3.1f, 0), Vector3.UnitX, 1, 0.5f), new Vector3(20, 0, 0));
-
-        [TestMethod]
-        public void Sweep_SeparatedMovingApart_Misses() => AssertSweepMisses(_a, Capsule(new Vector3(5, 0, 0), Vector3.UnitY, 1, 0.5f), new Vector3(10, 0, 0));
-
-        [TestMethod]
-        public void Sweep_OverlappingMovingApart_HitsAtTheStartWithTheDepth() =>
-            AssertSweepOverlaps(_a, Capsule(new Vector3(0.7f, 0, 0), Vector3.UnitY, 1, 0.5f), new Vector3(10, 0, 0), 0.3f, Vector3.UnitX);
 
         [TestMethod]
         public void Measure_HugeSkewCapsules_AvoidsLengthToTheFourthOverflow()

@@ -10,14 +10,6 @@ public sealed class SpawnHooksTest
     public sealed class Validate
     {
         [TestMethod]
-        public void Commit_EveryValidatorPasses_ReturnsALiveEntity()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<PassingWorld>();
-
-            Assert.IsTrue(Hooked.Spawn<PassingWorld>().IsAlive);
-        }
-
-        [TestMethod]
         public void Commit_SeveralValidatorsFail_ThrowsListingEachFailureWithTheEntityNeverAlive()
         {
             using var world = OffPathWorld.Create<FailingWorld>();

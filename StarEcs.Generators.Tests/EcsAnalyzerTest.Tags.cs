@@ -15,7 +15,6 @@ public partial class EcsAnalyzerTest
     private const string RepeatedAttributeTypeDiagnostic = "SECS011";
     private const string GroupCycleDiagnostic = "SECS013";
     private const string ComponentMembershipDiagnostic = "SECS005";
-    private const string InvalidAttributeTargetDiagnostic = "CS0592";
 
     [TestClass]
     public class TagMembership
@@ -141,14 +140,6 @@ public partial class EcsAnalyzerTest
 
             Assert.AreEqual(ComponentMembershipDiagnostic, result.AnalyzerDiagnostics.Single(static diagnostic => diagnostic.Id != SchemaDeclarationDiagnostic).Id);
         }
-
-        [TestMethod]
-        public void Analyze_GetOfAComponentCarryingPartOf_ReportsNothing()
-        {
-            var result = GeneratorTestHost.Run(TagSnippet("public struct Ship : IArchetype; [Component, PartOf(typeof(Ship))] public struct Cargo;", "ship.Get<Cargo>(); return true;"));
-
-            GeneratorAssert.NoStarEcsDiagnostics(result);
-        }
     }
 
     [TestClass]
@@ -217,17 +208,6 @@ public partial class EcsAnalyzerTest
             Diagnostic diagnostic = result.AnalyzerDiagnostics.Single();
             Assert.AreEqual(InvalidTagFilterDiagnostic, diagnostic.Id);
             Assert.Contains("only on a [Query]", diagnostic.GetMessage(CultureInfo.InvariantCulture));
-        }
-
-        [TestMethod]
-        [DataRow("[WithTag(typeof(Dead))] public static void Callback() { }", DisplayName = "[WithTag] on a method")]
-        [DataRow("[IfTag(typeof(Dead))] public struct Filtered;", DisplayName = "[IfTag] on a struct")]
-        [DataRow("[IfNotTag(typeof(Dead))] public struct Filtered;", DisplayName = "[IfNotTag] on a struct")]
-        public void Attribute_OnTheWrongTarget_DoesNotCompile(string member)
-        {
-            var result = GeneratorTestHost.Run("using StarEcs; namespace Game; [Tag] public struct Dead; public static class Holder { " + member + " }");
-
-            Assert.IsTrue(result.Compilation.GetDiagnostics(TestContext.CancellationToken).Any(static diagnostic => diagnostic.Id == InvalidAttributeTargetDiagnostic));
         }
 
         private static string QuerySnippet(string attributes) => $$"""

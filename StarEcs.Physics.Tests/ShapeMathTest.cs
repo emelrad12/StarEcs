@@ -63,7 +63,8 @@ public partial class ShapeMathTest
             ShapeData pair = Shape(Primitive.Sphere(new Vector3(-1, 0, 0), 1), Primitive.Sphere(new Vector3(1, 0, 0), 1));
             ShapeData ball = Shape(Primitive.Sphere(Vector3.Zero, 1));
 
-            Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, pair, Quaternion.Identity, ball, Quaternion.Identity, new Vector3(1.5f, 0, 0), Vector3.Zero, out SweepHit hit));
+            // The ball overlaps both spheres, the first one by 0.5 m and the second one by 1.5 m.
+            Assert.IsTrue(ShapeMath.SweepShapes(_shapes.Table, pair, Quaternion.Identity, ball, Quaternion.Identity, new Vector3(0.5f, 0, 0), Vector3.Zero, out SweepHit hit));
 
             Assert.AreEqual(0f, hit.Time);
             Assert.AreEqual(1.5f, hit.Depth, 1e-4f);

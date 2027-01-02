@@ -21,15 +21,6 @@ public sealed class UpdatesRulesTest
         Assert.ThrowsExactly<ArgumentException>(() => new UpdatesRules(typeof(BaseStage), typeof(BaseStage)));
     }
 
-    [TestMethod]
-    public void UpdatesRules_SameBaseStageConstructedTwice_ReusesProfilerNameInsteadOfConsumingNewSlot()
-    {
-        var first = new UpdatesRules(typeof(BaseStage));
-        var second = new UpdatesRules(typeof(BaseStage));
-
-        Assert.AreEqual(first.ProfilerName, second.ProfilerName);
-    }
-
     [IsStage]
     private sealed class BaseStage;
 

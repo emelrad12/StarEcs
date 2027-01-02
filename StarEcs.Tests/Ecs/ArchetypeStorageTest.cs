@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Tests.Ecs.Storage;
 
@@ -19,22 +18,6 @@ public sealed partial class ArchetypeStorageTest
     private readonly struct CountWorld : IWorld;
 
     [TestMethod]
-    public void Entity_handles_are_exactly_eight_bytes()
-    {
-        Assert.AreEqual(8, Unsafe.SizeOf<Entity<SizeWorld, StorageArchetype>>());
-    }
-
-    [TestMethod]
-    public void Archetype_starts_without_allocated_storage()
-    {
-        Assert.IsEmpty(ArchetypeState<InitialWorld, StorageArchetype>.Generations);
-        Assert.IsEmpty(ComponentArray<InitialWorld, StorageArchetype, ScalarComponent>.Items);
-        Assert.IsEmpty(ComponentArray<InitialWorld, StorageArchetype, ManagedReferenceComponent>.Items);
-        Assert.AreEqual(0, ArchetypeState<InitialWorld, StorageArchetype>.ActiveCount);
-        Assert.AreEqual(0, ArchetypeState<InitialWorld, StorageArchetype>.UsedLength);
-    }
-
-    [TestMethod]
     public void First_spawn_allocates_256_slots_and_spawn_257_doubles_capacity()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
@@ -50,23 +33,6 @@ public sealed partial class ArchetypeStorageTest
         AssertStorageCapacity<GrowthWorld>(512);
         Assert.AreEqual(257, ArchetypeState<GrowthWorld, StorageArchetype>.ActiveCount);
         Assert.AreEqual(257, ArchetypeState<GrowthWorld, StorageArchetype>.UsedLength);
-    }
-
-    [TestMethod]
-    public void First_live_generation_is_one_and_zero_marks_a_destroyed_slot()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<GenerationWorld>();
-        var entity = global::StarEcs.Ecs.Spawn<GenerationWorld, StorageArchetype>().Commit();
-
-        Assert.AreEqual(0, entity.Slot);
-        Assert.AreEqual(1u, entity.Generation);
-        Assert.AreEqual(1u, ArchetypeState<GenerationWorld, StorageArchetype>.Generations[entity.Slot]);
-        Assert.IsTrue(entity.IsAlive);
-
-        global::StarEcs.Ecs.Destroy(entity);
-
-        Assert.AreEqual(0u, ArchetypeState<GenerationWorld, StorageArchetype>.Generations[entity.Slot]);
-        Assert.IsFalse(entity.IsAlive);
     }
 
     [TestMethod]

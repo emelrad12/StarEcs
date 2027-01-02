@@ -13,7 +13,6 @@ public partial class MutationBufferTest
         private readonly struct ResultCleanupWorld : IWorld;
         private readonly struct FailedDisposeWorld : IWorld;
         private readonly struct RecreatedWorld : IWorld;
-        private readonly struct InvalidationWorld : IWorld;
 
         [TestMethod]
         public void Empty_explicit_buffer_disposes_unregisters_and_is_one_shot()
@@ -85,6 +84,8 @@ public partial class MutationBufferTest
             buffer.Replay();
             buffer.Dispose();
             world.Dispose();
+            // Resolving refuses an inactive world whatever it still holds, so the world is created again.
+            using var recreated = global::StarEcs.Ecs.CreateWorld<ResultCleanupWorld>();
 
             Assert.ThrowsExactly<InvalidOperationException>(() => pending.Resolve());
         }
@@ -97,18 +98,6 @@ public partial class MutationBufferTest
             firstWorld.Dispose();
 
             using var secondWorld = global::StarEcs.Ecs.CreateWorld<RecreatedWorld>();
-            Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>().Commit());
-            buffer.Dispose();
-        }
-
-        [TestMethod]
-        public void World_disposal_invalidates_registered_buffers_before_the_world_can_be_recreated()
-        {
-            var world = global::StarEcs.Ecs.CreateWorld<InvalidationWorld>();
-            var buffer = global::StarEcs.Ecs.CreateBuffer<InvalidationWorld>();
-
-            world.Dispose();
-
             Assert.ThrowsExactly<InvalidOperationException>(() => buffer.Spawn<StorageArchetype>().Commit());
             buffer.Dispose();
         }

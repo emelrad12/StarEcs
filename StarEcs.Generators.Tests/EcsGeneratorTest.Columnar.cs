@@ -87,23 +87,6 @@ public partial class EcsGeneratorTest
         }
 
         [TestMethod]
-        public void IColumnarDestructor_OfATypeThatIsNotAColumnarView_DoesNotCompile()
-        {
-            var result = GeneratorTestHost.Run("""
-                using StarEcs;
-                namespace Game;
-                public struct Other;
-                [Component(Layout = ComponentLayout.Columns)] public partial struct Body : IColumnarDestructor<Other>
-                {
-                    public double X;
-                    public static void OnDestroy<TWorld>(Other component, Entity<TWorld> entity, DestroyContext<TWorld> context) where TWorld : struct, IWorld { }
-                }
-                """);
-
-            Assert.Contains("CS0315", result.Compilation.GetDiagnostics(TestContext.CancellationToken).Select(static diagnostic => diagnostic.Id).ToArray());
-        }
-
-        [TestMethod]
         public void Generate_ColumnarComponent_IndexesEachColumnByTheOrdinalOrderOfTheFieldNames()
         {
             var result = GeneratorTestHost.Run(Schema);

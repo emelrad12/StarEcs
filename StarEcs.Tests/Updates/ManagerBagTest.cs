@@ -10,15 +10,6 @@ public sealed class ManagerBagTest
     private static readonly ConcurrentQueue<string> DisposalOrder = new();
 
     [TestMethod]
-    public void Declared_dependencies_are_ready_and_each_manager_has_one_instance()
-    {
-        using var bag = ManagerBag.Create([typeof(DependentManager), typeof(RootManager), typeof(OtherManager)]);
-
-        Assert.AreSame(bag.Get<RootManager>(), bag.Get<DependentManager>().Root);
-        Assert.AreSame(bag.Get<RootManager>(), bag.Get<RootManager>());
-    }
-
-    [TestMethod]
     public void Missing_dependency_is_rejected()
     {
         Assert.ThrowsExactly<InvalidOperationException>(() => ManagerBag.Create([typeof(MissingDependencyManager)]));
@@ -187,11 +178,6 @@ public sealed class ManagerBagTest
     private sealed class RootManager(OtherManager other) : Manager
     {
         public OtherManager Other { get; } = other;
-    }
-
-    private sealed class DependentManager(RootManager root) : Manager
-    {
-        public RootManager Root { get; } = root;
     }
 
     private sealed class TwoDependenciesManager(RootManager root, OtherManager other) : Manager

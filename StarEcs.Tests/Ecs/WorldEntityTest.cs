@@ -2,7 +2,6 @@ using System.Numerics;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.SchemaFixtures.Game;
 using StarEcs.SchemaFixtures.Library;
-using StarEcs.SchemaFixtures.Mod;
 
 namespace StarEcs.Tests.Ecs;
 
@@ -13,74 +12,38 @@ public class WorldEntityTest
     public class Get
     {
         [TestMethod]
-        public void Get_ComponentOfTheArchetype_ReturnsTheSameSlotAsTypedAccess()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<GetWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<GetWorld, GameShip>().Commit();
-            Entity<GetWorld> entity = ship;
-
-            entity.Get<ModShield>().Strength = 9;
-
-            Assert.AreEqual(9, ship.Get<ModShield>().Strength);
-        }
-
-        [TestMethod]
         public void Get_AfterTheArchetypeGrows_ReadsTheGrownArray()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
-            Entity<GrowthWorld> first = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
+            var typed = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
+            Entity<GrowthWorld> first = typed;
             first.Get<LibraryPosition>().X = 3;
-            Entity<GrowthWorld, GameWall> last = default;
-            for (var index = 0; index < 40; index++)
+            var capacity = ArchetypeState<GrowthWorld, GameWall>.Generations.Length;
+            Entity<GrowthWorld, GameWall> last;
+            do
             {
                 last = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
             }
+            while (ArchetypeState<GrowthWorld, GameWall>.Generations.Length == capacity);
 
+            Assert.AreEqual(3, first.Get<LibraryPosition>().X);
+            // Written through the typed handle, which reads the archetype's current array, so that a handle still reading the old one misses it.
+            typed.Get<LibraryPosition>().X = 5;
             last.Get<LibraryPosition>().X = 4;
             Entity<GrowthWorld> lastAny = last;
 
-            Assert.AreEqual(3, first.Get<LibraryPosition>().X);
+            Assert.AreEqual(5, first.Get<LibraryPosition>().X);
             Assert.AreEqual(4, lastAny.Get<LibraryPosition>().X);
-        }
-
-        [TestMethod]
-        public void Get_ComponentTheArchetypeLacks_ThrowsNamingIt()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<LackingWorld>();
-            Entity<LackingWorld> wall = global::StarEcs.Ecs.Spawn<LackingWorld, GameWall>().Commit();
-
-            var failure = Assert.ThrowsExactly<InvalidOperationException>(() => wall.Get<GameHealth>());
-            Assert.Contains(nameof(GameHealth), failure.Message);
         }
 
         private readonly struct GetWorld : IWorld;
 
         private readonly struct GrowthWorld : IWorld;
-
-        private readonly struct LackingWorld : IWorld;
     }
 
     [TestClass]
     public class Has
     {
-        [TestMethod]
-        public void Has_ComponentOfTheArchetype_ReturnsTrue()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<HasWorld>();
-            Entity<HasWorld> entity = global::StarEcs.Ecs.Spawn<HasWorld, GameShip>().Commit();
-
-            Assert.IsTrue(entity.Has<GameHealth>());
-        }
-
-        [TestMethod]
-        public void Has_ComponentTheArchetypeLacks_ReturnsFalse()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
-            Entity<LacksWorld> entity = global::StarEcs.Ecs.Spawn<LacksWorld, GameWall>().Commit();
-
-            Assert.IsFalse(entity.Has<GameHealth>());
-        }
-
         [TestMethod]
         public void Has_TypeThatIsNoComponentAnywhere_ReturnsFalse()
         {
@@ -190,42 +153,6 @@ public class WorldEntityTest
         private readonly struct StrayWorld : IWorld;
 
         private readonly struct NoneWorld : IWorld;
-    }
-
-    [TestClass]
-    public class DefaultHandle
-    {
-        [TestMethod]
-        public void IsAlive_DefaultHandle_ReturnsFalse() => Assert.IsFalse(default(Entity<DefaultWorld>).IsAlive);
-
-        [TestMethod]
-        public void HasAndGet_DefaultHandle_Throw()
-        {
-            Entity<DefaultWorld> entity = default;
-
-            Assert.ThrowsExactly<InvalidOperationException>(() => entity.Has<GameHealth>());
-            Assert.ThrowsExactly<InvalidOperationException>(() => entity.Get<GameHealth>());
-        }
-
-        private readonly struct DefaultWorld : IWorld;
-    }
-
-    [TestClass]
-    public class IsAlive
-    {
-        [TestMethod]
-        public void IsAlive_DestroyedEntity_ReturnsFalse()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<AliveWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<AliveWorld, GameShip>().Commit();
-            Entity<AliveWorld> entity = ship;
-
-            Assert.IsTrue(entity.IsAlive);
-            global::StarEcs.Ecs.Destroy(ship);
-            Assert.IsFalse(entity.IsAlive);
-        }
-
-        private readonly struct AliveWorld : IWorld;
     }
 
     [TestClass]

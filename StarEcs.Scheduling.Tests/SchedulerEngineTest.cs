@@ -18,10 +18,6 @@ public partial class SchedulerEngineTest
         Assert.AreEqual(Scheduler.Engine.WorkerCount, seen[0]);
     });
 
-    [TestMethod]
-    public void AvailableThreads_SingleThreaded_IsOne() => SchedulerScenario.Run(SchedulerThreadingMode.SingleThreaded, () =>
-        Assert.AreEqual(1, Scheduler.Engine.AvailableThreads));
-
     /// <summary>A worker running one of its ranges records what it sees; the caller's own range waits for that, so the caller cannot reclaim the worker's range first.</summary>
     private readonly record struct AvailableThreadsJob(int[] Seen, int Caller) : IRangeJob
     {

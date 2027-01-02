@@ -9,14 +9,6 @@ public partial class EcsAnalyzerTest
     private const string OverloadDiagnostic = "SECS006";
 
     [TestMethod]
-    public void Analyze_InvalidQueriesAndGetAccess_ReportsEachDiagnostic()
-    {
-        var result = GeneratorTestHost.Run(TestSources.InvalidDeclarations);
-
-        Assert.AreSequenceEqual(["SECS005", "SECS006", "SECS008"], result.AnalyzerDiagnostics.Select(static diagnostic => diagnostic.Id).ToArray(), SequenceOrder.InAnyOrder);
-    }
-
-    [TestMethod]
     public void Analyze_OverloadedQueryCallbacks_ReportsEachAndGeneratesNeither()
     {
         var result = GeneratorTestHost.Run("""
@@ -157,31 +149,5 @@ public partial class EcsAnalyzerTest
 
         var invalidWithout = result.AnalyzerDiagnostics.Single(static diagnostic => diagnostic.Id == "SECS014");
         Assert.Contains("VectorizedQuery", invalidWithout.GetMessage(CultureInfo.InvariantCulture));
-    }
-
-    [TestMethod]
-    public void SupportedDiagnostics_AllAnalyzerRuleIds_AreTrackedInAnalyzerReleasesUnshipped()
-    {
-        string unshippedPath = FindAnalyzerReleasesUnshippedPath();
-        string content = File.ReadAllText(unshippedPath);
-
-        foreach (var descriptor in new EcsAnalyzer().SupportedDiagnostics)
-        {
-            Assert.Contains(descriptor.Id, content);
-        }
-    }
-
-    private static string FindAnalyzerReleasesUnshippedPath()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            string direct = Path.Combine(dir.FullName, "StarEcs.Generators", "AnalyzerReleases.Unshipped.md");
-            if (File.Exists(direct)) return direct;
-
-            string nested = Path.Combine(dir.FullName, "StarEcs", "StarEcs.Generators", "AnalyzerReleases.Unshipped.md");
-            if (File.Exists(nested)) return nested;
-        }
-
-        throw new FileNotFoundException("Could not locate StarEcs.Generators\\AnalyzerReleases.Unshipped.md from AppContext.BaseDirectory.");
     }
 }

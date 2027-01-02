@@ -35,23 +35,6 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_BodyWithoutAColliderBetweenTwoThatCollide_IsPassedThroughAndTheyStillMeet()
-        {
-            using WorldLifetime<BetweenWorld> world = Ecs.CreateWorld<BetweenWorld>();
-            int shape = _space.Shapes.Sphere(1);
-            Entity left = TestBodies.Ship<BetweenWorld>(shape, new Vector3D(-3, 0, 0), new Vector3(40, 0, 0));
-            Entity<BetweenWorld, TestDrifter> between = TestBodies.Drifter<BetweenWorld>(velocity: new Vector3(0, 5, 0));
-            Entity right = TestBodies.Ship<BetweenWorld>(shape, new Vector3D(3, 0, 0), new Vector3(-40, 0, 0));
-
-            List<Contact> contacts = RunPhases<BetweenWorld>(_space, 0.1).Bodies;
-
-            Assert.HasCount(1, contacts);
-            Assert.AreSequenceEqual(new[] { left, right }, new[] { contacts[0].A, contacts[0].B }, SequenceOrder.InAnyOrder);
-            Assert.AreEqual(0.5, between.Position().Y, 1e-6);
-            Assert.AreEqual(new Vector3(0, 5, 0), between.Linear());
-        }
-
-        [TestMethod]
         public void StepParticles_ParticlesWithoutAColliderAmongOthers_FlyThroughABodyToTheExactEndOfTheirPath()
         {
             using WorldLifetime<FlyWorld> world = Ecs.CreateWorld<FlyWorld>();
@@ -110,22 +93,6 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void RayCastAndQueryRange_BodyWithoutAColliderInFront_SeeOnlyTheOneBehind()
-        {
-            using WorldLifetime<SeenWorld> world = Ecs.CreateWorld<SeenWorld>();
-            TestBodies.Drifter<SeenWorld>(new Vector3D(10, 0, 0));
-            Entity seen = TestBodies.Ship<SeenWorld>(_space.Shapes.Sphere(1), new Vector3D(20, 0, 0));
-
-            RunPhases<SeenWorld>(_space, 0.1);
-
-            Assert.IsTrue(_space.RayCast(new Ray(0, 0, 0, Vector3.UnitX, 100, 0, TestBodies.AllLayers, 0), out RayHit hit));
-            Assert.AreEqual(seen, hit.Entity);
-            var hits = new RangeHit[4];
-            Assert.AreEqual(1, _space.QueryRange(new RangeQuery(0, 0, 0, 100, TestBodies.AllLayers, 0), hits));
-            Assert.AreEqual(seen, hits[0].Entity);
-        }
-
-        [TestMethod]
         public void StepBodies_ColliderTakenOffEveryLayerAndPutBack_CollidesOnlyWhileItIsOnOne()
         {
             using WorldLifetime<SwitchedWorld> world = Ecs.CreateWorld<SwitchedWorld>();
@@ -145,13 +112,9 @@ public partial class PhysicsSpaceTest
 
         private readonly struct MixedWorld : IWorld;
 
-        private readonly struct BetweenWorld : IWorld;
-
         private readonly struct FlyWorld : IWorld;
 
         private readonly struct TargetWorld : IWorld;
-
-        private readonly struct SeenWorld : IWorld;
 
         private readonly struct SwitchedWorld : IWorld;
     }

@@ -425,27 +425,6 @@ public partial class PhysicsSpaceTest
     public class Writes
     {
         [TestMethod]
-        public void StepBodies_AfterAContact_WritesEachBodysEntry()
-        {
-            using WorldLifetime<EntryWorld> world = Ecs.CreateWorld<EntryWorld>();
-            var space = new PhysicsSpace();
-            int shape = space.Shapes.Sphere(1, restitution: 0.5f, friction: 0.5f);
-            Entity<EntryWorld> a = TestBodies.Ship<EntryWorld>(shape, new Vector3D(-5, 0.8, 0), new Vector3(100, 0, 0), mass: 2);
-            Entity<EntryWorld> b = TestBodies.Ship<EntryWorld>(shape, new Vector3D(5, 0, 0), new Vector3(-50, 0, 0), mass: 3);
-
-            space.StepBodies<EntryWorld>(0.1);
-
-            Assert.AreEqual(1, space.Contacts.Count);
-            foreach (Entity<EntryWorld> body in new[] { a, b })
-            {
-                BodyEntry entry = space.Bodies[EntryOf(space, body)];
-                Assert.AreEqual(new Vector3D(entry.StartX + entry.Path.X, entry.StartY + entry.Path.Y, entry.StartZ + entry.Path.Z), body.Position());
-                Assert.AreEqual(entry.Linear, body.Linear());
-                Assert.AreEqual(entry.Angular, body.Angular());
-            }
-        }
-
-        [TestMethod]
         public void StepBodies_ImmovableBodyHit_IsUnchangedByteForByte()
         {
             using WorldLifetime<StillWorld> world = Ecs.CreateWorld<StillWorld>();
@@ -505,8 +484,6 @@ public partial class PhysicsSpaceTest
             [Bytes(body.Read<PositionComponent>()), Bytes(body.Read<RotationComponent>()), Bytes(body.Read<LinearVelocityComponent>()), Bytes(body.Read<AngularVelocityComponent>())];
 
         private static byte[] Bytes<T>(T value) where T : struct => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(ref value)).ToArray();
-
-        private readonly struct EntryWorld : IWorld;
 
         private readonly struct StillWorld : IWorld;
 

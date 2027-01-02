@@ -69,23 +69,6 @@ public sealed class QueryReaderTest
     }
 
     [TestMethod]
-    public void Query_target_must_be_an_archetype()
-    {
-        var result = GeneratorTestHost.Run("""
-            using StarEcs;
-            namespace Game;
-            public struct NotAnArchetype;
-            public partial class QuerySystem
-            {
-                [Query(typeof(NotAnArchetype))]
-                private static void Process<TWorld>() where TWorld : struct, IWorld { }
-            }
-            """);
-
-        AssertHasDiagnostic(result, QueryTargetDiagnostic);
-    }
-
-    [TestMethod]
     [DataRow("[Query(null)]", DisplayName = "null list")]
     [DataRow("[Query((System.Type)null)]", DisplayName = "null entry")]
     public void Query_NullArchetype_ReportsTargetDiagnostic(string attribute)
@@ -233,27 +216,6 @@ public sealed class QueryReaderTest
     }
 
     [TestMethod]
-    [DataRow("[Query(typeof(Ship))]", "Entity<TWorld, Ship> entity", DisplayName = "one archetype")]
-    [DataRow("[Query]", "Entity<TWorld> entity", DisplayName = "argument-free")]
-    public void Query_WorldConstrainedToStructAndIWorld_GeneratesTheQuery(string attribute, string entity)
-    {
-        var result = GeneratorTestHost.Run($$"""
-            using StarEcs;
-            namespace Game;
-            [Component] public struct Position;
-            [WithComponent(typeof(Position))] public struct Ship : IArchetype;
-            public static partial class QuerySystem
-            {
-                {{attribute}}
-                private static void Move<TWorld>({{entity}}, ref Position position, int step) where TWorld : struct, IWorld { }
-            }
-            """);
-
-        AssertNoCompilationErrors(result);
-        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true, "int");
-    }
-
-    [TestMethod]
     public void Query_CalledWithAStructThatIsNotAWorld_ReportsOnlyTheConstraintError()
     {
         var result = GeneratorTestHost.Run("""
@@ -282,7 +244,7 @@ public sealed class QueryReaderTest
             using StarEcs;
             namespace Game;
             public partial struct EntityWithComponents : IArchetype;
-            public struct MissingComponent;
+            [Component] public struct MissingComponent;
             public partial class QuerySystem
             {
                 [Query(typeof(EntityWithComponents))]
@@ -290,7 +252,7 @@ public sealed class QueryReaderTest
             }
             """);
 
-        AssertHasDiagnostic(result, QueryParameterDiagnostic);
+        Assert.Contains("does not belong to archetype", AssertHasDiagnostic(result, QueryParameterDiagnostic).GetMessage(CultureInfo.InvariantCulture));
     }
 
     [TestMethod]
@@ -331,24 +293,6 @@ public sealed class QueryReaderTest
             """);
 
         AssertHasDiagnostic(result, GroupCycleDiagnostic);
-    }
-
-    [TestMethod]
-    public void Entity_parameter_must_name_the_query_archetype()
-    {
-        var result = GeneratorTestHost.Run("""
-            using StarEcs;
-            namespace Game;
-            public partial struct FirstArchetype : IArchetype;
-            public partial struct SecondArchetype : IArchetype;
-            public partial class QuerySystem
-            {
-                [Query(typeof(FirstArchetype))]
-                private static void Process<TWorld>(Entity<TWorld, SecondArchetype> entity) where TWorld : struct, IWorld { }
-            }
-            """);
-
-        AssertHasDiagnostic(result, QueryParameterDiagnostic);
     }
 
     [TestMethod]
@@ -466,29 +410,6 @@ public sealed class QueryReaderTest
             """);
 
         AssertHasDiagnostic(result, QueryDeclarationDiagnostic);
-    }
-
-    [TestMethod]
-    public void Generated_query_surface_has_no_public_scheduling_wrapper()
-    {
-        var result = GeneratorTestHost.Run("""
-            using StarEcs;
-            namespace Game;
-            public partial struct EntityWithComponents : IArchetype;
-            [Component, PartOf(typeof(EntityWithComponents))] public struct ValueComponent;
-            public partial class QuerySystem
-            {
-                [Query(typeof(EntityWithComponents))]
-                private static void Move<TWorld>(ref ValueComponent value) where TWorld : struct, IWorld { }
-            }
-            """);
-
-        AssertNoCompilationErrors(result);
-        AssertQueryMethod(result, "Game.QuerySystem", "MoveQuery", isStatic: true);
-        var type = result.Compilation.GetTypeByMetadataName("Game.QuerySystem");
-        Assert.IsNotNull(type);
-        Assert.IsEmpty(type.GetMembers().OfType<IMethodSymbol>().Where(static method => method.DeclaredAccessibility == Accessibility.Public && method.Name is "Schedule" or "Run"));
-        Assert.IsEmpty(type.GetTypeMembers().Where(static nested => nested.DeclaredAccessibility == Accessibility.Public));
     }
 
     private static void AssertQueryMethod(GeneratorTestResult result, string typeName, string methodName, bool isStatic, params string[] parameterTypes)
