@@ -82,6 +82,14 @@ For substantial features, follow requirements-first development:
 
 ## Testing conventions
 
+- **What makes a test worth having:** it fails when somebody makes a believable mistake, and only then.
+  - **Name the mistake first.** Before you write a test, know which believable mistake in the code makes it fail. If there is none, or another test already fails for it, write no test.
+  - **See it fail.** When a new or changed test passes, make that mistake in the code, run the test and check that it fails for that reason. Then restore the code. Reading a test does not show that it can find anything.
+  - **Pick a situation in which the mistake shows.** A test misses its mistake when an earlier check already decides the case, when the setup never reaches the code in question, or when the wrong code gives the same answer: a list that was already in order, an archetype that never grows, a query that could match only one archetype anyway.
+  - **Do not repeat the code.** Write no test for a constant, a default, a list or an attribute, for what C#, .NET or a library does, or for what a mock was told to answer. Work an expected value out by hand instead of copying it.
+  - **Know no tuned number.** A test must not depend on the current value of a number that somebody may tune, such as a timeout, a speed or a size. Make the number a parameter of what is tested, and let the test pass its own value and check the behaviour relative to that.
+  - **Check what comes out, not how.** Look at what a caller can see, not at private fields, the order of inner calls, or generated text that another test compiles and runs. To show that code takes no lock, prefer to force a situation that could not end well with the lock. Of a message, check only the name, file, ID or value that it has to mention, not its wording.
+  - **Test one thing at a time,** so that a failure says what broke. Several checks of one result are fine, and the same check with other values is a `[DataRow]`.
 - **Dependency seams:**
   - A production class that needs substitutable collaborators takes an `I<ClassName>Inputs` interface, declared in the same file as the class. The interface exposes only what the class needs.
   - Production supplies a `<ClassName>Inputs(...)` adapter, using a primary constructor, that forwards to the real collaborators.
