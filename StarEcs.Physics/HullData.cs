@@ -16,8 +16,14 @@ internal sealed class HullData
     /// <summary>The fewest and most points a hull may be given.</summary>
     internal const int MinPoints = 4, MaxPoints = 64;
 
-    /// <summary>The numbers of an edge: where it starts, its unit direction, its length and the normals of its two faces.</summary>
-    internal const int EdgeValues = 13;
+    /// <summary>The most edges a solid with that many corners can have, a whole number of vectors.</summary>
+    internal const int MaxEdges = 192;
+
+    /// <summary>
+    /// The numbers of an edge: where it starts, its unit direction, its length, the normals of its two faces, and how many times as far as along either normal
+    /// something can lie along a direction between them, which is one over the cosine of half their angle.
+    /// </summary>
+    internal const int EdgeValues = 14;
 
     internal readonly int CornerCount, FaceCount, EdgeCount;
 
@@ -32,6 +38,9 @@ internal sealed class HullData
 
     /// <summary>The radius of the sphere around <see cref="Centre"/> that holds the solid.</summary>
     internal readonly float BoundRadius;
+
+    /// <summary>The solid reaches at least this far from <see cref="Centre"/> in every direction. Negative when the centre is outside of it.</summary>
+    internal readonly float InnerRadius;
 
     private readonly float[] _values;
     private readonly int[] _faceStarts;
@@ -56,6 +65,7 @@ internal sealed class HullData
             BoundRadius = MathF.Max(BoundRadius, corner.Length());
         }
 
+        InnerRadius = faces.Min(face => face.Offset) is var inner && inner >= 0 ? inner : -BoundRadius;
         _faceStarts = new int[FaceCount + 1];
         _faceCorners = new byte[2 * EdgeCount];
         var sideOf = new Dictionary<(int From, int To), int>();
@@ -146,6 +156,20 @@ internal sealed class HullData
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal HullEdge Edge(int index) => new(EdgeVector(index, 0), EdgeVector(index, 3), Unsafe.Add(ref Edges, index + 6 * EdgeStride), EdgeVector(index, 7), EdgeVector(index, 10));
 
+    /// <summary>Writes an edge's direction and its two faces' normals, nine numbers that lie <paramref name="stride"/> apart.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void CopyEdge(int index, ref float to, nuint stride)
+    {
+        ref float edge = ref Unsafe.Add(ref Edges, index);
+        nuint from = (nuint)EdgeStride;
+        for (nuint value = 0; value < 3; value++)
+        {
+            Unsafe.Add(ref to, value * stride) = Unsafe.Add(ref edge, (3 + value) * from);
+            Unsafe.Add(ref to, (3 + value) * stride) = Unsafe.Add(ref edge, (7 + value) * from);
+            Unsafe.Add(ref to, (6 + value) * stride) = Unsafe.Add(ref edge, (10 + value) * from);
+        }
+    }
+
     /// <summary>The corner that reaches farthest along <paramref name="direction"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int Farthest(Vector3 direction)
@@ -219,6 +243,7 @@ internal sealed class HullData
         _values[EdgesAt + 6 * EdgeStride + edge] = (float)length;
         Put(EdgesAt + 7 * EdgeStride, EdgeStride, edge, firstNormal);
         Put(EdgesAt + 10 * EdgeStride, EdgeStride, edge, secondNormal);
+        _values[EdgesAt + 13 * EdgeStride + edge] = 2 / (firstNormal + secondNormal).Length();
     }
 
     private void Put(int at, int stride, int lane, Vector3 vector) => (_values[at + lane], _values[at + stride + lane], _values[at + 2 * stride + lane]) = (vector.X, vector.Y, vector.Z);

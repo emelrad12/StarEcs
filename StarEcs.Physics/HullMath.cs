@@ -149,8 +149,23 @@ internal static class HullMath
 
     private static bool HullHull(in WorldPrimitive a, in WorldPrimitive b, float tolerance, in Approach approach, out Separation separation)
     {
-        if (!Nearest(a, b, approach, out separation)) return false;
-        if (separation.Distance <= tolerance) separation = AlongAxes(a, b);
+        Frame aInB = Frame.Of(a, b), bInA = Frame.Of(b, a);
+        float distance = AlongFaces(a, b, aInB, bInA, out Vector3 normal);
+        separation = default;
+        if (approach.StaysApart(distance, normal)) return false;
+
+        // Solids that no axis separates overlap, and the axes say by how much. How far apart others are only the search knows.
+        bool mayOverlap = distance <= 0;
+        if (mayOverlap) AddEdges(a, b, aInB, bInA, ref distance, ref normal);
+        if (distance > 0)
+        {
+            if (!Nearest(a, b, approach, out separation)) return false;
+            if (separation.Distance > tolerance) return true;
+            if (!mayOverlap) AddEdges(a, b, aInB, bInA, ref distance, ref normal);
+        }
+
+        Vector3 pointA = a.Centre + a.FromLocal(a.Hull!.Corner(a.Hull.Farthest(a.ToLocal(normal))));
+        separation = new Separation { Distance = distance, Normal = normal, PointA = pointA, PointB = pointA + normal * distance };
         return true;
     }
 
@@ -385,28 +400,30 @@ internal static class HullMath
     private const float ParallelEdges = 1e-4f;
 
     /// <summary>
-    /// The separation of two solids along the axis that separates them best. An axis between two edges wins only when it is clearly better than every face's,
-    /// so solids resting face to face do not flip to an edge's direction.
+    /// How far apart two solids are along the normal of a face of either that separates them best, and that normal, from the first toward the second. It is
+    /// never more than their real distance, and negative when neither lies wholly above a face of the other.
     /// </summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Separation AlongAxes(in WorldPrimitive a, in WorldPrimitive b)
+    private static float AlongFaces(in WorldPrimitive a, in WorldPrimitive b, in Frame aInB, in Frame bInA, out Vector3 normal)
     {
         HullData hullA = a.Hull!, hullB = b.Hull!;
-        Frame aInB = Frame.Of(a, b), bInA = Frame.Of(b, a);
-        float distance = OverFaces(hullA, hullB, bInA, out int face), overB = OverFaces(hullB, hullA, aInB, out int faceB);
-        Vector3 normal;
-        if (overB > distance) (distance, normal) = (overB, -b.FromLocal(hullB.Face(faceB).Normal));
-        else normal = a.FromLocal(hullA.Face(face).Normal);
+        float overA = OverFaces(hullA, hullB, bInA, out int faceA), overB = OverFaces(hullB, hullA, aInB, out int faceB);
+        normal = overB > overA ? -b.FromLocal(hullB.Face(faceB).Normal) : a.FromLocal(hullA.Face(faceA).Normal);
+        return MathF.Max(overA, overB);
+    }
+
+    /// <summary>
+    /// Takes the axis between two edges that separates two solids best in place of a face's, but only when it is clearly better, so solids resting face to
+    /// face do not flip to an edge's direction.
+    /// </summary>
+    private static void AddEdges(in WorldPrimitive a, in WorldPrimitive b, in Frame aInB, in Frame bInA, ref float distance, ref Vector3 normal)
+    {
+        float better = distance - 0.05f * MathF.Min(distance, 0) + 1e-4f + 1e-6f * (a.BoundRadius + b.BoundRadius);
 
         // The solid with more edges is tested eight of its edges at a time against each of the other's.
+        HullData hullA = a.Hull!, hullB = b.Hull!;
         bool isLongerA = hullA.EdgeCount > hullB.EdgeCount;
-        Vector3 axis;
-        float overEdges = isLongerA ? OverEdges(hullA, hullB, bInA, out axis) : OverEdges(hullB, hullA, aInB, out axis);
-        if (overEdges > distance - 0.05f * MathF.Min(distance, 0) + 1e-4f + 1e-6f * (a.BoundRadius + b.BoundRadius))
-            (distance, normal) = (overEdges, isLongerA ? a.FromLocal(axis) : -b.FromLocal(axis));
-
-        Vector3 pointA = a.Centre + a.FromLocal(hullA.Corner(hullA.Farthest(a.ToLocal(normal))));
-        return new Separation { Distance = distance, Normal = normal, PointA = pointA, PointB = pointA + normal * distance };
+        float most = isLongerA ? OverEdges(hullA, hullB, bInA, aInB.Centre, better, out Vector3 axis) : OverEdges(hullB, hullA, aInB, bInA.Centre, better, out axis);
+        if (most > better) (distance, normal) = (most, isLongerA ? a.FromLocal(axis) : -b.FromLocal(axis));
     }
 
     /// <summary>Where one primitive's axes and centre are in another's frame.</summary>
@@ -428,24 +445,32 @@ internal static class HullMath
     {
         Span<float> placed = stackalloc float[3 * HullData.MaxPoints];
         ref float corners = ref MemoryMarshal.GetReference(placed);
-        nuint stride = (nuint)other.CornerStride;
+        nuint stride = (nuint)other.CornerStride, count = (nuint)other.CornerCount;
         Place(other, otherInHull, ref corners, stride);
 
-        float most = float.NegativeInfinity;
-        highest = 0;
-        for (int face = 0; face < hull.FaceCount; face++)
+        ref float faces = ref hull.Faces;
+        nuint faceStride = (nuint)hull.FaceStride;
+        Vector256<float> most = Vector256.Create(float.NegativeInfinity);
+        Vector256<int> mostAt = default;
+        for (nuint at = 0; at < faceStride; at += 8)
         {
-            (Vector3 normal, float offset) = hull.Face(face);
-            Vector256<float> x = Vector256.Create(normal.X), y = Vector256.Create(normal.Y), z = Vector256.Create(normal.Z);
-            Vector256<float> lowest = HullData.Along(ref corners, stride, 0, x, y, z);
-            for (nuint at = 8; at < stride; at += 8) lowest = Avx.Min(lowest, HullData.Along(ref corners, stride, at, x, y, z));
-            Vector128<float> half = Sse.Min(lowest.GetLower(), lowest.GetUpper());
-            half = Sse.Min(half, Sse.MoveHighToLow(half, half));
-            float above = Sse.MinScalar(half, Sse3.MoveHighAndDuplicate(half)).ToScalar() - offset;
-            if (above > most) (most, highest) = (above, face);
+            Vector256<float> x = Vector256.LoadUnsafe(ref faces, at), y = Vector256.LoadUnsafe(ref faces, faceStride + at), z = Vector256.LoadUnsafe(ref faces, 2 * faceStride + at);
+            Vector256<float> lowest = Vector256.Create(float.PositiveInfinity);
+            for (nuint corner = 0; corner < count; corner++)
+            {
+                Vector256<float> along = Vector256.Create(Unsafe.Add(ref corners, 2 * stride + corner)) * z;
+                along = Fma.MultiplyAdd(Vector256.Create(Unsafe.Add(ref corners, stride + corner)), y, along);
+                lowest = Avx.Min(lowest, Fma.MultiplyAdd(Vector256.Create(Unsafe.Add(ref corners, corner)), x, along));
+            }
+
+            Vector256<float> above = lowest - Vector256.LoadUnsafe(ref faces, 3 * faceStride + at);
+            mostAt = Avx2.BlendVariable(mostAt, Vector256.Create((int)at), Avx.CompareGreaterThan(above, most).AsInt32());
+            most = Avx.Max(above, most);
         }
 
-        return most;
+        int lane = HullData.LaneOfGreatest(most, out float greatest);
+        highest = mostAt.GetElement(lane) + lane;
+        return greatest;
     }
 
     /// <summary>Writes where the corners of <paramref name="hull"/> are in another's frame, coordinate after coordinate.</summary>
@@ -467,17 +492,27 @@ internal static class HullMath
 
     /// <summary>
     /// How far <paramref name="other"/> lies beyond <paramref name="hull"/> along the best axis square to an edge of each, and that axis, outward from the hull;
-    /// negative infinity when no two edges can separate them. Two edges can only where the solids would touch edge to edge: where the arc between the normals
-    /// of the first edge's faces crosses the arc between the opposites of the second's.
+    /// <paramref name="least"/> when none gives more than that. Two edges can only where the solids would touch edge to edge: where the arc between the normals
+    /// of the first edge's faces crosses the arc between the opposites of the second's. <paramref name="hullCentre"/> is the hull's centre in the other's frame.
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static float OverEdges(HullData hull, HullData other, in Frame otherInHull, out Vector3 axis)
+    [SkipLocalsInit]
+    private static float OverEdges(HullData hull, HullData other, in Frame otherInHull, Vector3 hullCentre, float least, out Vector3 axis)
     {
-        ref float edges = ref hull.Edges;
-        nuint stride = (nuint)hull.EdgeStride;
-        float most = float.NegativeInfinity;
-        axis = Vector3.UnitX;
-        for (int index = 0; index < other.EdgeCount; index++)
+        float most = least;
+        axis = default;
+        Span<byte> hullFacing = stackalloc byte[HullData.MaxEdges], otherFacing = stackalloc byte[HullData.MaxEdges];
+        int otherCount = FindFacing(other, hullCentre, hull.InnerRadius + least, otherFacing);
+        if (otherCount == 0) return most;
+        int hullCount = FindFacing(hull, otherInHull.Centre, other.InnerRadius + least, hullFacing);
+        if (hullCount == 0) return most;
+
+        Span<float> directions = stackalloc float[9 * HullData.MaxEdges];
+        ref float edges = ref MemoryMarshal.GetReference(directions);
+        nuint stride = (nuint)((hullCount + 7) & ~7);
+        for (int lane = 0; lane < (int)stride; lane++) hull.CopyEdge(hullFacing[lane < hullCount ? lane : 0], ref Unsafe.Add(ref edges, lane), stride);
+
+        foreach (byte index in otherFacing[..otherCount])
         {
             HullEdge edge = other.Edge(index);
             Vector3 direction = otherInHull.Turned(edge.Direction), first = otherInHull.Turned(edge.FirstNormal), second = otherInHull.Turned(edge.SecondNormal);
@@ -486,15 +521,16 @@ internal static class HullMath
             Vector256<float> secondX = Vector256.Create(second.X), secondY = Vector256.Create(second.Y), secondZ = Vector256.Create(second.Z);
             for (nuint at = 0; at < stride; at += 8)
             {
-                Vector256<float> hullFirst = HullData.Along(ref Unsafe.Add(ref edges, 7 * stride), stride, at, directionX, directionY, directionZ);
-                Vector256<float> hullSecond = HullData.Along(ref Unsafe.Add(ref edges, 10 * stride), stride, at, directionX, directionY, directionZ);
-                Vector256<float> otherFirst = HullData.Along(ref Unsafe.Add(ref edges, 3 * stride), stride, at, firstX, firstY, firstZ);
-                Vector256<float> otherSecond = HullData.Along(ref Unsafe.Add(ref edges, 3 * stride), stride, at, secondX, secondY, secondZ);
+                Vector256<float> hullFirst = HullData.Along(ref Unsafe.Add(ref edges, 3 * stride), stride, at, directionX, directionY, directionZ);
+                Vector256<float> hullSecond = HullData.Along(ref Unsafe.Add(ref edges, 6 * stride), stride, at, directionX, directionY, directionZ);
+                Vector256<float> otherFirst = HullData.Along(ref edges, stride, at, firstX, firstY, firstZ);
+                Vector256<float> otherSecond = HullData.Along(ref edges, stride, at, secondX, secondY, secondZ);
                 Vector256<float> crosses = Avx.CompareLessThan(hullFirst * hullSecond, Vector256<float>.Zero)
                     & Avx.CompareLessThan(otherFirst * otherSecond, Vector256<float>.Zero) & Avx.CompareLessThan(hullFirst * otherSecond, Vector256<float>.Zero);
                 for (uint lanes = crosses.ExtractMostSignificantBits(); lanes != 0; lanes = Bmi1.ResetLowestSetBit(lanes))
                 {
-                    HullEdge hullEdge = hull.Edge((int)at + (int)Bmi1.TrailingZeroCount(lanes));
+                    int found = (int)at + (int)Bmi1.TrailingZeroCount(lanes);
+                    HullEdge hullEdge = hull.Edge(hullFacing[found < hullCount ? found : 0]);
                     Vector3 square = Vector3.Cross(hullEdge.Direction, direction);
                     float length = square.Length();
                     if (length < ParallelEdges) continue;
@@ -512,6 +548,32 @@ internal static class HullMath
         }
 
         return most;
+    }
+
+    /// <summary>
+    /// Lists the edges of a hull along whose axes a solid around <paramref name="centre"/> can lie more than some distance beyond the hull, and returns how
+    /// many they are. <paramref name="least"/> is that distance and the solid's inner radius together. An edge's axis lies between the normals of its two faces,
+    /// so what the centre is below both of, or not far enough above, rules out the edge: the solid reaches back from its centre by at least its inner radius.
+    /// </summary>
+    private static int FindFacing(HullData hull, Vector3 centre, float least, Span<byte> facing)
+    {
+        ref float edges = ref hull.Edges;
+        nuint stride = (nuint)hull.EdgeStride;
+        Vector256<float> centreX = Vector256.Create(centre.X), centreY = Vector256.Create(centre.Y), centreZ = Vector256.Create(centre.Z), enough = Vector256.Create(least);
+        int count = 0;
+        for (nuint at = 0; at < stride; at += 8)
+        {
+            Vector256<float> x = centreX - Vector256.LoadUnsafe(ref edges, at), y = centreY - Vector256.LoadUnsafe(ref edges, stride + at), z = centreZ - Vector256.LoadUnsafe(ref edges, 2 * stride + at);
+            Vector256<float> height = Avx.Max(HullData.Along(ref Unsafe.Add(ref edges, 7 * stride), stride, at, x, y, z), HullData.Along(ref Unsafe.Add(ref edges, 10 * stride), stride, at, x, y, z));
+            height = Avx.Max(height, height * Vector256.LoadUnsafe(ref edges, 13 * stride + at));
+            for (uint lanes = Avx.CompareGreaterThan(height, enough).ExtractMostSignificantBits(); lanes != 0; lanes = Bmi1.ResetLowestSetBit(lanes))
+            {
+                int edge = (int)at + (int)Bmi1.TrailingZeroCount(lanes);
+                if (edge < hull.EdgeCount) facing[count++] = (byte)edge;
+            }
+        }
+
+        return count;
     }
 
     /// <summary>
