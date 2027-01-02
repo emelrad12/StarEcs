@@ -22,6 +22,8 @@ internal static class StarEcsSymbols
 
     internal static bool IsPartOfAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "PartOfAttribute");
 
+    internal static bool IsNeedsAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "NeedsAttribute");
+
     /// <summary>Whether the attribute is <c>[UpdatesIn]</c>, which marks a manager's update method.</summary>
     internal static bool IsUpdatesInAttribute(AttributeData attribute) => IsStarEcsAttribute(attribute, "UpdatesInAttribute");
 
@@ -43,10 +45,11 @@ internal static class StarEcsSymbols
     internal static bool IsComponentGroup(ITypeSymbol type) => type.GetAttributes().Any(static attribute => IsStarEcsAttribute(attribute, "ComponentGroupAttribute"));
 
     /// <summary>
-    /// Whether the attribute declares a role or a membership, so that the type it marks belongs to the schema. An archetype is marked by its interface.
+    /// Whether the attribute declares a role, a membership or a need, so that the type it marks belongs to the schema. An archetype is marked by its interface.
     /// </summary>
     internal static bool IsSchemaAttribute(AttributeData attribute) => attribute.AttributeClass is
-        { Name: "ComponentAttribute" or "ComponentGroupAttribute" or "TagAttribute" or "WithComponentAttribute" or "WithGroupAttribute" or "WithTagAttribute" or "PartOfAttribute" } declared &&
+        { Name: "ComponentAttribute" or "ComponentGroupAttribute" or "TagAttribute" or "WithComponentAttribute" or "WithGroupAttribute" or "WithTagAttribute" or "PartOfAttribute" or
+            "NeedsAttribute" } declared &&
         IsInStarEcsNamespace(declared);
 
     /// <summary>

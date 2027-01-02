@@ -41,8 +41,9 @@ internal sealed class RuntimeSchema
 
     /// <summary>
     /// Builds the schema from the listed assemblies. An archetype's components come from its own <see cref="WithComponentAttribute"/> and
-    /// <see cref="WithGroupAttribute"/> declarations, with groups expanded, and from every listed component or group whose <see cref="PartOfAttribute"/>
-    /// names it. Groups and components that listed declarations reach in unlisted assemblies are read and validated too.
+    /// <see cref="WithGroupAttribute"/> declarations, with groups expanded, from every listed component or group whose <see cref="PartOfAttribute"/>
+    /// names it, and from what these components name in <see cref="NeedsAttribute"/>. Groups and components that listed declarations reach in unlisted
+    /// assemblies are read and validated too.
     /// </summary>
     internal static RuntimeSchema Build(IReadOnlyList<Assembly> assemblies) => new Builder(assemblies).Build();
 
@@ -53,6 +54,7 @@ internal sealed class RuntimeSchema
         private readonly Dictionary<Type, bool> _validComponents = [];
         private readonly Dictionary<Type, bool> _validTags = [];
         private readonly Dictionary<Type, List<Contribution>?> _groupContents = [];
+        private readonly Dictionary<Type, List<Type>> _needs = [];
         private readonly List<Type> _groupPath = [];
 
         internal RuntimeSchema Build()
@@ -100,6 +102,9 @@ internal sealed class RuntimeSchema
                     string path = isGroup ? $"group {declared}'s [PartOf]" : "its [PartOf]";
                     if (contents is not null) contributions[target].AddRange(contents.Select(contribution => contribution.Through(path)));
                 }
+
+                // Read here as well, so its mistakes are reported even when no archetype has the component.
+                GetNeeds(declared);
             }
 
             foreach (var (archetype, reached) in contributions)
@@ -111,6 +116,8 @@ internal sealed class RuntimeSchema
                 }
             }
 
+            // What is needed only fills gaps, so it comes after the paths are compared and is never one of them.
+            Dictionary<Type, List<Type>> membersOf = contributions.ToDictionary(entry => entry.Key, entry => AddNeeds(entry.Value.Select(contribution => contribution.Member)));
             AddNameClashes("archetypes", archetypes);
             AddNameClashes("worlds", worlds);
             AddNameClashes("components", _validComponents.Where(entry => entry.Value).Select(entry => entry.Key));
@@ -121,7 +128,7 @@ internal sealed class RuntimeSchema
             var descriptors = new ArchetypeDescriptor[ordered.Length];
             for (var id = 0; id < ordered.Length; id++)
             {
-                Type[] members = [.. contributions[ordered[id]].Select(contribution => contribution.Member).Distinct().OrderBy(member => member.FullName, StringComparer.Ordinal)];
+                Type[] members = [.. membersOf[ordered[id]].OrderBy(member => member.FullName, StringComparer.Ordinal)];
                 descriptors[id] = new(id, ordered[id], [.. members.Where(member => !IsTag(member))], [.. members.Where(IsTag)]);
             }
 
@@ -131,7 +138,7 @@ internal sealed class RuntimeSchema
 
         /// <summary>Every non-archetype type in the listed assemblies that carries a schema attribute, so each is checked even when nothing uses it.</summary>
         private List<Type> GetDeclaredTypes() => TypeHelper.GetAllTypesWithAnyAttributeIn(assemblies, typeof(PartOfAttribute), typeof(ComponentAttribute),
-            typeof(ComponentGroupAttribute), typeof(WithComponentAttribute), typeof(WithGroupAttribute), typeof(TagAttribute), typeof(WithTagAttribute));
+            typeof(ComponentGroupAttribute), typeof(WithComponentAttribute), typeof(WithGroupAttribute), typeof(TagAttribute), typeof(WithTagAttribute), typeof(NeedsAttribute));
 
         /// <summary>
         /// The components and tags an archetype or group declares with <see cref="WithComponentAttribute"/>, <see cref="WithTagAttribute"/> and
@@ -197,6 +204,32 @@ internal sealed class RuntimeSchema
             _groupPath.RemoveAt(_groupPath.Count - 1);
             _groupContents[group] = contents;
             return contents;
+        }
+
+        /// <summary>The members, each once, with what they need and do not have among them, and what that needs in turn.</summary>
+        private List<Type> AddNeeds(IEnumerable<Type> members)
+        {
+            List<Type> complete = [.. members.Distinct()];
+            var present = complete.ToHashSet();
+            // The list grows while it is walked, so what was added brings its own needs.
+            for (var index = 0; index < complete.Count; index++) complete.AddRange(GetNeeds(complete[index]).Where(present.Add));
+            return complete;
+        }
+
+        /// <summary>The components and tags that a component names in <see cref="NeedsAttribute"/>, groups expanded. Each component's are read and reported once.</summary>
+        private List<Type> GetNeeds(Type component)
+        {
+            if (_needs.TryGetValue(component, out List<Type>? cached)) return cached;
+            var needs = new List<Type>();
+            foreach (Type member in ReadTypes(component, component.GetCustomAttributes<NeedsAttribute>(false).Select(attribute => attribute.Members), "Needs", "member"))
+            {
+                if (member.IsDefined(typeof(ComponentGroupAttribute), false)) needs.AddRange(ExpandGroup(member)?.Select(contribution => contribution.Member) ?? []);
+                else if (!IsTag(member) && !member.IsDefined(typeof(ComponentAttribute), false))
+                    Report($"{Describe(component)} {component}'s [Needs] names {member}, which is not marked [Component], [ComponentGroup] or [Tag].");
+                else if (IsTag(member) ? IsValidTag(member) : IsValidComponent(member)) needs.Add(member);
+            }
+
+            return _needs[component] = needs;
         }
 
         private bool IsValidComponent(Type component)
@@ -271,7 +304,7 @@ internal sealed class RuntimeSchema
     /// <summary>
     /// The role rules: a type carries exactly one role marker, <see cref="IArchetype"/>, <see cref="ComponentAttribute"/>,
     /// <see cref="ComponentGroupAttribute"/> or <see cref="TagAttribute"/>. [PartOf] only declares membership, so it needs a component, group or tag marker
-    /// beside it. Only archetypes and groups declare contents.
+    /// beside it. Only archetypes and groups declare contents, and only components declare needs.
     /// </summary>
     private static string? GetRoleViolation(Type type)
     {
@@ -288,6 +321,7 @@ internal sealed class RuntimeSchema
         if (isArchetype && hasPartOf) return "an archetype cannot carry [PartOf]";
         if (hasPartOf && markers == 0) return "[PartOf] needs a role marker: mark a component [Component]";
         if (declaresContents && !isArchetype && !isGroup) return "only archetypes and groups may use [WithComponent], [WithGroup] and [WithTag]";
+        if (!isComponent && type.IsDefined(typeof(NeedsAttribute), false)) return "only components may use [Needs]";
         return null;
     }
 
