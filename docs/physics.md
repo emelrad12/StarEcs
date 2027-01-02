@@ -201,7 +201,9 @@ one throws. Single casts and range queries may run beside it.
 [touching tolerance](#limits) before the surface: that of one with a radius, on a sphere or a capsule, or of one that comes so near a box or a convex hull
 without reaching it. Along a ray that only grazes a surface, that centimetre can be metres.
 
-**How a ray finds its hit.** The tree of bodies is walked nearest first, so a hit soon rules out most of what lies behind it. At each body, the ray is turned into
+**How a ray finds its hit.** The tree of bodies is walked nearest first, so a hit soon rules out most of what lies behind it. A body's box in the tree lies along the
+world's axes and goes round its pieces as the body is turned, both when the tick begins and when it ends. A box round its bounding sphere would be cheaper to find, but
+mostly empty for a long ship, and every ray or particle that crosses it costs a test. At each body, the ray is turned into
 the body's own frame once, where eight boxes are tested with one set of instructions (`HullCast`). A convex hull is first tested as the box around it, among those
 eight, and then by its own faces, eight at a time. Spheres and capsules are tested one by one, with the swept test that also serves rays with a radius.
 A particle without a radius finds the body it hits in the same way.
@@ -272,7 +274,8 @@ runs while each is valid. The accelerator cannot be switched on together with th
 - `StarEcs.Physics/PileStep.cs`, `Patches.cs`: one tick of one pile, and the bodies, patches and points it works on.
 - `StarEcs.Physics/WayOut.cs`: the shortest way by which one shape gets out of another.
 - `StarEcs.Physics/Manifolds.cs`: the points in which two primitives touch.
-- `StarEcs.Physics/BoxTree.cs`, `Bounds.cs`: the tree of bounding boxes that finds which bodies are near each other, and one such box.
+- `StarEcs.Physics/BoxTree.cs`, `Bounds.cs`, `ShapeExtents.cs`: the tree of bounding boxes that finds which bodies are near each other, one such box, and how far a
+  turned shape reaches, which gives a body's box its size.
 - `StarEcs.Physics/Primitives.cs`, `ShapeMath.cs`, `Reach.cs`: swept tests, distances and the impulse response.
 - `StarEcs.Physics/BodyValidation.cs`, `Validation.cs`: the checks of archetypes and component values. What a single mass, moment of inertia, drag, radius, friction or restitution may be is public in
   `PhysicsValidation`, so that a program that loads bodies from data can name the wrong value before it spawns anything.

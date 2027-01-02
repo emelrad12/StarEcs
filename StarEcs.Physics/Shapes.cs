@@ -119,10 +119,11 @@ internal struct PrimitiveData
 }
 
 /// <summary>
-/// A registered shape: where its primitives are in the registry's table, its surface values, the sphere around the body origin that holds it, and for a shape of
-/// more than <see cref="ShapeMath.MaxPiecesWithoutTree"/> primitives a tree of their bounding boxes in the body's frame.
+/// A registered shape: where its primitives are in the registry's table, its surface values, the sphere around the body origin that holds it, for a shape of
+/// more than <see cref="ShapeMath.MaxPiecesWithoutTree"/> primitives a tree of their bounding boxes in the body's frame, and how far it reaches when it is turned,
+/// unless it is a single sphere around the body origin, which reaches equally far every way.
 /// </summary>
-internal readonly record struct ShapeData(int First, int Count, float Restitution, float Friction, float BoundRadius, BoxTree? Pieces);
+internal readonly record struct ShapeData(int First, int Count, float Restitution, float Friction, float BoundRadius, BoxTree? Pieces, ShapeExtents? Extents);
 
 /// <summary>The registry's contents at one moment. Registration publishes a new table, so a table a step holds never changes.</summary>
 internal sealed class ShapeTable(ShapeData[] shapes, PrimitiveData[] primitives, HullBoxes[] hulls, int shapeCount)
@@ -183,11 +184,13 @@ public sealed class ShapeRegistry
             boundRadius = MathF.Max(boundRadius, data.Centre.Length() + data.BoundRadius);
         }
 
+        ReadOnlySpan<PrimitiveData> pieces = allPrimitives.AsSpan(table.Primitives.Length);
+        bool isBall = pieces.Length == 1 && pieces[0].Kind == PrimitiveKind.Sphere && pieces[0].Centre == Vector3.Zero;
         var shapes = new ShapeData[table.ShapeCount + 1];
         Array.Copy(table.Shapes, shapes, table.ShapeCount);
         shapes[table.ShapeCount] = new ShapeData(table.Primitives.Length, primitives.Length, definition.Restitution, definition.Friction, boundRadius,
-            BuildTree(allPrimitives.AsSpan(table.Primitives.Length)));
-        HullBoxes[] boxes = [.. table.Hulls, new HullBoxes(allPrimitives.AsSpan(table.Primitives.Length))];
+            BuildTree(pieces), isBall ? null : new ShapeExtents(pieces));
+        HullBoxes[] boxes = [.. table.Hulls, new HullBoxes(pieces)];
         Volatile.Write(ref _table, new ShapeTable(shapes, allPrimitives, boxes, table.ShapeCount + 1));
         return table.ShapeCount;
     }

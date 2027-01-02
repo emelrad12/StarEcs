@@ -493,6 +493,32 @@ public partial class PhysicsSpaceTest
     }
 
     [TestClass]
+    public class IndexOfATurningBody
+    {
+        [TestMethod]
+        public void StepBodies_LongBodyTurnsAQuarterInATick_BulletsMeetItAsItWasAndRaysAsItIs()
+        {
+            using WorldLifetime<TurningWorld> world = Ecs.CreateWorld<TurningWorld>();
+            var space = new PhysicsSpace();
+            Entity<TurningWorld> bar = TestBodies.Ship<TurningWorld>(space.Shapes.Box(new Vector3(10, 1, 1)), mass: 1e6, inertia: 1e8f);
+            AngularVelocityComponent.Of(bar).Z = MathF.PI / 2 / 0.1f;
+            Entity<TurningWorld> bullet = TestBodies.Bullet<TurningWorld>(new Vector3D(8, -20, 0), new Vector3(0, 400, 0));
+
+            space.StepBodies<TurningWorld>(0.1);
+
+            Assert.IsTrue(space.RayCast(RayAlong(new Vector3D(-20, 8, 0), Vector3.UnitX, 40), out RayHit hit), "a ray past the middle, where the end of the bar is now");
+            Assert.AreEqual((Entity)bar, hit.Entity);
+            space.StepInterceptors<TurningWorld>();
+            space.StepParticles<TurningWorld>();
+            Contact contact = space.Contacts.All().Single();
+            Assert.AreEqual((Entity)bullet, contact.A, "a bullet through where the end of the bar was");
+            Assert.AreEqual(-1, contact.PointY, 0.02);
+        }
+
+        private readonly struct TurningWorld : IWorld;
+    }
+
+    [TestClass]
     public class IndexAfterResponse
     {
         [TestMethod]
