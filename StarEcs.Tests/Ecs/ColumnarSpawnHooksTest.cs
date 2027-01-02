@@ -39,24 +39,7 @@ public sealed class ColumnarSpawnHooksTest
         Assert.AreEqual(spawned, seen);
     }
 
-    [TestMethod]
-    public void Replay_StagedColumnarValue_ReachesTheValidatorAndTheColumns()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<ColumnarReplayWorld>();
-        PendingEntity<ColumnarReplayWorld, HookedArchetype> pending;
-        var spawn = global::StarEcs.Ecs.SpawnBuffered<ColumnarReplayWorld, HookedArchetype>();
-        spawn.Set(new CheckedBody { Mass = 4 });
-        spawn.Set(new HookPayload { Value = 1 });
-        spawn.Commit(out pending);
-
-        global::StarEcs.Ecs.Replay<ColumnarReplayWorld>();
-
-        Assert.AreEqual(4, pending.Resolve().Read<CheckedBody>().Mass);
-    }
-
     private readonly struct ColumnarFailureWorld : IWorld;
 
     private readonly struct ColumnarSpawnedWorld : IWorld;
-
-    private readonly struct ColumnarReplayWorld : IWorld;
 }

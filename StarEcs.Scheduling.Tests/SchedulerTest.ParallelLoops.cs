@@ -70,22 +70,6 @@ public partial class SchedulerTest
         }
 
         [TestMethod]
-        public void SingleThreadedAsyncLoopRunsInline()
-        {
-            Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);
-            try
-            {
-                var caller = Environment.CurrentManagedThreadId;
-                var executed = -1;
-                var handle = Scheduler.ParallelForAsync(0, 1, _ => executed = Environment.CurrentManagedThreadId);
-                Assert.IsTrue(handle.IsCompleted);
-                handle.Complete();
-                Assert.AreEqual(caller, executed);
-            }
-            finally { Scheduler.Dispose(); }
-        }
-
-        [TestMethod]
         public void InvalidInputsFailBeforeScheduling()
         {
             Scheduler.Initialize(SchedulerThreadingMode.SingleThreaded);

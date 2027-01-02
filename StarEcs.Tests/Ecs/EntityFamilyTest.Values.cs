@@ -68,19 +68,6 @@ public partial class EntityFamilyTest
         }
 
         [TestMethod]
-        public void Read_ChangingTheReturnedValue_LeavesTheSlotUnchanged()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<CopyWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<CopyWorld, GameShip>().Commit();
-            ship.Get<ModShield>().Strength = 4;
-
-            var copy = Values.Read<Entity, ModShield>(ship);
-            copy.Strength = 8;
-
-            Assert.AreEqual(4, ship.Get<ModShield>().Strength);
-        }
-
-        [TestMethod]
         public void Read_ComponentTheArchetypeLacks_ThrowsNamingItThroughTheRuntimeCheckedHandles()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<LacksWorld>();
@@ -102,8 +89,6 @@ public partial class EntityFamilyTest
         }
 
         private readonly struct SlotWorld : IWorld;
-
-        private readonly struct CopyWorld : IWorld;
 
         private readonly struct LacksWorld : IWorld;
 

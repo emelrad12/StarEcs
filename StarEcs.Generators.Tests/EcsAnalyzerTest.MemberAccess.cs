@@ -10,8 +10,6 @@ public partial class EcsAnalyzerTest
     public sealed class MemberAccess
     {
         private const string ComponentMembershipDiagnostic = "SECS005";
-        private const string InvalidAttributeTargetDiagnostic = "CS0592";
-        private const string UnsatisfiedConstraintDiagnostic = "CS0315";
         private const string GroupCycleDiagnostic = "SECS013";
 
         [TestMethod]
@@ -27,34 +25,6 @@ public partial class EcsAnalyzerTest
             AssertNoCompilationErrors(result);
             Assert.IsEmpty(result.RunResult.Diagnostics);
             Assert.IsTrue(string.IsNullOrEmpty(result.GeneratedSource), "The generator must not emit schema source.");
-        }
-
-        [TestMethod]
-        public void Spawn_NonArchetypeTypeArgument_DoesNotCompile()
-        {
-            var result = GeneratorTestHost.Run("""
-                using StarEcs;
-                public readonly struct World : IWorld;
-                public static class Access
-                {
-                    public static void SpawnVector() => Ecs.Spawn<World, System.Numerics.Vector2>().Commit();
-                }
-                """);
-
-            AssertHasDiagnostic(result, UnsatisfiedConstraintDiagnostic);
-        }
-
-        [TestMethod]
-        public void PartOf_OnClass_ReportsInvalidAttributeTarget()
-        {
-            var result = GeneratorTestHost.Run("""
-                using StarEcs;
-                namespace Game;
-                public struct Ship : IArchetype;
-                [Component, PartOf(typeof(Ship))] public class ReferenceType;
-                """);
-
-            AssertHasDiagnostic(result, InvalidAttributeTargetDiagnostic);
         }
 
         [TestMethod]

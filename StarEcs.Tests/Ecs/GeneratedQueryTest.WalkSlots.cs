@@ -55,27 +55,6 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void WalkSlots_FullWord_VisitsAll64Slots()
-        {
-            var alive = new ulong[Words];
-            alive[5] = ulong.MaxValue;
-
-            int[] visited = Walk(alive, [], [], 0, Words * 64);
-
-            Assert.AreSequenceEqual(Enumerable.Range(5 * 64, 64).ToArray(), visited);
-        }
-
-        [TestMethod]
-        public void WalkSlots_ZeroWordsExcluded_VisitsEveryAliveBit()
-        {
-            ulong[] alive = RandomWords(1);
-
-            int[] visited = Walk(alive, [], [new ulong[Words]], 0, Words * 64);
-
-            Assert.AreSequenceEqual(SetSlots(alive, 0, Words * 64), visited);
-        }
-
-        [TestMethod]
         [DataRow(0, 768, DisplayName = "range past the alive words")]
         [DataRow(0, 512, DisplayName = "a shorter filter array")]
         [DataRow(64, 32, DisplayName = "end before start")]

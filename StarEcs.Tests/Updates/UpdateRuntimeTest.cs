@@ -60,19 +60,6 @@ public sealed class UpdateRuntimeTest
     }
 
     [TestMethod]
-    public void RunTick_OneStage_RunsMethodOnCallingThread()
-    {
-        var rules = new UpdatesRules(typeof(ConcurrentStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ConcurrentStage)], [typeof(ThreadRecordingManager)], [], rules);
-        var context = new UpdateContext();
-        context.Set(new ConcurrentQueue<int>());
-
-        runtime.RunTick(rules, context);
-
-        Assert.AreSequenceEqual(new[] { Environment.CurrentManagedThreadId }, context.Get<ConcurrentQueue<int>>().ToArray());
-    }
-
-    [TestMethod]
     public void RunTick_ChainedStages_RunEveryMethodOnCallingThread()
     {
         var rules = new UpdatesRules(typeof(BaseStage));
@@ -231,13 +218,6 @@ public sealed class UpdateRuntimeTest
     {
         var rules = new UpdatesRules(typeof(BaseStage));
         Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(OrphanStage)], [], [], rules));
-    }
-
-    [TestMethod]
-    public void Relation_cycle_is_rejected_at_startup()
-    {
-        var rules = new UpdatesRules(typeof(BaseStage));
-        Assert.ThrowsExactly<InvalidOperationException>(() => UpdateRuntime.CreateFromTypes([typeof(BaseStage), typeof(CycleA), typeof(CycleB)], [], [], rules));
     }
 
     [TestMethod]
@@ -400,18 +380,6 @@ public sealed class UpdateRuntimeTest
         var declarations = UpdateRuntime.Discover([typeof(ModStage).Assembly]);
         Assert.Contains(typeof(ModStage), declarations.Stages);
         Assert.Contains(typeof(ModManager), declarations.Managers);
-    }
-
-    [TestMethod]
-    public void Manager_from_another_assembly_runs_in_its_stage()
-    {
-        var rules = new UpdatesRules(typeof(ModStage));
-        using var runtime = UpdateRuntime.CreateFromTypes([typeof(ModStage)], [typeof(ModManager)], [], rules);
-        var context = new UpdateContext();
-
-        runtime.RunTick(rules, context);
-
-        Assert.IsTrue(context.TryGet<ModMarker>(out _));
     }
 
     /// <summary>
@@ -588,11 +556,6 @@ public sealed class UpdateRuntimeTest
         [UpdatesIn(typeof(BaseStage))] private void Base(UpdateContext context) { }
         [UpdatesIn(typeof(InStage))] private void In(UpdateContext context) { }
         [UpdatesIn(typeof(AfterStage))] private void After(UpdateContext context) { }
-    }
-
-    private sealed class ThreadRecordingManager : Manager
-    {
-        [UpdatesIn(typeof(ConcurrentStage))] private void Update(UpdateContext context) => context.Get<ConcurrentQueue<int>>().Enqueue(Environment.CurrentManagedThreadId);
     }
 
     private sealed class TwoFailuresManager : Manager

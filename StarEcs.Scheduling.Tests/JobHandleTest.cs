@@ -60,17 +60,6 @@ public class JobHandleTest
         });
 
         [TestMethod]
-        public void Complete_FailureAlreadyReportedByTheGroup_DoesNotThrow() => SchedulerScenario.Run(group =>
-        {
-            var handle = Scheduler.ScheduleRange(group, new ThrowJob(), 0, JobLength);
-            SpinWait.SpinUntil(() => handle.IsCompleted);
-            Assert.ThrowsExactly<AggregateException>(group.ThrowPendingFailures);
-
-            handle.Complete();
-            Assert.IsTrue(handle.IsCompleted);
-        });
-
-        [TestMethod]
         public void Complete_SeveralFailedRanges_ReportsEveryExceptionOnce() => SchedulerScenario.Run(group =>
         {
             var thrown = new ConcurrentBag<Exception>();

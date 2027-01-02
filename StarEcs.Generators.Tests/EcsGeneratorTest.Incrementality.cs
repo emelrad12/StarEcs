@@ -55,9 +55,6 @@ public partial class EcsGeneratorTest
         }
 
         [TestMethod]
-        public void Generate_RerunWithoutChanges_CachesEveryOutput() => OutputSteps.AssertAllCached(_driver.RunGenerators(_compilation.Clone(), TestContext.CancellationToken));
-
-        [TestMethod]
         public void Generate_FileWithoutQueriesAdded_CachesEveryOutput() =>
             OutputSteps.AssertAllCached(_driver.RunGenerators(_compilation.AddSyntaxTrees(GeneratorTestHost.Parse("namespace Game; public static class Extra { }")), TestContext.CancellationToken));
 

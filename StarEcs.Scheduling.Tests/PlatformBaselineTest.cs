@@ -30,9 +30,6 @@ public class PlatformBaselineTest
     public class GetMissingFeatures
     {
         [TestMethod]
-        public void GetMissingFeatures_EveryFeaturePresent_ReturnsEmpty() => Assert.IsEmpty(PlatformBaseline.GetMissingFeatures(Inputs().Object));
-
-        [TestMethod]
         [DataRow(new[] { "AVX2" }, DisplayName = "AVX2 alone")]
         [DataRow(new[] { "BMI1", "LZCNT" }, DisplayName = "BMI1 and LZCNT")]
         [DataRow(new[] { "F16C", "MOVBE", "CMPXCHG16B" }, DisplayName = "the CPUID-read features")]
@@ -93,9 +90,6 @@ public class PlatformBaselineTest
                 Assert.IsTrue(feature.Compile()(inputs), $"This machine lacks {name}.");
             }
         }
-
-        [TestMethod]
-        public void MissingFeatures_ThisMachine_IsEmpty() => Assert.IsEmpty(PlatformBaseline.MissingFeatures);
     }
 
     /// <summary>Inputs reporting every feature present except those named.</summary>

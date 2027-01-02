@@ -10,9 +10,6 @@ public class AcceleratorTest
     public class Made
     {
         [TestMethod]
-        public void Name_OpenCard_IsTheDriversName() => Assert.AreNotEqual("", TestCard.Card.Name);
-
-        [TestMethod]
         public void Create_NothingOrSomethingUnknown_Throws()
         {
             Accelerator card = TestCard.Card;

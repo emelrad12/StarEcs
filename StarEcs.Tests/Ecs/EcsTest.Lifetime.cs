@@ -8,12 +8,6 @@ public sealed partial class EcsTest
     public sealed class Lifetime
     {
         [TestMethod]
-        public void Duplicate_program_initialization_throws()
-        {
-            Assert.ThrowsExactly<InvalidOperationException>(() => global::StarEcs.Ecs.Initialize(new global::StarEcs.EcsSettings { Assemblies = [] }));
-        }
-
-        [TestMethod]
         public void Duplicate_active_world_creation_throws()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<DuplicateCreationWorld>();

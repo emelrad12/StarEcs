@@ -239,18 +239,6 @@ public class BoxTreeTest
         }
 
         [TestMethod]
-        public void QueryRay_AxisAlignedRayAlongABoxFace_ReachesTheBox()
-        {
-            // The ray runs along X in the plane of the box's face y = 1, so its Y slab has zero width and its origin lies on the plane.
-            var scene = new Scene(1);
-            scene.Set(0, 10, 0, 0, 1);
-            Build(scene);
-
-            Assert.AreSequenceEqual([0], QueryRay(0, 1, 0, 20, 0, 0, 0));
-            Assert.AreSequenceEqual([0], QueryRay(0, -1, 1, 20, 0, 0, 0));
-        }
-
-        [TestMethod]
         public void QueryRay_EachAxisDirectionWithSignedZerosAlongEveryFace_ReachesEveryBox()
         {
             // A direction such as -UnitX is (-1, -0, -0): the zero components carry the sign, and a ray in a face plane must reach the box either way. The

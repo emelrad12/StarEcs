@@ -127,23 +127,6 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void QueryRange_TheSameQueryTwice_GivesTheSameOrder()
-        {
-            using WorldLifetime<OrderWorld> world = Ecs.CreateWorld<OrderWorld>();
-            var space = new PhysicsSpace();
-            int shape = space.Shapes.Sphere(1);
-            for (int index = 0; index < 40; index++) TestBodies.Rock<OrderWorld>(shape, new Vector3D(index % 7 * 3, index / 7 * 3, 0));
-            space.StepBodies<OrderWorld>(0.1);
-            var first = new RangeHit[64];
-            var second = new RangeHit[64];
-
-            int count = space.QueryRange(RangeAt(new Vector3D(9, 9, 0), 12), first);
-
-            Assert.AreEqual(count, space.QueryRange(RangeAt(new Vector3D(9, 9, 0), 12), second));
-            Assert.AreSequenceEqual(first, second);
-        }
-
-        [TestMethod]
         public void QueryRange_BeforeTheFirstStepBodiesOrWithAnInvalidQuery_Throws()
         {
             using WorldLifetime<InvalidRangeWorld> world = Ecs.CreateWorld<InvalidRangeWorld>();

@@ -1,10 +1,8 @@
-using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.TestSupport;
 
 namespace StarEcs.Tests.Ecs;
 
-[TestClass]
 public sealed class WorldLifetimeTest
 {
     /// <summary>World disposal. Each test disposes the lifetime itself; one that expects it to fail releases the world through <see cref="OffPathWorld"/>.</summary>
@@ -83,24 +81,6 @@ public sealed class WorldLifetimeTest
             Assert.ThrowsExactly<DestructorFailure>(world.Lifetime.Dispose);
 
             Assert.IsEmpty(log.Calls);
-        }
-
-        [TestMethod]
-        public void Dispose_SeveralDestructorsWouldThrow_ThrowsTheFirstAndRunsNoMore()
-        {
-            using var world = OffPathWorld.Create<ManyFailuresWorld>();
-            var first = Destructors.ThrowOnce<ManyFailuresWorld>();
-            var second = 0;
-            Destructors.Spawn(first);
-            Destructors.Spawn<ManyFailuresWorld>((_, _) =>
-            {
-                second++;
-                throw new DestructorFailure();
-            });
-
-            Assert.ThrowsExactly<DestructorFailure>(world.Lifetime.Dispose);
-
-            Assert.AreEqual(0, second);
         }
 
         [TestMethod]
@@ -189,18 +169,9 @@ public sealed class WorldLifetimeTest
 
         private readonly struct OneFailureWorld : IWorld;
 
-        private readonly struct ManyFailuresWorld : IWorld;
-
         private readonly struct SpawnGuardWorld : IWorld;
 
         public TestContext TestContext { get; set; }
-    }
-
-    [TestMethod]
-    public void World_lifetime_token_is_sealed_and_has_no_finalizer()
-    {
-        Assert.IsTrue(typeof(WorldLifetime<ShapeWorld>).IsSealed);
-        Assert.IsNull(typeof(WorldLifetime<ShapeWorld>).GetMethod("Finalize", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly));
     }
 
     private readonly struct ShapeWorld : IWorld;

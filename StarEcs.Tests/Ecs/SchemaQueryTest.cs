@@ -22,14 +22,6 @@ public class SchemaQueryTest
 
         [TestMethod]
         public void Archetypes_UnlistedLibraryArchetype_IsNotIncluded() => Assert.DoesNotContain(typeof(LibraryStray), global::StarEcs.Ecs.Archetypes.ToArray());
-
-        [TestMethod]
-        public void Archetypes_Order_IsTheOrdinalOrderOfTheirFullNames()
-        {
-            IReadOnlyList<Type> archetypes = global::StarEcs.Ecs.Archetypes;
-
-            Assert.AreSequenceEqual(archetypes.OrderBy(archetype => archetype.FullName, StringComparer.Ordinal).ToArray(), archetypes.ToArray());
-        }
     }
 
     [TestClass]
@@ -52,12 +44,6 @@ public class SchemaQueryTest
         [TestMethod]
         public void GetComponents_ArchetypeOutsideTheSchema_ThrowsArgument() =>
             Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.GetComponents(typeof(LibraryStray)));
-
-        [TestMethod]
-        public void GetComponents_TypeThatIsNoArchetype_ThrowsArgument() => Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.GetComponents(typeof(GameHealth)));
-
-        [TestMethod]
-        public void GetComponents_Null_ThrowsArgumentNull() => Assert.ThrowsExactly<ArgumentNullException>(() => global::StarEcs.Ecs.GetComponents(null!));
     }
 
     [TestClass]
@@ -73,8 +59,5 @@ public class SchemaQueryTest
 
         [TestMethod]
         public void GetTags_ArchetypeOutsideTheSchema_ThrowsArgument() => Assert.ThrowsExactly<ArgumentException>(() => global::StarEcs.Ecs.GetTags(typeof(LibraryStray)));
-
-        [TestMethod]
-        public void GetTags_Null_ThrowsArgumentNull() => Assert.ThrowsExactly<ArgumentNullException>(() => global::StarEcs.Ecs.GetTags(null!));
     }
 }

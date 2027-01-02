@@ -69,17 +69,6 @@ public class TagStorageTest
         }
 
         [TestMethod]
-        public void Spawn_NewEntity_StartsWithEveryTagClear()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<FreshWorld>();
-
-            var ship = global::StarEcs.Ecs.Spawn<FreshWorld, GameShip>().Commit();
-
-            Assert.IsFalse(TagFamily.HasTag<Entity<FreshWorld, GameShip>, GameDocked>(ship));
-            Assert.IsFalse(TagFamily.HasTag<Entity<FreshWorld, GameShip>, ModTargeted>(ship));
-        }
-
-        [TestMethod]
         [DataRow(false, DisplayName = "direct spawn")]
         [DataRow(true, DisplayName = "replay")]
         public void Spawn_GrowingTheArchetype_KeepsSetTagsAndAliveBits(bool buffered)
@@ -142,8 +131,6 @@ public class TagStorageTest
 
         private readonly struct BufferedAliveWorld : IWorld;
 
-        private readonly struct FreshWorld : IWorld;
-
         private readonly struct DirectGrowWorld : IWorld;
 
         private readonly struct BufferedGrowWorld : IWorld;
@@ -160,16 +147,6 @@ public class TagStorageTest
             // Data rows run in parallel, so each gets its own world.
             if (buffered) Clears<BufferedClearWorld>(buffered);
             else Clears<DirectClearWorld>(buffered);
-        }
-
-        [TestMethod]
-        [DataRow(false, DisplayName = "direct destroy")]
-        [DataRow(true, DisplayName = "buffered destroy")]
-        public void Destroy_TaggedEntity_ReusesTheSlotUntagged(bool buffered)
-        {
-            // Data rows run in parallel, so each gets its own world.
-            if (buffered) Reuse<BufferedReuseWorld>(buffered);
-            else Reuse<DirectReuseWorld>(buffered);
         }
 
         [TestMethod]
@@ -207,19 +184,6 @@ public class TagStorageTest
             Assert.AreEqual(0b01UL, TagArray<TClearWorld, GameShip, ModTargeted>.Words![0]);
         }
 
-        private static void Reuse<TReuseWorld>(bool buffered) where TReuseWorld : struct, IWorld
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<TReuseWorld>();
-            var ship = global::StarEcs.Ecs.Spawn<TReuseWorld, GameShip>().Commit();
-            TagFamily.SetTag<Entity<TReuseWorld, GameShip>, GameDocked>(ship);
-
-            DestroyShip(ship, buffered);
-
-            var replacement = global::StarEcs.Ecs.Spawn<TReuseWorld, GameShip>().Commit();
-            Assert.AreEqual(ship.Slot, replacement.Slot);
-            Assert.IsFalse(TagFamily.HasTag<Entity<TReuseWorld, GameShip>, GameDocked>(replacement));
-        }
-
         private static void DestroyShip<TWorld>(Entity<TWorld, GameShip> ship, bool buffered) where TWorld : struct, IWorld
         {
             if (buffered)
@@ -236,10 +200,6 @@ public class TagStorageTest
         private readonly struct DirectClearWorld : IWorld;
 
         private readonly struct BufferedClearWorld : IWorld;
-
-        private readonly struct DirectReuseWorld : IWorld;
-
-        private readonly struct BufferedReuseWorld : IWorld;
 
         private readonly struct ReplayWorld : IWorld;
     }

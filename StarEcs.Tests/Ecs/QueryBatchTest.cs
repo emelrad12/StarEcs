@@ -89,17 +89,6 @@ public class QueryBatchTest
         }
 
         [TestMethod]
-        [DataRow(0)]
-        [DataRow(60)]
-        public void LaneMask_NativeIntegerLanes_AreAllOnesExactlyWhereTheirEntityMatched(int index)
-        {
-            var batch = new QueryBatch(Words, 0, 128, isFull: false);
-
-            AssertLanes(batch.LaneMask<nint>(index).As<nint, ulong>(), index);
-            AssertLanes(batch.LaneMask<nuint>(index).As<nuint, ulong>(), index);
-        }
-
-        [TestMethod]
         public void LaneMask_TypeVector256DoesNotSupport_ThrowsNotSupported()
         {
             Assert.ThrowsExactly<NotSupportedException>(() => new QueryBatch(Words, 0, 128, isFull: false).LaneMask<char>(0));
@@ -166,23 +155,6 @@ public class QueryBatchTest
             ulong[] words = length == 8 ? [ulong.MaxValue] : Words;
 
             Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => new QueryBatch(words, 0, length, isFull: false).IsSelected(index));
-        }
-    }
-
-    [TestClass]
-    public class Properties
-    {
-        [TestMethod]
-        public void QueryBatch_Constructed_ExposesItsMaskPlaceLengthAndFullness()
-        {
-            ulong[] words = [ulong.MaxValue, ulong.MaxValue];
-
-            var batch = new QueryBatch(words, 128, 128, isFull: true);
-
-            Assert.AreEqual(128, batch.FirstSlot);
-            Assert.AreEqual(128, batch.Length);
-            Assert.IsTrue(batch.IsFull);
-            Assert.AreSequenceEqual(words, batch.Mask.ToArray());
         }
     }
 

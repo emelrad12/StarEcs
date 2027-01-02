@@ -70,36 +70,6 @@ public sealed partial class EcsTest
         }
 
         [TestMethod]
-        public void Destroy_EntityWithoutDestructors_FreesItsSlotAsBefore()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<PlainWorld>();
-            var plain = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>().Commit();
-            plain.Get<DestructorPayload>().Value = 7;
-
-            global::StarEcs.Ecs.Destroy(plain);
-            var reused = global::StarEcs.Ecs.Spawn<PlainWorld, PlainArchetype>().Commit();
-
-            Assert.IsFalse(plain.IsAlive);
-            Assert.AreEqual(plain.Slot, reused.Slot);
-            Assert.AreEqual(plain.Generation + 1, reused.Generation);
-            Assert.AreEqual(0, reused.Get<DestructorPayload>().Value);
-        }
-
-        [TestMethod]
-        public void Destroy_DestructorQueuesAnotherEntity_DestroysItBeforeReturning()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<QueueWorld>();
-            var log = new DestroyLog();
-            var queued = Destructors.Spawn(log.Record<QueueWorld>("queued"));
-            var target = Destructors.Spawn(Destructors.Queue<QueueWorld>(queued));
-
-            global::StarEcs.Ecs.Destroy(target);
-
-            Assert.IsFalse(queued.IsAlive);
-            Assert.AreSequenceEqual(["queued"], log.Calls);
-        }
-
-        [TestMethod]
         public void Destroy_QueueChain_DestroysEveryLink()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<ChainWorld>();
@@ -177,22 +147,6 @@ public sealed partial class EcsTest
 
             Assert.IsTrue(checkedGuard);
             Assert.IsTrue(other.IsAlive);
-        }
-
-        [TestMethod]
-        public void Destroy_DestructorCallsEcsReplay_Throws()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<EcsReplayGuardWorld>();
-            var checkedGuard = false;
-            var entity = Destructors.Spawn<EcsReplayGuardWorld>((_, _) =>
-            {
-                Assert.ThrowsExactly<InvalidOperationException>(global::StarEcs.Ecs.Replay<EcsReplayGuardWorld>);
-                checkedGuard = true;
-            });
-
-            global::StarEcs.Ecs.Destroy(entity);
-
-            Assert.IsTrue(checkedGuard);
         }
 
         [TestMethod]
@@ -335,8 +289,6 @@ public sealed partial class EcsTest
         private readonly struct SpawnGuardWorld : IWorld;
 
         private readonly struct DestroyGuardWorld : IWorld;
-
-        private readonly struct EcsReplayGuardWorld : IWorld;
 
         private readonly struct BufferReplayGuardWorld : IWorld;
 

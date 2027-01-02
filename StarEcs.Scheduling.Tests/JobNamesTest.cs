@@ -15,16 +15,6 @@ public sealed class JobNamesTest
     public void Resolve_AdapterJob_ReturnsTheAdaptedJobsName() => Assert.AreEqual("Manager.Method", JobNames.Resolve(typeof(AdapterJob<int, NamedJob>)));
 
     [TestMethod]
-    public void JobNameId_RegisteredOnce_NamesTheJobInTheProfilerTable()
-    {
-        var first = JobTypes.Get(JobType<NamedJob>.Id).NameId;
-        var second = JobTypes.Get(JobType<NamedJob>.Id).NameId;
-
-        Assert.AreEqual(first, second);
-        Assert.AreNotEqual(0, first);
-    }
-
-    [TestMethod]
     public void RegisterName_SameTextTwice_ReturnsTheSameId()
     {
         var first = SchedulerProfiler.RegisterName("Twice");

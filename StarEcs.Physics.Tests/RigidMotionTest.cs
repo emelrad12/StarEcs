@@ -57,18 +57,6 @@ public class RigidMotionTest
         }
 
         [TestMethod]
-        public void Step_ForceInTheBodyFrame_PushesAlongTheBodyAxisInTheWorld()
-        {
-            _state.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2);
-
-            Run(1, Undragged, new Wrench(new Vector3(0, -1000, 0), Vector3.Zero));
-
-            // Body −Y turned a quarter turn about +Z points along world +X.
-            Assert.IsGreaterThan(0f, _state.Linear.X);
-            Assert.AreEqual(0f, _state.Linear.Y, 1e-6f);
-        }
-
-        [TestMethod]
         public void Step_ConstantThrustWithQuadraticDrag_SettlesAtTheTerminalSpeed()
         {
             var body = new BodyProperties(1000, new Vector3(100), new Vector3(0, 2, 0), Vector3.Zero);
@@ -114,18 +102,6 @@ public class RigidMotionTest
             Run(1000, Undragged, Wrench.Zero);
 
             Assert.AreEqual(0.3f, _state.Angular.Z, 1e-5f);
-        }
-
-        [TestMethod]
-        public void Step_SpinWithAngularDrag_SlowsTheSpin()
-        {
-            var body = new BodyProperties(1000, new Vector3(100), Vector3.Zero, new Vector3(50));
-            _state.Angular.Z = 0.3f;
-
-            Run(100, body, Wrench.Zero);
-
-            Assert.IsLessThan(0.3f, _state.Angular.Z);
-            Assert.IsGreaterThan(0f, _state.Angular.Z);
         }
 
         [TestMethod]

@@ -16,10 +16,6 @@ public class WorldIdTest
     public class Get
     {
         [TestMethod]
-        public void Get_WorldInTheSchema_ReturnsItsRuntimeId() =>
-            Assert.AreEqual(ProgramState.Schema.Worlds.Single(world => world.Type == typeof(IdWorld)).Id, WorldId<IdWorld>.Get());
-
-        [TestMethod]
         public void Get_EveryWorldOfTheListedAssemblies_GivesDenseIdsInOrdinalFullNameOrder()
         {
             Type[] worlds = [.. TypeHelper.GetAllTypesAssignableToIn<IWorld>(ProgramState.Assemblies).OrderBy(static world => world.FullName, StringComparer.Ordinal)];

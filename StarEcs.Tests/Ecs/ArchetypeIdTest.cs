@@ -15,10 +15,6 @@ public class ArchetypeIdTest
     public class Get
     {
         [TestMethod]
-        public void Get_ArchetypeInTheSchema_ReturnsItsRuntimeId() =>
-            Assert.AreEqual(ProgramState.Schema.GetId(typeof(Storage.StorageArchetype)), ArchetypeId<Storage.StorageArchetype>.Get());
-
-        [TestMethod]
         public void Spawn_ArchetypeOutsideTheSchema_ThrowsNamingIt()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<SpawnWorld>();

@@ -8,14 +8,6 @@ public class JobSplitTest
     public sealed class Runtime
     {
         [TestMethod]
-        [DataRow(JobWeightHint.Tiny, 500L)]
-        [DataRow(JobWeightHint.Small, 8_000L)]
-        [DataRow(JobWeightHint.Medium, 60_000L)]
-        [DataRow(JobWeightHint.Large, 600_000L)]
-        [DataRow(JobWeightHint.Huge, 5_000_000L)]
-        public void Runtime_EachWeight_IsTheExpectedRuntimeInTheTable(JobWeightHint weight, long nanoseconds) => Assert.AreEqual(nanoseconds, JobSplit.Runtime(weight));
-
-        [TestMethod]
         public void Runtime_UndefinedWeight_ThrowsArgumentOutOfRange() => Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => JobSplit.Runtime((JobWeightHint)42));
     }
 

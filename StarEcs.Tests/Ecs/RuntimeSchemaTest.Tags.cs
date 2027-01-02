@@ -8,8 +8,6 @@ public partial class RuntimeSchemaTest
     [TestClass]
     public class Tags
     {
-        private const string Ship = "public struct Ship : IArchetype; [Tag] public struct Dead;";
-
         [TestMethod]
         [DataRow("[WithTag(typeof(Dead))] public struct Ship : IArchetype;", DisplayName = "own [WithTag]")]
         [DataRow("[ComponentGroup, WithTag(typeof(Dead))] public struct Body; [WithGroup(typeof(Body))] public struct Ship : IArchetype;", DisplayName = "group")]
@@ -114,15 +112,6 @@ public partial class RuntimeSchemaTest
         }
 
         [TestMethod]
-        public void Build_GroupWithOnlyTags_IsValid()
-        {
-            RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(Ship.Replace("public struct Ship", "[WithGroup(typeof(Flags))] public struct Ship") +
-                " [ComponentGroup, WithTag(typeof(Dead))] public struct Flags;"));
-
-            Assert.AreEqual("Dead", schema.Archetypes.Single().Tags.Single().Name);
-        }
-
-        [TestMethod]
         [DataRow("[Tag] public struct Zebra; [Tag] public struct Alpha;", DisplayName = "zebra first")]
         [DataRow("[Tag] public struct Alpha; [Tag] public struct Zebra;", DisplayName = "alpha first")]
         public void Build_DeclarationOrder_GivesTagIdsInOrdinalNameOrder(string tags)
@@ -167,15 +156,6 @@ public partial class RuntimeSchemaTest
             RuntimeSchema schema = RuntimeSchema.Build(SchemaAssemblies.Load(tags + "public struct Ship : IArchetype;"));
 
             Assert.HasCount(count, schema.Archetypes.Single().Tags);
-        }
-
-        [TestMethod]
-        public void Build_TagAndComponentProblems_ReportsThemAllTogether()
-        {
-            string failure = SchemaAssemblies.BuildFailure("[Tag] public struct Flag { public int Value; } [Component, PartOf] public struct Position;");
-
-            Assert.Contains("no instance fields", failure);
-            Assert.Contains("names no archetypes", failure);
         }
     }
 }

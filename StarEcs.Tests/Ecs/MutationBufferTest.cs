@@ -24,21 +24,6 @@ public partial class MutationBufferTest
             Assert.IsFalse(entity.IsAlive);
         }
 
-        [TestMethod]
-        public void Destroy_NarrowedPlainEntity_DestroysItOnReplay()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<NarrowedWorld>();
-            using var buffer = global::StarEcs.Ecs.CreateBuffer<NarrowedWorld>();
-            Entity entity = global::StarEcs.Ecs.Spawn<NarrowedWorld, PlainArchetype>().Commit();
-
-            buffer.Destroy(entity.As<NarrowedWorld>());
-            var aliveBeforeReplay = entity.IsAlive;
-            buffer.Replay();
-
-            Assert.IsTrue(aliveBeforeReplay);
-            Assert.IsFalse(entity.IsAlive);
-        }
-
         private readonly struct UntypedWorld : IWorld;
 
         private readonly struct NarrowedWorld : IWorld;

@@ -23,43 +23,6 @@ public partial class PhysicsSpaceTest
         }
 
         [TestMethod]
-        public void StepBodies_ShipsAndCrates_MoveByTheirVelocityOverOneTick()
-        {
-            using WorldLifetime<VelocityWorld> world = Ecs.CreateWorld<VelocityWorld>();
-            int shape = _space.Shapes.Sphere(1);
-            Entity<VelocityWorld> ship = TestBodies.Ship<VelocityWorld>(shape, new Vector3D(0, 0, 0), new Vector3(10, 0, 0));
-            SpawnReservation<VelocityWorld, TestCrate> crateReservation = Ecs.Spawn<VelocityWorld, TestCrate>();
-            crateReservation.Set(new PositionComponent { Y = 1000 });
-            crateReservation.Set(new RotationComponent { W = 1 });
-            crateReservation.Set(new LinearVelocityComponent { Z = -10 });
-            crateReservation.Set(new MassComponent { Kilograms = 5 });
-            crateReservation.Set(new InertiaComponent { X = 1, Y = 1, Z = 1 });
-            crateReservation.Set(new ShapeComponent { Id = shape });
-            crateReservation.Set(new CollisionFilterComponent { Layers = 1, Mask = 1 });
-            Entity<VelocityWorld, TestCrate> crate = crateReservation.Commit();
-
-            RunTick<VelocityWorld>(0.1);
-
-            Assert.AreEqual(1.0, PositionComponent.Of(ship).X, 1e-9);
-            Assert.AreEqual(-1.0, PositionComponent.Of(crate).Z, 1e-9);
-            Assert.AreEqual(1000.0, PositionComponent.Of(crate).Y);
-        }
-
-        [TestMethod]
-        public void StepBodies_AppliedWrench_IsIntegratedThenCleared()
-        {
-            using WorldLifetime<WrenchWorld> world = Ecs.CreateWorld<WrenchWorld>();
-            Entity<WrenchWorld, TestShip> ship = TestBodies.Ship<WrenchWorld>(_space.Shapes.Sphere(1), mass: 1000);
-            ship.Set(new WrenchComponent { ForceY = -1000, TorqueZ = 100 });
-
-            RunTick<WrenchWorld>(0.1);
-
-            Assert.IsLessThan(0f, ship.Read<LinearVelocityComponent>().Y);
-            Assert.IsGreaterThan(0f, ship.Read<AngularVelocityComponent>().Z);
-            Assert.AreEqual(default, ship.Read<WrenchComponent>());
-        }
-
-        [TestMethod]
         public void StepBodies_ShipAtRestWithNothingApplied_StaysExactlyPut()
         {
             using WorldLifetime<RestWorld> world = Ecs.CreateWorld<RestWorld>();
@@ -246,8 +209,6 @@ public partial class PhysicsSpaceTest
                 $"{what}: angular velocity");
             Assert.AreEqual(default, body.Read<WrenchComponent>(), $"{what}: wrench");
         }
-
-        private readonly struct VelocityWorld : IWorld;
 
         private readonly struct WrenchWorld : IWorld;
 

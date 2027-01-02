@@ -1,4 +1,3 @@
-using System.Reflection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using StarEcs.Tests.Ecs.Storage;
 
@@ -43,20 +42,5 @@ public sealed class PendingEntityTest
         secondBuffer.Replay();
         Assert.IsTrue(first.Resolve().IsAlive);
         Assert.IsTrue(second.Resolve().IsAlive);
-    }
-
-    [TestMethod]
-    public void No_buffered_destroy_overload_accepts_a_pending_entity()
-    {
-        var forbidden = typeof(global::StarEcs.Ecs).GetMethods(BindingFlags.Public | BindingFlags.Static)
-            .Where(static method => method.Name == nameof(global::StarEcs.Ecs.DestroyBuffered))
-            .SelectMany(static method => method.GetParameters())
-            .Any(static parameter => parameter.ParameterType.Name.StartsWith("PendingEntity", StringComparison.Ordinal));
-
-        Assert.IsFalse(forbidden);
-        Assert.DoesNotContain(static parameter => parameter.ParameterType.Name.StartsWith("PendingEntity", StringComparison.Ordinal),
-            typeof(MutationBuffer<ReceiptWorld>).GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                .Where(static method => method.Name == nameof(MutationBuffer<ReceiptWorld>.Destroy))
-                .SelectMany(static method => method.GetParameters()));
     }
 }

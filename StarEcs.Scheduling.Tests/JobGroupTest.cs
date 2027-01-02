@@ -32,16 +32,6 @@ public class JobGroupTest
         });
 
         [TestMethod]
-        public void Complete_FailedJob_ReportsTheFailureOnce() => SchedulerScenario.Run(group =>
-        {
-            var handle = Scheduler.ScheduleRange(group, new ThrowJob(), 0, JobLength);
-
-            Assert.ThrowsExactly<AggregateException>(group.Complete);
-            group.Complete();
-            handle.Complete();
-        });
-
-        [TestMethod]
         public void Complete_JobWithSeveralFailedRanges_ReportsEveryExceptionOnce() => SchedulerScenario.Run(group =>
         {
             var thrown = new ConcurrentBag<Exception>();

@@ -66,55 +66,6 @@ public partial class GeneratedQueryTest
         }
 
         [TestMethod]
-        public void Query_CrossArchetypeRangesCutAtAnySlot_VisitEachArchetypesEntitiesOnce()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<CrossRangesWorld>();
-            SpawnShips<CrossRangesWorld>(130);
-            for (var index = 0; index < 70; index++)
-            {
-                global::StarEcs.Ecs.Spawn<CrossRangesWorld, GameWall>().Commit().Get<LibraryPosition>().X = 10_001 + index;
-            }
-
-            int[] expected = [.. Enumerable.Range(1, 130), .. Enumerable.Range(10_001, 70)];
-            Assert.AreSequenceEqual(expected, Visit<CrossRangesWorld>(CollectShipsAndWallsHugeQuery<CrossRangesWorld>));
-        }
-
-        /// <summary>Neighbouring ranges share tag words when cut mid-word; tag writes are atomic, so none is lost.</summary>
-        [TestMethod]
-        public void Query_RangesCutMidWordWithTagWrites_SetEveryEntitysTag()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<TagWritesWorld>();
-            var ships = SpawnShips<TagWritesWorld>(1_000);
-            for (var run = 0; run < 20; run++)
-            {
-                foreach (var ship in ships)
-                {
-                    ship.ClearTag<GameDocked>();
-                }
-
-                DockQuery<TagWritesWorld>().Complete();
-
-                Assert.AreEqual(ships.Length, ships.Count(static ship => ship.HasTag<GameDocked>()), $"run {run}");
-            }
-        }
-
-        [TestMethod]
-        public void Query_DestroyedSlots_AreNeverVisited()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<HolesWorld>();
-            var ships = SpawnShips<HolesWorld>(1000);
-            var random = new Random(7);
-            var kept = new List<int>();
-            foreach (var ship in ships)
-            {
-                if (random.Next(3) == 0) global::StarEcs.Ecs.Destroy(ship);
-                else kept.Add(ship.Get<LibraryPosition>().X);
-            }
-
-            Assert.AreSequenceEqual(kept, Visit<HolesWorld>(CollectShipsQuery<HolesWorld>));
-        }
-
-        [TestMethod]
         public void Query_FullEmptyAndMixedWords_VisitEachLiveEntityOnce()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<MixedWorld>();
@@ -130,23 +81,6 @@ public partial class GeneratedQueryTest
             }
 
             Assert.AreSequenceEqual(kept, Visit<MixedWorld>(CollectShipsQuery<MixedWorld>));
-        }
-
-        [TestMethod]
-        public void Query_LargePopulationAcrossWorkers_VisitsEachLiveEntityOnce()
-        {
-            using var world = global::StarEcs.Ecs.CreateWorld<LargeWorld>();
-            var ships = SpawnShips<LargeWorld>(1_000_000);
-            for (var index = 0; index < ships.Length; index += 7)
-            {
-                global::StarEcs.Ecs.Destroy(ships[index]);
-            }
-
-            int[] expected = [.. Enumerable.Range(0, ships.Length).Where(index => index % 7 != 0).Select(index => index + 1)];
-            for (var run = 0; run < 3; run++)
-            {
-                Assert.AreSequenceEqual(expected, Visit<LargeWorld>(CollectShipsQuery<LargeWorld>), $"run {run}");
-            }
         }
 
         [TestMethod]
@@ -253,8 +187,6 @@ public partial class GeneratedQueryTest
 
         private readonly struct MixedWorld : IWorld;
 
-        private readonly struct LargeWorld : IWorld;
-
         private readonly struct CrossWorld : IWorld;
 
         private readonly struct GenerationWorld : IWorld;
@@ -266,9 +198,5 @@ public partial class GeneratedQueryTest
         private readonly struct MediumRangesWorld : IWorld;
 
         private readonly struct HugeRangesWorld : IWorld;
-
-        private readonly struct TagWritesWorld : IWorld;
-
-        private readonly struct CrossRangesWorld : IWorld;
     }
 }

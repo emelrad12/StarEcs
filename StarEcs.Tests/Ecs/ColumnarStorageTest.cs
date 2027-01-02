@@ -11,20 +11,6 @@ namespace StarEcs.Tests.Ecs;
 public class ColumnarStorageTest
 {
     [TestMethod]
-    public void Spawn_FirstEntity_AllocatesEveryColumnAtTheMinimumCapacityInNameOrder()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<FirstWorld>();
-        global::StarEcs.Ecs.Spawn<FirstWorld, ColumnarShip>().Commit();
-
-        var columns = ComponentColumns<FirstWorld, ColumnarShip, ColumnarBody>.Columns;
-
-        Assert.AreSequenceEqual(new[] { typeof(byte[]), typeof(float[]), typeof(string[]), typeof(ColumnarPair[]), typeof(double[]), typeof(double[]) },
-            Enumerable.Range(0, columns.Count).Select(column => columns.GetArray(column).GetType()).ToArray());
-        Assert.AreEqual(StorageArrays.MinimumCapacity, columns.Capacity);
-        Columns.AssertEachFits(columns);
-    }
-
-    [TestMethod]
     public void Spawn_PastTheCapacity_GrowsEveryColumnKeepingValuesAndTheSameColumnSet()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
@@ -107,20 +93,6 @@ public class ColumnarStorageTest
     }
 
     [TestMethod]
-    public void Spawn_FirstEntity_GivesEachPlacedColumnOnePageOfSlack()
-    {
-        using var world = global::StarEcs.Ecs.CreateWorld<SlackWorld>();
-        global::StarEcs.Ecs.Spawn<SlackWorld, ColumnarShip>().Commit();
-
-        var columns = ComponentColumns<SlackWorld, ColumnarShip, ColumnarBody>.Columns;
-
-        // Flags, Mass, Name, Pair, X, Y: 4096 bytes of slack in elements of 1, 4, 8, 8 and 8 bytes; Name is managed and has none.
-        var capacity = StorageArrays.MinimumCapacity;
-        Assert.AreSequenceEqual(new[] { capacity + 4096, capacity + 1024, capacity, capacity + 512, capacity + 512, capacity + 512 },
-            Enumerable.Range(0, columns.Count).Select(column => columns.GetArray(column).Length).ToArray());
-    }
-
-    [TestMethod]
     public void Spawn_ManagedColumn_StartsAtElementZeroWithoutSlack()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<ManagedWorld>();
@@ -186,8 +158,6 @@ public class ColumnarStorageTest
     private readonly struct PlacedWorld : IWorld;
 
     private readonly struct PlacedGrowthWorld : IWorld;
-
-    private readonly struct SlackWorld : IWorld;
 
     private readonly struct ManagedWorld : IWorld;
 

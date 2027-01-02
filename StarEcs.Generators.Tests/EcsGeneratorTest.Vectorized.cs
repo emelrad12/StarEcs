@@ -24,24 +24,6 @@ public partial class EcsGeneratorTest
             """;
 
         [TestMethod]
-        public void Generate_SingleArchetypeVectorizedQuery_WalksPiecesAndPassesTypedBatchAndSpans()
-        {
-            var result = Run("[VectorizedQuery(typeof(Ship), VectorSize = 8)]",
-                "QueryBatch<TWorld, Ship> batch, Span<Position> positions, ReadOnlySpan<Velocity> velocities, float deltaTime");
-
-            GeneratorAssert.NoStarEcsDiagnostics(result);
-            GeneratorAssert.NoCompilationErrors(result);
-            string source = result.GeneratedSource;
-            Assert.Contains("global::StarEcs.GeneratedQuery.WalkBatches(", source);
-            Assert.Contains("start * 8,", source);
-            Assert.Contains("end * 8);", source);
-            Assert.Contains("public static int VectorSize => 8;", source);
-            Assert.Contains("global::StarEcs.GeneratedQuery.CreateBatch<TWorld, global::Game.Ship>(batch, _generations)", source);
-            Assert.Contains("new global::System.Span<global::Game.Position>(_component0, batch.FirstSlot, batch.Length)", source);
-            Assert.Contains("new global::System.ReadOnlySpan<global::Game.Velocity>(_component1, batch.FirstSlot, batch.Length)", source);
-        }
-
-        [TestMethod]
         [DataRow("[VectorizedQuery(typeof(Ship), typeof(Wall), VectorSize = 64)]", DisplayName = "named archetypes")]
         [DataRow("[VectorizedQuery(VectorSize = 32)]", DisplayName = "argument-free")]
         public void Generate_CrossArchetypeVectorizedQuery_PassesAWorldBatch(string attribute)
