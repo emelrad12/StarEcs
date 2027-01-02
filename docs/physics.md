@@ -41,7 +41,7 @@ A rigid body tumbles by Euler's equations. Angular drag only slows a spin and ne
 
 ## Shapes
 
-A shape is a set of spheres, capsules and boxes placed in the body's frame, registered once with the space's registry. A body names its shape by id in
+A shape is a set of spheres, capsules, boxes and convex hulls placed in the body's frame, registered once with the space's registry. A body names its shape by id in
 `ShapeComponent`. Restitution and friction belong to the shape. When two bodies touch, the larger restitution counts, and the friction is the square root of the product of both. Registration checks the definition and lists every problem in one exception.
 
 ```csharp
@@ -50,6 +50,13 @@ int hull = space.Shapes.Register(new ShapeDefinition(
     new[] { Primitive.Capsule(new Vector3(0, 0, -40), new Vector3(0, 0, 40), 12), Primitive.Box(new Vector3(0, 15, 0), Quaternion.Identity, new Vector3(10, 4, 20)) },
     Restitution: 0.2f, Friction: 0.5f));
 ```
+
+`Primitive.Hull` takes 4 to 64 points and is the smallest convex solid around them. Points inside it or in the middle of its faces change nothing. Points that all lie in one plane are
+refused. Registration works out the solid's faces and edges once, so list each hull once and share the shape between bodies. `Primitive.FindHullFaces` gives the same faces to whoever wants
+to show a hull.
+
+A shape with a hollow, such as a carrier with a hangar, is made of several pieces, because one hull closes over every hollow it spans. Shapes may have hundreds of pieces: one with more
+than 8 gets a tree of them at registration, so a body near it is tested only against the pieces it passes. A contact does not say which piece was hit.
 
 ## A tick
 
@@ -113,7 +120,7 @@ a ship that speeds up, and a stack stand.
   out. The push that holds a pile grows and shrinks with what drives it: when a thrust ends, the pushes it caused end too, and the pile does not spring apart.
   A push that changed during the tick, because a hit went through it, is trusted less, so a hard hit on one side of a hull does not disturb what lies on the
   other.
-- **Contact points.** Two boxes touch in up to four points, which carry the push, and friction acts once for each pair of pieces, in the middle of those points.
+- **Contact points.** Boxes and convex hulls touch each other in up to four points, which carry the push, and friction acts once for each pair of pieces, in the middle of those points.
   A body so rests on its face and does not rock. The points are found as the tick begins, for the whole way that the bodies would go. If a push turns one of
   them away, they are found again before the two would touch, so a body is not held up by what it now flies past. They are also found again each time the two
   have turned by 0.2 rad against each other: a craft that hits a deck with its nose falls over within a tick, and its other end comes down where no point was
@@ -190,13 +197,13 @@ if (!hits[7].Entity.IsNone) Aim(hits[7].Entity, hits[7].Distance);
 An invalid ray throws as it does alone, and the message says which one it is. One batch runs at a time in a space, because it already uses every core; a second
 one throws. Single casts and range queries may run beside it.
 
-**Where a hit is.** A ray without a radius that goes into a box hits it exactly on the surface. Every other hit may lie up to the [touching tolerance](#limits)
-before the surface: that of a ray with a radius, on a sphere or a capsule, or of a ray that comes so near a box without reaching it. Along a ray that only
-grazes a surface, that centimetre can be metres.
+**Where a hit is.** A ray without a radius that goes into a box or a convex hull hits it exactly on the surface. Every other hit may lie up to the
+[touching tolerance](#limits) before the surface: that of a ray with a radius, on a sphere or a capsule, or of a ray that comes so near a box or a convex hull
+without reaching it. Along a ray that only grazes a surface, that centimetre can be metres.
 
 **How a ray finds its hit.** The tree of bodies is walked nearest first, so a hit soon rules out most of what lies behind it. At each body, the ray is turned into
-the body's own frame once, where eight boxes are tested with one set of instructions (`HullCast`). That is why a hull should be made of boxes: spheres and capsules
-are tested one by one, with the swept test that also serves rays with a radius.
+the body's own frame once, where eight boxes are tested with one set of instructions (`HullCast`). A convex hull is first tested as the box around it, among those
+eight, and then by its own faces, eight at a time. Spheres and capsules are tested one by one, with the swept test that also serves rays with a radius.
 
 **On the graphics card.** With an [accelerator](accelerator.md), batches of 20,000 rays or more go to the graphics card. Smaller ones gain little from the trip.
 Nothing else changes for the caller. A hit from the card agrees within the touching tolerance: a ray that just grazes an edge may hit there and miss on the
@@ -254,7 +261,8 @@ runs while each is valid. The accelerator cannot be switched on together with th
 - `StarEcs.Physics/Components.cs`: the components, the `Interceptor` and `Held` tags and the body and collider groups.
 - `StarEcs.Physics/Contacts.cs`: `Contact`, `ContactList`, `Ray`, `RayHit`, `RangeQuery`, `RangeHit`.
 - `StarEcs.Physics/Shapes.cs`: `Primitive`, `ShapeRegistry` and the tables of registered shapes.
-- `StarEcs.Physics/PointCast.cs`, `HullCast.cs`, `HullBoxes.cs`: a ray without a radius through the bodies and through one hull, and a hull's boxes laid out for it.
+- `StarEcs.Physics/PointCast.cs`, `HullCast.cs`, `HullBoxes.cs`: a ray without a radius through the bodies and through one body's shape, and the shape's boxes laid out for it.
+- `StarEcs.Physics/HullBuilder.cs`, `HullData.cs`, `HullMath.cs`: a convex hull built from its points, what is kept of it, and its distances and swept tests.
 - `StarEcs.Physics/RayBatch.cs`: the job that casts many rays, and what makes a ray valid.
 - `StarEcs.Physics/CardRays.cs`, `Shaders/rays.hlsl`: big batches on the graphics card: what is sent and read back, and the search itself.
 - `StarEcs.Physics/StepQueries.cs`: the StarEcs queries the step runs over the bodies.

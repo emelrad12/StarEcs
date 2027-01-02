@@ -34,7 +34,13 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
     /// <summary>How far short of what a direction asks a way may end, in metres, because of rounding. Pieces that touch may overlap by ten times as much.</summary>
     private const float Slack = 1e-3f;
 
-    private readonly ReadOnlySpan<PrimitiveData> _primitivesA = table.PrimitivesOf(shapeA), _primitivesB = table.PrimitivesOf(shapeB);
+    /// <summary>To how many looks at two pieces that are not near each other a test of two that are comes, if one of them is a convex hull.</summary>
+    private const int ConvexLooks = 100;
+
+    private readonly ShapeData _shapeA = shapeA, _shapeB = shapeB;
+
+    /// <summary>How many pairs of pieces are looked at only to find out which are near each other: all of them, unless a shape has a tree.</summary>
+    private int LooksPerVisit => _shapeA.Pieces is null && _shapeB.Pieces is null ? _shapeA.Count * _shapeB.Count : _shapeA.Count + _shapeB.Count;
 
     /// <summary>A direction in which B must go at least so far.</summary>
     private readonly record struct Choice(Vector3 Direction, float Least);
@@ -55,8 +61,7 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
             int shortest = Shortest(ways[..count]);
             Vector3 way = ways[shortest].Way;
             if (ways[shortest].LengthSquared >= bestLength) return best;
-            looked += _primitivesA.Length * _primitivesB.Length;
-            if (!FindDeepest(way, out WorldPrimitive a, out WorldPrimitive b, out _)) return way;
+            if (!FindDeepest(way, out WorldPrimitive a, out WorldPrimitive b, out _, ref looked)) return way;
             if (opened == MaxOpened || count + 2 * MaxDirections > MaxWays) return best;
             if (opened > 0)
             {
@@ -76,8 +81,9 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
     /// </summary>
     internal bool LeadsThrough(Vector3 way)
     {
-        if (!FindDeepest(Vector3.Zero, out WorldPrimitive a, out WorldPrimitive b, out SweepHit hit)) return false;
-        float through = 2 * (Reach(a, hit.Normal) + Reach(b, hit.Normal));
+        int looked = 0;
+        if (!FindDeepest(Vector3.Zero, out WorldPrimitive a, out WorldPrimitive b, out SweepHit hit, ref looked)) return false;
+        float through = Reach(a, hit.Normal) + Reach(a, -hit.Normal) + Reach(b, hit.Normal) + Reach(b, -hit.Normal);
         return hit.Depth < Shallow * through && way.Length() > FarSide * hit.Depth;
     }
 
@@ -106,10 +112,10 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
         Span<Vector3> directions = stackalloc Vector3[MaxDirections];
         foreach (Vector3 direction in directions[..Directions(a, b, directions)])
         {
-            float along = Vector3.Dot(b.Centre - a.Centre - ways[from].Way, direction), reach = Reach(a, direction) + Reach(b, direction);
+            float along = Vector3.Dot(b.Centre - a.Centre - ways[from].Way, direction);
             for (int side = -1; side <= 1; side += 2)
             {
-                choices[made] = new Choice(direction * side, reach - along * side);
+                choices[made] = new Choice(direction * side, Reach(a, direction * side) + Reach(b, direction * -side) - along * side);
                 if (TryMeet(choices[..(made + 1)], out Vector3 way) && way.LengthSquared() < limit) ways[count++] = new Candidate(way, way.LengthSquared(), choices[made], from);
             }
         }
@@ -166,65 +172,84 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
     /// <summary>The way out straight on along a way that does not lead out yet, past one piece after another until none is in the way.</summary>
     private Vector3 Straight(Vector3 way, ref int looked)
     {
-        Vector3 forward = Vector3.Normalize(way);
-        Span<Vector3> directions = stackalloc Vector3[MaxDirections];
-        for (bool wentOn = true; wentOn;)
+        var path = new StraightPath { Forward = Vector3.Normalize(way) };
+        while (true)
         {
-            wentOn = false;
-            looked += _primitivesA.Length * _primitivesB.Length;
-            foreach (ref readonly PrimitiveData dataA in _primitivesA)
-            {
-                WorldPrimitive a = WorldPrimitive.Place(dataA, Vector3.Zero, rotationA);
-                foreach (ref readonly PrimitiveData dataB in _primitivesB)
-                {
-                    if (!Overlap(a, dataB, way, out WorldPrimitive b, out _)) continue;
-                    float further = float.PositiveInfinity;
-                    foreach (Vector3 direction in directions[..Directions(a, b, directions)])
-                    {
-                        float slope = Vector3.Dot(forward, direction);
-                        if (MathF.Abs(slope) < 1e-4f) continue;
-                        float along = Vector3.Dot(b.Centre - a.Centre, direction) * MathF.Sign(slope);
-                        further = MathF.Min(further, (Reach(a, direction) + Reach(b, direction) - along) / MathF.Abs(slope));
-                    }
-
-                    way += forward * further;
-                    wentOn = true;
-                }
-            }
+            path.Gone = 0;
+            Visit(way, ref path);
+            looked += LooksPerVisit;
+            if (path.Gone == 0) break;
+            way += path.Forward * path.Gone;
         }
 
+        looked += path.Looked;
         return way;
     }
 
-    /// <summary>The two pieces that overlap most when B has gone <paramref name="way"/>, as they then stand. False if none overlap by more than touching ones may.</summary>
-    private bool FindDeepest(Vector3 way, out WorldPrimitive deepestA, out WorldPrimitive deepestB, out SweepHit deepest)
+    /// <summary>Goes on along a straight way past each piece that it is given, as far as it takes B's piece to get out of A's.</summary>
+    private ref struct StraightPath : IPieceVisitor
     {
-        (deepestA, deepestB, deepest) = (default, default, default);
-        foreach (ref readonly PrimitiveData dataA in _primitivesA)
-        {
-            WorldPrimitive a = WorldPrimitive.Place(dataA, Vector3.Zero, rotationA);
-            foreach (ref readonly PrimitiveData dataB in _primitivesB)
-                if (Overlap(a, dataB, way, out WorldPrimitive b, out SweepHit hit) && hit.Depth > deepest.Depth)
-                    (deepestA, deepestB, deepest) = (a, b, hit);
-        }
+        public Vector3 Forward;
 
+        /// <summary>How far it has gone since the pieces were placed.</summary>
+        public float Gone;
+
+        public int Looked;
+
+        public void Visit(scoped in WorldPrimitive a, int indexA, scoped in WorldPrimitive b, int indexB)
+        {
+            Looked += LooksOf(a, b);
+            WorldPrimitive gone = b;
+            gone.Centre += Forward * Gone;
+            if (!PrimitiveMath.Sweep(a, gone, Vector3.Zero, 0, out _)) return;
+
+            float further = float.PositiveInfinity;
+            Span<Vector3> directions = stackalloc Vector3[MaxDirections];
+            foreach (Vector3 direction in directions[..Directions(a, gone, directions)])
+            {
+                float slope = Vector3.Dot(Forward, direction);
+                if (MathF.Abs(slope) < 1e-4f) continue;
+                Vector3 onward = slope < 0 ? -direction : direction;
+                further = MathF.Min(further, (Reach(a, onward) + Reach(gone, -onward) - Vector3.Dot(gone.Centre - a.Centre, onward)) / MathF.Abs(slope));
+            }
+
+            Gone += further;
+        }
+    }
+
+    /// <summary>Gives <paramref name="visitor"/> every two pieces that are near each other when B has gone <paramref name="way"/>.</summary>
+    private void Visit<TVisitor>(Vector3 way, ref TVisitor visitor) where TVisitor : struct, IPieceVisitor, allows ref struct =>
+        ShapeMath.VisitPieces(table, _shapeA, rotationA, _shapeB, rotationB, offset + way, Vector3.Zero, 0, ref visitor);
+
+    private static int LooksOf(in WorldPrimitive a, in WorldPrimitive b) => a.Kind == PrimitiveKind.Hull || b.Kind == PrimitiveKind.Hull ? ConvexLooks : 1;
+
+    /// <summary>The two pieces that overlap most when B has gone <paramref name="way"/>, as they then stand. False if none overlap by more than touching ones may.</summary>
+    private bool FindDeepest(Vector3 way, out WorldPrimitive deepestA, out WorldPrimitive deepestB, out SweepHit deepest, ref int looked)
+    {
+        var search = new DeepestSearch();
+        Visit(way, ref search);
+        (deepestA, deepestB, deepest) = (search.A, search.B, search.Hit);
+        looked += LooksPerVisit + search.Looked;
         return deepest.Depth > 0;
     }
 
-    /// <summary>Whether a piece of B, when B has gone <paramref name="way"/>, overlaps one of A by more than pieces that only touch may, and how.</summary>
-    private bool Overlap(in WorldPrimitive a, in PrimitiveData dataB, Vector3 way, out WorldPrimitive b, out SweepHit hit)
+    /// <summary>Keeps the two pieces that overlap most.</summary>
+    private struct DeepestSearch : IPieceVisitor
     {
-        (b, hit) = (default, default);
-        Vector3 origin = offset + way;
-        if (!ShapeMath.MayTouch(origin + Vector3.Transform(dataB.Centre, rotationB) - a.Centre, Vector3.Zero, 0, a.BoundRadius + dataB.BoundRadius)) return false;
+        public WorldPrimitive A, B;
+        public SweepHit Hit;
+        public int Looked;
 
-        b = WorldPrimitive.Place(dataB, origin, rotationB);
-        return PrimitiveMath.Sweep(a, b, Vector3.Zero, 0, out hit);
+        public void Visit(in WorldPrimitive a, int indexA, in WorldPrimitive b, int indexB)
+        {
+            Looked += LooksOf(a, b);
+            if (PrimitiveMath.Sweep(a, b, Vector3.Zero, 0, out SweepHit hit) && hit.Depth > Hit.Depth) (A, B, Hit) = (a, b, hit);
+        }
     }
 
     /// <summary>
-    /// The directions along which two pieces can be apart. For two boxes these are all there are. A round piece has one for every point of it: the one in which
-    /// the two are nearest to being apart now, and enough others that some lead every way.
+    /// The directions along which two pieces can be apart. For two boxes these are all there are. A round piece has one for every point of it, and a convex hull
+    /// has many: the one in which the two are nearest to being apart now, and enough others that some lead every way.
     /// </summary>
     private static int Directions(in WorldPrimitive a, in WorldPrimitive b, Span<Vector3> directions)
     {
@@ -256,6 +281,7 @@ internal readonly ref struct WayOut(ShapeTable table, in ShapeData shapeA, Quate
     }
 
     /// <summary>How far a piece reaches from its centre along a direction.</summary>
-    private static float Reach(in WorldPrimitive piece, Vector3 direction) =>
-        PrimitiveMath.ProjectedRadius(piece, direction) + MathF.Abs(Vector3.Dot(piece.HalfSegment, direction)) + piece.Radius;
+    private static float Reach(in WorldPrimitive piece, Vector3 direction) => piece.Kind == PrimitiveKind.Hull
+        ? HullMath.Reach(piece, direction)
+        : PrimitiveMath.ProjectedRadius(piece, direction) + MathF.Abs(Vector3.Dot(piece.HalfSegment, direction)) + piece.Radius;
 }

@@ -6,13 +6,14 @@ namespace StarEcs.Physics.Tests;
 /// <summary>Contacts between bodies.</summary>
 public partial class PhysicsSpaceTest
 {
-    private static readonly string[] Kinds = ["sphere", "capsule", "box"];
+    private static readonly string[] Kinds = ["sphere", "capsule", "box", "hull"];
 
     /// <summary>A 10 m target of each kind, about its origin.</summary>
     private static int Target(PhysicsSpace space, string kind, float restitution = 0) => kind switch
     {
         "sphere" => space.Shapes.Sphere(5, restitution),
         "capsule" => space.Shapes.Capsule(Vector3.UnitZ, 3, 2, restitution),
+        "hull" => space.Shapes.Hull(TestHulls.BoxCorners(new Vector3(5)), restitution),
         _ => space.Shapes.Box(new Vector3(5), restitution),
     };
 
@@ -21,6 +22,7 @@ public partial class PhysicsSpaceTest
     {
         "sphere" => space.Shapes.Sphere(0.5f, restitution),
         "capsule" => space.Shapes.Capsule(Vector3.UnitZ, 0.25f, 0.25f, restitution),
+        "hull" => space.Shapes.Hull(TestHulls.BoxCorners(new Vector3(0.5f)), restitution),
         _ => space.Shapes.Box(new Vector3(0.5f), restitution),
     };
 

@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace StarEcs.Physics.Tests;
 
@@ -33,6 +34,13 @@ internal static class DoubleGeometry
         Vector3D gap = Minus(solid.Centre, At(origin, direction, Math.Clamp(Along(solid.Centre, origin, direction), 0, length)));
         double outside = Math.Sqrt(Dot(gap, gap)) - primitive.BoundRadius * 1.000001 - radius;
         return outside > Math.Max(level ?? band, band) + 1e-3 ? null : EnterPrimitive(solid, origin, direction, length, radius, band, level ?? band);
+    }
+
+    /// <summary>Whether a ray gets deeper than <paramref name="depth"/> into a primitive of the body's shape.</summary>
+    public static bool GoesDeeper(PhysicsSpace space, in BodyEntry body, int piece, Vector3D origin, Vector3D direction, double length, double depth)
+    {
+        Solid solid = Placed(body, space.Table.PrimitivesOf(space.Table.Shapes[body.Shape])[piece]);
+        return solid.Distance(At(origin, direction, Nearest(solid, origin, direction, length))) < -depth;
     }
 
     /// <summary>The signed distance from <paramref name="point"/> to the body's shape: negative inside.</summary>
@@ -77,23 +85,29 @@ internal static class DoubleGeometry
         if (start < -band) return 0;
         if (start <= band) return Along(Math.Min(length, 1e-4)) < start ? 0 : null;
 
-        // The distance to a convex shape is convex along a line: find its least value, then where it first falls to the level.
-        (double low, double high) = (0.0, length);
-        for (int step = 0; step < 300 && high - low > Near; step++)
-        {
-            double left = low + (high - low) / 3, right = high - (high - low) / 3;
-            if (Along(left) <= Along(right)) high = right;
-            else low = left;
-        }
-
-        double least = (low + high) / 2;
+        // Find its least distance, then where it first falls to the level.
+        double least = Nearest(solid, origin, direction, length);
         if (Along(least) > level) return null;
-        (low, high) = (0.0, least);
+        (double low, double high) = (0.0, least);
         for (int step = 0; step < 300 && high - low > Near; step++)
         {
             double middle = (low + high) / 2;
             if (Along(middle) > level) low = middle;
             else high = middle;
+        }
+
+        return (low + high) / 2;
+    }
+
+    /// <summary>How far along a line it is nearest to a solid, or deepest in it. The distance to a convex shape is convex along a line.</summary>
+    private static double Nearest(Solid solid, Vector3D origin, Vector3D direction, double length)
+    {
+        (double low, double high) = (0.0, length);
+        for (int step = 0; step < 300 && high - low > Near; step++)
+        {
+            double left = low + (high - low) / 3, right = high - (high - low) / 3;
+            if (solid.Distance(At(origin, direction, left)) <= solid.Distance(At(origin, direction, right))) high = right;
+            else low = left;
         }
 
         return (low + high) / 2;
@@ -105,8 +119,14 @@ internal static class DoubleGeometry
         Vector3D Turn(Vector3 vector) => Rotate(rotation, Of(vector));
         Vector3D centre = Turn(primitive.Centre);
         var position = new Vector3D(body.StartX + body.Path.X + centre.X, body.StartY + body.Path.Y + centre.Y, body.StartZ + body.Path.Z + centre.Z);
-        return new Solid(primitive.Kind, position, Turn(primitive.AxisX), Turn(primitive.AxisY), Turn(primitive.AxisZ), primitive.Radius, primitive.HalfLength, Of(primitive.HalfExtents));
+        return new Solid(primitive.Kind, position, Turn(primitive.AxisX), Turn(primitive.AxisY), Turn(primitive.AxisZ), primitive.Radius, primitive.HalfLength, Of(primitive.HalfExtents),
+            primitive.Kind == PrimitiveKind.Hull ? Hulls.GetValue(primitive.Hull!, Reference) : null);
     }
+
+    /// <summary>The reference solid of each registered hull, around the hull's centre.</summary>
+    private static readonly ConditionalWeakTable<HullData, ReferenceHull> Hulls = [];
+
+    private static ReferenceHull Reference(HullData hull) => new([.. Enumerable.Range(0, hull.CornerCount).Select(corner => Of(hull.Corner(corner)))]);
 
     private static Vector3D Rotate(Quaternion rotation, Vector3D vector)
     {
@@ -118,9 +138,10 @@ internal static class DoubleGeometry
         return new Vector3D(vector.X + w * twice.X + inner.X, vector.Y + w * twice.Y + inner.Y, vector.Z + w * twice.Z + inner.Z);
     }
 
-    private static Vector3D Cross(Vector3D a, Vector3D b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
+    public static Vector3D Cross(Vector3D a, Vector3D b) => new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X);
 
-    private readonly record struct Solid(PrimitiveKind Kind, Vector3D Centre, Vector3D AxisX, Vector3D AxisY, Vector3D AxisZ, double Radius, double HalfLength, Vector3D HalfExtents)
+    private readonly record struct Solid(PrimitiveKind Kind, Vector3D Centre, Vector3D AxisX, Vector3D AxisY, Vector3D AxisZ, double Radius, double HalfLength, Vector3D HalfExtents,
+        ReferenceHull? Hull)
     {
         public double Distance(Vector3D point)
         {
@@ -133,6 +154,8 @@ internal static class DoubleGeometry
                 case PrimitiveKind.Capsule:
                     double along = y - Math.Clamp(y, -HalfLength, HalfLength);
                     return Math.Sqrt(x * x + along * along + z * z) - Radius;
+                case PrimitiveKind.Hull:
+                    return Hull!.Distance(new Vector3D(x, y, z));
                 default:
                     double qx = Math.Abs(x) - HalfExtents.X, qy = Math.Abs(y) - HalfExtents.Y, qz = Math.Abs(z) - HalfExtents.Z;
                     double outside = Math.Sqrt(Math.Pow(Math.Max(qx, 0), 2) + Math.Pow(Math.Max(qy, 0), 2) + Math.Pow(Math.Max(qz, 0), 2));

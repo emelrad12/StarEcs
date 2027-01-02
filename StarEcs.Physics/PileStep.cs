@@ -185,32 +185,49 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         float reach = PhysicsSpace.NearReach(shapeA, shapeB);
         float friction = Response.CombineFriction(shapeA.Friction, shapeB.Friction), restitution = Response.CombineRestitution(shapeA.Restitution, shapeB.Restitution);
 
-        ReadOnlySpan<PrimitiveData> primitivesA = table.PrimitivesOf(shapeA), primitivesB = table.PrimitivesOf(shapeB);
-        for (int indexA = 0; indexA < primitivesA.Length; indexA++)
+        var finder = new PatchFinder(this, _solver.Patches.AsSpan(pair.FirstPatch), approach, met, reach)
         {
-            WorldPrimitive primitiveA = WorldPrimitive.Place(primitivesA[indexA], Vector3.Zero, a.StartRotation);
-            for (int indexB = 0; indexB < primitivesB.Length; indexB++)
-            {
-                if (!Meet(primitiveA, primitivesB[indexB], approach, reach, out WorldPrimitive primitiveB, out Manifold manifold, out SweepHit hit)) continue;
+            BodyA = bodyA, BodyB = bodyB, PathA = a.Path, Friction = friction, Restitution = restitution,
+        };
+        ShapeMath.VisitPieces(table, shapeA, a.StartRotation, shapeB, b.StartRotation, approach.Offset, approach.Motion, reach, ref finder);
+        pair.PatchCount = finder.Count;
+    }
 
-                ref Patch patch = ref _solver.Patches[pair.FirstPatch + pair.PatchCount++];
-                patch = new Patch
-                {
-                    BodyA = bodyA,
-                    BodyB = bodyB,
-                    PrimitiveA = indexA,
-                    PrimitiveB = indexB,
-                    Friction = friction,
-                    Restitution = restitution,
-                    Tolerance = PrimitiveMath.Tolerance(primitiveA, primitiveB),
-                    Size = MathF.Min(primitiveA.BoundRadius, primitiveB.BoundRadius),
-                    Time = hit.Time,
-                    Depth = hit.Depth,
-                    MovedA = a.Path * hit.Time,
-                    Parted = approach.Motion * hit.Time,
-                };
-                Fill(ref patch, manifold, approach.Offset + patch.Parted, -Vector3.Dot(patch.Parted, manifold.Normal), met);
-            }
+    /// <summary>Makes a patch of every two primitives of a pair that touch or nearly do.</summary>
+    private ref struct PatchFinder(PileStep step, Span<Patch> patches, Approach approach, Speeds met, float reach) : IPieceVisitor
+    {
+        private readonly PileStep _step = step;
+        private readonly Span<Patch> _patches = patches;
+
+        public required int BodyA, BodyB;
+        public required float Friction, Restitution;
+
+        /// <summary>How A goes on in the tick.</summary>
+        public required Vector3 PathA;
+
+        public int Count;
+
+        public void Visit(scoped in WorldPrimitive a, int indexA, scoped in WorldPrimitive b, int indexB)
+        {
+            if (!Meet(a, b, approach, reach, out Manifold manifold, out SweepHit hit, out float tolerance)) return;
+
+            ref Patch patch = ref _patches[Count++];
+            patch = new Patch
+            {
+                BodyA = BodyA,
+                BodyB = BodyB,
+                PrimitiveA = indexA,
+                PrimitiveB = indexB,
+                Friction = Friction,
+                Restitution = Restitution,
+                Tolerance = tolerance,
+                Size = MathF.Min(a.BoundRadius, b.BoundRadius),
+                Time = hit.Time,
+                Depth = hit.Depth,
+                MovedA = PathA * hit.Time,
+                Parted = approach.Motion * hit.Time,
+            };
+            _step.Fill(ref patch, manifold, approach.Offset + patch.Parted, -Vector3.Dot(patch.Parted, manifold.Normal), met);
         }
     }
 
@@ -218,19 +235,17 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
     private static Vector3 Between(in BodyEntry a, in BodyEntry b) => new((float)(b.StartX - a.StartX), (float)(b.StartY - a.StartY), (float)(b.StartZ - a.StartZ));
 
     /// <summary>
-    /// Whether two primitives are near each other as they stand, or meet as B goes on, and where they then touch. <paramref name="b"/> is B's as it stands at
-    /// that moment.
+    /// Whether two primitives are near each other as they stand, or meet as B goes on, and where they then touch. <paramref name="tolerance"/> is how
+    /// far apart they may be there and still count as touching.
     /// </summary>
-    private static bool Meet(in WorldPrimitive a, in PrimitiveData dataB, in Approach approach, float reach, out WorldPrimitive b, out Manifold manifold, out SweepHit hit)
+    private static bool Meet(in WorldPrimitive a, in WorldPrimitive b, in Approach approach, float reach, out Manifold manifold, out SweepHit hit, out float tolerance)
     {
-        (b, manifold, hit) = (default, default, default);
-        Vector3 centreB = approach.Offset + Vector3.Transform(dataB.Centre, approach.RotationB);
-        if (!ShapeMath.MayTouch(centreB - a.Centre, approach.Motion, 1, a.BoundRadius + dataB.BoundRadius + reach)) return false;
-
-        b = WorldPrimitive.Place(dataB, approach.Offset, approach.RotationB);
+        (manifold, tolerance) = (default, 0);
         if (!PrimitiveMath.Sweep(a, b, approach.Motion, 1, reach, out hit, out bool near) && !near) return false;
-        b.Centre += approach.Motion * hit.Time;
-        return Manifold.Find(a, b, MathF.Max(reach, PrimitiveMath.Tolerance(a, b)), out manifold);
+        WorldPrimitive then = b;
+        then.Centre += approach.Motion * hit.Time;
+        tolerance = PrimitiveMath.Tolerance(a, then);
+        return Manifold.Find(a, then, MathF.Max(reach, tolerance), out manifold);
     }
 
     /// <summary>
@@ -373,7 +388,10 @@ internal readonly ref struct PileStep(PileSolver solver, Pile pile, PilePair[] p
         var approach = new Approach(Between(entryA, entryB) + parted, a.TurnedFrom(entryA.StartRotation), b.TurnedFrom(entryB.StartRotation), speed * left);
 
         WorldPrimitive primitiveA = WorldPrimitive.Place(table.PrimitivesOf(shapeA)[patch.PrimitiveA], Vector3.Zero, approach.RotationA);
-        if (!Meet(primitiveA, table.PrimitivesOf(shapeB)[patch.PrimitiveB], approach, PhysicsSpace.NearReach(shapeA, shapeB), out _, out Manifold manifold, out SweepHit hit))
+        WorldPrimitive primitiveB = WorldPrimitive.Place(table.PrimitivesOf(shapeB)[patch.PrimitiveB], approach.Offset, approach.RotationB);
+        float reach = PhysicsSpace.NearReach(shapeA, shapeB);
+        if (!ShapeMath.MayTouch(primitiveB.Centre - primitiveA.Centre, approach.Motion, 1, primitiveA.BoundRadius + primitiveB.BoundRadius + reach)
+            || !Meet(primitiveA, primitiveB, approach, reach, out Manifold manifold, out SweepHit hit, out _))
         {
             patch.Count = 0;
             return;

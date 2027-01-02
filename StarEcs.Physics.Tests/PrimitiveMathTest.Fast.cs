@@ -21,6 +21,7 @@ public partial class PrimitiveMathTest
             "turned box" => Box(Vector3.Zero, About(Vector3.Normalize(new Vector3(1, 2, 3)), 37), new Vector3(5, 3, 2)),
             "sphere" => Sphere(0, 0, 0, 5),
             "capsule" => Capsule(Vector3.Zero, Vector3.UnitZ, 3, 2),
+            "hull" => Hull(TestHulls.Cloud(new Random(3), 40, new Vector3(5, 4, 3), onSurface: true)),
             _ => Capsule(Vector3.Zero, Vector3.Normalize(new Vector3(1, 1, 1)), 3, 2),
         };
 
@@ -30,6 +31,7 @@ public partial class PrimitiveMathTest
         [DataRow("sphere")]
         [DataRow("capsule")]
         [DataRow("tilted capsule")]
+        [DataRow("hull")]
         public void Sweep_PointThroughTheMiddle_HitsTheNearSurface(string name)
         {
             WorldPrimitive body = Body(name);
@@ -56,6 +58,7 @@ public partial class PrimitiveMathTest
         [DataRow("sphere")]
         [DataRow("capsule")]
         [DataRow("tilted capsule")]
+        [DataRow("hull")]
         public void Sweep_PointPassingJustOutsideAtAnyAngle_Misses(string name)
         {
             WorldPrimitive body = Body(name);
@@ -76,6 +79,7 @@ public partial class PrimitiveMathTest
         [DataRow("sphere")]
         [DataRow("capsule")]
         [DataRow("tilted capsule")]
+        [DataRow("hull")]
         public void Sweep_PointPassingJustInsideAtAnyAngle_Hits(string name)
         {
             WorldPrimitive body = Body(name);

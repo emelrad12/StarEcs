@@ -66,7 +66,14 @@ internal struct CardPiece
     public Vector3 AxisY;
     public int Kind;
     public Vector3 AxisZ, HalfExtents;
+
+    /// <summary>Where the faces of a convex hull are among all faces, and how many it has.</summary>
+    public int FirstFace, FaceCount;
 }
+
+/// <summary>A face of a convex hull as the card's shader reads it: its outward normal, and how far along it the face lies from the hull's centre.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct CardFace(Vector3 Normal, float Offset);
 
 /// <summary>What the card's shader found for a ray: the entry of a body, or one of two values that are none.</summary>
 [StructLayout(LayoutKind.Sequential)]
@@ -126,11 +133,13 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
     /// </summary>
     private const float Margin = 2;
 
-    private readonly ComputeShader _find = card.CreateShader(Spirv("rays"), GpuBinding.Scene, GpuBinding.Buffer, GpuBinding.Buffer, GpuBinding.Buffer, GpuBinding.Buffer);
+    private readonly ComputeShader _find = card.CreateShader(Spirv("rays"), GpuBinding.Scene, GpuBinding.Buffer, GpuBinding.Buffer, GpuBinding.Buffer, GpuBinding.Buffer,
+        GpuBinding.Buffer);
     private readonly Lane[] _lanes = [new Lane(card.CreateWork()), new Lane(card.CreateWork())];
 
     private readonly List<BoxModel?> _models = [null];
     private GpuBuffer<CardPiece>? _pieces;
+    private GpuBuffer<CardFace>? _faces;
 
     private GpuBuffer<CardBody>? _bodiesUp, _bodies;
     private GpuBuffer<RayInstance>? _instancesUp, _instances;
@@ -202,7 +211,7 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
         }
 
         work.Copy(lane.Rays!, _rays!, count);
-        work.Run(_find, (count + 63) / 64, count, _scene!, _rays!, _bodies!, _pieces!, _hits!);
+        work.Run(_find, (count + 63) / 64, count, _scene!, _rays!, _bodies!, _pieces!, _faces!, _hits!);
         work.Copy(_hits!, lane.Hits!, count);
         work.Start();
         (lane.First, lane.Count) = (first, count);
@@ -247,30 +256,51 @@ internal sealed unsafe class CardRays(PhysicsSpace space, Accelerator card)
 
         for (int shape = _models.Count; shape < table.ShapeCount; shape++)
             _models.Add(Card.CreateBoxModel(Array.ConvertAll(table.PrimitivesOf(table.Shapes[shape]).ToArray(), BoxAround)));
+        SendPieces(table.Primitives);
+    }
 
-        CardPiece[] pieces = Array.ConvertAll(table.Primitives, piece => new CardPiece
+    /// <summary>Sends the primitives of all shapes, and the faces of those that are convex hulls.</summary>
+    private void SendPieces(PrimitiveData[] primitives)
+    {
+        var faces = new List<CardFace>();
+        CardPiece[] pieces = Array.ConvertAll(primitives, piece =>
         {
-            Centre = piece.Centre,
-            Radius = piece.Radius,
-            AxisX = piece.AxisX,
-            HalfLength = piece.HalfLength,
-            AxisY = piece.AxisY,
-            Kind = (int)piece.Kind,
-            AxisZ = piece.AxisZ,
-            HalfExtents = piece.HalfExtents,
+            int firstFace = faces.Count;
+            for (int face = 0; piece.Kind == PrimitiveKind.Hull && face < piece.Hull!.FaceCount; face++) faces.Add(new CardFace(piece.Hull.Face(face).Normal, piece.Hull.Face(face).Offset));
+            return new CardPiece
+            {
+                Centre = piece.Centre,
+                Radius = piece.Radius,
+                AxisX = piece.AxisX,
+                HalfLength = piece.HalfLength,
+                AxisY = piece.AxisY,
+                Kind = (int)piece.Kind,
+                AxisZ = piece.AxisZ,
+                HalfExtents = piece.HalfExtents,
+                FirstFace = firstFace,
+                FaceCount = faces.Count - firstFace,
+            };
         });
-        using GpuBuffer<CardPiece> up = Card.CreateBuffer<CardPiece>(pieces.Length, GpuMemory.Upload);
-        pieces.CopyTo(up.Span);
-        Replace(ref _pieces, pieces.Length, GpuMemory.Card);
+        // A buffer cannot be empty, and without a convex hull nothing reads this one.
+        if (faces.Count == 0) faces.Add(default);
+        SendAll(ref _pieces, pieces);
+        SendAll(ref _faces, CollectionsMarshal.AsSpan(faces));
+    }
+
+    private void SendAll<T>([NotNull] ref GpuBuffer<T>? buffer, ReadOnlySpan<T> values) where T : unmanaged
+    {
+        using GpuBuffer<T> up = Card.CreateBuffer<T>(values.Length, GpuMemory.Upload);
+        values.CopyTo(up.Span);
+        Replace(ref buffer, values.Length, GpuMemory.Card);
         GpuWork work = _lanes[0].Work;
-        work.Copy(up, _pieces, pieces.Length);
+        work.Copy(up, buffer, values.Length);
         work.Start();
         work.Wait();
     }
 
     private static BoxBounds BoxAround(PrimitiveData piece)
     {
-        Vector3 half = piece.Kind == PrimitiveKind.Box
+        Vector3 half = piece.Kind is PrimitiveKind.Box or PrimitiveKind.Hull
             ? Vector3.Abs(piece.AxisX) * piece.HalfExtents.X + Vector3.Abs(piece.AxisY) * piece.HalfExtents.Y + Vector3.Abs(piece.AxisZ) * piece.HalfExtents.Z
             : Vector3.Abs(piece.AxisY) * piece.HalfLength + new Vector3(piece.Radius);
         half += new Vector3(Margin);
