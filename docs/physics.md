@@ -52,7 +52,8 @@ int hull = space.Shapes.Register(new ShapeDefinition(
 ```
 
 `Primitive.Hull` takes 4 to 64 points and is the smallest convex solid around them. Points inside it or in the middle of its faces change nothing. Points that all lie in one plane are
-refused. Registration works out the solid's faces and edges once, so list each hull once and share the shape between bodies.
+refused. Registration works out the solid's faces and edges once, so list each hull once and share the shape between bodies. `Primitive.FindHullFaces` gives the same faces to whoever wants
+to show a hull.
 
 A shape with a hollow, such as a carrier with a hangar, is made of several pieces, because one hull closes over every hollow it spans. Shapes may have hundreds of pieces: one with more
 than 8 gets a tree of them at registration, so a body near it is tested only against the pieces it passes. A contact does not say which piece was hit.

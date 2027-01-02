@@ -55,6 +55,26 @@ public readonly record struct Primitive(PrimitiveKind Kind, Vector3 Centre, Quat
     /// </summary>
     public static Primitive Hull(ReadOnlyMemory<Vector3> points) => new(PrimitiveKind.Hull, Vector3.Zero, Quaternion.Identity, 0, 0, Vector3.Zero, points);
 
+    /// <summary>
+    /// The flat faces of a hull, as registration works them out: each has its corners in the body's frame, counter-clockwise as seen from outside. It is for
+    /// showing a hull, and works the solid out anew each time. Throws <see cref="InvalidOperationException"/> for another kind of primitive, and for a hull that
+    /// no registry accepts.
+    /// </summary>
+    public Vector3[][] FindHullFaces()
+    {
+        if (Kind != PrimitiveKind.Hull) throw new InvalidOperationException($"Only a hull has faces to find, and this is a {Kind}.");
+        HullData solid = ShapeRegistry.TryBuild(Points.Span) ?? throw new InvalidOperationException("The points of this hull make no solid that can be registered.");
+        var faces = new Vector3[solid.FaceCount][];
+        for (int face = 0; face < faces.Length; face++)
+        {
+            ReadOnlySpan<byte> loop = solid.FaceCorners(face);
+            faces[face] = new Vector3[loop.Length];
+            for (int corner = 0; corner < loop.Length; corner++) faces[face][corner] = solid.Centre + solid.Corner(loop[corner]);
+        }
+
+        return faces;
+    }
+
     /// <summary>The shortest rotation that turns unit vector <paramref name="from"/> onto unit vector <paramref name="to"/>.</summary>
     private static Quaternion RotationBetween(Vector3 from, Vector3 to)
     {
@@ -255,6 +275,9 @@ public sealed class ShapeRegistry
         problems.Add(Invariant($"{name} has a {what} of {value}, which is not a finite number greater than zero"));
         return false;
     }
+
+    /// <summary>The solid around the points of a hull; null when registration would refuse them.</summary>
+    internal static HullData? TryBuild(ReadOnlySpan<Vector3> points) => CheckPoints([], "", points) && float.IsFinite(Farthest(points)) ? HullData.Around(points) : null;
 
     private static bool CheckPoints(List<string> problems, string name, ReadOnlySpan<Vector3> points)
     {
