@@ -39,6 +39,29 @@ internal struct HullCast(Vector3 start, Vector3 direction, float length)
     private bool _swept;
 
     /// <summary>
+    /// Where a point that starts at <paramref name="offset"/> from a resting shape's body and goes on by <paramref name="motion"/> first touches the shape, no
+    /// later than <paramref name="latest"/> of that way. <paramref name="time"/> is the hit's time, in doubles.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool Find(ShapeTable table, int id, Quaternion rotation, Vector3 offset, Vector3 motion, float latest, out SweepHit hit, out double time)
+    {
+        ref readonly ShapeData shape = ref table.Shapes[id];
+        Quaternion back = Quaternion.Conjugate(rotation);
+        float length = motion.Length();
+        Vector3 direction = length > 0 ? motion / length : Vector3.UnitX;
+        var cast = new HullCast(Vector3.Transform(offset, back), Vector3.Transform(direction, back), length);
+        if (!cast.Find(table.PrimitivesOf(shape), table.Hulls[id], shape.BoundRadius, latest * length))
+        {
+            (hit, time) = (default, 0);
+            return false;
+        }
+
+        time = length > 0 ? cast.Along / (double)length : 0;
+        hit = new SweepHit { Time = (float)time, Depth = cast.Depth, Normal = Vector3.Transform(cast.Normal, rotation), Point = Vector3.Transform(cast.Point, rotation) };
+        return true;
+    }
+
+    /// <summary>
     /// Finds the first primitive that the ray hits within <paramref name="latest"/> metres. <paramref name="pieces"/> and <paramref name="boxes"/> are the
     /// primitives of a shape of <paramref name="boundRadius"/>.
     /// </summary>

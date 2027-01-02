@@ -197,13 +197,14 @@ if (!hits[7].Entity.IsNone) Aim(hits[7].Entity, hits[7].Distance);
 An invalid ray throws as it does alone, and the message says which one it is. One batch runs at a time in a space, because it already uses every core; a second
 one throws. Single casts and range queries may run beside it.
 
-**Where a hit is.** A ray without a radius that goes into a box or a convex hull hits it exactly on the surface. Every other hit may lie up to the
-[touching tolerance](#limits) before the surface: that of a ray with a radius, on a sphere or a capsule, or of a ray that comes so near a box or a convex hull
+**Where a hit is.** A ray or a particle without a radius that goes into a box or a convex hull hits it exactly on the surface. Every other hit may lie up to the
+[touching tolerance](#limits) before the surface: that of one with a radius, on a sphere or a capsule, or of one that comes so near a box or a convex hull
 without reaching it. Along a ray that only grazes a surface, that centimetre can be metres.
 
 **How a ray finds its hit.** The tree of bodies is walked nearest first, so a hit soon rules out most of what lies behind it. At each body, the ray is turned into
 the body's own frame once, where eight boxes are tested with one set of instructions (`HullCast`). A convex hull is first tested as the box around it, among those
 eight, and then by its own faces, eight at a time. Spheres and capsules are tested one by one, with the swept test that also serves rays with a radius.
+A particle without a radius finds the body it hits in the same way.
 
 **On the graphics card.** With an [accelerator](accelerator.md), batches of 20,000 rays or more go to the graphics card. Smaller ones gain little from the trip.
 Nothing else changes for the caller. A hit from the card agrees within the touching tolerance: a ray that just grazes an edge may hit there and miss on the

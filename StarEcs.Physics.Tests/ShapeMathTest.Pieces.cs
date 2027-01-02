@@ -149,6 +149,43 @@ public partial class ShapeMathTest
         }
 
         [TestMethod]
+        public void Find_PointOnARandomPath_HitsTheSurfaceWhereABallWithoutARadiusDoes()
+        {
+            var random = new Random(15);
+            ShapeData[] shapes = [Tube(), Kind("sixty", random), Kind("nine", random)];
+            int hits = 0, inside = 0;
+            for (int round = 0; round < 3000; round++)
+            {
+                int kind = round % shapes.Length;
+                ShapeData shape = shapes[kind];
+                int id = Array.IndexOf(_shapes.Table.Shapes, shape);
+                Quaternion turn = TestHulls.Turn(random);
+                Vector3 from = TestHulls.Direction(random) * (100 * (float)random.NextDouble()), motion = round % 50 == 0 ? Vector3.Zero : TestHulls.Direction(random) * 150;
+                float latest = round % 5 == 0 ? 0.3f : 1;
+
+                bool expected = ShapeMath.SweepBall(_shapes.Table, 0, shape, turn, -from, -motion, latest, out SweepHit ball);
+                bool found = HullCast.Find(_shapes.Table, id, turn, from, motion, latest, out SweepHit hit, out double time);
+
+                Assert.AreEqual(expected, found, $"round {round}");
+                if (!found) continue;
+                hits++;
+                Assert.AreEqual(ball.Depth, hit.Depth, 1e-3f, $"round {round}: depth");
+                if (hit.Depth > 0)
+                {
+                    inside++;
+                    continue;
+                }
+
+                // A ball is stopped up to a centimetre before the surface, so never later than a point.
+                Assert.IsGreaterThanOrEqualTo(ball.Time * 150 - 1e-3, time * 150, $"round {round}: no sooner than the ball");
+                Assert.AreEqual(0f, ShapeMath.DistanceToOrigin(_shapes.Table, shape, turn, -(from + motion * (float)time)), 0.0101f, $"round {round}: on the surface");
+            }
+
+            Assert.IsGreaterThan(300, hits);
+            Assert.IsGreaterThan(50, inside);
+        }
+
+        [TestMethod]
         public void DistanceToOrigin_RandomPlacement_GivesTheNearestPieceWithinReach()
         {
             var random = new Random(14);
