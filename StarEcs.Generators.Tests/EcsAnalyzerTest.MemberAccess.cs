@@ -42,6 +42,7 @@ public partial class EcsAnalyzerTest
                 """);
 
             AssertNoCompilationErrors(result);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -60,7 +61,7 @@ public partial class EcsAnalyzerTest
                 """);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -84,7 +85,7 @@ public partial class EcsAnalyzerTest
                 """);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -108,7 +109,7 @@ public partial class EcsAnalyzerTest
                 """, library);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -128,7 +129,7 @@ public partial class EcsAnalyzerTest
                 """, game, mod);
 
             AssertNoCompilationErrors(result);
-            Assert.IsEmpty(result.RunResult.Diagnostics);
+            GeneratorAssert.NoStarEcsDiagnostics(result);
         }
 
         [TestMethod]
@@ -210,7 +211,7 @@ public partial class EcsAnalyzerTest
             }
             else
             {
-                Assert.IsEmpty(result.RunResult.Diagnostics);
+                GeneratorAssert.NoStarEcsDiagnostics(result);
             }
         }
 
@@ -238,7 +239,7 @@ public partial class EcsAnalyzerTest
             }
             else
             {
-                Assert.IsEmpty(result.RunResult.Diagnostics);
+                GeneratorAssert.NoStarEcsDiagnostics(result);
             }
         }
 

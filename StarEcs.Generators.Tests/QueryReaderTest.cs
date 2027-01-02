@@ -244,7 +244,7 @@ public sealed class QueryReaderTest
             using StarEcs;
             namespace Game;
             public partial struct EntityWithComponents : IArchetype;
-            public struct MissingComponent;
+            [Component] public struct MissingComponent;
             public partial class QuerySystem
             {
                 [Query(typeof(EntityWithComponents))]
@@ -252,7 +252,7 @@ public sealed class QueryReaderTest
             }
             """);
 
-        AssertHasDiagnostic(result, QueryParameterDiagnostic);
+        Assert.Contains("does not belong to archetype", AssertHasDiagnostic(result, QueryParameterDiagnostic).GetMessage(CultureInfo.InvariantCulture));
     }
 
     [TestMethod]

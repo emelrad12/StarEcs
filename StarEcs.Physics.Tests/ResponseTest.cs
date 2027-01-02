@@ -165,13 +165,22 @@ public class ResponseTest
         [TestMethod]
         public void Resolve_OffCentreHit_ConservesLinearAndAngularMomentum()
         {
-            ImpulseBody a = Body(new Vector3(2, 0, 0), 3, 1.5f), b = Body(new Vector3(-1, 0.5f, 0), 2, 0.8f, About(Vector3.UnitY, 30));
+            // Turned bodies that are not equally hard to turn about every axis, so that a spin in the wrong frame shows.
+            ImpulseBody a = Body(new Vector3(2, 0, 0), 3, rotation: About(Vector3.UnitX, 50)), b = Body(new Vector3(-1, 0.5f, 0), 2, rotation: About(Vector3.UnitY, 30));
+            (a.InverseInertia, b.InverseInertia) = (new Vector3(0.7f, 1, 0.5f), new Vector3(1.25f, 0.5f, 2));
             Vector3 leverA = new(1, 0.5f, 0), leverB = new(-1, -0.2f, 0.3f), normal = Vector3.Normalize(new Vector3(1, 0.1f, 0));
             Vector3 linearBefore = 3 * a.Linear + 2 * b.Linear;
+
+            // About the contact point, from which each centre of mass lies against its lever.
+            Vector3 AngularMomentum(ImpulseBody body, float mass, Vector3 lever) =>
+                Vector3.Cross(-lever, mass * body.Linear) + Vector3.Transform(body.Angular / body.InverseInertia, body.Rotation);
+
+            Vector3 angularBefore = AngularMomentum(a, 3, leverA) + AngularMomentum(b, 2, leverB);
 
             Response.Resolve(ref a, ref b, leverA, leverB, normal, 0.3f, 0.4f, out _, out _, out Vector3 onB);
 
             AreNear(linearBefore, 3 * a.Linear + 2 * b.Linear, 1e-4f, "linear momentum");
+            AreNear(angularBefore, AngularMomentum(a, 3, leverA) + AngularMomentum(b, 2, leverB), 1e-4f, "angular momentum");
             // What b gained, a lost.
             AreNear(new Vector3(-1, 0.5f, 0) + onB / 2, b.Linear, 1e-5f, "b's velocity from the reported impulse");
         }

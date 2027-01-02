@@ -271,9 +271,11 @@ public class BoxTreeTest
         public void QueryRay_ZeroLength_ReachesOnlyBoxesAroundTheOrigin()
         {
             Scene scene = Scene.Random(200, 5, 50, 0.5, 3);
+            // The random boxes keep clear of the origin of the ray, so one is put there: otherwise a ray that reaches nothing would pass.
+            scene.Set(17, 1, 2, 3, 1);
             Build(scene);
 
-            Assert.AreSequenceEqual(BruteRay(scene, 1, 2, 3, 0, 0, 0, 0.5), QueryRay(1, 2, 3, 0, 0, 0, 0.5));
+            Assert.AreSequenceEqual([17], QueryRay(1, 2, 3, 0, 0, 0, 0.5));
         }
 
         [TestMethod]

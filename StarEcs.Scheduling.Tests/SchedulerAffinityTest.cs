@@ -32,8 +32,8 @@ public sealed class SchedulerAffinityTest
     {
         L3CacheTarget[] caches =
         [
-            new(CacheSizeInBytes: 32 * Megabyte, Group: 0, ProcessorMask: 0x0000FFFF),
-            new(CacheSizeInBytes: 32 * Megabyte, Group: 0, ProcessorMask: 0xFFFF0000),
+            new(CacheSizeInBytes: 96 * Megabyte, Group: 0, ProcessorMask: 0x0000FFFF),
+            new(CacheSizeInBytes: 96 * Megabyte, Group: 0, ProcessorMask: 0xFFFF0000),
         ];
 
         Assert.IsFalse(SchedulerAffinityDetector.SelectPreferred(caches, isAmdProcessor: true).HasValue);
