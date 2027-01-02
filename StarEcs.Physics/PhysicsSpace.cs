@@ -1125,6 +1125,19 @@ internal struct BodyCast(PhysicsSpace space, Double3 start, Double3 path, float 
         }
 
         Vector3 offset = (relativeStart + motion * from).ToVector3(), stretch = (motion * (to - from)).ToVector3();
+        if (radius == 0)
+        {
+            // A point is tested against eight pieces at a time, and a ball against one after another.
+            if (!HullCast.Find(table, body.Shape, rotation, offset, stretch, Reach.Latest(from, to, latest), out hit, out double part))
+            {
+                time = 0;
+                return false;
+            }
+
+            time = from + part * (to - from);
+            return time <= latest;
+        }
+
         if (!ShapeMath.SweepBall(table, radius, shape, rotation, -offset, -stretch, Reach.Latest(from, to, latest), out hit))
         {
             time = 0;
