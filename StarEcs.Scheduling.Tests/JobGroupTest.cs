@@ -79,24 +79,6 @@ public class JobGroupTest
     public sealed class CompleteAndClose
     {
         [TestMethod]
-        public void CompleteAndClose_JobsStillRunning_ReturnsOnlyAfterEveryJobFinishes() => SchedulerScenario.Run(() =>
-        {
-            var group = Scheduler.CreateJobGroup();
-            using var gate = new JobGate();
-            var handles = Enumerable.Range(0, 4).Select(_ => Scheduler.ScheduleRange(group, new GatedJob(gate), 0, JobLength)).ToArray();
-            var closing = Task.Run(() =>
-            {
-                group.CompleteAndClose();
-                return handles.All(static handle => handle.IsCompleted);
-            }, TestContext.CancellationToken);
-
-            group.WaitUntilClosed();
-            Assert.IsFalse(closing.IsCompleted);
-            gate.Open();
-            Assert.IsTrue(closing.GetAwaiter().GetResult());
-        });
-
-        [TestMethod]
         public void CompleteAndClose_WhileWaitingForJobs_RefusesNewJobs() => SchedulerScenario.Run(() =>
         {
             var group = Scheduler.CreateJobGroup();

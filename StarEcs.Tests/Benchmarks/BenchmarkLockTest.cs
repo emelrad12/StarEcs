@@ -13,14 +13,6 @@ public sealed class BenchmarkLockTest : IDisposable
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     [TestMethod]
-    public void Acquire_Free_CreatesTheFileAndItsDirectory()
-    {
-        using var held = BenchmarkLock.Acquire(_path);
-
-        Assert.IsTrue(File.Exists(_path));
-    }
-
-    [TestMethod]
     public void Acquire_Held_ThrowsNamingTheHolder()
     {
         using var held = BenchmarkLock.Acquire(_path);

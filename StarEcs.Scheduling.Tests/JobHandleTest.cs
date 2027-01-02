@@ -11,23 +11,10 @@ public class JobHandleTest
     public sealed class Complete
     {
         [TestMethod]
-        public void Complete_ManySmallJobsOneAtATime_EveryJobCompletes() => SchedulerScenario.Run(group =>
+        [DataRow(20_000, 1, DisplayName = "One at a time")]
+        [DataRow(500, 32, DisplayName = "Many at once")]
+        public void Complete_ManySmallJobsInBatches_EveryJobCompletes(int batchCount, int batchSize) => SchedulerScenario.Run(group =>
         {
-            const int jobCount = 20_000;
-            var visits = new int[JobLength];
-            for (var job = 0; job < jobCount; job++)
-            {
-                Scheduler.ScheduleRange(group, new CountJob(visits), 0, visits.Length).Complete();
-            }
-
-            Assert.AreSequenceEqual(Enumerable.Repeat(jobCount, JobLength).ToArray(), visits);
-        });
-
-        [TestMethod]
-        public void Complete_ManySmallJobsInBatches_EveryJobCompletes() => SchedulerScenario.Run(group =>
-        {
-            const int batchCount = 500;
-            const int batchSize = 32;
             var visits = new int[JobLength];
             var handles = new JobHandle[batchSize];
             for (var batch = 0; batch < batchCount; batch++)
@@ -44,19 +31,6 @@ public class JobHandleTest
             }
 
             Assert.AreSequenceEqual(Enumerable.Repeat(batchCount * batchSize, JobLength).ToArray(), visits);
-        });
-
-        [TestMethod]
-        public void Complete_CopyOfAFinishedJob_ReturnsAndReportsCompletion() => SchedulerScenario.Run(group =>
-        {
-            var handle = Scheduler.ScheduleRange(group, new CountJob(new int[JobLength]), 0, JobLength);
-            var copy = handle;
-            handle.Complete();
-
-            copy.Complete();
-            handle.Complete();
-            Assert.IsTrue(copy.IsCompleted);
-            Assert.IsTrue(handle.IsCompleted);
         });
 
         [TestMethod]
@@ -118,6 +92,9 @@ public class JobHandleTest
         {
             var old = Scheduler.ScheduleRange(group, new CountJob(new int[JobLength]), 0, JobLength);
             old.Complete();
+            // Completing it again returns at once, while the record is still its own and later when it is another job's.
+            old.Complete();
+            Assert.IsTrue(old.IsCompleted);
             var (next, gate) = ScheduleUntilRecordIsReused(group, SchedulerScenario.RecordIndex(old));
             using (gate)
             {

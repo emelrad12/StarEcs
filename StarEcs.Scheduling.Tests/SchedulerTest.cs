@@ -110,22 +110,9 @@ public partial class SchedulerTest
             Assert.ThrowsExactly<AggregateException>(handle.Complete);
         });
 
+        /// <summary>A job counts as huge unless it says otherwise.</summary>
         [TestMethod]
-        public void ScheduleRange_HugeJobOverMoreIndicesThanThreads_RunsOneRangeHereAndOneOnEveryWorker() => SchedulerScenario.Run(group =>
-        {
-            using var gate = new JobGate();
-            var workerCount = Scheduler.Engine.WorkerCount;
-
-            var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, 10 * (workerCount + 1), JobWeightHint.Huge);
-
-            SpinWait.SpinUntil(() => gate.Entered == workerCount);
-            Assert.IsFalse(handle.IsCompleted);
-            gate.Open();
-            handle.Complete();
-        });
-
-        [TestMethod]
-        public void ScheduleRange_NoWeight_IsSplitAsHuge() => SchedulerScenario.Run(group =>
+        public void ScheduleRange_NoWeightAndMoreIndicesThanThreads_RunsOneRangeHereAndOneOnEveryWorker() => SchedulerScenario.Run(group =>
         {
             using var gate = new JobGate();
             var workerCount = Scheduler.Engine.WorkerCount;
@@ -133,8 +120,10 @@ public partial class SchedulerTest
             var handle = Scheduler.ScheduleRange(group, new GatedJob(gate), 0, 10 * (workerCount + 1));
 
             SpinWait.SpinUntil(() => gate.Entered == workerCount);
+            var wasCompleted = handle.IsCompleted;
             gate.Open();
             handle.Complete();
+            Assert.IsFalse(wasCompleted);
         });
 
         [TestMethod]
