@@ -13,10 +13,9 @@ public sealed class JobHandleTest
     private readonly struct ImmediateWorld : IWorld;
     private readonly struct MultipleRangeWorld : IWorld;
     private readonly struct LastRangeWorld : IWorld;
-    private readonly struct AbandonedWorld : IWorld;
     private readonly struct FailingDisposeWorld : IWorld;
     private readonly struct DrainRaceWorld : IWorld;
-    private readonly struct InactiveWorld : IWorld;
+    private readonly struct ClosedGroupWorld : IWorld;
     private readonly struct FailureRetentionWorld : IWorld;
     private readonly struct GenerationWorld : IWorld;
     private readonly struct RangeFailureWorld : IWorld;
@@ -30,17 +29,6 @@ public sealed class JobHandleTest
     private readonly struct BufferFailureWorld : IWorld;
     private readonly struct ReceiptFailureWorld : IWorld;
     private readonly struct DisposalAccessWorld : IWorld;
-
-    [TestMethod]
-    public void World_disposal_completes_abandoned_job_handles()
-    {
-        var world = global::StarEcs.Ecs.CreateWorld<AbandonedWorld>();
-        var handle = Schedule(new CallbackJob<AbandonedWorld>((_, _) => { }), 0, 1);
-        world.Dispose();
-
-        handle.Complete();
-        Assert.IsTrue(handle.IsCompleted);
-    }
 
     [TestMethod]
     public void Failing_world_disposal_reports_each_failure_once_and_completes_the_handles()
@@ -176,6 +164,8 @@ public sealed class JobHandleTest
         var skippedEnd = Volatile.Read(ref failedRangeEnd);
         Assert.IsGreaterThan(1, skippedEnd);
         Assert.IsFalse(processed.ContainsKey(1));
+        // The first index past the throwing chunk, which the same range would run next.
+        Assert.IsFalse(processed.ContainsKey(skippedEnd));
         Assert.IsTrue(processed.ContainsKey(itemCount - 1));
     }
 
@@ -403,7 +393,7 @@ public sealed class JobHandleTest
     [TestMethod]
     public void Rejected_registration_releases_the_callback_payload()
     {
-        var target = ScheduleWithInactiveWorld();
+        var target = ScheduleIntoClosedGroup();
         GC.Collect();
         GC.WaitForPendingFinalizers();
         GC.Collect();
@@ -451,22 +441,28 @@ public sealed class JobHandleTest
     public void Owner_thread_can_publish_a_job()
     {
         using var world = global::StarEcs.Ecs.CreateWorld<OwnerPublicationWorld>();
-        var calls = 0;
-        var state = new CallbackJob<OwnerPublicationWorld>((_, _) => Interlocked.Increment(ref calls));
+        // Enough indices that the job is cut into a range for every thread, which the owner publishes through its own queues.
+        var runs = new int[4_096];
+        var state = new CallbackJob<OwnerPublicationWorld>((start, end) =>
+        {
+            for (var index = start; index < end; index++) Interlocked.Increment(ref runs[index]);
+        });
 
-        var handle = EcsTestHost.RunOnOwner(() => Schedule(state, 0, 1));
+        var handle = EcsTestHost.RunOnOwner(() => Schedule(state, 0, runs.Length));
         handle.Complete();
 
-        Assert.AreEqual(1, calls);
+        Assert.AreSequenceEqual(Enumerable.Repeat(1, runs.Length), runs);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static WeakReference ScheduleWithInactiveWorld()
+    private static WeakReference ScheduleIntoClosedGroup()
     {
         var target = new object();
         var weak = new WeakReference(target);
-        var job = new CallbackJob<InactiveWorld>((_, _) => GC.KeepAlive(target));
-        Assert.ThrowsExactly<InvalidOperationException>(() => Schedule(job, 0, 1));
+        var job = new CallbackJob<ClosedGroupWorld>((_, _) => GC.KeepAlive(target));
+        var group = Scheduler.CreateJobGroup();
+        group.CompleteAndClose();
+        Assert.ThrowsExactly<ObjectDisposedException>(() => Scheduler.ScheduleRange(group, job, 0, 1));
         return weak;
     }
 

@@ -88,10 +88,13 @@ public class HooksTest
             // Each pair of 34 types is one more hook type, 1156 in all.
             Type[] parts = [.. typeof(object).Assembly.GetExportedTypes().Where(static type => type.IsEnum).Take(34)];
             Type[] markers = [.. parts.SelectMany(first => parts.Select(second => typeof(ValueTuple<,>).MakeGenericType(first, second)))];
-            MethodInfo subscribe = typeof(Publish).GetMethod(nameof(SubscribeAndPublish), BindingFlags.Static | BindingFlags.NonPublic)!;
+            MethodInfo subscribe = typeof(Publish).GetMethod(nameof(SubscribeCounter), BindingFlags.Static | BindingFlags.NonPublic)!;
+            MethodInfo publish = typeof(Publish).GetMethod(nameof(PublishNumbered), BindingFlags.Static | BindingFlags.NonPublic)!;
             var runs = new int[markers.Length];
 
+            // All are subscribed before any is published, so that the listeners of the first must last while the later ones make room for themselves.
             for (int index = 0; index < markers.Length; index++) subscribe.MakeGenericMethod(markers[index]).Invoke(null, [_hooks, runs, index]);
+            foreach (Type marker in markers) publish.MakeGenericMethod(marker).Invoke(null, [_hooks]);
 
             Assert.HasCount(1156, markers);
             Assert.IsTrue(runs.All(static count => count == 1));
@@ -117,11 +120,9 @@ public class HooksTest
             Assert.AreEqual(0, Allocations.LeastOf(PublishAll));
         }
 
-        private static void SubscribeAndPublish<TMarker>(Hooks hooks, int[] runs, int index)
-        {
-            hooks.Subscribe<Numbered<TMarker>>(() => runs[index]++);
-            hooks.Publish<Numbered<TMarker>>();
-        }
+        private static void SubscribeCounter<TMarker>(Hooks hooks, int[] runs, int index) => hooks.Subscribe<Numbered<TMarker>>(() => runs[index]++);
+
+        private static void PublishNumbered<TMarker>(Hooks hooks) => hooks.Publish<Numbered<TMarker>>();
     }
 
     [TestClass]

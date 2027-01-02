@@ -84,6 +84,8 @@ public partial class MutationBufferTest
             buffer.Replay();
             buffer.Dispose();
             world.Dispose();
+            // Resolving refuses an inactive world whatever it still holds, so the world is created again.
+            using var recreated = global::StarEcs.Ecs.CreateWorld<ResultCleanupWorld>();
 
             Assert.ThrowsExactly<InvalidOperationException>(() => pending.Resolve());
         }

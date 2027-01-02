@@ -15,18 +15,24 @@ public class WorldEntityTest
         public void Get_AfterTheArchetypeGrows_ReadsTheGrownArray()
         {
             using var world = global::StarEcs.Ecs.CreateWorld<GrowthWorld>();
-            Entity<GrowthWorld> first = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
+            var typed = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
+            Entity<GrowthWorld> first = typed;
             first.Get<LibraryPosition>().X = 3;
-            Entity<GrowthWorld, GameWall> last = default;
-            for (var index = 0; index < 40; index++)
+            var capacity = ArchetypeState<GrowthWorld, GameWall>.Generations.Length;
+            Entity<GrowthWorld, GameWall> last;
+            do
             {
                 last = global::StarEcs.Ecs.Spawn<GrowthWorld, GameWall>().Commit();
             }
+            while (ArchetypeState<GrowthWorld, GameWall>.Generations.Length == capacity);
 
+            Assert.AreEqual(3, first.Get<LibraryPosition>().X);
+            // Written through the typed handle, which reads the archetype's current array, so that a handle still reading the old one misses it.
+            typed.Get<LibraryPosition>().X = 5;
             last.Get<LibraryPosition>().X = 4;
             Entity<GrowthWorld> lastAny = last;
 
-            Assert.AreEqual(3, first.Get<LibraryPosition>().X);
+            Assert.AreEqual(5, first.Get<LibraryPosition>().X);
             Assert.AreEqual(4, lastAny.Get<LibraryPosition>().X);
         }
 

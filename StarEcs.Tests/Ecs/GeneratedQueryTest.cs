@@ -183,7 +183,7 @@ public partial class GeneratedQueryTest
         {
             using var world = global::StarEcs.Ecs.CreateWorld<NamedWorld>();
             SpawnArena<NamedWorld>();
-            global::StarEcs.Ecs.Spawn<NamedWorld, StorageArchetype>().Commit();
+            global::StarEcs.Ecs.Spawn<NamedWorld, UnnamedShielded>().Commit().Get<ModShield>().Strength = 100;
 
             var totals = new int[1];
             SumShieldsQuery<NamedWorld>(totals).Complete();
@@ -246,6 +246,10 @@ public partial class GeneratedQueryTest
         wall.Get<ModShield>().Strength = 7;
     }
 }
+
+/// <summary>An archetype with the component of a query that names its archetypes, and not among those it names.</summary>
+[WithComponent(typeof(ModShield))]
+public struct UnnamedShielded : IArchetype;
 
 /// <summary>A component that no archetype has, for a [Without] that names nothing in the schema.</summary>
 [Component]
